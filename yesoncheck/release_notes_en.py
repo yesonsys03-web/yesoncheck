@@ -7,7 +7,7 @@ entry for entry (no Qt). The deploy notes (GitHub Release, update banner) still 
 from yesoncheck.release_notes import Release
 
 RELEASES = (
-    Release("2.2.0", "2026-11-28",
+    Release("2.2.0", "2026-11-30",
             "Choosing shows now works on a PC outside the company too — Manage show paths opens that PC's own show list. When a "
             "ProRes video you have open is rendered again, a plain notice appears instead of a long error window.",
             (

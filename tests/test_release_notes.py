@@ -98,7 +98,7 @@ def test_newest_release_is_the_ui_redesign():
 
     for notes in (release_notes, release_notes_en):
         assert [(r.version, r.date) for r in notes.RELEASES[:7]] == [
-            ("2.2.0", "2026-11-28"),
+            ("2.2.0", "2026-11-30"),
             ("2.1.3", "2026-11-25"), ("2.1.2", "2026-11-24"), ("2.1.1", "2026-11-23"), ("2.1.0", "2026-11-20"),
             ("2.0.1", "2026-11-18"), ("2.0.0", "2026-11-17")], notes.__name__
     text = release_notes.notes_text("2.0.0")
