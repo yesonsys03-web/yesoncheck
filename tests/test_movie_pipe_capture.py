@@ -540,8 +540,7 @@ def test_broken_file_raises_in_ctor(tmp_path, monkeypatch):
         with pytest.raises(PipeCaptureError) as raised:
             FFmpegPipeCapture(path, probe)
         error = raised.value
-        threads = ["-thread_type", "slice"] if sys.platform == "win32" else []  # 조각 스레드는 Windows만 (test_pipe_command)
-        assert error.command[:-1] == [external_tools.ffmpeg_path(), "-nostdin", "-v", "error", *threads,
+        assert error.command[:-1] == [external_tools.ffmpeg_path(), "-nostdin", "-v", "error",  # 스레드 옵션 없음 (test_pipe_command)
                                       "-i", path, "-map", "0:V:0", "-fps_mode", "passthrough", "-f", "rawvideo",
                                       "-pix_fmt", "bgr24"]
         assert error.command[-1] == started[-1].transport.output and error.command[-1].startswith(OUTPUT_MARK)

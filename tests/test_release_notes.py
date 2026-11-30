@@ -97,8 +97,8 @@ def test_newest_release_is_the_ui_redesign():
     from yesoncheck import release_notes_en
 
     for notes in (release_notes, release_notes_en):
-        assert [(r.version, r.date) for r in notes.RELEASES[:7]] == [
-            ("2.2.0", "2026-11-30"),
+        assert [(r.version, r.date) for r in notes.RELEASES[:8]] == [
+            ("2.2.1", "2026-11-30"), ("2.2.0", "2026-11-30"),
             ("2.1.3", "2026-11-25"), ("2.1.2", "2026-11-24"), ("2.1.1", "2026-11-23"), ("2.1.0", "2026-11-20"),
             ("2.0.1", "2026-11-18"), ("2.0.0", "2026-11-17")], notes.__name__
     text = release_notes.notes_text("2.0.0")
@@ -120,8 +120,14 @@ def test_newest_release_is_the_ui_redesign():
     assert "공유 설정 오류 (작품 목록 없음)" in text and "다시 렌더링" in text and "Show Details..." in text
     # 노트 리뷰(2026-11-27): 알림은 ProRes 재생 길에만 있음 · 매뉴얼에서 고친 쪽은 '시작하기'가 아니라 '설치'
     assert "ProRes 영상" in text and "‘설치’" in text and "‘시작하기’" not in text
-    newest = release_notes_en.RELEASES[0]
+    newest = next(r for r in release_notes_en.RELEASES if r.version == "2.2.0")
     english = newest.summary + " ".join(item for _title, items in newest.groups for item in items)
     assert "Manage show paths" in english and "how many more folders" in english and "rendered again" in english
     assert "ProRes video" in english and "‘Installation’" in english and "‘Getting started’" not in english
     assert "shared settings error (no show list)" in english  # 영어 화면의 제목에 붙던 글 그대로 (2.1.3의 ui_text)
+    # 2.2.1 — Windows 4K ProRes 재생: ffmpeg 디코더를 다시 프레임 스레드로 (사용자 결정 2026-11-30 '바꾸고 2.2.1로 배포')
+    text = release_notes.notes_text("2.2.1")
+    assert "Windows" in text and "4K ProRes" in text and "23.7fps" in text and "Mac은 그대로" in text
+    newest = release_notes_en.RELEASES[0]
+    english = newest.summary + " ".join(item for _title, items in newest.groups for item in items)
+    assert newest.version == "2.2.1" and "4K ProRes" in english and "23.7fps" in english and "The Mac is unchanged" in english

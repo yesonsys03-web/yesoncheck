@@ -285,8 +285,8 @@ PlayerHoverThumbsMixin > PlayerTransportMixin > PlayerToolsMixin > PlayerMenusMi
   - **로그**(print): 파이프를 골랐으면 `[재생] ffmpeg 파이프: <이름> (prores 3840×2160 24fps, 프레임 334)` — **기록에 이 줄이 있으면 파이프 경로**. 게이트 음성이면 `[재생] cv2: <이름> (파이프 아님 — ② 프레임 속도가 일정하지 않음 …)`처럼
     사유 한 줄. `auto`에서 ffprobe가 파일을 못 읽으면(`RuntimeError` — 깨진 파일·확인 불가) 스택 트레이스·stderr 전문을 남기고 cv2로 엶(cv2도 못 열면 기존 오류 창). `ToolNotFoundError`(번들 ffprobe 없음)·probe 해석 오류(`KeyError` 등 코드 버그)·
     캡처 생성의 `PipeCaptureError`는 잡지 않고 그대로 올림. 전체 프레임 캐시를 원한 캡처(플레이어 A/B)는 첫 read에서 `[파이프] 프레임 캐시: …` 한 줄을 더 남김(아래 '전체 프레임 캐시').
-  - **ffmpeg 명령**(`_pipe_command`): `ffmpeg -nostdin -v error [-thread_type slice] [-ss <t>] -i <파일> -map 0:V:0 -fps_mode passthrough -f rawvideo -pix_fmt bgr24 <출력>` — **`-thread_type slice`는 Windows만**(2026-11-09 — Mac은 예전 명령 글자 그대로: 사용자 요청 '1.8.0의 Mac은 그대로 유지', `tests/test_pipe_command.py`가 고정): 기본(프레임 스레드)은
-    여러 프레임을 함께 디코드하느라 첫 장이 늦음 — 열기·탐색 재시작이 모두 그 첫 장을 기다림(Windows 선택 재생 전환의 약 70%). 이 Mac 4K 4444 첫 프레임 0.56초 → 0.17초, 334장 연속 48~49 → 52fps(OS 캐시에 올린 파일), 픽셀은 같음(실파일 334장·`-ss` 20장 bgr24 framemd5 일치). **`-fps_mode passthrough` 필수**(없으면 rawvideo가 CFR에 맞추려
+  - **ffmpeg 명령**(`_pipe_command`): `ffmpeg -nostdin -v error [-ss <t>] -i <파일> -map 0:V:0 -fps_mode passthrough -f rawvideo -pix_fmt bgr24 <출력>` — **디코더 스레드 옵션 없음**(모든 플랫폼이 ffmpeg 기본 = 프레임 스레드, `tests/test_pipe_command.py`가 고정). 2026-11-09 ~ 2.2.0의 Windows는 `-thread_type slice`였음(첫 장이 빨라 선택 재생 전환 1.10 → 0.61초; 이 Mac 4K 4444 첫 프레임 0.56 → 0.17초)
+    — **2026-11-30에 되돌림**: 같은 Windows PC에서 4K ProRes 4444를 이어서 재생하면 slice 22.8·22.9fps 대 프레임 스레드 23.7fps, 대가는 첫 프레임 0.23 → 0.55초('최근 변경 사항' 2026-11-30). **`-fps_mode passthrough` 필수**(없으면 rawvideo가 CFR에 맞추려
     프레임을 복제해 섞음: 영상 start 0.5s 클립에서 파이프 132장 vs cv2 120장), **`-map 0:V:0`** 대문자 V(attached_pic 제외 — `probe_movie`가 고른 트랙과 같음; 소문자 `v:0`은 attached_pic을 포함). 경로는 인자 리스트 그대로(비ASCII 안전),
     Windows는 `subprocess_kwargs()`(CREATE_NO_WINDOW). 출력 대상은 POSIX `pipe:1`, Windows `tcp://127.0.0.1:<포트>?send_buffer_size=32768`.
   - **전송 — 왜 stdout 파이프가 아니라 소켓인가(실측)**: 처음에는 ffmpeg stdout 파이프를 읽었는데, 4K 한 장(24.9MB)이 64KB 파이프에서 ~467번의 read로 들어오고 호출마다 읽기 스레드가 GIL을 다시 잡아야 해서
@@ -1163,6 +1163,19 @@ UI를 건드린 변경은 소스 실행(`./run_app.sh`)으로 눈으로도 확�
 
 ## 최근 변경 사항
 
+### 2026-11-30 (Windows 4K ProRes 재생 — ffmpeg 디코더를 다시 프레임 스레드로)
+
+사용자 보고(2.2.0, Windows — 화면 그리기 GPU): "GPU를 골라도 재생 시 GPU는 5% 미만이고 CPU를 쓴다 … 4K 재생 시 fps가 떨어져" → 기록과 그 PC에서의 측정으로 좁힘 → 사용자 결정 '바꾸고 2.2.1로 배포'.
+- **고침**: `movie_pipe_source._pipe_command`에서 Windows 전용 `-thread_type slice`를 뺌 — 모든 플랫폼이 같은 명령(ffmpeg 기본 = 프레임 스레드). Mac의 명령은 예전과 글자 그대로.
+- **근거(스튜디오 PC 한 대 — 8코어 16스레드 CPU, 화면 그리기 GPU, 같은 4K ProRes 4444 31개를 이어서 재생, slice·frame·slice·frame 차례)**: slice 평균 22.80·22.92fps(62.5ms 넘는 틱 6.8%·3.9%, 200ms 넘는 멈춤 3번씩) 대 frame 23.73fps(재생별 중앙 23.8, 3.0%, 0번) — 같은 파일끼리 fps 차이 중앙 +1.2. ffmpeg 단독(같은 PC, 초당 136MB짜리 4444): slice→bgr24 36.9fps·CPU 9.2코어분, frame→bgr24 40.2fps·8.4코어분, 디코드만 47.5fps.
+- **대가**: 첫 프레임 0.23 → 0.55초(중앙), 선택 재생의 파일 전환 0.88 → 1.09초 — 열기·탐색 재시작·채움기가 모두 첫 프레임을 기다림(2026-11-09에 slice로 얻었던 것). 사용자: 전환보다 고른 재생.
+- **재생 중 프레임을 기다린 시간은 0**(진단 빌드의 틱 분해 — 아래): 공급(ffmpeg·전송)이 모자란 것이 아니라 앱이 프레임을 받아 화면에 올리는 쪽이 시간을 다 씀. slice는 CPU를 더 쓰고 조각마다 여러 스레드가 한꺼번에 깨어나 그쪽을 밀어낸 것으로 보임(추정 — 색 변환 4.3 → 3.0ms, 틱 밖 15.8 → 11.0ms로 함께 줄어듦).
+- **아닌 것으로 확인한 것**: ① 축소 필터 고품질 — 같은 31개 고품질 22.89 대 Linear 23.07fps(같은 파일끼리 차이 중앙 0) ② NAS 첫 읽기 — 처음 22.54 대 다시 22.89fps(200ms 넘는 멈춤만 사라짐), 읽기만 하면 초당 약 298MB ③ 전송 소켓 버퍼 키우기(32KB+32KB → 2MB+2MB) — 나아지지 않고 멈춤이 늚(눈으로도 보임) ④ GPU 디코드 — 앱에 넣는 ffmpeg(gyan essentials)에는 ProRes용이 없고, full 판의 Vulkan ProRes 디코더는 그 PC(Radeon RX 6800)에서 초기화 뒤 프레임 없이 프로세스가 끝남.
+- **진단 빌드**(브랜치 `diag/windows-pipe-supply` — main에 넣지 않음): 재생마다 `[측정] 틱 분해(장당 ms): 받기(기다림) · 변환 · 그리기 준비 · 틱의 나머지 · 화면 그리기 · 틱 밖 나머지 · 쉼` 줄과 Windows 전용 환경 변수 둘(스레드 방식·소켓 버퍼). 그 PC의 frame 실행: 받기 6.3 · 변환 3.0 · 그리기 준비 7.0 · 틱의 나머지 1.2 · 화면 그리기 2.7 · 틱 밖 나머지 11.0 · 쉼 10.8ms. main에 넣으려면 Mac 재생에 측정 콜백이 붙지 않게 고칠 것(리뷰).
+- **남은 것(다음 후보 — 미확인)**: frame에서도 31개 중 9개는 23.7fps 미만. 큰 몫은 '틱 밖 나머지' 11ms(창 합성·버퍼 교체로 보임 — 수직 동기 대기인지 미확인)와 '그리기 준비' 7ms(`update_frame`).
+- 시험 `tests/test_pipe_command.py`(세 플랫폼의 첫 열기·재시작 명령이 같은 글자, Windows에 스레드 옵션 없음), `test_movie_pipe_capture`의 고정 명령에서 Windows 갈래를 뺌.
+- **2.2.1 배포 노트**: `release_notes.py`·`release_notes_en.py` 맨 위에 2.2.1(2026-11-30), `tests/test_release_notes.py`의 맨 위 버전 시험도.
+
 ### 2026-11-30 (2.2.0 공개 — 끊긴 publish를 다시 실행 · 노트 날짜를 실제 공개일로)
 
 - **무슨 일**: 2.2.0의 `publish`를 11-28 00:32에 시작했는데 끝나기 전에 끊김 — 배포하던 Mac이 정상 종료 기록 없이 꺼졌다가 11-30 08:01에 다시 켜짐(시스템 기록 `last`의 reboot 줄; 꺼진 때·까닭은 기록이 없어 모름). GitHub에는 초안 Release에 `latest.json` 하나만 올라간 채였고, 공개 '최신'·NAS `updates/`는 2.1.3 그대로(사용자 영향 없음). `/tmp`에 둔 임시 worktree·publish 기록·도우미 스크립트도 재시작으로 사라짐.
@@ -1604,6 +1617,7 @@ UI 개편의 둘째 PR(통합 브랜치 `ui-redesign`, 설계 4.1의 도구 토�
 - **고침**: 상자 너비·줄이는 배율·Qt 글꼴 크기를 '자리 잡을 글'(`overlay_text_layout.overlay_reserve_text` — 'Frame: n/N'의 n을 N 자릿수만큼 그 글꼴에서 가장 넓은 숫자로)로 정함 — 굽는 길은 `OverlayLayout.box_width`, 아이템 길은 `max(지금 글자, 자리 잡을 글)`의 Qt 너비. 글자는 왼쪽 맞춤 그대로(번호가 짧으면 오른쪽에 빈자리). 상자의 왼쪽·위·아래와 기준선은 그대로
 - 시험 `tests/test_overlay_box_steady.py`(자리 잡을 글 규칙·가장 넓은 숫자·4K/1080p/360p/좁은 600×1080에서 배율·상자 너비가 번호 1~166 내내 같음·구운 흰 상자 오른쪽 끝 열이 같고 글자는 늘 안·아이템 상자 오른쪽 끝과 글꼴 크기가 같음 — 두 길을 옛 규칙으로 되돌리면 실패함을 확인), `test_native_overlay_item`의 상자 오른쪽·줄이는 배율 기대를 새 규칙으로
 ### 2026-11-09 (ffmpeg 파이프 — Windows만 조각 스레드로 첫 프레임 앞당기기)
+- **(2026-11-30에 되돌림 — Windows도 다시 프레임 스레드: 위 2026-11-30 항목. 아래는 그때의 기록)**
 - **왜**: Windows 시험 빌드(a652652)의 `[측정] 열기` 9번에서 '첫 프레임'(ffmpeg가 첫 4K 프레임을 넘겨주기까지)이 평균 0.74초(0.44~1.33)로 전환 평균 1.10초의 약 70% — ffprobe 0.12·주석 0.09·소리 0.04·첫 화면 0.03은 작음
 - **고침**: Windows에서만 `_pipe_command`에 `-thread_type slice`(입력 옵션) — 기본 프레임 스레드는 여러 프레임을 함께 디코드해 첫 장이 늦음. 열기·탐색 재시작·채움기·주석 내보내기가 같은 명령이라 모두 해당. **Mac은 그대로**(사용자 요청 '맥 버전은 그대로 유지 — 1.8.0의 Mac은 아주 좋아'): Mac 재생은 대부분 VideoToolbox이지만 ffmpeg를 고른 창·HDR ProRes·주석 내보내기는 이 파이프를 쓰므로 명령을 플랫폼으로 가름. main(1.8.0)과 견준 Mac의 차이는 열 때마다 남는 `[측정] 열기` 기록 줄뿐
 - **실측**(이 Intel Mac, 4K ProRes 4444 334장, OS 캐시에 올린 파일 — 한 프로세스 안에서): 첫 프레임 0.56·0.56·0.56초 → 0.18·0.17·0.16초, 48장 1.73초 → 1.05초, 334장 6.94·6.78초 → 6.40·6.46초(`-threads 1`은 첫 프레임 0.41초·9.3fps라 안 씀). 픽셀: 실파일 334장과 `-ss` 5초 20장의 bgr24 framemd5가 기본과 같음, `test_movie_pipe_capture`의 cv2 바이트 대조 통과

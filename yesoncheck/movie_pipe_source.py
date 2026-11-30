@@ -248,12 +248,12 @@ def _pipe_command(path, output, seek_seconds=None):
     socketpair의 한 끝), Windows "tcp://127.0.0.1:<포트>?send_buffer_size=…"(우리 리스너). 플랫폼별로 다른 까닭은 모듈 docstring의
     '전송' 단락. -fps_mode passthrough: 없으면 rawvideo가 CFR에 맞추려고 프레임을 복제해 섞음(§3b). -map 0:V:0: attached_pic을 뺀
     첫 영상 트랙 — probe_movie가 고른 트랙과 같음. 경로는 인자 그대로 (비ASCII 안전). ffmpeg가 없으면 ToolNotFoundError.
-    Windows만 -thread_type slice(2026-11-09): 기본(프레임 스레드)은 여러 프레임을 함께 디코드하느라 첫 장이 늦음 — 열기·탐색 재시작이 모두 이 첫
-    프레임을 기다림(Windows 선택 재생 전환의 약 70%). Windows 실측(4K 10개): 전환 1.10 → 0.61초, 파일마다 가장 긴 간격 75~98ms(사용자 판정 '안정적');
-    이 Mac 4K 4444 첫 프레임 0.56 → 0.17초, 픽셀은 같음. Mac은 예전 명령 그대로(사용자 요청 — 1.8.0의 Mac 재생은 그대로 둠)."""
+    디코더 스레드 옵션은 넣지 않음 — 모든 플랫폼이 ffmpeg 기본(프레임 스레드). 2026-11-09 ~ 2.2.0의 Windows는 -thread_type slice였음(첫 프레임이
+    빨라 선택 재생 전환 1.10 → 0.61초). 2026-11-30에 되돌림: 같은 Windows PC에서 4K ProRes 4444 31개를 이어서 재생하면 slice 22.8·22.9fps 대
+    프레임 스레드 23.7fps(번갈아 두 번씩), 200ms 넘는 멈춤 3번 → 0번; ffmpeg 단독도 slice 36.9fps·CPU 9.2코어분 대 40.2fps·8.4코어분. 대가는 첫
+    프레임 0.23 → 0.55초(열기·탐색 재시작이 모두 이 첫 프레임을 기다림 — 전환 0.88 → 1.09초). 사용자 결정: 전환보다 고른 재생 (tests/test_pipe_command.py)."""
     seek = [] if seek_seconds is None else ["-ss", f"{seek_seconds:.6f}"]
-    threads = ["-thread_type", "slice"] if sys.platform == "win32" else []
-    return [ffmpeg_path(), "-nostdin", "-v", "error", *threads, *seek, "-i", path, "-map", "0:V:0",
+    return [ffmpeg_path(), "-nostdin", "-v", "error", *seek, "-i", path, "-map", "0:V:0",
             "-fps_mode", "passthrough", "-f", "rawvideo", "-pix_fmt", "bgr24", output]
 
 

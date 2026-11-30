@@ -7,6 +7,19 @@ entry for entry (no Qt). The deploy notes (GitHub Release, update banner) still 
 from yesoncheck.release_notes import Release
 
 RELEASES = (
+    Release("2.2.1", "2026-11-30",
+            "On Windows, 4K ProRes videos played one after another no longer fall short of their frame rate as much.",
+            (
+                ("Windows playback", (
+                    "4K ProRes videos play more evenly. The way videos are read was changed in 1.8.1 to make switching files "
+                    "faster, but it dropped frames during playback, so it is back to the earlier way — playing 31 4K ProRes "
+                    "4444 videos in a row on the same PC went from 22.8fps to 23.7fps, and pauses longer than 0.2 seconds went "
+                    "from 3 to none (measured on one PC).",
+                    "In return, the first picture appears about 0.2 to 0.3 seconds later when you move to another video or seek "
+                    "far.",
+                    "The Mac is unchanged.",
+                )),
+            )),
     Release("2.2.0", "2026-11-30",
             "Choosing shows now works on a PC outside the company too — Manage show paths opens that PC's own show list. When a "
             "ProRes video you have open is rendered again, a plain notice appears instead of a long error window.",
