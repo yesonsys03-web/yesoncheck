@@ -49,7 +49,8 @@ def assert_untouched(rig):
 
 
 def measure_lines(text):
-    return [line for line in text.splitlines() if line.startswith("[측정]")]
+    """[측정] N장 줄들 — 바로 다음의 틱 분해 줄(2026-11-30, tests/test_tick_split.py가 봄)은 뺌."""
+    return [line for line in text.splitlines() if line.startswith("[측정]") and not line.startswith("[측정] 틱 분해")]
 
 
 def play_to_end(player):

@@ -432,7 +432,8 @@ def test_stall_reaches_the_printed_line(new_player, dialogs, tmp_path, monkeypat
     while player.timer.isActive() and time.perf_counter() < deadline:
         QApplication.processEvents()
         time.sleep(0.001)
-    lines = [line for line in capsys.readouterr().out.splitlines() if line.startswith("[측정]")]
+    lines = [line for line in capsys.readouterr().out.splitlines()
+             if line.startswith("[측정]") and not line.startswith("[측정] 틱 분해")]  # 틱 분해 줄은 tests/test_tick_split.py
     assert len(lines) == 1, lines
     match = re.search(r"최대간격 (\d+)ms 끊김 (\d+)번", lines[0])
     assert match and int(match.group(1)) >= 190 and int(match.group(2)) >= 1, lines[0]

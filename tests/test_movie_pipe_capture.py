@@ -656,3 +656,76 @@ def test_audio_first_reads_video(audio_first):
         assert cap.isOpened() and cap.get(POS) == float(COUNT)
     finally:
         cap.release()
+
+
+# ---------------------------------------------------------------- 공급 기다림 (supply_wait_s — 틱 분해 줄의 '기다림', 2026-11-30)
+
+@pytest.fixture
+def wait_clock(monkeypatch):
+    """take가 빈 큐에서 기다릴 때만 부르는 시계(_wait_clock)를 가짜로: 부를 때마다 1씩 — 한 번 기다리면 정확히 1.0초로 셈(실제 시간과 무관).
+    armed면 부를 때 문(gate)도 엶: 읽기 스레드를 문 앞에 세워 둔 시험에서 '기다리기 시작했다'는 그 순간에만 프레임이 오게
+    (생성자의 첫 프레임 기다림은 armed 전이라 문을 열지 않음)."""
+    clock = SimpleNamespace(calls=0, armed=False, gate=threading.Event())
+
+    def tick():
+        if clock.armed:
+            clock.gate.set()
+        clock.calls += 1
+        return float(clock.calls)
+
+    monkeypatch.setattr(movie_pipe_source, "_wait_clock", tick)
+    return clock
+
+
+@pytest.fixture
+def gated_reader(monkeypatch, wait_clock):
+    """읽기 스레드가 받은 장수가 limit(기본 없음)에 닿으면 문(wait_clock.gate)이 열릴 때까지 다음 recv 앞에서 멈춤."""
+    state = SimpleNamespace(limit=None)
+    real = movie_pipe_source._PipeSession._recv_into
+
+    def recv_into(session, conn, view):
+        if state.limit is not None and session.frames_received >= state.limit:
+            assert wait_clock.gate.wait(WAIT_S), "문이 열리지 않음"
+        return real(session, conn, view)
+
+    monkeypatch.setattr(movie_pipe_source._PipeSession, "_recv_into", recv_into)
+    return state
+
+
+def test_supply_wait_starts_at_zero_and_ignores_buffered_frames(prores_clip, wait_clock):
+    """0에서 시작, 큐에 이미 있던 프레임을 읽는 동안은 늘지 않음(시계도 부르지 않음 — 생성자의 첫 프레임 기다림은 read가 아니라 넣지 않음)."""
+    cap = open_capture(prores_clip)
+    try:
+        assert cap.supply_wait_s == 0.0
+        assert wait_for(lambda: len(cap._session._frames) == READAHEAD_FRAMES)
+        calls = wait_clock.calls
+        for _ in range(READAHEAD_FRAMES):
+            assert cap.read()[0]
+        assert cap.supply_wait_s == 0.0 and wait_clock.calls == calls
+    finally:
+        cap.release()
+
+
+def test_supply_wait_grows_by_the_time_waited_on_an_empty_queue(prores_clip, wait_clock, gated_reader):
+    """큐가 비어 read가 기다리면 그 기다림만큼 늚 (가짜 시계 — 한 번 기다림 = 1.0), 그 뒤로도 줄지 않고, release 뒤에도 그대로."""
+    gated_reader.limit = 3
+    cap = open_capture(prores_clip)
+    try:
+        assert wait_for(lambda: len(cap._session._frames) == 3)
+        for _ in range(3):
+            assert cap.read()[0]  # 버퍼에 있던 3장 — 기다림 없음
+        assert cap.supply_wait_s == 0.0
+        wait_clock.armed = True
+        calls = wait_clock.calls
+        ok, frame = cap.read()  # 큐가 빔, 읽기 스레드는 문 앞 — 기다리기 시작할 때 문이 열림
+        assert ok and frame_number(frame) == 3
+        assert cap.supply_wait_s == 1.0 and wait_clock.calls == calls + 2
+        seen = [cap.supply_wait_s]
+        while cap.read()[0]:
+            seen.append(cap.supply_wait_s)
+        assert seen == sorted(seen)  # 줄지 않음
+        assert cap.supply_wait_s == (wait_clock.calls - calls) // 2 * 1.0  # 기다림마다 시계 두 번 — 기다린 만큼만 더함
+    finally:
+        waited = cap.supply_wait_s
+        cap.release()
+    assert cap.supply_wait_s == waited

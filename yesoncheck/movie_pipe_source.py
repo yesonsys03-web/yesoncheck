@@ -85,6 +85,11 @@ READ_TIMEOUT_S = 30.0  # read()·생성자가 빈 큐를 기다리는 한도: �
 # 정상 상태 60장, 메인 idle/GIL 40ms 쥠). Windows TCP의 절반씩(32K+32K)은 재 보지 않은 값이다 — 이 기계에서는 Windows 실기를 잴 수
 # 없어 POSIX와 같은 총량으로 맞춰 둔 것뿐 (Windows 4K 처리량은 CI의 test_reader_keeps_up_while_main_thread_holds_gil이 함께 본다).
 SOCKET_BUFFER_BYTES = 64 * 1024
+# (Windows만) 진단 스위치 둘 (2026-11-30 — 스튜디오 PC 4K 재생 22~23fps를 재려고; 기본은 지금 동작 그대로, Mac·POSIX는 읽지도 않음)
+PIPE_THREAD_ENV = "YESONCHECK_PIPE_THREAD_TYPE"  # slice(기본 — -thread_type slice) | frame(옵션을 넣지 않음 = ffmpeg 기본 프레임 스레드)
+PIPE_THREAD_TYPES = ("slice", "frame")
+PIPE_SOCKET_ENV = "YESONCHECK_PIPE_SOCKET_KB"  # Windows TCP 전송 소켓 버퍼의 합(KB) — 절반씩 리스너 SO_RCVBUF·ffmpeg send_buffer_size
+PIPE_SOCKET_KB_RANGE = (16, 65536)  # 받는 값의 범위 (KB, 양 끝 포함) — 기본은 SOCKET_BUFFER_BYTES(64KB)
 # (Windows TCP) ffmpeg가 출력 소켓에 접속하기를 기다리는 한도 — ffmpeg는 입력을 연 뒤에 접속하므로 첫 프레임 한도와 같게 둔다
 # (따로 짧으면 느린 SMB·NAS에서 열기·재시작이 Windows에서만 실패). 넘으면 실패 (생성자면 PipeCaptureError)
 CONNECT_TIMEOUT_S = READ_TIMEOUT_S
@@ -225,6 +230,34 @@ def frame_cache_mode():
     return mode
 
 
+def pipe_thread_type():
+    """환경 변수 YESONCHECK_PIPE_THREAD_TYPE(Windows 진단 스위치): 없거나 비면 "slice", "slice"·"frame"(대소문자 무시)은 소문자로, 그 밖은 ValueError.
+    Windows의 _pipe_command만 씀 — slice면 -thread_type slice(지금 동작), frame이면 그 옵션을 넣지 않음(ffmpeg 기본 = 프레임 스레드).
+    왜: 스튜디오 PC(i7-10700K)에서 4K ProRes 4444의 ffmpeg 단독 처리량이 slice가 frame보다 약 9% 낮았음 — 앱 안에서 바꿔 재 보려고."""
+    given = os.environ.get(PIPE_THREAD_ENV, "")
+    kind = given.lower() or "slice"
+    if kind not in PIPE_THREAD_TYPES:
+        raise ValueError(f"{PIPE_THREAD_ENV}는 {', '.join(PIPE_THREAD_TYPES)} 중 하나여야 합니다 (비우면 slice): {given!r}")
+    return kind
+
+
+def pipe_socket_bytes():
+    """환경 변수 YESONCHECK_PIPE_SOCKET_KB(Windows 진단 스위치) → 전송 소켓 버퍼의 합(바이트): 없거나 비면 SOCKET_BUFFER_BYTES(64KB),
+    16~65536의 정수(KB)면 그 × 1024, 그 밖(소수·단위·범위 밖)은 ValueError. Windows TCP 전송(_Transport)만 씀 — 절반씩 리스너 SO_RCVBUF와
+    ffmpeg send_buffer_size; POSIX socketpair는 이 변수를 보지 않음. 왜: Windows TCP의 절반씩(32KB+32KB)은 한 번도 재지 않은 값이라."""
+    given = os.environ.get(PIPE_SOCKET_ENV, "")
+    if not given.strip():
+        return SOCKET_BUFFER_BYTES
+    low, high = PIPE_SOCKET_KB_RANGE
+    try:
+        kb = int(given)
+    except ValueError:
+        kb = None
+    if kb is None or not low <= kb <= high:
+        raise ValueError(f"{PIPE_SOCKET_ENV}는 {low}~{high}의 정수(KB)여야 합니다 (비우면 {SOCKET_BUFFER_BYTES // 1024}): {given!r}")
+    return kb * 1024
+
+
 # ---------------------------------------------------------------- 캡처 (스펙 §5.3·§5.5·§5.6)
 
 class PipeCaptureError(Exception):
@@ -238,6 +271,9 @@ class PipeCaptureError(Exception):
         self.stderr = stderr
 
 
+# 빈 큐에서 기다린 시간을 재는 시계 — take가 기다려야 할 때만 부름 (시험이 바꿔치기: 부를 때마다 1씩 → 구조로 단언)
+_wait_clock = time.perf_counter
+
 # _PipeSession.take의 결과 종류
 _FRAME, _END, _FAILED, _STOPPED, _TIMEOUT = "frame", "end", "failed", "stopped", "timeout"
 
@@ -250,9 +286,10 @@ def _pipe_command(path, output, seek_seconds=None):
     첫 영상 트랙 — probe_movie가 고른 트랙과 같음. 경로는 인자 그대로 (비ASCII 안전). ffmpeg가 없으면 ToolNotFoundError.
     Windows만 -thread_type slice(2026-11-09): 기본(프레임 스레드)은 여러 프레임을 함께 디코드하느라 첫 장이 늦음 — 열기·탐색 재시작이 모두 이 첫
     프레임을 기다림(Windows 선택 재생 전환의 약 70%). Windows 실측(4K 10개): 전환 1.10 → 0.61초, 파일마다 가장 긴 간격 75~98ms(사용자 판정 '안정적');
-    이 Mac 4K 4444 첫 프레임 0.56 → 0.17초, 픽셀은 같음. Mac은 예전 명령 그대로(사용자 요청 — 1.8.0의 Mac 재생은 그대로 둠)."""
+    이 Mac 4K 4444 첫 프레임 0.56 → 0.17초, 픽셀은 같음. Mac은 예전 명령 그대로(사용자 요청 — 1.8.0의 Mac 재생은 그대로 둠).
+    Windows 진단 스위치 YESONCHECK_PIPE_THREAD_TYPE=frame(2026-11-30, pipe_thread_type)이면 그 옵션을 넣지 않음 — Mac은 이 변수를 읽지도 않음."""
     seek = [] if seek_seconds is None else ["-ss", f"{seek_seconds:.6f}"]
-    threads = ["-thread_type", "slice"] if sys.platform == "win32" else []
+    threads = ["-thread_type", "slice"] if sys.platform == "win32" and pipe_thread_type() == "slice" else []
     return [ffmpeg_path(), "-nostdin", "-v", "error", *threads, *seek, "-i", path, "-map", "0:V:0",
             "-fps_mode", "passthrough", "-f", "rawvideo", "-pix_fmt", "bgr24", output]
 
@@ -270,7 +307,8 @@ class _Transport:
       다른 자식 프로세스로 새지 않고, Popen이 ffmpeg의 fd 1로 dup2한 것만 넘어간다.
     - Windows: 127.0.0.1 임시 포트 TCP 리스너, 출력 대상 "tcp://127.0.0.1:<포트>?send_buffer_size=…", stdout은 DEVNULL. 읽기
       스레드가 accept로 접속 하나만 받고(connect) 리스너를 닫는다.
-    conn은 blocking이다 (모듈 docstring — Windows의 MSG_WAITALL). 버퍼는 SOCKET_BUFFER_BYTES (근거는 그 상수의 주석).
+    conn은 blocking이다 (모듈 docstring — Windows의 MSG_WAITALL). 버퍼는 SOCKET_BUFFER_BYTES (근거는 그 상수의 주석) — Windows TCP만
+    진단 스위치 YESONCHECK_PIPE_SOCKET_KB(pipe_socket_bytes — 기본은 같은 값)의 절반씩.
     _lock이 지키는 것: 소켓을 닫는 일과 _woken — wake()(다른 스레드)와 connect·close(읽기 스레드)가 엇갈려도 막힌 recv를 놓치지
     않고 닫힌 소켓을 다시 만지지 않게. RLock: _lock을 쥔 읽기 스레드에서 GC가 캡처의 weakref.finalize(→ stop → wake)를 돌려도
     스스로 막히지 않게.
@@ -283,6 +321,7 @@ class _Transport:
         self._listener = None
         self._child_end = None
         if sys.platform == "win32":
+            half = pipe_socket_bytes() // 2  # 나쁜 값이면 ValueError — 앱은 시작 때 검증 (app.launch)
             listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
             self._listener = listener
             try:
@@ -290,14 +329,14 @@ class _Transport:
                     listener.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)  # 같은 포트에 남이 끼어 묶지 못하게
                 # 보내는 쪽(ffmpeg send_buffer_size)과 절반씩. Windows는 받은 접속이 리스너의 옵션을 물려받는다(listen 전에 정함) —
                 # macOS는 물려받지 않음 (실측: 받은 소켓 SO_RCVBUF 326,640 — 이 플랫폼 흉내에서는 이 줄이 효과 없음)
-                listener.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, SOCKET_BUFFER_BYTES // 2)
+                listener.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, half)
                 listener.bind((LOOPBACK, 0))
                 listener.listen(1)
                 listener.settimeout(ACCEPT_SLICE_S)
             except BaseException:
                 listener.close()
                 raise
-            self.output = f"tcp://{LOOPBACK}:{listener.getsockname()[1]}?send_buffer_size={SOCKET_BUFFER_BYTES // 2}"
+            self.output = f"tcp://{LOOPBACK}:{listener.getsockname()[1]}?send_buffer_size={half}"
             self.child_stdout = subprocess.DEVNULL
         else:
             self.conn, self._child_end = socket.socketpair(socket.AF_UNIX, socket.SOCK_STREAM)
@@ -427,6 +466,7 @@ class _PipeSession:
         self.eof_noted = False  # 정상 끝의 stderr를 기록했는지 (세션당 한 번 — 캡처의 _lock이 지킴)
         self.recv_calls = 0  # 프레임 바이트를 받은 recv 호출 수 (읽기 스레드만 셈 — 정상이면 프레임당 1)
         self.frames_received = 0  # 다 받은 프레임 수 (읽기 스레드만 셈 — recv_calls와 견주는 시험용)
+        self.waited_s = 0.0  # take가 빈 큐에서 기다린 시간의 합(초) — 큐에 프레임이 있으면 0을 더함 (캡처의 supply_wait_s가 이것의 차이를 씀)
         self._stderr_chunks = []
         try:
             self.proc = subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=transport.child_stdout,
@@ -445,10 +485,16 @@ class _PipeSession:
 
     def take(self, timeout, remove=True):
         """다음 프레임을 기다림 → (_FRAME, 배열) / (_END, None) 정상 끝 / (_FAILED, 원인) / (_STOPPED, None) / (_TIMEOUT, None).
-        큐에 남은 프레임은 실패보다 먼저 준다. remove=False면 프레임을 큐에 둔 채 알리기만 함 (생성자의 첫 프레임 — 첫 read가 씀)."""
+        큐에 남은 프레임은 실패보다 먼저 준다. remove=False면 프레임을 큐에 둔 채 알리기만 함 (생성자의 첫 프레임 — 첫 read가 씀).
+        큐가 비어 기다려야 했으면 그 기다림(_cond.wait_for — 복사·꺼내기는 넣지 않음)을 waited_s에 더함."""
         with self._cond:
-            if not self._cond.wait_for(lambda: self._frames or self._finished or self._stopped, timeout):
-                return _TIMEOUT, None
+            ready = lambda: self._frames or self._finished or self._stopped  # noqa: E731
+            if not ready():
+                began = _wait_clock()
+                arrived = self._cond.wait_for(ready, timeout)
+                self.waited_s += _wait_clock() - began
+                if not arrived:
+                    return _TIMEOUT, None
             if self._stopped:
                 return _STOPPED, None
             if self._frames:
@@ -992,6 +1038,7 @@ class FFmpegPipeCapture:
         self._frame_bytes = probe.width * probe.height * 3  # bgr24 한 장
         self._ledger_key = None  # 전체 보관이면 장부(_LEDGER)의 키
         self._ledger_finalizer = None  # 전체 보관이면 장부 반환 (캡처의 weakref.finalize — release·죽음·GC가 같이 쓰고 한 번만 돎)
+        self._supply_wait_s = 0.0  # read가 빈 큐에서 기다린 시간의 합 (supply_wait_s)
         try:
             transport = _Transport()  # ffmpeg 출력을 받을 소켓 — Popen 전에
         except OSError as exc:
@@ -1027,6 +1074,14 @@ class FFmpegPipeCapture:
 
     def isOpened(self):
         return self._session is not None
+
+    @property
+    def supply_wait_s(self):
+        """read()가 세션에서 프레임을 꺼내려고 빈 큐에서 기다린 시간의 합(초) — 0에서 시작해 줄지 않음(release·죽음 뒤에도 그대로; 재생의
+        '[측정] 틱 분해' 줄이 Play 처음·끝의 차이를 '기다림'으로 씀, 2026-11-30). 큐에 이미 있던 프레임·보관본(링·전체 저장소)에서 준 프레임은
+        0을 더함, 복사 시간은 넣지 않음. read 안의 모든 꺼내기(_pull)를 셈 — 내주는 장뿐 아니라 탐색의 앞으로 버리기·재시작 뒤 첫 장과
+        미리 채우기를 기다린 시간도(그것도 read가 공급을 기다린 시간이라; 재생 중 탐색은 드묾). 생성자의 첫 프레임 기다림·채움기는 넣지 않음."""
+        return self._supply_wait_s
 
     @property
     def cache_mode(self):
@@ -1335,9 +1390,11 @@ class FFmpegPipeCapture:
         """(read 안) 세션에서 다음 프레임 하나를 꺼내(기다리는 동안 _lock 없음) 스트림 위치 번호로 링에 보관하고(세션이 준 배열 그대로)
         스트림 위치를 1 올림 — deliver면 호출자에게 내주는 것(pos도 전진, 내주는 것은 보관본과 독립인 복사본), 아니면 버리기.
         → (True, 복사본) · 버리기면 (True, None) / (False, None): 정상 끝(스트림 위치 == count) · 그사이 release · 도중 실패(여기서
-        죽음 전이와 알림까지)."""
+        죽음 전이와 알림까지). 빈 큐에서 기다린 시간은 supply_wait_s에 더함."""
+        waited = session.waited_s
         outcome, value = session.take(READ_TIMEOUT_S)
         with self._lock:
+            self._supply_wait_s += session.waited_s - waited
             if self._session is not session:  # 기다리는 사이 다른 스레드가 release함 (일부러 끝냄 — 실패 아님)
                 return False, None
             if outcome == _FRAME and self._stream_pos < self._count:

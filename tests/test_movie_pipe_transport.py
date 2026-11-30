@@ -11,6 +11,7 @@
 """
 
 import re
+import socket
 import sys
 import threading
 import time
@@ -314,3 +315,60 @@ def test_tcp_restart_connect_failure_dies_without_raising(prores_clip, monkeypat
     assert len(sessions) == 2
     for session in sessions:
         assert_session_gone(session)
+
+
+# ---------------------------------------------------------------- 소켓 버퍼 진단 스위치 YESONCHECK_PIPE_SOCKET_KB (2026-11-30 — Windows TCP만)
+
+SOCKET_ENV = "YESONCHECK_PIPE_SOCKET_KB"
+
+
+def buffers(transport):
+    """(출력 대상의 send_buffer_size, 리스너 SO_RCVBUF) — Windows 경로의 _Transport."""
+    send = int(re.fullmatch(r"tcp://127\.0\.0\.1:\d+\?send_buffer_size=(\d+)", transport.output).group(1))
+    return send, transport._listener.getsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF)
+
+
+@pytest.mark.parametrize("value, half", [(None, 32768), ("64", 32768), ("4096", 2097152)])
+def test_windows_transport_splits_the_socket_switch_in_half(monkeypatch, value, half):
+    """기본은 지금과 같이 32KB + 32KB, 4096KB면 2MB + 2MB (ffmpeg send_buffer_size·리스너 SO_RCVBUF — 받은 접속이 물려받음)."""
+    use_tcp(monkeypatch)
+    if value is not None:
+        monkeypatch.setenv(SOCKET_ENV, value)
+    transport = movie_pipe_source._Transport()
+    try:
+        assert buffers(transport) == (half, half)
+    finally:
+        transport.close()
+
+
+def test_windows_capture_command_carries_the_switch(prores_clip, monkeypatch):
+    """캡처가 띄운 ffmpeg 명령의 출력 대상에 그 값 — 열기·끝까지 읽기도 그대로."""
+    probe = probe_movie(prores_clip)
+    use_tcp(monkeypatch)
+    monkeypatch.setenv(SOCKET_ENV, "4096")
+    cap = FFmpegPipeCapture(prores_clip, probe)
+    try:
+        assert cap._session.command[-1].endswith("?send_buffer_size=2097152")
+        assert [frame_number(f) for f in read_until_false(cap)] == list(range(COUNT))
+    finally:
+        cap.release()
+
+
+@pytest.mark.parametrize("value", [None, "4096", "nonsense"])
+def test_posix_transport_ignores_the_socket_switch(monkeypatch, value):
+    """POSIX socketpair는 지금 값 그대로(이 변수를 보지 않음 — 나쁜 값이어도)."""
+    if sys.platform == "win32":
+        pytest.skip("POSIX socketpair 경로 — Windows에는 없음")
+    if value is not None:
+        monkeypatch.setenv(SOCKET_ENV, value)
+    transport = movie_pipe_source._Transport()
+    try:
+        assert transport.output == "pipe:1"
+        expected = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)  # 같은 값을 넣은 소켓이 읽어 주는 값 (OS가 고쳐 읽을 수 있음)
+        try:
+            expected.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, movie_pipe_source.SOCKET_BUFFER_BYTES)
+            assert transport.conn.getsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF) == expected.getsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF)
+        finally:
+            expected.close()
+    finally:
+        transport.close()

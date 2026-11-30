@@ -1591,6 +1591,7 @@ class VideoPlayerBase(PlayerHoverThumbsMixin, PlayerTransportMixin, PlayerToolsM
             # 타이머 정리
             if hasattr(self, 'timer') and self.timer.isActive():
                 self.timer.stop()
+            self._close_measure_run()  # [측정] 재생 중에 닫으면 그 기록의 디스패처 신호를 끊음 (player_playback)
             
             # 빠른 메모리 정리
             import gc

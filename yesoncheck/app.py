@@ -197,6 +197,16 @@ def create_application(argv):
     return QApplication(argv)
 
 
+def log_pipe_diagnostics():
+    """(Windows) 파이프 진단 스위치 YESONCHECK_PIPE_THREAD_TYPE·YESONCHECK_PIPE_SOCKET_KB를 시작 때 한 번 읽음(2026-11-30) — 나쁜 값은 그대로
+    ValueError(첫 영상을 열 때 뒤늦게 알지 않게), 둘 중 하나라도 기본(slice·64KB)이 아니면 기록 한 줄 `[재생] 파이프 진단 설정: 스레드 frame · 소켓 4096KB`.
+    두 값이 동작을 바꾸는 것은 Windows의 파이프뿐 — 다른 OS에서도 검증·기록은 같음(다른 토글처럼)."""
+    thread_type = movie_pipe_source.pipe_thread_type()
+    socket_bytes = movie_pipe_source.pipe_socket_bytes()
+    if thread_type != "slice" or socket_bytes != movie_pipe_source.SOCKET_BUFFER_BYTES:
+        print(f"[재생] 파이프 진단 설정: 스레드 {thread_type} · 소켓 {socket_bytes // 1024}KB", flush=True)
+
+
 def load_mount_map():
     """(Mac) 이 Mac에서 공유가 붙은 곳(자동 연결 설정·/etc/fstab)을 읽어 경로 변환에 씀 — 공유 설정을 읽기 전에 한 번.
 
@@ -484,6 +494,7 @@ def launch(argv=None):
     # 영상 소스 토글(YESONCHECK_MOVIE_SOURCE)의 나쁜 값은 시작 때 ValueError로 크게 — 첫 영상을 열 때 뒤늦게 알게 되지 않게 (스플래시 전에)
     movie_pipe_source.movie_source_mode()
     movie_pipe_source.frame_cache_mode()  # 프레임 캐시 토글(YESONCHECK_FRAME_CACHE)도 같은 이유로 시작 때 검증
+    log_pipe_diagnostics()  # (Windows) 파이프 진단 스위치 둘도 — 나쁜 값은 ValueError, 기본이 아니면 기록 한 줄
     gl_video_item.video_item_mode(os.environ)  # 영상 아이템 토글(YESONCHECK_VIDEO_ITEM)의 나쁜 값도 같은 이유로 여기서
     video_list.job_scan_threads()  # job 목록 스레드 수(YESONCHECK_JOB_SCAN_THREADS)의 나쁜 값도 — job을 고를 때 뒤늦게 알게 되지 않게
     # 화면 언어(한국어·English) — 창(모든 화면 글자)을 만들기 전에, 그리고 아래 설정들보다 먼저: 그 설정을 읽지 못했을 때의

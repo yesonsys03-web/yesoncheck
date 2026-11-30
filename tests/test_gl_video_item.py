@@ -1151,3 +1151,35 @@ def test_wipe_scissor_box(axis, ratio, corners, box):
     """B 면의 scissor 상자(GL 창 좌표 — 물리 픽셀, 원점 왼쪽 아래): x는 오른쪽 (split, 0, pw − split, ph), y는 아래쪽 (0, 0, pw, ph − split),
     split은 모서리 매핑의 비율 자리(스파이크와 같은 계산)이고 뷰포트 [0, pw]·[0, ph]로 자름. 음수 너비·높이는 GL_INVALID_VALUE라 자르지 않으면 실패."""
     assert gl_video_item.wipe_scissor(axis, ratio, 200, 100, corners) == box
+
+
+# ---------------------------------------------------------------- paint 시간 누적 (paint_seconds — 틱 분해 줄의 '화면 그리기', 2026-11-30)
+
+def test_paint_seconds_adds_stream_paint_time(qapp, shown, monkeypatch):
+    """스트림 paint 본문의 시간이 쌓임(0에서 시작, 줄지 않음) — 본문이 실패해도 가드는 그대로(예외 없이 첫 실패만 알림)이고 시간도 쌓임."""
+    clock = iter(float(n) for n in range(100))
+    monkeypatch.setattr(gl_video_item, "_paint_clock", lambda: next(clock))
+    item = VideoFrameItem(stream=True)
+    assert item.paint_seconds == 0.0
+    item.set_frame(rgb())
+    monkeypatch.setattr(item, "_paint_stream", lambda painter: None)
+    paint_with_raster(item)
+    assert item.paint_seconds == 1.0  # 시계 두 번(시작·끝)
+
+    def broken(painter):
+        raise RuntimeError("일부러")
+
+    monkeypatch.setattr(item, "_paint_stream", broken)
+    paint_with_raster(item)  # 예외가 밖으로 나오지 않음
+    assert item.failure_count == 1 and item.paint_seconds == 2.0
+    qapp.processEvents()  # Qt 루프로 미룬 오류 창을 바꿔치기가 살아 있는 동안 비움 (안 비우면 다음 시험에서 진짜 모달이 떠 멈춤)
+    assert len(shown) == 1
+
+
+def test_paint_seconds_skips_paints_that_draw_nothing(qapp, shown, monkeypatch):
+    """그릴 프레임이 없거나 걸쇠가 걸린 paint는 재지 않음, 픽스맵(stream=False) 아이템은 이 속성이 없음(틱 분해 줄에서 항목이 빠짐)."""
+    monkeypatch.setattr(gl_video_item, "_paint_clock", lambda: pytest.fail("재지 않아야 함"))
+    item = VideoFrameItem(stream=True)
+    paint_with_raster(item)
+    assert item.paint_seconds == 0.0
+    assert not hasattr(VideoFrameItem(stream=False), "paint_seconds")

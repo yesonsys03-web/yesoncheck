@@ -11,7 +11,7 @@ import traceback
 
 import cv2
 import numpy as np
-from PyQt5.QtCore import QDateTime, QPointF, Qt, QTimer, QUrl
+from PyQt5.QtCore import QAbstractEventDispatcher, QDateTime, QPointF, Qt, QTimer, QUrl
 from PyQt5.QtGui import QColor, QImage, QPainter, QPixmap, QTransform
 from PyQt5.QtMultimedia import QMediaContent, QMediaPlayer
 from PyQt5.QtWidgets import (
@@ -51,6 +51,44 @@ def measurement_line(frames, elapsed, native, wipe, display, name, max_gap=0.0, 
             f"와이프={'on' if wipe else 'off'} 표시={display} — {name}")
 
 
+def tick_split_line(frames, elapsed, parts, name):
+    """[측정] 줄 바로 다음의 '틱 분해' 줄 (2026-11-30 — Windows 4K 재생 진단: ffmpeg와 화면 사이 어디서 시간을 잃는지) —
+    `[측정] 틱 분해(장당 ms): 받기 5.4(기다림 0.3) · 변환 2.9 · 그리기 준비 0.4 · 틱의 나머지 1.2 · 화면 그리기 9.8 · 틱 밖 나머지 12.3 · 쉼 9.7 — <파일 이름>`.
+    frames·elapsed: [측정] 줄과 같은 장 수·초. parts(초, 그 Play 동안의 합): receive(틱 안의 캡처 read — A, 와이프면 B도), wait(그 read가 빈 큐에서
+    공급을 기다린 몫 — 캡처의 supply_wait_s; 없으면 None → 괄호째 뺌), convert(틱 안의 process_frame), prepare(틱 안의 update_frame), ticks(틱 함수
+    전체 — '틱의 나머지' = ticks − 셋), paint(영상 아이템의 paint — paint_seconds; 없으면 None → 항목을 빼고 그 시간은 '틱 밖 나머지'에),
+    sleep(GUI 스레드가 이벤트를 기다리며 쉰 시간 — 디스패처 aboutToBlock→awake; 없으면 None → 항목을 빼고 '틱 밖 나머지'에).
+    '틱 밖 나머지' = elapsed − ticks − paint − sleep (다른 이벤트 처리·창 합성 등). 반올림·경계로 음수가 되는 나머지는 0.
+    값은 합 ÷ 장 수 × 1000(ms) 소수 한 자리 — 항목의 합이 elapsed ÷ 장 수 × 1000과 반올림 오차 안에서 맞음.
+    읽는 법: 기다림이 크고 쉼이 0에 가까우면 공급(ffmpeg·전송)이 못 따라옴, 기다림 0·쉼 0이면 GUI 스레드가 꽉 참, 쉼이 넉넉하면 제 속도."""
+    per_frame = 1000 / frames
+    ticks, paint, sleep = parts["ticks"], parts["paint"], parts["sleep"]
+    inside = parts["receive"] + parts["convert"] + parts["prepare"]
+    outside = max(0.0, elapsed - ticks - (paint or 0.0) - (sleep or 0.0))
+    receive = f"받기 {parts['receive'] * per_frame:.1f}"
+    if parts["wait"] is not None:
+        receive += f"(기다림 {parts['wait'] * per_frame:.1f})"
+    items = [receive, f"변환 {parts['convert'] * per_frame:.1f}", f"그리기 준비 {parts['prepare'] * per_frame:.1f}",
+             f"틱의 나머지 {max(0.0, ticks - inside) * per_frame:.1f}"]
+    if paint is not None:
+        items.append(f"화면 그리기 {paint * per_frame:.1f}")
+    items.append(f"틱 밖 나머지 {outside * per_frame:.1f}")
+    if sleep is not None:
+        items.append(f"쉼 {sleep * per_frame:.1f}")
+    return f"[측정] 틱 분해(장당 ms): {' · '.join(items)} — {name}"
+
+
+def _timed(run, part, call, *args):
+    """재생 틱 안의 한 일(call)을 부름 — 측정 중(run)이면 그 시간을 run의 part(receive·convert·prepare)에 더함, 아니면 그냥 부름(재지 않음)."""
+    if run is None:
+        return call(*args)
+    began = time.perf_counter()
+    try:
+        return call(*args)
+    finally:
+        setattr(run, part, getattr(run, part) + time.perf_counter() - began)
+
+
 def open_timing_line(total, steps, name):
     """영상 열기의 단계별 시간 줄 — `[측정] 열기 <총>초 — <단계> <초> · … · 그 밖 <초> — <파일 이름>`. steps: [(이름, 초)] (차례대로),
     '그 밖'은 총합에서 단계 합을 뺀 나머지(반올림 탓에 음수면 0). 선택 재생 전환 약 1초 중 '열기'가 무엇에 드는지 재려고 (2026-11-07)."""
@@ -72,13 +110,67 @@ def _capture_open_steps(cap, seconds):
 class _MeasureRun:
     """[측정] Play 한 번의 기록 — t0: Play 직후 시각, frames: 그 뒤 진행한 장 수, last: 마지막 틱의 update_frame이 끝난 시각 (time.perf_counter), max_gap: 가장 긴 틱 간격(초), stalls: 틱 간격이 프레임 시간의 STALL_FACTOR배를 넘은 횟수 — 첫 틱(한 프레임을 기다리고 재생 시작 일까지 더해져 늘 김)과 번호가 건너뛴 틱(재생 중 탐색 — 사용자가 한 일)은 세지 않음. 처리가 늘 프레임 시간의 1.5배를 넘으면 거의 모든 틱이 세짐(끊김이 아니라 느린 것)."""
 
-    __slots__ = ("t0", "frames", "last", "frame_s", "max_gap", "stalls", "position")
+    __slots__ = ("t0", "frames", "last", "frame_s", "max_gap", "stalls", "position",
+                 "receive", "convert", "prepare", "ticks", "sleep", "_blocked_at", "_dispatcher", "_waits", "_paint_item", "_paint_from",
+                 "_at_last", "__weakref__")  # __weakref__: PyQt가 신호에 이은 메서드(block·wake)의 주인을 약한 참조로 쥠
     STALL_FACTOR = 1.5
 
     def __init__(self, t0, frame_s):
         self.t0, self.frames, self.last = t0, 0, t0
         self.frame_s, self.max_gap, self.stalls = frame_s, 0.0, 0
         self.position = None
+        # 틱 분해 (tick_split_line — 초 합): 틱 안의 read·process_frame·update_frame, 틱 함수 전체(_measure_tick까지), 쉼(None = 디스패처 없음)
+        self.receive = self.convert = self.prepare = self.ticks = 0.0
+        self.sleep = None
+        self._blocked_at = None  # aboutToBlock을 받은 시각 (다음 awake까지)
+        self._dispatcher = None  # 신호를 이은 디스패처 (close가 끊음)
+        self._waits = None  # [(캡처, Play 때의 supply_wait_s)] — A에 그 속성이 없으면 None(기다림을 뺌)
+        self._paint_item = self._paint_from = None  # paint_seconds가 있는 영상 아이템과 Play 때의 값
+        self._at_last = None  # 마지막 진행 틱(last) 때의 값들 — 줄은 last까지의 시간이라 그 뒤(끝을 읽기 실패로 안 틱·마지막 그림)는 넣지 않음
+
+    def watch(self, cap_a, cap_b, item, dispatcher):
+        """(Play 직후) 틱 분해의 바깥 값들의 시작: 캡처의 supply_wait_s(A에 없으면 기다림을 뺌 — B는 있으면 함께), 영상 아이템의 paint_seconds(없으면
+        화면 그리기를 뺌), 디스패처의 aboutToBlock·awake 신호(없으면 쉼을 뺌) — 신호는 close가 끊음."""
+        if hasattr(cap_a, "supply_wait_s"):
+            self._waits = [(cap, cap.supply_wait_s) for cap in (cap_a, cap_b) if hasattr(cap, "supply_wait_s")]
+        if hasattr(item, "paint_seconds"):
+            self._paint_item, self._paint_from = item, item.paint_seconds
+        if dispatcher is not None:
+            self.sleep = 0.0
+            self._dispatcher = dispatcher
+            dispatcher.aboutToBlock.connect(self.block)
+            dispatcher.awake.connect(self.wake)
+
+    def close(self):
+        """디스패처 신호를 끊음 (여러 번 불러도 됨) — 줄을 찍거나 줄 없이 닫는 모든 길에서."""
+        dispatcher, self._dispatcher = self._dispatcher, None
+        if dispatcher is not None:
+            dispatcher.aboutToBlock.disconnect(self.block)
+            dispatcher.awake.disconnect(self.wake)
+        self._blocked_at = None
+
+    def block(self):
+        self._blocked_at = time.perf_counter()
+
+    def wake(self, now=None):
+        """쉼의 끝 — awake 신호, 또는 재생 틱의 머리(now): 어느 쪽이 먼저 와도 한 번만 셈. 틱 머리에서도 끝내는 까닭: Windows(Win32)는 기다림이
+        끝나자마자 awake를 내지만, Unix 디스패처(macOS·Linux)는 깨어난 뒤 타이머를 먼저 돌리고 다음 processEvents 머리에서야 awake를 내므로
+        그대로 두면 재생 틱이 쉼에 섞임. 같은 자리에서 도는 다른 타이머 일은 Unix 디스패처에서 쉼에 섞임(알고 둠 — Windows는 정확)."""
+        if self._blocked_at is not None:
+            self.sleep += (time.perf_counter() if now is None else now) - self._blocked_at
+            self._blocked_at = None
+
+    def mark_tick(self, tick_seconds):
+        """진행 틱 하나의 끝(note_tick 다음): 틱 함수 시간을 더하고, 줄에 쓸 값들을 이 시각(last)으로 적어 둠."""
+        self.ticks += tick_seconds
+        wait = None if self._waits is None else sum(cap.supply_wait_s - start for cap, start in self._waits)
+        paint = None if self._paint_item is None else self._paint_item.paint_seconds - self._paint_from
+        self._at_last = {"receive": self.receive, "wait": wait, "convert": self.convert, "prepare": self.prepare,
+                         "ticks": self.ticks, "paint": paint, "sleep": self.sleep}
+
+    def parts(self):
+        """tick_split_line의 parts — 마지막 진행 틱 때의 값 (진행한 틱이 없으면 None)."""
+        return self._at_last
 
     def note_tick(self, now, position):
         """틱 하나가 프레임을 진행해 그린 시각과 캡처 위치."""
@@ -585,6 +677,7 @@ class PlayerPlaybackMixin:
             # 플레이리스트 재생 중에는 타이머만 정지
             self.timer.stop()
             self.stop_media_player()
+        self._close_measure_run()  # [측정] 이 Play는 줄 없이 끝 — 디스패처 신호를 끊음
 
     def _release_side(self, side):
         """A 또는 B 한쪽을 비움: 캡처를 놓고 파일 이름·프레임을 지움 (이름 줄은 남은 쪽만). A는 그 영상의 소리도 놓음."""
@@ -649,7 +742,7 @@ class PlayerPlaybackMixin:
            None이면(창은 _open_movie_capture가 띄웠음) 그 쪽은 옛 캡처·프레임 그대로, False. 열렸으면 캡처를 바꾸고(새 B는 옛 B의 자리로 옮겨 둠 —
            새 캡처는 0번에서 시작) 옛 캡처는 release, 프레임은 None — 옛 프레임은 다시 쓰지 않음(실패한 GL 길을 가리키는 네이티브 프레임일 수 있음).
         6. 한 쪽이라도 바꿨으면: 드래그 미리보기 캐시를 비움(clear_cache — 옛 디코더가 준 RGB 사본; 디코더마다 픽셀이 조금 다르므로 섞지 않음),
-           [측정] 기록을 줄 없이 닫음(_measure_run = None — 도중에 멈춘 Play처럼; 한 줄이 두 디코더에 걸치지 않게), seek_to_frame(번호 + 1) 한 번
+           [측정] 기록을 줄 없이 닫음(_close_measure_run — 도중에 멈춘 Play처럼; 한 줄이 두 디코더에 걸치지 않게), seek_to_frame(번호 + 1) 한 번
            (seek_to_frame은 1부터 셈 — 같은 A 프레임을 새 캡처에서 다시 읽음; 와이프면 B도 그 번호로 맞춤). 그 뒤 B를 원래 자리로: B가 읽어 둔 프레임이
            있었고 (와이프인데 그 번호가 A와 달랐거나 — 탐색이 B를 A에 맞춰 버림 — 와이프가 아닌데 B를 바꿔 끼웠으면 — 새 B에는 프레임이 없음)
            B의 그 번호를 한 번 읽어(set + read → process_frame — 플레이어가 B를 읽는 길) frame_b로 두고, 와이프면 update_frame으로 그 쌍을 다시 그림.
@@ -703,7 +796,7 @@ class PlayerPlaybackMixin:
             print(f"[재생] 디코더 전환: {side} 캡처 바꿔 끼움 — {os.path.basename(path)} ({index}번)")
         if swapped:
             self.clear_cache()
-            self._measure_run = None
+            self._close_measure_run()
             self.seek_to_frame(index + 1)
             wipe = self.videoWidget.wipeEnabled
             if self.cap_b is not None and b_shown and ((wipe and b_next - 1 != index) or (not wipe and "B" in swapped)):
@@ -1765,6 +1858,11 @@ class PlayerPlaybackMixin:
         if not self.cap_a or not self.timer.isActive(): 
             return
         clock = self._playback_clock
+        run = self._measure_run  # [측정] 중이면 이 틱의 시간을 나눠 셈(틱 분해 — _timed), 아니면 재지 않음
+        tick_began = None
+        if run is not None:
+            tick_began = time.perf_counter()
+            run.wake(tick_began)  # 쉼이 아직 열려 있으면 여기서 끝 (Unix 디스패처 — wake)
             
         # 재생 중 주기적 오디오 동기화 (긴 영상에서 누적 오차 방지)
         current_frame = int(self.cap_a.get(cv2.CAP_PROP_POS_FRAMES)) - 1
@@ -1797,15 +1895,15 @@ class PlayerPlaybackMixin:
                         self._smooth_audio_sync(audio_position, current_audio_pos)
                         print(f"부드러운 동기화: 프레임 {current_frame}, 오디오 위치 {audio_position}ms (차이: {audio_position - current_audio_pos}ms)")
             
-        ret_a, frame_a = self.cap_a.read()
+        ret_a, frame_a = _timed(run, "receive", self.cap_a.read)
         if ret_a:
             self.increment_fps_counter()  # 진행한 프레임 — 실제 fps(update_playback_fps). 그리기를 건너뛰어도(OCR 검토 창) 셈, 탐색 그리기는 안 셈
-            self.frame_a = self.process_frame(frame_a)
+            self.frame_a = _timed(run, "convert", self.process_frame, frame_a)
             if self.cap_b and self.videoWidget.wipeEnabled:
-                ret_b, frame_b = self.cap_b.read()
-                self.frame_b = self.process_frame(frame_b) if ret_b else None
-            self.update_frame()
-            self._measure_tick()
+                ret_b, frame_b = _timed(run, "receive", self.cap_b.read)
+                self.frame_b = _timed(run, "convert", self.process_frame, frame_b) if ret_b else None
+            _timed(run, "prepare", self.update_frame)
+            self._measure_tick(tick_began)
         else:
             self._print_measurement()  # 프레임 수를 크게 알리는 캡처(cv2)는 끝을 여기서 앎 — 마지막 틱이 이미 찍었으면 아무것도 안 함
             print("Video end detected in next_frame_playback")
@@ -1814,27 +1912,49 @@ class PlayerPlaybackMixin:
         if clock is not None and clock is self._playback_clock and self.timer.isActive():
             self.timer.start(clock.next_delay_ms(time.perf_counter()))
 
-    def _measure_tick(self):
-        """[측정] 재생 틱이 프레임 하나를 진행해 그린 뒤: 장 수·시각을 적고, 마지막 프레임(다음 읽을 번호 ≥ 프레임 수)에 닿았으면 줄을 찍음."""
+    def _measure_tick(self, tick_began=None):
+        """[측정] 재생 틱이 프레임 하나를 진행해 그린 뒤: 장 수·시각을 적고(틱 분해 — 틱 머리 tick_began부터 지금까지를 틱 시간으로), 마지막 프레임(다음
+        읽을 번호 ≥ 프레임 수)에 닿았으면 줄을 찍음."""
         run = self._measure_run
         if run is None:
             return
         position = int(self.cap_a.get(cv2.CAP_PROP_POS_FRAMES))
-        run.note_tick(time.perf_counter(), position)
+        now = time.perf_counter()
+        run.note_tick(now, position)
+        run.mark_tick(0.0 if tick_began is None else now - tick_began)
         if position >= int(self.cap_a.get(cv2.CAP_PROP_FRAME_COUNT)):
             self._print_measurement()
 
-    def _print_measurement(self):
-        """[측정] 이 Play의 줄을 찍고 기록을 닫음 — Play마다 한 번(모든 캡처). 진행한 장이 없거나 이미 찍었으면 아무것도 안 함.
-        네이티브 = A가 네이티브 프레임, 와이프 = B를 읽어 실어 그림(B가 열림·와이프 체크·X 또는 Y 축 — 찍는 때의 상태), 표시 = videoWidget.display_path()."""
+    def _start_measure_run(self, frame_s):
+        """[측정] 이 Play의 기록을 새로 (Play마다) — 앞 기록은 줄 없이 닫고(신호를 끊음), 틱 분해의 바깥 값(캡처의 공급 기다림·영상 아이템의 paint·이벤트
+        디스패처의 쉼)을 지금부터 셈 (_MeasureRun.watch)."""
+        self._close_measure_run()
+        run = _MeasureRun(time.perf_counter(), frame_s)
+        run.watch(self.cap_a, self.cap_b, self.videoWidget.video_item, QAbstractEventDispatcher.instance())
+        self._measure_run = run
+
+    def _close_measure_run(self):
+        """[측정] 지금 기록을 줄 없이 닫음 (없으면 아무것도 안 함) — 디스패처 신호도 끊음. 도중 멈춤·영상 열기·디코더 전환·창 닫기·다음 Play가 부름."""
         run, self._measure_run = self._measure_run, None
+        if run is not None:
+            run.close()
+
+    def _print_measurement(self):
+        """[측정] 이 Play의 줄 둘(장 수·fps 줄, 바로 다음에 틱 분해 줄 — tick_split_line)을 찍고 기록을 닫음 — Play마다 한 번(모든 캡처). 진행한 장이
+        없거나 이미 찍었으면 아무것도 안 함(기록은 닫음).
+        네이티브 = A가 네이티브 프레임, 와이프 = B를 읽어 실어 그림(B가 열림·와이프 체크·X 또는 Y 축 — 찍는 때의 상태), 표시 = videoWidget.display_path()."""
+        run = self._measure_run
+        self._close_measure_run()
         if run is None or run.frames == 0:
             return
         widget = self.videoWidget
         wipe = bool(self.cap_b) and widget.wipeEnabled and (widget.wipe_enabled_x or widget.wipe_enabled_y)
-        print(measurement_line(run.frames, run.last - run.t0, native_surface_of(self.frame_a) is not None, wipe,
-                               widget.display_path(), os.path.basename(self.filename_a), max_gap=run.max_gap, stalls=run.stalls), flush=True)
-        self._last_measure_end = (run.last, os.path.basename(self.filename_a))
+        name = os.path.basename(self.filename_a)
+        elapsed = run.last - run.t0
+        print(measurement_line(run.frames, elapsed, native_surface_of(self.frame_a) is not None, wipe,
+                               widget.display_path(), name, max_gap=run.max_gap, stalls=run.stalls), flush=True)
+        print(tick_split_line(run.frames, elapsed, run.parts(), name), flush=True)
+        self._last_measure_end = (run.last, name)
 
     def next_frame(self):
         if not self.cap_a: 
@@ -2457,7 +2577,7 @@ class PlayerPlaybackMixin:
             if original_fps > 0: 
                 self._playback_clock = PlaybackClock(original_fps, time.perf_counter())  # Play마다 새 시각표 — 멈춘 시간을 밀린 것으로 치지 않게
                 self.timer.start(self._playback_clock.first_delay_ms())
-                self._measure_run = _MeasureRun(time.perf_counter(), 1 / original_fps)  # [측정] 이 Play부터 (Play마다 새로)
+                self._start_measure_run(1 / original_fps)  # [측정] 이 Play부터 (Play마다 새로)
                 
                 # 현재 프레임 위치를 비디오의 원래 FPS로 계산하여 오디오 동기화
                 current_frame = int(self.cap_a.get(cv2.CAP_PROP_POS_FRAMES)) - 1
@@ -2490,6 +2610,7 @@ class PlayerPlaybackMixin:
     def pause_video(self):
         if self.timer.isActive():
             self.timer.stop()
+            self._close_measure_run()  # [측정] 도중에 멈춘 Play는 줄 없음 — 디스패처 신호를 끊음 (다음 Play는 새 기록)
             if self._media_player is not None:
                 self._media_player.pause()
             self.playPauseButton.setText('Play')
@@ -2505,6 +2626,7 @@ class PlayerPlaybackMixin:
     def stop_video(self):
         """Stop 단추·재생이 끝났을 때: 멈추고 처음(1번 프레임)으로 되감음. 영상을 바꿀 때의 멈춤은 되감지 않는 _stop_playback_for_open."""
         self.timer.stop(); self.stop_media_player()
+        self._close_measure_run()  # [측정] 끝까지 갔으면 이미 닫힘, 도중의 Stop이면 줄 없이 닫음
         if self.cap_a: self.seek_to_frame(1)
         self._show_stopped()
 

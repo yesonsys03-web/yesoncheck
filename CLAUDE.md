@@ -1163,6 +1163,14 @@ UI를 건드린 변경은 소스 실행(`./run_app.sh`)으로 눈으로도 확�
 
 ## 최근 변경 사항
 
+### 2026-11-30 (Windows 4K 재생 진단 — 틱 분해 기록 줄·파이프 진단 스위치)
+
+- **왜**: Windows 스튜디오 PC(i7-10700K, RX 6800)에서 4K ProRes 4444 선택 재생이 22~23fps. 그 PC의 ffmpeg 단독 디코드는 37~40fps인데 앱 안의 공급은 쉴 때 30~33fps·재생 중 ~23fps — ffmpeg와 화면 사이 어디서 시간을 잃는지 그 PC에서 재려고. 후보: Windows 전용 전송(127.0.0.1 TCP, 32KB+32KB — Windows에서 한 번도 재지 않음), 스레드 방식(그 PC에서 `-thread_type slice`가 frame보다 처리량 −9%), 재생 중 앱의 일. 기본 동작은 그대로(Mac은 기록 줄 하나만 더).
+- **기록 줄**(모든 플랫폼, Play가 끝까지 가면 `[측정] N장 …` 바로 다음 줄 — `player_playback.tick_split_line`, 누적은 `_MeasureRun`): `[측정] 틱 분해(장당 ms): 받기 5.4(기다림 0.3) · 변환 2.9 · 그리기 준비 0.4 · 틱의 나머지 1.2 · 화면 그리기 9.8 · 틱 밖 나머지 12.3 · 쉼 9.7 — <파일>`. 값은 그 Play의 합 ÷ 장수(ms), 합 = 측정 줄의 초 ÷ 장수. **받기** = 틱 안의 `cap_a.read()`(와이프면 `cap_b`도), **기다림** = 그중 빈 큐에서 공급을 기다린 몫(`FFmpegPipeCapture.supply_wait_s` — 없는 캡처(cv2·시퀀스·네이티브)는 괄호째 뺌), **변환** = `process_frame`, **그리기 준비** = 틱 안의 `update_frame`, **틱의 나머지** = 틱 함수 − 셋, **화면 그리기** = 영상 아이템 paint(`VideoFrameItem.paint_seconds` — GL 스트림 아이템만; raster의 픽스맵 아이템은 항목을 빼고 '틱 밖 나머지'에), **쉼** = GUI 스레드가 이벤트를 기다린 시간(디스패처 `aboutToBlock`→`awake` 또는 다음 틱 머리 — 측정 중인 Play 동안만 신호를 잇고 줄을 찍거나·멈춤·Stop·영상 열기·디코더 전환·창 닫기·다음 Play에서 끊음 `_close_measure_run`; Unix 디스패처(macOS·Linux)는 깨어난 뒤 다른 타이머 일도 쉼에 섞임 — Windows는 정확), **틱 밖 나머지** = 전체 − 틱 − 화면 그리기 − 쉼(음수면 0). **읽는 법**: 기다림이 크고 쉼이 0에 가까우면 공급(ffmpeg·전송)이 못 따라옴 / 기다림 0·쉼 0이면 GUI 스레드가 꽉 참(어느 항목이 큰지) / 쉼이 넉넉하면 제 속도.
+- **기다림의 범위**: read 안의 모든 꺼내기(`_pull`) — 내주는 장, 탐색의 앞으로 버리기, 재시작 뒤 첫 장·뒤로 재시작 미리 채우기까지(재생 중 탐색은 드묾). 생성자의 첫 프레임·채움기·보관본에서 준 장은 넣지 않음. `_PipeSession.take`가 빈 큐일 때만 `_wait_clock`(시험이 바꿔치기)으로 잰 `waited_s`를 쌓음.
+- **진단 스위치**(Windows에서만 동작을 바꿈 — `movie_pipe_source.pipe_thread_type()`·`pipe_socket_bytes()`, 나쁜 값은 `app.launch`가 시작 때 ValueError, 기본이 아니면 기록 `[재생] 파이프 진단 설정: 스레드 frame · 소켓 4096KB`): `YESONCHECK_PIPE_THREAD_TYPE=slice`(기본)|`frame`(`-thread_type`을 넣지 않음 — ffmpeg 기본 프레임 스레드), `YESONCHECK_PIPE_SOCKET_KB`=16~65536(기본 64 — Windows TCP의 리스너 `SO_RCVBUF`·ffmpeg `send_buffer_size`에 절반씩). Mac·POSIX는 두 변수를 읽지도 않음(명령·socketpair 글자 그대로). `tests/conftest.py`가 둘을 지우고 시작.
+- **시험**: `tests/test_tick_split.py`(줄 모양·합·진짜 `VideoPlayer`로 파이프·cv2 끝까지·멈추면 줄 없음·신호 끊김), `test_movie_pipe_capture`(`supply_wait_s` — 가짜 시계·문으로 멈춘 읽기 스레드), `test_gl_video_item`(`paint_seconds`), `test_pipe_command`(스레드 스위치·Mac 무변경·시작 검증·기록 줄), `test_movie_pipe_transport`(소켓 스위치 — Windows 흉내·POSIX 그대로).
+
 ### 2026-11-30 (2.2.0 공개 — 끊긴 publish를 다시 실행 · 노트 날짜를 실제 공개일로)
 
 - **무슨 일**: 2.2.0의 `publish`를 11-28 00:32에 시작했는데 끝나기 전에 끊김 — 배포하던 Mac이 정상 종료 기록 없이 꺼졌다가 11-30 08:01에 다시 켜짐(시스템 기록 `last`의 reboot 줄; 꺼진 때·까닭은 기록이 없어 모름). GitHub에는 초안 Release에 `latest.json` 하나만 올라간 채였고, 공개 '최신'·NAS `updates/`는 2.1.3 그대로(사용자 영향 없음). `/tmp`에 둔 임시 worktree·publish 기록·도우미 스크립트도 재시작으로 사라짐.

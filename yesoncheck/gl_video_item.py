@@ -50,6 +50,7 @@ QGraphicsView는 paint를 부르지만 painter에 엔진이 없다(QPainter::beg
 
 import ctypes
 import sys
+import time
 import traceback
 from collections.abc import Mapping
 from typing import NamedTuple
@@ -82,6 +83,8 @@ from yesoncheck.gl_bindings import (
     GLBindingError,
 )
 from yesoncheck.gl_surface import GL_BGRA, GL_RGBA, GL_SCISSOR_TEST, GL_TEXTURE_RECTANGLE_ARB, GL_UNSIGNED_INT_8_8_8_8_REV
+
+_paint_clock = time.perf_counter  # 스트림 paint 본문의 시간을 재는 시계 (paint_seconds — 시험이 바꿔치기)
 
 VIDEO_ITEM_ENV = "YESONCHECK_VIDEO_ITEM"
 VIDEO_ITEM_MODES = ("auto", "gl", "pixmap")
@@ -238,12 +241,16 @@ def _side(label, frame):
 class VideoFrameItem(QGraphicsPixmapItem):
     """픽스맵 아이템 자리에 들어가는 영상 프레임 아이템 (모듈 설명). stream: 스트림(GL 텍스처) 모드인지 — 만든 뒤 바꾸지 않음.
 
-    시험 훅: failure_count(_fail이 실패를 알린 수 — 걸쇠가 걸린 동안은 첫 실패만 알리므로 reset_failure 사이마다 많아야 1씩 늚 — 실패 콜백도 그만큼)."""
+    시험 훅: failure_count(_fail이 실패를 알린 수 — 걸쇠가 걸린 동안은 첫 실패만 알리므로 reset_failure 사이마다 많아야 1씩 늚 — 실패 콜백도 그만큼).
+    paint_seconds(스트림 모드만): 그린 paint 본문(GL 업로드·그리기 — 실패해 알린 몫도)의 시간 합(초), 0에서 시작해 줄지 않음 — 재생의
+    '[측정] 틱 분해' 줄이 Play 처음·끝의 차이를 '화면 그리기'로 씀(2026-11-30). 픽스맵(stream=False) 아이템에는 이 속성이 없음(그 줄에서 항목이 빠짐)."""
 
     def __init__(self, stream: bool):
         super().__init__()
         self.stream = stream
         self.failure_count = 0
+        if stream:
+            self.paint_seconds = 0.0
         self._frame = None  # 마지막 그림 배열 (스트림 모드 — set_frame의 RGB, set_sides·set_surface의 A 면; frame())
         self._dirty = False  # 텍스처에 아직 올리지 않은 프레임이 있음
         self._failed = False  # 첫 실패를 알린 뒤 — 더 그리지 않음
@@ -385,10 +392,13 @@ class VideoFrameItem(QGraphicsPixmapItem):
             return
         if self._frame is None or self._failed:
             return
+        began = _paint_clock()
         try:
             self._paint_stream(painter)
         except BaseException as exc:  # paint 밖으로 나가면 PyQt5가 프로세스를 끝냄(qFatal) — 첫 실패만 크게 알리고 비워 둠
             self._fail(exc)
+        finally:
+            self.paint_seconds += _paint_clock() - began
 
     def reset_failure(self) -> None:
         """그리기 실패 걸쇠(_failed)를 풀고 다시 그리기를 예약 — 다음 paint가 지금 프레임을 다시 그린다(다시 실패하면 _fail이 다시 기록 + 창 1회).
