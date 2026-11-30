@@ -249,9 +249,10 @@ def _pipe_command(path, output, seek_seconds=None):
     '전송' 단락. -fps_mode passthrough: 없으면 rawvideo가 CFR에 맞추려고 프레임을 복제해 섞음(§3b). -map 0:V:0: attached_pic을 뺀
     첫 영상 트랙 — probe_movie가 고른 트랙과 같음. 경로는 인자 그대로 (비ASCII 안전). ffmpeg가 없으면 ToolNotFoundError.
     디코더 스레드 옵션은 넣지 않음 — 모든 플랫폼이 ffmpeg 기본(프레임 스레드). 2026-11-09 ~ 2.2.0의 Windows는 -thread_type slice였음(첫 프레임이
-    빨라 선택 재생 전환 1.10 → 0.61초). 2026-11-30에 되돌림: 같은 Windows PC에서 4K ProRes 4444 31개를 이어서 재생하면 slice 22.8·22.9fps 대
-    프레임 스레드 23.7fps(번갈아 두 번씩), 200ms 넘는 멈춤 3번 → 0번; ffmpeg 단독도 slice 36.9fps·CPU 9.2코어분 대 40.2fps·8.4코어분. 대가는 첫
-    프레임 0.23 → 0.55초(열기·탐색 재시작이 모두 이 첫 프레임을 기다림 — 전환 0.88 → 1.09초). 사용자 결정: 전환보다 고른 재생 (tests/test_pipe_command.py)."""
+    빨라 선택 재생 전환 1.10 → 0.61초). 2026-11-30에 되돌림: 같은 Windows PC에서 4K ProRes 4444 31개를 이어서 재생하면 slice 22.8fps 대
+    프레임 스레드 23.7fps(각 한 번 — 재생별 중앙 22.7 대 23.8), 200ms 넘게 멈춘 재생 31개 중 3개 → 0개; ffmpeg 단독도 slice 36.9fps·CPU
+    9.2코어분 대 40.2fps·8.4코어분. 대가는 첫 프레임 0.23 → 0.55초(열기·탐색 재시작이 모두 이 첫 프레임을 기다림 — 전환 0.88 → 1.09초). 잰 것
+    전부와 한계는 tests/test_pipe_command.py의 머리말. 사용자 결정: 전환보다 고른 재생."""
     seek = [] if seek_seconds is None else ["-ss", f"{seek_seconds:.6f}"]
     return [ffmpeg_path(), "-nostdin", "-v", "error", *seek, "-i", path, "-map", "0:V:0",
             "-fps_mode", "passthrough", "-f", "rawvideo", "-pix_fmt", "bgr24", output]

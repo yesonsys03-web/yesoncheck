@@ -8,15 +8,16 @@ from yesoncheck.release_notes import Release
 
 RELEASES = (
     Release("2.2.1", "2026-11-30",
-            "On Windows, 4K ProRes videos played one after another no longer fall short of their frame rate as much.",
+            "On Windows, playing 4K ProRes videos one after another now holds a steadier frame rate.",
             (
                 ("Windows playback", (
                     "4K ProRes videos play more evenly. The way videos are read was changed in 1.8.1 to make switching files "
-                    "faster, but it dropped frames during playback, so it is back to the earlier way — playing 31 4K ProRes "
-                    "4444 videos in a row on the same PC went from 22.8fps to 23.7fps, and pauses longer than 0.2 seconds went "
-                    "from 3 to none (measured on one PC).",
-                    "In return, the first picture appears about 0.2 to 0.3 seconds later when you move to another video or seek "
-                    "far.",
+                    "faster, but it turned out to lower the frame rate a little during playback, so it is back to the earlier "
+                    "way — playing 31 4K ProRes 4444 videos in a row on the same PC went from 22.8fps to 23.7fps, and playbacks "
+                    "with a pause longer than 0.2 seconds went from 3 of the 31 to none (measured once each on one PC).",
+                    "In return, the picture takes about 0.2 to 0.3 seconds longer to appear when a video is opened (including "
+                    "moving to the next video in Play Selected) or when you jump far with the slider (measured with 4K ProRes). "
+                    "Once playback has started there is no difference.",
                     "The Mac is unchanged.",
                 )),
             )),
