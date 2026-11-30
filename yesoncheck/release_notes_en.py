@@ -17,7 +17,7 @@ RELEASES = (
                     "with a pause longer than 0.2 seconds went from 3 of the 31 to none (measured once each on one PC).",
                     "In return, the picture takes about 0.2 to 0.3 seconds longer to appear when a video is opened (including "
                     "moving to the next video in Play Selected) or when you jump far with the slider (measured with 4K ProRes). "
-                    "Once playback has started there is no difference.",
+                    "Playback itself is not slowed down once it has started.",
                     "The Mac is unchanged.",
                 )),
             )),
