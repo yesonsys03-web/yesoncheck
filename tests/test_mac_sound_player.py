@@ -698,6 +698,7 @@ def test_release_drops_the_item_and_stops_the_timer(qapp, silent, clips):
     silent.play()
     silent.release()
     assert silent._player.currentItem() is None and not silent._timer.isActive()
+    assert silent._end_observers == []  # 끝 알림 구독도 뗌
     assert silent.state() == QMediaPlayer.StoppedState and silent.mediaStatus() == QMediaPlayer.NoMedia
 
 
@@ -770,3 +771,188 @@ def test_app_flow_with_the_mac_player(new_player, dialogs, tmp_path, monkeypatch
 
     player.close()
     assert media._player.currentItem() is None and not media._timer.isActive()
+
+
+# ---------------------------------------------------------------- 끝에 닿는 순간의 다시 시작 (반복 재생 — 사용자 세션에서 본 멈춤)
+
+
+def _restart_at_the_end(qapp, player, duration):
+    """끝 250ms 앞에서 재생 → 위치가 길이에 닿자마자(우리 확인 타이머가 끝을 알아채기 전) setPosition(0) + play — 반복 재생의 다시 시작.
+    → 그 뒤 소리가 다시 가는가."""
+    player.setPosition(duration - 250)
+    player.play()
+    spin_until(qapp, lambda: player.position() >= duration, timeout=10)
+    player.setPosition(0)
+    player.play()
+    end = time.monotonic() + 5
+    while time.monotonic() < end:
+        spin(qapp, 0.02)
+        if player.position() > 300:
+            break
+    ok = player.position() > 300 and player._player.rate() != 0 and player.state() == QMediaPlayer.PlayingState
+    player.pause()
+    return ok
+
+
+def test_restart_right_at_the_natural_end_keeps_playing(qapp, silent, clips, capsys):
+    """AVPlayer는 끝에 닿은 뒤 '끝에서 멈춤'을 조금 늦게(~30ms) 적용함 — 그 사이에 0으로 옮기고 Play하면 옮긴 뒤에 멈춤이 와서 위치 0·속도 0으로
+    남았음(고치기 전 이 Mac에서 9/10·15/15). 매번 다시 가야 하고 멈춤 줄이 없어야 함."""
+    import CoreMedia
+
+    _opened(qapp, silent, clips.with_audio)
+    duration = round(CoreMedia.CMTimeGetSeconds(silent._player.currentItem().duration()) * 1000)
+    capsys.readouterr()
+    results = [_restart_at_the_end(qapp, silent, duration) for _ in range(6)]
+    assert results == [True] * 6, results
+    assert _stall_lines(capsys.readouterr().err) == []
+
+
+def test_stale_end_notification_after_a_restart_resumes(qapp, silent, clips, capsys, avf):
+    """결정적 재현: 다시 시작(0으로 옮김·Play) 뒤에 AVPlayer가 늦게 끝 멈춤(속도 0)과 끝 알림을 보내는 꼴 — 재생을 이어 가고 멈춤 줄 없음."""
+    import Foundation
+
+    _opened(qapp, silent, clips.with_audio)
+    silent.play()
+    silent.setPosition(0)
+    spin_until(qapp, lambda: silent.position() > 100)
+    capsys.readouterr()
+    silent._player.pause()  # 늦게 온 '끝에서 멈춤'
+    Foundation.NSNotificationCenter.defaultCenter().postNotificationName_object_(
+        avf.AVPlayerItemDidPlayToEndTimeNotification, silent._player.currentItem())
+    held = silent.position()
+    spin_until(qapp, lambda: silent.position() > held + 300, timeout=10)
+    assert silent.state() == QMediaPlayer.PlayingState and silent._player.rate() != 0
+    assert _stall_lines(capsys.readouterr().err) == []
+    silent.pause()
+
+
+def test_end_notification_while_paused_does_not_resume(qapp, silent, clips, avf):
+    import Foundation
+
+    _opened(qapp, silent, clips.with_audio)
+    silent.setPosition(1000)
+    silent.pause()
+    Foundation.NSNotificationCenter.defaultCenter().postNotificationName_object_(
+        avf.AVPlayerItemDidPlayToEndTimeNotification, silent._player.currentItem())
+    spin(qapp, 0.3)
+    assert silent._player.rate() == 0 and silent.state() == QMediaPlayer.PausedState
+
+
+def _short_clip(path, video_seconds=1, audio_seconds=1.0):
+    """반복 재생 시험용: 24fps 번호 영상 video_seconds초 + 사인파 소리 audio_seconds초 (소리가 그림과 거의 같이 끝남)."""
+    from tests import prores_clips
+
+    count = 24 * video_seconds
+    prores_clips.run_ffmpeg(
+        ["-f", "rawvideo", "-pix_fmt", "yuv422p10le", "-s", f"{prores_clips.WIDTH}x{prores_clips.HEIGHT}", "-framerate", "24",
+         "-i", "pipe:0", "-f", "lavfi", "-i", f"sine=frequency=440:duration={audio_seconds}",
+         "-map", "0:v:0", "-map", "1:a:0", "-c:v", "prores_ks", "-profile:v", "3", "-pix_fmt", "yuv422p10le", "-c:a", "aac", path],
+        "반복 재생 시험 클립", stdin_bytes=prores_clips._numbered_raw(count, "yuv422p10le"))
+    return path
+
+
+def test_app_loop_playback_keeps_the_sound_going(new_player, dialogs, tmp_path, monkeypatch, qapp, avf, capsys):  # noqa: F811
+    """진짜 VideoPlayer의 반복 재생(handle_video_end → seek_to_frame(1) → play_video): 그림과 소리가 거의 같이 끝나는 1초 클립을 여러 바퀴 —
+    바퀴마다 소리 위치가 가고, 멈춤 줄이 없음."""
+    clip = _short_clip(str(tmp_path / "loop.mov"))
+    monkeypatch.setenv(ENV, "avplayer")
+    player = new_player(make_config(str(tmp_path), {}))
+    player._media_volume = 0
+    assert player.open_file("A", clip)
+    media = player._media_player
+    spin_until(qapp, lambda: _loaded(media))
+    restarts = []
+    real_end = player.handle_video_end
+    monkeypatch.setattr(player, "handle_video_end", lambda: (restarts.append(len(samples)), real_end())[1])
+    player.loopCheckBox.setChecked(True)
+    samples = []
+    capsys.readouterr()
+    player.play_video()
+    end = time.monotonic() + 60
+    while len(restarts) < 8 and time.monotonic() < end:
+        spin(qapp, 0.01)
+        samples.append(media.position())
+    player.pause_video()
+    assert len(restarts) >= 8, restarts
+    bounds = restarts[:8]
+    laps = [max(samples[a:b], default=0) for a, b in zip(bounds, bounds[1:])]
+    assert all(peak > 300 for peak in laps), laps  # 바퀴마다 소리가 감
+    assert _stall_lines(capsys.readouterr().err) == []
+
+
+def test_end_notifications_of_old_or_foreign_items_are_ignored(qapp, silent, clips, avf):
+    """구독은 지금 항목과 바로 앞 항목뿐 — 두 번 전에 연 항목·남의 항목(같은 파일의 다른 AVPlayerItem)의 끝 알림은 새 파일의 재생을 건드리지 않음."""
+    import Foundation
+
+    _opened(qapp, silent, clips.with_audio)
+    oldest = silent._player.currentItem()
+    _opened(qapp, silent, clips.no_audio)
+    _opened(qapp, silent, clips.with_audio)
+    foreign = avf.AVPlayerItem.playerItemWithURL_(Foundation.NSURL.fileURLWithPath_(clips.with_audio))
+    silent.play()
+    spin_until(qapp, lambda: silent.position() > 100)
+    silent._player.pause()  # 멈춰 둔 채(재생 중 상태) 상관없는 항목들의 알림
+    for item in (oldest, foreign):
+        Foundation.NSNotificationCenter.defaultCenter().postNotificationName_object_(
+            avf.AVPlayerItemDidPlayToEndTimeNotification, item)
+    spin(qapp, 0.05)
+    assert silent._player.rate() == 0
+    silent.pause()
+
+
+def test_natural_end_is_not_mistaken_for_a_late_pause(qapp, silent, clips, capsys):
+    """다시 시작 없이 끝에 닿으면 끝 알림은 진짜 끝 — 다시 재생하지 않고 끝(정지)."""
+    import CoreMedia
+
+    _opened(qapp, silent, clips.with_audio)
+    duration = round(CoreMedia.CMTimeGetSeconds(silent._player.currentItem().duration()) * 1000)
+    silent.setPosition(duration - 300)
+    capsys.readouterr()
+    silent.play()
+    spin_until(qapp, lambda: silent.mediaStatus() == QMediaPlayer.EndOfMedia, timeout=10)
+    spin(qapp, 0.3)
+    out = capsys.readouterr().out
+    assert "[소리] 상태: 끝 — with_audio.mov" in out and "끝 멈춤이 다시 시작 뒤에 와서" not in out, out
+    assert silent._player.rate() == 0 and silent.state() == QMediaPlayer.StoppedState
+
+
+def test_switching_files_right_at_the_natural_end_keeps_playing(qapp, silent, clips, capsys):
+    """선택 재생의 다음 파일(setMedia → 0 → Play)도 같은 꼴: 옛 항목이 끝에 닿은 직후 바꾸면 옛 항목의 늦은 '끝에서 멈춤'이 새 파일의 재생을
+    멈췄음(반복 재생을 고친 뒤 이 Mac에서 9/15). 매번 새 파일의 소리가 가야 함."""
+    import CoreMedia
+
+    results = []
+    capsys.readouterr()
+    for _ in range(6):
+        _opened(qapp, silent, clips.with_audio)
+        duration = round(CoreMedia.CMTimeGetSeconds(silent._player.currentItem().duration()) * 1000)
+        silent.setPosition(duration - 250)
+        silent.play()
+        spin_until(qapp, lambda: silent.position() >= duration, timeout=10)
+        silent.setMedia(_content(clips.with_audio))
+        silent.setPosition(0)
+        silent.play()
+        end = time.monotonic() + 5
+        while time.monotonic() < end and silent.position() <= 300:
+            spin(qapp, 0.02)
+        results.append(silent.position() > 300 and silent._player.rate() != 0)
+        silent.pause()
+    assert results == [True] * 6, results
+    assert _stall_lines(capsys.readouterr().err) == []
+
+
+def test_end_notification_while_playing_fine_does_nothing(qapp, silent, clips, avf, capsys):
+    """바로 앞 항목의 늦은 끝 알림이 와도 지금 소리가 잘 가고 있으면(속도 1) 아무것도 안 함 — 기록 줄도 없음."""
+    import Foundation
+
+    _opened(qapp, silent, clips.no_audio)
+    previous = silent._player.currentItem()
+    _opened(qapp, silent, clips.with_audio)
+    silent.play()
+    spin_until(qapp, lambda: silent.position() > 100)
+    capsys.readouterr()
+    Foundation.NSNotificationCenter.defaultCenter().postNotificationName_object_(
+        avf.AVPlayerItemDidPlayToEndTimeNotification, previous)
+    spin(qapp, 0.05)
+    assert "끝 멈춤이 다시 시작 뒤에 와서" not in capsys.readouterr().out
+    silent.pause()

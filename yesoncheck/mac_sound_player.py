@@ -26,6 +26,13 @@ setMedia가 걸쇠를 풀어 다음에 연 파일은 다시 확인함. 실패한
 기다림 설정을 그대로). automaticallyWaitsToMinimizeStalling은 켜 둠 — 멈춤 판정이 '느린 볼륨을 기다리는 동안 속도 1'을 가정하고, 기본값은
 실행 파일이 링크한 SDK에 따라 다름.
 
+끝에 닿는 순간의 다시 시작(2026-12-02 — 사용자 세션의 반복 재생에서 한 바퀴 소리 없음): AVPlayer는 항목이 끝에 닿은 뒤 '끝에서 멈춤'(속도 0)과
+끝 알림을 ~30ms 늦게 적용한다(이 Mac 실측: 다시 시작의 위치 옮기기가 끝난 뒤 ~1ms에 속도 0). 그 사이에 앱이 0으로 옮기고 Play(반복 재생)하거나
+다음 파일을 열어 Play(선택 재생)하면 늦은 멈춤이 '뒤에' 와서 위치 0·속도 0으로 남았다. 그래서 끝 알림(AVPlayerItemDidPlayToEndTimeNotification
+— 지금 항목과 바로 앞 항목만 구독, 메인 큐)이 왔을 때 우리가 재생 중인데 속도가 0이면: 지금 항목이고 위치가 끝이면 진짜 끝, 아니면 늦게 온
+멈춤이라 다시 재생하고 stdout에 `[소리] 끝 멈춤이 다시 시작 뒤에 와서 다시 재생함 (위치 …ms) — <파일>`. 두 차례 모두 안전: 끝을 우리 확인이
+먼저 보면 정지(EndOfMedia) → 앱의 옮기기가 풀고 Play가 그 자리에서; 다시 시작이 먼저면 늦은 멈춤 뒤에 온 알림이 다시 재생.
+
 항목 상태는 AVFoundation이 메인 실행 루프(CFRunLoop)에서 바꾼다 — 진짜 앱(cocoa)은 Qt 이벤트 루프가 그 루프라 POLL_MS마다 보는
 타이머로 충분하다(offscreen Qt는 그 루프를 돌리지 않음 — 시험은 따로 돌림). 타이머는 여는 동안과 재생 중에만 돈다.
 """
@@ -33,7 +40,9 @@ setMedia가 걸쇠를 풀어 다음에 연 파일은 다시 확인함. 실패한
 import os
 import sys
 import threading
+import weakref
 
+from PyQt5 import sip
 from PyQt5.QtCore import QObject, QTimer
 from PyQt5.QtMultimedia import QAudioDeviceInfo, QMediaContent, QMediaPlayer
 
@@ -110,6 +119,9 @@ class MacSoundPlayer(QObject):
         super().__init__(parent)
         self._av, self._cm, foundation = _pyobjc()
         self._url_for = foundation.NSURL.fileURLWithPath_
+        self._center = foundation.NSNotificationCenter.defaultCenter()
+        self._main_queue = foundation.NSOperationQueue.mainQueue()
+        self._end_observers = []  # '끝에 닿음' 알림 구독 — 지금 항목과 바로 앞 항목 (_watch_end)
         self._volume = 100  # QMediaPlayer 기본값
         self._player = self._new_player()
         self._state = QMediaPlayer.StoppedState
@@ -161,7 +173,9 @@ class MacSoundPlayer(QObject):
         if not url.isLocalFile():
             raise ValueError(f"소리 재생기는 로컬 파일만 엽니다: {url.toString()}")
         self._name = url.fileName()
-        self._player.replaceCurrentItemWithPlayerItem_(self._av.AVPlayerItem.playerItemWithURL_(self._url_for(url.toLocalFile())))
+        item = self._av.AVPlayerItem.playerItemWithURL_(self._url_for(url.toLocalFile()))
+        self._player.replaceCurrentItemWithPlayerItem_(item)
+        self._watch_end(item)
         self._status = QMediaPlayer.LoadingMedia
         print(f"{LOG_PREFIX} 상태: 여는 중 — {self._name}", flush=True)
         self._timer.start()
@@ -208,12 +222,54 @@ class MacSoundPlayer(QObject):
     def release(self):
         """창을 닫을 때(player_base — Mac 재생기만): 멈추고 항목을 놓고 타이머를 멈춤 — AVPlayer·항목을 창이 GC될 때까지 쥐지 않게."""
         self.setMedia(QMediaContent())
+        self._unwatch_end()
 
     def mediaStatus(self):
         """진단·시험용: NoMedia·LoadingMedia·LoadedMedia·EndOfMedia·InvalidMedia 중 하나 (QMediaPlayer의 값)."""
         return self._status
 
     # ---------------------------------------------------------------- 안쪽
+
+    def _watch_end(self, item):
+        """항목의 '끝에 닿음' 알림(AVPlayerItemDidPlayToEndTimeNotification)을 메인 큐(= Qt GUI 스레드의 실행 루프)에서 받음 — 지금 항목과
+        바로 앞 항목(파일을 바꾼 직후 옛 항목의 늦은 알림)만, 그보다 오래된 구독은 뗌. 블록은 이 객체를 약하게만 가리킴 — 지워진 뒤에 온
+        알림은 할 일이 없음."""
+        ref = weakref.ref(self)
+
+        def on_end(note):
+            player = ref()
+            if player is not None and not sip.isdeleted(player):
+                player._on_item_end(note.object())
+
+        self._end_observers.append(self._center.addObserverForName_object_queue_usingBlock_(
+            self._av.AVPlayerItemDidPlayToEndTimeNotification, item, self._main_queue, on_end))
+        while len(self._end_observers) > 2:
+            self._center.removeObserver_(self._end_observers.pop(0))
+
+    def _unwatch_end(self):
+        while self._end_observers:
+            self._center.removeObserver_(self._end_observers.pop())
+
+    def _on_item_end(self, item):
+        """끝 알림 — AVPlayer는 항목이 끝에 닿은 뒤 '끝에서 멈춤'(속도 0)과 이 알림을 ~30ms 늦게 적용함. 그 사이에 앱이 다시 시작(0으로 옮기고
+        Play — 반복 재생)하거나 다음 파일을 열어 Play(선택 재생)했으면 그 멈춤이 '뒤에' 와서 위치 0·속도 0으로 남음(소리 없이 한 바퀴 —
+        이 Mac에서 재현). 그래서 알림이 왔을 때 우리가 재생 중인데 속도가 0이면: 알림이 지금 항목의 것이고 위치가 끝이면 진짜 끝(_check_end가
+        정지로), 아니면(끝이 아닌 자리·옛 항목의 알림) 늦게 온 멈춤이므로 다시 재생 + 기록 한 줄. 속도가 1이면 할 일이 없음. 예외는 내보내지 않음."""
+        try:
+            current_item = self._player.currentItem()
+            if self._state != QMediaPlayer.PlayingState or current_item is None or self._player.rate() != 0:
+                return
+            if item == current_item:
+                duration = self._cm.CMTimeGetSeconds(current_item.duration())
+                current = self._cm.CMTimeGetSeconds(self._player.currentTime())
+                if not (duration == duration and current == current and current < duration - END_SLACK_S):
+                    self._check_end()
+                    return
+            print(f"{LOG_PREFIX} 끝 멈춤이 다시 시작 뒤에 와서 다시 재생함 (위치 {self.position()}ms) — {self._name}", flush=True)
+            self._zero_rate_polls = 0
+            self._player.play()
+        except BaseException:
+            error_window.report_from_handler(LOG_PREFIX, f"소리 재생기가 끝 알림을 처리하다 실패했습니다: {self._name}")
 
     def _seek(self, position_ms):
         if self._status == QMediaPlayer.EndOfMedia:  # 끝에서 옮기면 다시 열린 상태 — 다음 Play는 그 자리에서
