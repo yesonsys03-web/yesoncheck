@@ -97,8 +97,8 @@ def test_newest_release_is_the_ui_redesign():
     from yesoncheck import release_notes_en
 
     for notes in (release_notes, release_notes_en):
-        assert [(r.version, r.date) for r in notes.RELEASES[:7]] == [
-            ("2.2.0", "2026-11-30"),
+        assert [(r.version, r.date) for r in notes.RELEASES[:8]] == [
+            ("2.2.1", "2026-12-02"), ("2.2.0", "2026-11-30"),
             ("2.1.3", "2026-11-25"), ("2.1.2", "2026-11-24"), ("2.1.1", "2026-11-23"), ("2.1.0", "2026-11-20"),
             ("2.0.1", "2026-11-18"), ("2.0.0", "2026-11-17")], notes.__name__
     text = release_notes.notes_text("2.0.0")
@@ -120,8 +120,16 @@ def test_newest_release_is_the_ui_redesign():
     assert "공유 설정 오류 (작품 목록 없음)" in text and "다시 렌더링" in text and "Show Details..." in text
     # 노트 리뷰(2026-11-27): 알림은 ProRes 재생 길에만 있음 · 매뉴얼에서 고친 쪽은 '시작하기'가 아니라 '설치'
     assert "ProRes 영상" in text and "‘설치’" in text and "‘시작하기’" not in text
-    newest = release_notes_en.RELEASES[0]
+    newest = next(r for r in release_notes_en.RELEASES if r.version == "2.2.0")
     english = newest.summary + " ".join(item for _title, items in newest.groups for item in items)
     assert "Manage show paths" in english and "how many more folders" in english and "rendered again" in english
     assert "ProRes video" in english and "‘Installation’" in english and "‘Getting started’" not in english
     assert "shared settings error (no show list)" in english  # 영어 화면의 제목에 붙던 글 그대로 (2.1.3의 ui_text)
+    # 2.2.1 — Mac: Dock 아이콘 클릭은 새 창 대신 떠 있는 창을 앞으로, 앱 아이콘 더블클릭은 그대로 새 창 (#89; 사용자 지시 2026-12-02
+    # "너가 머지하고 2.2.1로 배포해줘")
+    text = release_notes.notes_text("2.2.1")
+    assert "Dock" in text and "떠 있는 창이 맨 앞으로" in text and "더블클릭" in text and "Windows는 바뀐 것이 없습니다" in text
+    newest = release_notes_en.RELEASES[0]
+    english = newest.summary + " ".join(item for _title, items in newest.groups for item in items)
+    assert newest.version == "2.2.1" and "Dock" in english and "comes to the front" in english and "double-click" in english
+    assert "Nothing has changed on Windows" in english

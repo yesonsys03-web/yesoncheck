@@ -7,6 +7,23 @@ entry for entry (no Qt). The deploy notes (GitHub Release, update banner) still 
 from yesoncheck.release_notes import Release
 
 RELEASES = (
+    Release("2.2.1", "2026-12-02",
+            "On a Mac, clicking the YesonCheck icon in the Dock no longer opens a new window — the open window comes to the front.",
+            (
+                ("Mac — Dock icon", (
+                    "Clicking the YesonCheck icon in the Dock no longer opens a new window; **the open window comes to the "
+                    "front**. If the window was minimized to the Dock, it comes back up. (Up to 2.2.0, every click opened one "
+                    "more empty window.)",
+                    "To open one more empty window, **double-click** the YesonCheck icon in the Applications folder to launch it "
+                    "again, as before.",
+                    "Double-clicking a video in Finder, or opening it with Open With (다음으로 열기), still opens it in a new "
+                    "window, as before.",
+                    "Nothing has changed on Windows.",
+                )),
+                ("Manual", (
+                    "The ‘Opening more windows’ section of the ‘Multiple windows · default video app’ page now describes the above.",
+                )),
+            )),
     Release("2.2.0", "2026-11-30",
             "Choosing shows now works on a PC outside the company too — Manage show paths opens that PC's own show list. When a "
             "ProRes video you have open is rendered again, a plain notice appears instead of a long error window.",
