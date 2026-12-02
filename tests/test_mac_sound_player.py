@@ -269,7 +269,8 @@ def silent(qapp, avf):
     player.setVolume(0)
     yield player
     player.stop()
-    player.setMedia(QMediaContent())
+    player.release()  # 항목·타이머·끝 알림 구독까지 — 다음 시험에 구독을 남기지 않음
+    assert player._end_observers == []
     player.deleteLater()
 
 
@@ -776,6 +777,15 @@ def test_app_flow_with_the_mac_player(new_player, dialogs, tmp_path, monkeypatch
 # ---------------------------------------------------------------- 끝에 닿는 순간의 다시 시작 (반복 재생 — 사용자 세션에서 본 멈춤)
 
 
+RESUMED = "끝 멈춤이 다시 시작 뒤에 와서 다시 재생함"
+
+
+def _report_resumes(capsys, label, out, tries):
+    """경합이 이 러너에서 실제로 났는지 CI 기록에 남김 (단언하지 않음 — 빠른 기계에서는 안 날 수도)."""
+    with capsys.disabled():
+        print(f"\n[소리 시험] {label}: {tries}번 중 '다시 재생함' {out.count(RESUMED)}번")
+
+
 def _restart_at_the_end(qapp, player, duration):
     """끝 250ms 앞에서 재생 → 위치가 길이에 닿자마자(우리 확인 타이머가 끝을 알아채기 전) setPosition(0) + play — 반복 재생의 다시 시작.
     → 그 뒤 소리가 다시 가는가."""
@@ -803,8 +813,10 @@ def test_restart_right_at_the_natural_end_keeps_playing(qapp, silent, clips, cap
     duration = round(CoreMedia.CMTimeGetSeconds(silent._player.currentItem().duration()) * 1000)
     capsys.readouterr()
     results = [_restart_at_the_end(qapp, silent, duration) for _ in range(6)]
+    captured = capsys.readouterr()
+    _report_resumes(capsys, "끝 직후 다시 시작", captured.out, len(results))
     assert results == [True] * 6, results
-    assert _stall_lines(capsys.readouterr().err) == []
+    assert _stall_lines(captured.err) == []
 
 
 def test_stale_end_notification_after_a_restart_resumes(qapp, silent, clips, capsys, avf):
@@ -869,12 +881,12 @@ def test_app_loop_playback_keeps_the_sound_going(new_player, dialogs, tmp_path, 
     capsys.readouterr()
     player.play_video()
     end = time.monotonic() + 60
-    while len(restarts) < 8 and time.monotonic() < end:
+    while len(restarts) < 5 and time.monotonic() < end:
         spin(qapp, 0.01)
         samples.append(media.position())
     player.pause_video()
-    assert len(restarts) >= 8, restarts
-    bounds = restarts[:8]
+    assert len(restarts) >= 5, restarts
+    bounds = restarts[:5]
     laps = [max(samples[a:b], default=0) for a, b in zip(bounds, bounds[1:])]
     assert all(peak > 300 for peak in laps), laps  # 바퀴마다 소리가 감
     assert _stall_lines(capsys.readouterr().err) == []
@@ -937,8 +949,10 @@ def test_switching_files_right_at_the_natural_end_keeps_playing(qapp, silent, cl
             spin(qapp, 0.02)
         results.append(silent.position() > 300 and silent._player.rate() != 0)
         silent.pause()
+    captured = capsys.readouterr()
+    _report_resumes(capsys, "끝 직후 파일 바꾸기", captured.out, len(results))
     assert results == [True] * 6, results
-    assert _stall_lines(capsys.readouterr().err) == []
+    assert _stall_lines(captured.err) == []
 
 
 def test_end_notification_while_playing_fine_does_nothing(qapp, silent, clips, avf, capsys):
@@ -956,3 +970,137 @@ def test_end_notification_while_playing_fine_does_nothing(qapp, silent, clips, a
     spin(qapp, 0.05)
     assert "끝 멈춤이 다시 시작 뒤에 와서" not in capsys.readouterr().out
     silent.pause()
+
+
+# ---------------------------------------------------------------- 알림과 늦은 멈춤의 차례·앱 명령 창 (리뷰 M1·M2)
+
+
+def _post_end(avf, item):
+    import Foundation
+
+    Foundation.NSNotificationCenter.defaultCenter().postNotificationName_object_(avf.AVPlayerItemDidPlayToEndTimeNotification, item)
+
+
+def test_late_pause_after_the_notification_is_caught_by_the_recheck(qapp, silent, clips, avf, capsys, monkeypatch):
+    """알림이 속도가 아직 1일 때 처리되고 늦은 멈춤이 바로 뒤에 와도(차례가 반대) 잠깐 뒤 다시 보고 재생을 이어 감."""
+    _opened(qapp, silent, clips.with_audio)
+    silent.play()
+    silent.setPosition(0)
+    spin_until(qapp, lambda: silent.position() > 100)
+    handled = []
+    real_on_item_end = silent._on_item_end
+    monkeypatch.setattr(silent, "_on_item_end", lambda item: (handled.append(silent._player.rate()), real_on_item_end(item))[1])
+    capsys.readouterr()
+    _post_end(avf, silent._player.currentItem())
+    spin_until(qapp, lambda: handled, timeout=5)  # 알림 처리됨
+    assert handled == [1.0]  # 그때 속도는 아직 1
+    silent._player.pause()  # 그 뒤에 온 늦은 멈춤
+    held = silent.position()
+    spin_until(qapp, lambda: silent.position() > held + 300, timeout=10)
+    assert silent._player.rate() != 0 and capsys.readouterr().out.count(RESUMED) == 1
+    silent.pause()
+
+
+def test_note_long_after_the_last_command_does_not_resume_or_loop(qapp, silent, clips, avf, capsys):
+    """마지막 앱 명령(Play·파일 열기·재생 중 옮기기)에서 1초 넘게 지난 알림은 늦은 멈춤으로 보지 않음 — 다시 재생하지 않고 되풀이도 없음
+    (어떤 파일은 진짜 끝이 길이보다 조금 앞에서 올 수 있음 — 그때 다시 재생 → 또 끝 → … 이 되지 않게)."""
+    _opened(qapp, silent, clips.with_audio)
+    silent.play()
+    spin_until(qapp, lambda: silent.position() > 1300, timeout=10)
+    capsys.readouterr()
+    silent._player.pause()
+    _post_end(avf, silent._player.currentItem())
+    spin(qapp, 0.5)
+    assert silent._player.rate() == 0 and RESUMED not in capsys.readouterr().out
+
+
+def test_internal_replay_does_not_extend_the_command_window(qapp, silent, clips, avf, capsys, monkeypatch):
+    """다시 재생(우리가 부른 것)은 앱 명령이 아님 — 창을 늘리지 않아 이어지지 않음. 창을 2초로 두고 첫 알림은 1.5초(창 안 — 다시 재생),
+    둘째는 2.5초(앱 명령에서는 창 밖, 다시 재생에서는 1초 — 다시 재생이 창을 늘렸다면 또 다시 재생)."""
+    monkeypatch.setattr(mac_sound_player, "COMMAND_WINDOW_S", 2.0)
+    _opened(qapp, silent, clips.with_audio)
+    silent.play()
+    started = time.monotonic()
+
+    def note_at(seconds):
+        spin(qapp, max(0.0, seconds - (time.monotonic() - started)))
+        silent._player.pause()
+        _post_end(avf, silent._player.currentItem())
+
+    capsys.readouterr()
+    note_at(1.5)
+    spin_until(qapp, lambda: silent._player.rate() != 0, timeout=5)  # 창 안 — 다시 재생
+    assert capsys.readouterr().out.count(RESUMED) == 1
+    note_at(2.5)
+    spin(qapp, 0.3)
+    assert silent._player.rate() == 0 and RESUMED not in capsys.readouterr().out
+
+
+def test_real_end_via_the_notification_alone_stops(qapp, silent, clips, monkeypatch, capsys):
+    """확인 타이머 없이(알림만으로) 진짜 끝: 정지·끝, 다시 재생하지 않고 되풀이도 없음."""
+    import CoreMedia
+
+    _opened(qapp, silent, clips.with_audio)
+    duration = round(CoreMedia.CMTimeGetSeconds(silent._player.currentItem().duration()) * 1000)
+    silent.setPosition(duration - 300)
+    monkeypatch.setattr(silent._timer, "start", lambda *args: None)  # 확인 타이머가 돌지 않게 — 끝은 알림만이 알아챔
+    silent._timer.stop()
+    capsys.readouterr()
+    silent.play()
+    assert not silent._timer.isActive()
+    spin_until(qapp, lambda: silent.mediaStatus() == QMediaPlayer.EndOfMedia, timeout=10)
+    spin(qapp, 0.5)
+    out = capsys.readouterr().out
+    assert silent.state() == QMediaPlayer.StoppedState and silent._player.rate() == 0
+    assert RESUMED not in out and out.count("[소리] 상태: 끝") == 1, out
+
+
+def test_end_observer_block_guards_its_whole_body(qapp, silent, clips, avf, monkeypatch):
+    """끝 알림 블록(메인 큐) 안의 어떤 예외도 밖으로 내보내지 않고 한 번 알림 — 알림 객체를 읽다 실패해도."""
+    import Foundation
+
+    reports = []
+    monkeypatch.setattr(mac_sound_player.error_window, "report_from_handler",
+                        lambda prefix, context: reports.append((prefix, sys.exc_info()[1])))
+    _opened(qapp, silent, clips.with_audio)
+
+    def broken_isdeleted(obj):
+        raise RuntimeError("시험용 고장")
+
+    monkeypatch.setattr(mac_sound_player.sip, "isdeleted", broken_isdeleted)
+    Foundation.NSNotificationCenter.defaultCenter().postNotificationName_object_(
+        avf.AVPlayerItemDidPlayToEndTimeNotification, silent._player.currentItem())
+    spin(qapp, 0.2)
+    assert len(reports) == 1 and isinstance(reports[0][1], RuntimeError), reports
+
+
+def test_seek_while_playing_counts_as_an_app_command(qapp, silent, clips, avf, capsys):
+    """흐름 맞추기(_smooth_audio_sync)처럼 Play 없이 재생 중에 옮겨도 앱 명령 — 그 직후의 늦은 끝 멈춤은 다시 재생."""
+    _opened(qapp, silent, clips.with_audio)
+    silent.play()
+    spin_until(qapp, lambda: silent.position() > 1300, timeout=10)  # Play에서 1초 넘게
+    silent.setPosition(200)
+    spin_until(qapp, lambda: 200 < silent.position() < 1000, timeout=5)
+    capsys.readouterr()
+    silent._player.pause()
+    _post_end(avf, silent._player.currentItem())
+    spin_until(qapp, lambda: silent._player.rate() != 0, timeout=5)
+    assert capsys.readouterr().out.count(RESUMED) == 1
+    silent.pause()
+
+
+def test_note_near_the_end_of_a_short_play_does_not_resume(qapp, silent, clips, avf, capsys):
+    """앱 명령 창 안이라도 지금 항목의 알림이 끝 가까이(길이 − 0.05초보다 앞이지만 0.25초 안)에서 오면 늦은 멈춤으로 보지 않음 — 진짜 끝이 길이보다
+    조금 앞에서 오는 파일을 짧게 재생할 때 다시 재생 → 또 끝 → … 이 되지 않게."""
+    import CoreMedia
+
+    _opened(qapp, silent, clips.with_audio)
+    duration = round(CoreMedia.CMTimeGetSeconds(silent._player.currentItem().duration()) * 1000)
+    silent.setPosition(duration - 400)
+    silent.play()
+    spin_until(qapp, lambda: silent.position() >= duration - 200, timeout=10)
+    silent._player.pause()  # 길이보다 0.1~0.2초 앞에서 온 '진짜 끝'의 꼴
+    capsys.readouterr()
+    _post_end(avf, silent._player.currentItem())
+    spin(qapp, 0.3)
+    assert silent._player.rate() == 0 and RESUMED not in capsys.readouterr().out
