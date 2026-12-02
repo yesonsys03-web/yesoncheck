@@ -360,7 +360,12 @@ def bring_window_forward(window):
     if window.isMinimized():
         window.setWindowState(window.windowState() & ~Qt.WindowMinimized)
     window.raise_()
-    window.activateWindow()
+    # 모달 대화 상자(알림 창 등)가 떠 있으면 그쪽을 활성으로 — 메인 창만 활성으로 만들면 대화 상자는 맨 위에 보이는데 키보드(Enter·Esc)가
+    # 메인 창으로 감 (진짜 화면에서 확인: 대화 상자는 가려지지 않지만 활성 창이 메인 창이 됐음)
+    front = QApplication.activeModalWidget() or window
+    if front is not window:
+        front.raise_()
+    front.activateWindow()
 
 
 def open_startup_file(player, file_path):

@@ -268,6 +268,8 @@ def test_sent_by_dock_is_decided_by_the_senders_executable():
     assert mac_app_events.sent_by_dock(1933, process_exe=gone) is False
     assert mac_app_events.sent_by_dock(1, process_exe=denied) is False
     assert mac_app_events.sent_by_dock(None, process_exe=lambda pid: DOCK) is False
+    assert mac_app_events.sent_by_dock(0, process_exe=lambda pid: DOCK) is False  # 속성을 수로 읽지 못하면 0 — 모르는 것 (찾아보지 않음)
+    assert mac_app_events.sent_by_dock(-1, process_exe=lambda pid: DOCK) is False
 
     def broken(pid):
         raise RuntimeError("예상 못 한 오류")
@@ -541,6 +543,29 @@ def test_launch_dock_click_brings_the_window_forward_without_a_new_window(qapp, 
     installed.on_dock_click()  # 떠 있는 창에서 한 번 더 — 그대로 (새 창 없음)
     process_events()
     assert not player.isMinimized() and launch_env.spawned == []
+
+
+def test_bring_window_forward_leaves_an_open_modal_dialog_active(qapp):
+    """모달 대화 상자(알림 창 등)가 떠 있으면 메인 창을 앞으로 가져온 뒤에도 그 대화 상자가 활성 창 — 메인 창만 활성으로 만들면 대화
+    상자가 맨 위에 보이는데 키보드(Enter·Esc)는 메인 창으로 감(진짜 화면에서 확인 2026-12-02)."""
+    from PyQt5.QtWidgets import QDialog
+
+    from yesoncheck import app as app_module
+
+    window = QWidget()
+    dialog = QDialog(window)
+    try:
+        window.show()
+        dialog.setModal(True)
+        dialog.show()
+        process_events()
+        assert QApplication.activeModalWidget() is dialog
+        app_module.bring_window_forward(window)
+        process_events()
+        assert QApplication.activeWindow() is dialog
+    finally:
+        dialog.close()
+        window.close()
 
 
 def test_bring_window_forward_keeps_a_maximized_window_maximized(qapp):

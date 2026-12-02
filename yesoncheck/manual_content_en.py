@@ -823,7 +823,7 @@ PAGES = (
              ("h", "Opening more windows", "new"),
              ("list", (
                  "**Mac** — **double-click** the YesonCheck icon in the Applications folder (응용 프로그램 on a Korean Mac) to launch "
-                 "it again (or launch it from Spotlight), and one empty new window opens. Switching to it with ⌘Tab or by "
+                 "it again, and one empty new window opens. Switching to it with ⌘Tab or by "
                  "clicking a window does not open a new window.",
                  "**Mac** — **clicking the icon in the Dock** does not open a new window; the open window comes to the front. "
                  "If the window was minimized to the Dock, it comes back up. Other windows that are already open stay as they are.",

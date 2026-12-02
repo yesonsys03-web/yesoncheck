@@ -572,14 +572,14 @@ PlayerHoverThumbsMixin > PlayerTransportMixin > PlayerToolsMixin > PlayerMenusMi
 5. `router.ready(open_here)` — 4의 일이 하나도 돌기 전에 launch 안에서 **동기로** 불림: 받은 첫 파일 열기(나머지 파일은 새 창)를 4의 일 뒤에 줄 세움.
    그래서 실제로 도는 차례는 4의 일 → 받은 첫 파일 열기 → (Mac 빌드 앱, `--update-result`로 켠 앱은 건너뜀) 동영상 기본 앱 묻기(창 기록이 이미 남아 있어
    다른 창이 이 창을 셈). 창을 보인 **뒤** Mac은 여기서 reopen 처리기를 **동기로** 등록(`register_reopen_handler`). 그 전에(`finishLaunching` 전)
-   등록하면 AppKit이 **오류 없이 덮어써서** 콜백이 0번이고 덮였는지 알려 주는 API도 없음 — Dock 클릭에 새 창이 안 뜨고 최소화한 창이 올라오면 이 증상.
+   등록하면 AppKit이 **오류 없이 덮어써서** 콜백이 0번이고 덮였는지 알려 주는 API도 없음 — 앱 아이콘 더블클릭(다시 실행)에 새 창이 안 뜨면 이 증상(Dock 클릭은 덮여도 똑같아 보임 — 2026-12-02부터 Dock 클릭은 원래 새 창이 안 뜸).
    `tests/test_mac_app_events.py`의 `test_launch_installs_router_first_and_readies_after_window_is_shown` 등이 순서를 지킴.
 
 **Mac 기본 앱** (`default_app`):
 - Info.plist의 `CFBundleDocumentTypes`(spec, `LSHandlerRank: Alternate`)가 "다음으로 열기"에 늘 보이게 함(BUILD.md 8-1). 더블클릭으로 여는 기본 앱은 이 모듈이 정함.
 - 처음 켤 때 한 번(`asks_on_start` → `ask_at_start`, 빌드한 Mac 앱만): `prefs.json`에 답이 있으면 LaunchServices도 보지 않고 끝 → dmg(`/Volumes`)·
   같은 앱 자리의 다른 창이 열려 있으면(`instances.others` — 그 창이 묻고 있을 수 있음) 묻지도 기록하지도 않음(창 하나만 켜질 때 물음 — 답하기 전에 여러 파일·
-  Dock 클릭으로 띄운 창마다 질문이 쌓이지 않게) → `AppTranslocation`이면 묻지도 기록하지도 않음(`location_problem`) → 두 종류가 두 역할(All·Viewer) 모두
+  앱 다시 실행으로 띄운 창마다 질문이 쌓이지 않게) → `AppTranslocation`이면 묻지도 기록하지도 않음(`location_problem`) → 두 종류가 두 역할(All·Viewer) 모두
   YesonCheck면 묻지도 기록하지도 않음(답한 것이 아님) →
   `ASK_TEXT` [예]/[아니요]. **단추를 누른 것만** 기록함 — Esc·⌘.(`_AskBox.keyPressEvent`가 `reject()`), 다른 창의 업데이트가 건 닫기 요청
   (`player_base.close_for_update`가 열린 대화 상자를 `reject()`), 앱 끝내기·로그아웃의 창 닫기는 답이 아님(다음에 켤 때 다시 물음). Qt 기본은 Esc가 탈출
@@ -630,8 +630,8 @@ PlayerHoverThumbsMixin > PlayerTransportMixin > PlayerToolsMixin > PlayerMenusMi
   그 프로세스로 간 동영상 더블클릭·다음으로 열기(macOS는 켜져 있는 YesonCheck에 'odoc'을 보냄)도 열리지 않고 사라짐 — 오류 창도 없음. 확인한 경로: `app.exec_()`가
   끝난 뒤 `finish_released_workers`가 붙잡아 둔 작업을 최대 `EXIT_WAIT_S`(30초) 기다리는 동안은 Qt 루프가 없어 미룬 콜백(`QTimer.singleShot(0)`)도 이벤트 필터도
   돌지 않음.
-- 창을 만드는 몇 초 동안 누른 Dock은 Apple Event 큐에서 기다림(확인 안 함): 보통은 `splash.finish`의 이벤트 처리에서 아직 남은 AppKit 기본 처리기가 먹어 새 창이
-  뜨지 않고, ready가 처리기를 등록할 때까지 큐에 남아 있었다면 새 창이 하나 더 뜸 — 타이밍에 따라 다름.
+- 창을 만드는 몇 초 동안 온 reopen(Dock 클릭·다시 실행)은 Apple Event 큐에서 기다림(확인 안 함): 보통은 `splash.finish`의 이벤트 처리에서 아직 남은 AppKit 기본 처리기가 먹어 새 창이
+  뜨지 않고, ready가 처리기를 등록할 때까지 큐에 남아 있었다면 등록 뒤 처리됨(다시 실행이면 새 창이 하나 더, Dock 클릭이면 창을 앞으로) — 타이밍에 따라 다름.
 - 기본 앱 묻기는 다른 창이 열려 있으면 하지 않으므로, 첫 창의 질문을 단추 없이 닫은 채 다른 창이 남아 있으면 창 하나만 켜질 때까지 다시 묻지 않음. (거의 동시에
   켜진 두 창도 둘 다 묻지는 않음 — 창마다 자기 기록을 남긴 뒤에 다른 창을 세므로 늦게 센 쪽이 먼저 남긴 쪽을 봄. 둘 다 묻지 않을 수는 있음.)
 - Windows: 제거는 제거하는 계정의 HKCU만 지움 — 앱이 켤 때 다른 계정에 한 등록은 남아 없는 exe를 가리킴(그 계정에서 YesonCheck를 다시 설치하거나 켜면 새로 고쳐지고, 그 전에 고르면 Windows가 앱이 없다고 알려 다른 앱을 고르게 함 — 설정으로 지울 수 있다고 안내하지 않음). 설치하지 않은 frozen 사본을 켜면 그 계정의
@@ -1175,10 +1175,10 @@ UI를 건드린 변경은 소스 실행(`./run_app.sh`)으로 눈으로도 확�
 ### 2026-12-02 (Mac — Dock 아이콘 클릭은 새 창 대신 떠 있는 창을 앞으로, 앱 아이콘 더블클릭은 그대로 새 창)
 
 사용자: "지금 맥에서 독에 있는 아이콘 클릭하면 다시 앱이 실행되잖아. 이건 불편하니까 이 기능만 빼줘. 독 아이콘 선택하면 떠 있는 앱만 제일 앞으로 나오면 돼." → (처음 판을 확인한 뒤) "앱 아이콘 더블클릭 시에는 멀티 실행되는 건 기존대로 유지한 거지?"
-- **고침**: reopen Apple Event(`'aevt'/'rapp'`)를 **보낸 프로세스**로 가름 — `mac_app_events._ReopenHandler._imp`가 이벤트의 `'spid'`(keySenderPIDAttr)를 ctypes로 읽어 `sent_by_dock(pid)`(실행 파일이 `/System/Library/CoreServices/Dock.app/Contents/MacOS/Dock`인지 — psutil): 참이면 `on_dock_click` → `app.bring_window_forward(player)`(내려 둔 창이면 `windowState`에서 최소화만 떼어 내리기 전의 모양으로, `raise_`·`activateWindow`), 아니면 예전처럼 `on_reopen` → `new_window.spawn([])`. `install(app, on_reopen, on_dock_click, on_open_files, argv_files)`·`register_reopen_handler(on_reopen, on_dock_click)`. Windows는 무관.
+- **고침**: reopen Apple Event(`'aevt'/'rapp'`)를 **보낸 프로세스**로 가름 — `mac_app_events._ReopenHandler._imp`가 이벤트의 `'spid'`(keySenderPIDAttr)를 ctypes로 읽어 `sent_by_dock(pid)`(실행 파일이 `/System/Library/CoreServices/Dock.app/Contents/MacOS/Dock`인지 — psutil): 참이면 `on_dock_click` → `app.bring_window_forward(player)`(내려 둔 창이면 `windowState`에서 최소화만 떼어 내리기 전의 모양으로, `raise_`·`activateWindow` — 모달 대화 상자가 떠 있으면 그 대화 상자를 활성으로), 아니면 예전처럼 `on_reopen` → `new_window.spawn([])`. `install(app, on_reopen, on_dock_click, on_open_files, argv_files)`·`register_reopen_handler(on_reopen, on_dock_click)`. Windows는 무관.
 - **처음 판은 버림**: 처리기를 통째로 빼 AppKit 기본 동작에 맡겼음(Dock 클릭 → 앞으로·내려 둔 창 올림 — 진짜 화면에서 확인) — 그러면 앱 아이콘 더블클릭(다시 실행)도 새 창이 안 뜸. 그때 "Dock 클릭과 다시 실행은 같은 Apple Event라 가를 수 없다"고 **확인 없이** 사용자에게 말했고 틀렸음(이벤트의 보낸 쪽이 다름). 대가가 있는 설명은 실험 뒤에 할 것.
 - **실험(이 Intel Mac, macOS 26.2 — 내부 `records/2026-12-02-dock-click/`)**: ① 실험 번들 + PyObjC로 rapp 기록 — Dock 타일 누름(접근성 '누르기') 2번은 보낸 쪽이 Dock(pid 842, 인자 `{ ~'frnt':1, 'disp':… }`), `open <번들>`·`open -a <번들>`은 그 `open` 프로세스(인자 `{ 'aapd':1 }`, 받을 때는 이미 끝남) ② 처리기를 바꾼 채 Dock 누름: 뒤에 있던 앱은 macOS가 Active로 만듦, 내려 둔 창은 그대로(AppKit 기본 처리가 없어서) → 앱이 직접 올려야 함.
-- **확인**: 시험 `tests/test_mac_app_events.py`(자기에게 보낸 rapp → `on_reopen`만·판정이 참이면 `on_dock_click`만이고 판정 함수에 이 프로세스의 pid가 감·`sent_by_dock`의 갈래(Dock 경로·다른 경로·이름만 같은 프로그램·끝난 프로세스·들여다볼 수 없는 프로세스·pid 없음·그 밖의 오류는 올림)·이 Mac의 진짜 Dock 프로세스 인식·`launch`의 Dock 클릭 콜백이 내려 둔 창을 올리고 새 창 0개·최대화한 창은 최대화로 올라옴·실패는 오류 창 — 고치기 전 코드에서 24개 실패를 먼저 확인). 진짜 화면(소스 실행, 격리한 HOME, 접근성으로 Dock의 앱 타일을 실제로 누름 — 한 번): 뒤에 있을 때 → Active·창이 활성·새 창 0, 맨 앞일 때 → 그대로·새 창 0, 창을 내려 두고 뒤에 있을 때 → 0.3초 뒤 올라와 활성·새 창 0, 자기에게 보낸 rapp → 새 창 띄우기 1번. **빌드한 앱에서의 앱 아이콘 더블클릭·Apple Silicon·창 여럿은 사용자 확인 몫**(이 Mac에서 빌드해 건넴).
+- **확인**: 시험 `tests/test_mac_app_events.py`(자기에게 보낸 rapp → `on_reopen`만·판정이 참이면 `on_dock_click`만이고 판정 함수에 이 프로세스의 pid가 감·`sent_by_dock`의 갈래(Dock 경로·다른 경로·이름만 같은 프로그램·끝난 프로세스·들여다볼 수 없는 프로세스·pid 없음·0 이하·그 밖의 오류는 올림)·이 Mac의 진짜 Dock 프로세스 인식·`launch`의 Dock 클릭 콜백이 내려 둔 창을 올리고 새 창 0개·최대화한 창은 최대화로 올라옴·모달 대화 상자가 떠 있으면 그것이 활성 창·실패는 오류 창 — 고치기 전 코드에서 실패를 먼저 확인). 진짜 화면(소스 실행, 격리한 HOME, 접근성으로 Dock의 앱 타일을 실제로 누름 — 한 번): 뒤에 있을 때 → Active·창이 활성·새 창 0, 맨 앞일 때 → 그대로·새 창 0, 창을 내려 두고 뒤에 있을 때 → 0.3초 뒤 올라와 활성·새 창 0, 자기에게 보낸 rapp → 새 창 띄우기 1번; 모달 알림 창이 떠 있을 때 → 알림 창이 메인 창 위(층 8)에 그대로이고 활성 창(처음 판은 메인 창이 활성이 돼 고침). 이 Mac에서 빌드한 앱(`./build_app.sh` — 사용자의 설치판 2.2.0이 함께 켜져 있었음): 창을 내려 두고 다른 앱이 앞일 때 Dock 누름 2번·창이 떠 있고 뒤일 때 1번 → 맨 앞 앱·맨 위 창이 됨, 새 프로세스 없음; `open <번들>` → 새 프로세스 1개. **사용자도 빌드한 앱으로 확인("확인했어" — Dock 클릭·앱 아이콘 더블클릭).** 확인 못 한 것: Spotlight·Launchpad로 다시 실행, Apple Silicon 실기, 창(프로세스) 여럿일 때의 Dock 타일.
 - 문서: README 'Mac에서 창 더 열기 · Dock 아이콘', 매뉴얼 '여러 창' 쪽(한/영), BUILD.md 8-4.
 - **배포 노트에 넣을 글**(다음 배포의 0번에서): "Mac: Dock의 YesonCheck 아이콘을 누르면 새 창이 뜨지 않고 떠 있는 창이 맨 앞으로 나옵니다 (내려 둔 창이면 올라옵니다). 빈 새 창은 응용 프로그램 폴더에서 YesonCheck 아이콘을 더블클릭해 띄웁니다."
 

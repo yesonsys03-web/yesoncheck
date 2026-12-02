@@ -49,7 +49,7 @@ spec 모양의 실험 앱 — 빌드 앱과 소스 실행):
   뒤 ready 안에서 동기로 등록한다 — 이 모양(스플래시 processEvents → 창 → 동기 등록)을 빌드 앱에서 확인함. 창을 만드는 동안
   온 rapp는 Apple Event 큐에서 기다린다(추론 — 확인 안 함): 보통은 그다음 이벤트 처리(splash.finish가 창이 보이기를 기다리는
   동안)에서 아직 남아 있는 AppKit 기본 처리기가 처리해 새 창이 뜨지 않고, ready가 이 처리기를 등록할 때까지 큐에 남아 있었다면
-  등록 뒤 처리돼 새 창이 하나 더 뜬다 — 타이밍에 따라 다름.
+  등록 뒤 처리된다(다시 실행이면 새 창이 하나 더, Dock 클릭이면 창을 앞으로 — 2026-12-02부터) — 타이밍에 따라 다름.
 - 여러 프로세스: Dock 타일이 프로세스마다 하나씩 생기고 타일은 자기 프로세스에만 rapp, `open -a`는 먼저 켜진 프로세스에
   rapp → 모든 프로세스가 등록해야 함. `open -n <번들> --args <파일>`(새 창 띄우기)은 새 프로세스의 argv로만 가고 옛
   프로세스에는 아무 이벤트도 없음.
@@ -66,7 +66,7 @@ spec 모양의 실험 앱 — 빌드 앱과 소스 실행):
 - 부작용: 처리기를 바꾸면 AppKit 기본 reopen 처리가 통째로 사라져, Qt의 `applicationShouldHandleReopen`이 불리지 않고 Dock
   클릭 때의 강제 `applicationStateChanged(ApplicationActive)`도 없어진다(사이드바 다시 읽기는 이 신호를 씀 —
   sidebar_refresh의 _on_application_state_changed). 다른 앱에서 돌아오는 평범한 `Inactive→Active`는 그대로라 다시 읽기는
-  유지되고, 이미 앞인 창에서 Dock을 누르면 이제 새 창이 뜬다.
+  유지되고, 이미 앞인 창에서 Dock을 누르면 새 창이 떴다(2.2.0까지 — 2026-12-02부터는 아무것도 바뀌지 않음: 위 'Dock 클릭').
 """
 
 import ctypes
@@ -236,11 +236,11 @@ def _last_resort(message: str) -> None:
 def sent_by_dock(pid, process_exe: Callable[[int], str] = None) -> bool:
     """rapp를 보낸 프로세스(pid — 이벤트의 'spid' 속성, 없으면 None)가 macOS의 Dock인지 = Dock 아이콘 클릭인지.
 
-    실행 파일 경로가 DOCK_EXECUTABLE일 때만 True. 보낸 쪽을 모르거나(None), 이미 끝났거나(`open` 명령은 보내고 곧 끝남 —
+    실행 파일 경로가 DOCK_EXECUTABLE일 때만 True. 보낸 쪽을 모르거나(None·0 이하), 이미 끝났거나(`open` 명령은 보내고 곧 끝남 —
     psutil.NoSuchProcess), 들여다볼 수 없으면(AccessDenied — 다른 사용자의 프로세스) Dock이 아님 → 부른 쪽이 예전처럼 새 창을 띄움
     (Dock은 늘 떠 있는 이 사용자의 프로세스라 그 둘이 아님; 까닭은 기록에 한 줄). 그 밖의 오류는 그대로 올림.
     process_exe: pid → 실행 파일 경로 (시험용 — 기본 psutil)."""
-    if pid is None:
+    if pid is None or pid <= 0:  # 속성이 없거나(None) 수로 읽지 못함(int32Value가 0) — 모르는 것
         return False
     import psutil
 
