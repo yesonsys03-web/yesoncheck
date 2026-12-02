@@ -786,6 +786,21 @@ def _report_resumes(capsys, label, out, tries):
         print(f"\n[소리 시험] {label}: {tries}번 중 '다시 재생함' {out.count(RESUMED)}번")
 
 
+def _moves_from_start(qapp, player, past_ms, timeout=5.0):
+    """0으로 옮긴 뒤 소리가 실제로 그 자리에서 past_ms를 넘게 가는가 — 옮긴 직후의 position()은 옮기기 전(끝) 값을 줄 때가 있어(이 Mac, 0.25초
+    클립에서 관찰) 먼저 시작 자리(50ms 이하)를 본 뒤에만 셈 (아니면 옛 값에 속아 거짓 통과)."""
+    seen_start = False
+    end = time.monotonic() + timeout
+    while time.monotonic() < end:
+        position = player.position()
+        if position <= 50:
+            seen_start = True
+        elif seen_start and position > past_ms:
+            return True
+        spin(qapp, 0.005)
+    return False
+
+
 def _restart_at_the_end(qapp, player, duration):
     """끝 250ms 앞에서 재생 → 위치가 길이에 닿자마자(우리 확인 타이머가 끝을 알아채기 전) setPosition(0) + play — 반복 재생의 다시 시작.
     → 그 뒤 소리가 다시 가는가."""
@@ -794,12 +809,7 @@ def _restart_at_the_end(qapp, player, duration):
     spin_until(qapp, lambda: player.position() >= duration, timeout=10)
     player.setPosition(0)
     player.play()
-    end = time.monotonic() + 5
-    while time.monotonic() < end:
-        spin(qapp, 0.02)
-        if player.position() > 300:
-            break
-    ok = player.position() > 300 and player._player.rate() != 0 and player.state() == QMediaPlayer.PlayingState
+    ok = _moves_from_start(qapp, player, 300) and player._player.rate() != 0 and player.state() == QMediaPlayer.PlayingState
     player.pause()
     return ok
 
@@ -850,11 +860,11 @@ def test_end_notification_while_paused_does_not_resume(qapp, silent, clips, avf)
     assert silent._player.rate() == 0 and silent.state() == QMediaPlayer.PausedState
 
 
-def _short_clip(path, video_seconds=1, audio_seconds=1.0):
-    """반복 재생 시험용: 24fps 번호 영상 video_seconds초 + 사인파 소리 audio_seconds초 (소리가 그림과 거의 같이 끝남)."""
+def _short_clip(path, frames=24, audio_seconds=1.0):
+    """반복 재생 시험용: 24fps 번호 영상 frames장 + 사인파 소리 audio_seconds초 (소리가 그림과 거의 같이 끝남)."""
     from tests import prores_clips
 
-    count = 24 * video_seconds
+    count = frames
     prores_clips.run_ffmpeg(
         ["-f", "rawvideo", "-pix_fmt", "yuv422p10le", "-s", f"{prores_clips.WIDTH}x{prores_clips.HEIGHT}", "-framerate", "24",
          "-i", "pipe:0", "-f", "lavfi", "-i", f"sine=frequency=440:duration={audio_seconds}",
@@ -1067,10 +1077,12 @@ def test_end_observer_block_guards_its_whole_body(qapp, silent, clips, avf, monk
     def broken_isdeleted(obj):
         raise RuntimeError("시험용 고장")
 
-    monkeypatch.setattr(mac_sound_player.sip, "isdeleted", broken_isdeleted)
+    # 이 모듈이 쓰는 이름만 바꿈 (PyQt5.sip 자체는 그대로 — 다른 코드의 늦은 지움이 닿지 않게)
+    monkeypatch.setattr(mac_sound_player, "sip", types.SimpleNamespace(isdeleted=broken_isdeleted))
     Foundation.NSNotificationCenter.defaultCenter().postNotificationName_object_(
         avf.AVPlayerItemDidPlayToEndTimeNotification, silent._player.currentItem())
-    spin(qapp, 0.2)
+    spin_until(qapp, lambda: reports, timeout=5)
+    spin(qapp, 0.05)
     assert len(reports) == 1 and isinstance(reports[0][1], RuntimeError), reports
 
 
@@ -1091,16 +1103,73 @@ def test_seek_while_playing_counts_as_an_app_command(qapp, silent, clips, avf, c
 
 def test_note_near_the_end_of_a_short_play_does_not_resume(qapp, silent, clips, avf, capsys):
     """앱 명령 창 안이라도 지금 항목의 알림이 끝 가까이(길이 − 0.05초보다 앞이지만 0.25초 안)에서 오면 늦은 멈춤으로 보지 않음 — 진짜 끝이 길이보다
-    조금 앞에서 오는 파일을 짧게 재생할 때 다시 재생 → 또 끝 → … 이 되지 않게."""
+    조금 앞에서 오는 파일을 짧게 재생할 때 다시 재생 → 또 끝 → … 이 되지 않게. 위치는 멈춘 채 정확히 길이 − 150ms에 고정(진짜 끝 갈래를 타지 않게)."""
     import CoreMedia
 
     _opened(qapp, silent, clips.with_audio)
     duration = round(CoreMedia.CMTimeGetSeconds(silent._player.currentItem().duration()) * 1000)
-    silent.setPosition(duration - 400)
     silent.play()
-    spin_until(qapp, lambda: silent.position() >= duration - 200, timeout=10)
-    silent._player.pause()  # 길이보다 0.1~0.2초 앞에서 온 '진짜 끝'의 꼴
+    silent._player.pause()  # 길이보다 0.15초 앞에서 온 '진짜 끝'의 꼴 — 우리 상태는 재생 중
+    silent.setPosition(duration - 150)  # 재생 중 옮기기 = 앱 명령 (창 안)
+    spin_until(qapp, lambda: silent.position() == duration - 150, timeout=10)
     capsys.readouterr()
     _post_end(avf, silent._player.currentItem())
     spin(qapp, 0.3)
+    assert silent.position() == duration - 150 and silent.mediaStatus() != QMediaPlayer.EndOfMedia
     assert silent._player.rate() == 0 and RESUMED not in capsys.readouterr().out
+
+
+# ---------------------------------------------------------------- 아주 짧은 클립의 반복 재생 (6장 = 0.25초)
+
+
+@pytest.fixture(scope="module")
+def tiny_clip(tmp_path_factory, avf):
+    return _short_clip(str(tmp_path_factory.mktemp("tiny") / "tiny.mov"), frames=6, audio_seconds=0.25)
+
+
+def _tiny_duration(player):
+    import CoreMedia
+
+    return round(CoreMedia.CMTimeGetSeconds(player._player.currentItem().duration()) * 1000)
+
+
+def test_restart_at_the_end_of_a_very_short_clip_keeps_playing(qapp, silent, tiny_clip, capsys):
+    """6장(0.25초) 클립의 반복 재생: 끝에 닿자마자 0으로 옮기고 Play — 위치 0이 '끝에서 0.25초 안'으로 보여 다시 재생하지 않던 것
+    (고치기 전 이 Mac에서 37/40 소리 없음)."""
+    _opened(qapp, silent, tiny_clip)
+    duration = _tiny_duration(silent)
+    assert duration < 400, duration
+    capsys.readouterr()
+    results = []
+    for _ in range(12):
+        silent.setPosition(0)
+        silent.play()
+        spin_until(qapp, lambda: silent.position() >= duration, timeout=10)
+        silent.setPosition(0)
+        silent.play()
+        results.append(_moves_from_start(qapp, silent, 100, timeout=3))
+        silent.pause()
+    captured = capsys.readouterr()
+    _report_resumes(capsys, "아주 짧은 클립 끝 직후 다시 시작", captured.out, len(results))
+    assert results == [True] * 12, results
+    assert _stall_lines(captured.err) == []
+
+
+def test_short_item_threshold_scales_with_its_length(qapp, silent, tiny_clip, avf, capsys):
+    """결정적 경계: 0.25초 항목에서 늦은 멈춤으로 보는 것은 끝에서 항목 길이의 절반보다 앞일 때 — 위치 0·40%는 다시 재생, 60% 자리는 아님
+    (그 자리의 알림은 길이보다 앞에서 온 진짜 끝일 수 있음 — 다시 재생하면 또 끝 → … )."""
+    _opened(qapp, silent, tiny_clip)
+    duration = _tiny_duration(silent)
+    for position, resumes in ((0, True), (round(duration * 0.4), True), (round(duration * 0.6), False)):
+        silent.play()
+        silent._player.pause()
+        silent.setPosition(position)  # 재생 중 옮기기 = 앱 명령 (창 안)
+        spin_until(qapp, lambda: silent.position() == position, timeout=10)
+        capsys.readouterr()
+        _post_end(avf, silent._player.currentItem())
+        spin(qapp, 0.03)
+        out = capsys.readouterr().out
+        assert (RESUMED in out) is resumes, (position, duration, out)
+        silent.pause()
+
+

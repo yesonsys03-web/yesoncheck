@@ -57,7 +57,7 @@ SOUND_MODES = ("auto", "avplayer", "qt")
 POLL_MS = 100  # 여는 동안·재생 중 항목 상태(열림·실패·끝)를 보는 간격
 END_SLACK_S = 0.05  # 끝에 닿았다고 보는 여유 (재생이 멈춘 자리가 길이보다 이만큼 앞이어도 끝)
 COMMAND_WINDOW_S = 1.0  # 끝 알림을 '늦게 온 끝 멈춤'으로 보는 것은 앱 명령(Play·파일 열기·재생 중 옮기기)에서 이 안일 때만
-LATE_PAUSE_MIN_LEFT_S = 0.25  # 지금 항목의 알림을 늦은 멈춤으로 보려면 위치가 끝에서 이만큼은 앞이어야 함 (끝 가까이면 진짜 끝일 수 있음)
+LATE_PAUSE_MIN_LEFT_S = 0.25  # 지금 항목의 알림을 늦은 멈춤으로 보려면 위치가 끝에서 이만큼(짧은 항목은 길이의 절반)은 앞이어야 함 (끝 가까이면 진짜 끝일 수 있음)
 RECHECK_MS = 50  # 끝 알림을 처리할 때 속도가 아직 1이면 이만큼 뒤에 다시 봄 (늦은 멈춤이 알림보다 뒤에 와도)
 STALL_POLLS = 2  # 재생 중인데 속도 0(끝이 아님)이 이만큼 이어지면 멈춤으로 봄 — 한 번의 확인으로는 판단하지 않음
 LOG_PREFIX = "[소리]"
@@ -284,10 +284,24 @@ class MacSoundPlayer(QObject):
     def _recent_command(self):
         return self._command_at is not None and time.monotonic() - self._command_at <= COMMAND_WINDOW_S
 
+    def _late_note(self, item):
+        """이 끝 알림이 앱 명령 직후의 늦은 것인가: 앱 명령(play·setMedia·재생 중 setPosition)에서 COMMAND_WINDOW_S 안이고, 지금 항목의 알림이면
+        위치가 끝에서 min(LATE_PAUSE_MIN_LEFT_S, 길이/2)보다 앞(끝 가까이면 진짜 끝이 길이보다 조금 앞에서 왔을 수 있음 — 짧은 항목은 길이의
+        절반까지만: 아니면 반복 재생의 위치 0도 '끝 가까이'가 됨; 다시 재생은 절반보다 앞에서만이라 이어서 닿는 끝은 늘 이 안 — 이어지지 않음).
+        바로 앞 항목의 알림(파일을 바꾼 직후)은 위치를 보지 않음."""
+        if not self._recent_command():
+            return False
+        current_item = self._player.currentItem()
+        if item != current_item:
+            return True
+        duration = self._cm.CMTimeGetSeconds(current_item.duration())
+        current = self._cm.CMTimeGetSeconds(self._player.currentTime())
+        return duration == duration and current == current and current < duration - min(LATE_PAUSE_MIN_LEFT_S, duration / 2)
+
     def _settle_end(self, item):
-        """재생 중·속도 0일 때 끝 알림의 뜻을 정함: 지금 항목이고 위치가 끝이면 진짜 끝(_check_end). 아니면(끝이 아닌 자리·바로 앞 항목의 알림)
-        앱 명령에서 COMMAND_WINDOW_S 안이고 (지금 항목이면) 위치가 끝에서 LATE_PAUSE_MIN_LEFT_S보다 앞일 때만 늦게 온 끝 멈춤으로 보고 다시 재생 + 기록 한 줄 — 이 다시 재생은 명령 시각을 바꾸지 않아 이어지지
-        않음. 창 밖이면 아무것도 안 함(진짜 끝이 길이보다 앞에서 온 파일이면 멈춤 확인이 한 줄 남기고 정지 — 되풀이 없음)."""
+        """재생 중·속도 0일 때 끝 알림의 뜻을 정함: 지금 항목이고 위치가 끝이면 진짜 끝(_check_end), 늦은 알림(_late_note)이면 늦게 온 끝 멈춤으로
+        보고 다시 재생 + 기록 한 줄 — 이 다시 재생은 명령 시각을 바꾸지 않아 이어지지 않음. 그 밖은 아무것도 안 함(멈춤 확인에 맡김 — 진짜 끝이
+        길이보다 앞에서 온 파일이면 멈춤 줄 한 번, 되풀이 없음)."""
         current_item = self._player.currentItem()
         if self._state != QMediaPlayer.PlayingState or current_item is None or self._player.rate() != 0:
             return
@@ -297,9 +311,7 @@ class MacSoundPlayer(QObject):
             if not (duration == duration and current == current and current < duration - END_SLACK_S):
                 self._check_end()
                 return
-            if current >= duration - LATE_PAUSE_MIN_LEFT_S:
-                return  # 끝 가까이 — 진짜 끝이 길이보다 조금 앞에서 왔을 수 있음: 다시 재생하지 않고 멈춤 확인에 맡김
-        if not self._recent_command():
+        if not self._late_note(item):
             return
         print(f"{LOG_PREFIX} 끝 멈춤이 다시 시작 뒤에 와서 다시 재생함 (위치 {self.position()}ms) — {self._name}", flush=True)
         self._zero_rate_polls = 0
