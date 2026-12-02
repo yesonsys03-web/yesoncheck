@@ -7,7 +7,8 @@ Qt의 AVFoundation 백엔드는 QMediaPlayer 속에 AVPlayerLayer를 단 AVPlaye
 
 그래서 Mac의 창(player_base.mediaPlayer)은 이 재생기를 씀: AVPlayerLayer·영상 출력을 만들지 않고, 항목이 준비되면 영상 항목 트랙을
 끔(겹 안전장치). 겉모습은 앱이 쓰는 QMediaPlayer의 부분만 — setVolume·volume·setMedia(빈 QMediaContent면 항목을 놓음)·play·pause·
-stop(위치 0·정지)·setPosition(정확한 위치 옮기기, 음수는 0)·position·state(QMediaPlayer의 상태 값) + 진단용 mediaStatus.
+stop(위치 0·정지)·setPosition(정확한 위치 옮기기, 음수는 0 — 여는 중에 옮겨도 열린 뒤 그 자리)·position·state(QMediaPlayer의 상태 값)
++ 진단용 mediaStatus + 창을 닫을 때 부르는 release(항목을 놓고 타이머를 멈춤 — player_base가 Mac 재생기에만).
 
 고르기 `use_avplayer` — 토글 YESONCHECK_MAC_SOUND=auto|avplayer|qt: 없거나 비면 auto(= macOS면 이 재생기, 아니면 QMediaPlayer), qt는
 킬 스위치(예전 QMediaPlayer), avplayer는 macOS가 아니면 ValueError, 그 밖의 값은 ValueError — app.launch가 스플래시 전에 검증.
@@ -17,7 +18,10 @@ PyObjC는 함수 안(_pyobjc)에서만 불러온다 — 이 모듈은 PyObjC가 
 
 진단 기록(`[소리] …` — media_player_log와 같은 머리): 만들 때 `[소리] 재생기: AVPlayer …(영상을 디코드하지 않음) · 기본 출력 장치 …`,
 파일마다 `[소리] 상태: 여는 중|열림|끝 — <파일>`·`[소리] 소리 트랙: 있음|없음 — <파일>`(없음은 정상 — 오류 줄 없음), 열지 못하거나 재생
-중 실패하면 stderr에 `[소리] 열 수 없음: <AVFoundation의 설명> (도메인 …, 코드 …[, 원인 …]) — <파일>`.
+중 항목이 실패하면 stderr에 `[소리] 열 수 없음: <AVFoundation의 설명> (도메인 …, 코드 …[, 원인 …]) — <파일>`. 재생 중인데 재생기가
+실패했거나 끝이 아닌 자리에서 속도가 0으로 STALL_POLLS번 이어지면 stderr에 `[소리] 재생이 멈춤: 재생기 상태 · 재생 속도 · 위치/길이 · 항목
+오류 · 항목 오류 기록 · 재생기 오류 — <파일>` 한 줄 뒤 정지(타이머도 멈춤). 상태 확인(타이머 슬롯)의 예외는 한 번만
+error_window.report_from_handler(트레이스백 + 오류 창)로 알리고 그 뒤로는 확인하지 않음.
 
 항목 상태는 AVFoundation이 메인 실행 루프(CFRunLoop)에서 바꾼다 — 진짜 앱(cocoa)은 Qt 이벤트 루프가 그 루프라 POLL_MS마다 보는
 타이머로 충분하다(offscreen Qt는 그 루프를 돌리지 않음 — 시험은 따로 돌림). 타이머는 여는 동안과 재생 중에만 돈다.
@@ -28,12 +32,15 @@ import sys
 import threading
 
 from PyQt5.QtCore import QObject, QTimer
-from PyQt5.QtMultimedia import QAudioDeviceInfo, QMediaPlayer
+from PyQt5.QtMultimedia import QAudioDeviceInfo, QMediaContent, QMediaPlayer
+
+from yesoncheck import error_window
 
 SOUND_MODE_ENV = "YESONCHECK_MAC_SOUND"
 SOUND_MODES = ("auto", "avplayer", "qt")
 POLL_MS = 100  # 여는 동안·재생 중 항목 상태(열림·실패·끝)를 보는 간격
 END_SLACK_S = 0.05  # 끝에 닿았다고 보는 여유 (재생이 멈춘 자리가 길이보다 이만큼 앞이어도 끝)
+STALL_POLLS = 2  # 재생 중인데 속도 0(끝이 아님)이 이만큼 이어지면 멈춤으로 봄 — 한 번의 확인으로는 판단하지 않음
 LOG_PREFIX = "[소리]"
 
 
@@ -108,6 +115,8 @@ class MacSoundPlayer(QObject):
         self._state = QMediaPlayer.StoppedState
         self._status = QMediaPlayer.NoMedia
         self._name = ""
+        self._zero_rate_polls = 0  # 재생 중 속도 0(끝이 아님)을 본 연속 확인 수
+        self._poll_broken = False  # 상태 확인이 예외로 한 번 실패함 — 알렸고 그 뒤로 확인하지 않음
         self._timer = QTimer(self)
         self._timer.setInterval(POLL_MS)
         self._timer.timeout.connect(self._poll)
@@ -149,6 +158,7 @@ class MacSoundPlayer(QObject):
             self._seek(0)
         self._player.play()
         self._state = QMediaPlayer.PlayingState
+        self._zero_rate_polls = 0
         self._timer.start()
 
     def pause(self):
@@ -179,6 +189,10 @@ class MacSoundPlayer(QObject):
     def state(self):
         return self._state
 
+    def release(self):
+        """창을 닫을 때(player_base — Mac 재생기만): 멈추고 항목을 놓고 타이머를 멈춤 — AVPlayer·항목을 창이 GC될 때까지 쥐지 않게."""
+        self.setMedia(QMediaContent())
+
     def mediaStatus(self):
         """진단·시험용: NoMedia·LoadingMedia·LoadedMedia·EndOfMedia·InvalidMedia 중 하나 (QMediaPlayer의 값)."""
         return self._status
@@ -192,7 +206,20 @@ class MacSoundPlayer(QObject):
         self._player.seekToTime_toleranceBefore_toleranceAfter_(self._cm.CMTimeMake(position_ms, 1000), zero, zero)
 
     def _poll(self):
-        """여는 동안: 열림(영상 트랙 끄기·소리 트랙 기록)·실패. 재생 중: 실패·끝. 둘 다 아니면 타이머를 멈춤."""
+        """타이머 슬롯 — 본문의 예외는 밖으로 내보내지 않음(PyQt5 슬롯에서 빠져나간 예외는 소스 실행을 끝냄): 한 번만 트레이스백 + 오류 창
+        (error_window.report_from_handler)으로 알리고 그 뒤로는 확인하지 않음(같은 실패를 100ms마다 되풀이하지 않게)."""
+        if self._poll_broken:
+            self._timer.stop()
+            return
+        try:
+            self._poll_once()
+        except BaseException:
+            self._poll_broken = True
+            self._timer.stop()
+            error_window.report_from_handler(LOG_PREFIX, f"소리 재생기의 상태를 확인하다 실패했습니다 — 이 재생기는 상태 확인을 멈춥니다: {self._name}")
+
+    def _poll_once(self):
+        """여는 동안: 열림(영상 트랙 끄기·소리 트랙 기록)·실패. 재생 중: 실패·끝·멈춤. 둘 다 아니면 타이머를 멈춤."""
         item = self._player.currentItem()
         if item is None:
             self._timer.stop()
@@ -206,6 +233,7 @@ class MacSoundPlayer(QObject):
             self._status = QMediaPlayer.LoadedMedia
             self._ready(item)
         self._check_end()
+        self._check_stall(item)
         if self._status != QMediaPlayer.LoadingMedia and self._state != QMediaPlayer.PlayingState:
             self._timer.stop()
 
@@ -232,3 +260,26 @@ class MacSoundPlayer(QObject):
         if duration == duration and current == current and current >= duration - END_SLACK_S:
             self._state, self._status = QMediaPlayer.StoppedState, QMediaPlayer.EndOfMedia
             print(f"{LOG_PREFIX} 상태: 끝 — {self._name}", flush=True)
+
+    def _check_stall(self, item):
+        """재생 중(열린 항목)인데 재생기가 실패했거나 끝이 아닌 자리에서 속도가 0으로 STALL_POLLS번 이어지면 — 조용히 '재생 중'으로 남지
+        않게 stderr에 한 줄(재생기 상태·속도·위치·항목 오류·오류 기록·재생기 오류) 뒤 정지. 끝(_check_end가 먼저 정지로 바꿈)·여는 중의
+        Play·위치 옮기기는 속도가 0이 아님."""
+        if self._state != QMediaPlayer.PlayingState or self._status != QMediaPlayer.LoadedMedia:
+            self._zero_rate_polls = 0
+            return
+        failed = self._player.status() == self._av.AVPlayerStatusFailed
+        rate = self._player.rate()
+        self._zero_rate_polls = self._zero_rate_polls + 1 if rate == 0 else 0
+        if not failed and self._zero_rate_polls < STALL_POLLS:
+            return
+        self._player.pause()
+        self._state, self._zero_rate_polls = QMediaPlayer.StoppedState, 0
+        duration = self._cm.CMTimeGetSeconds(item.duration())
+        events = item.errorLog().events() if item.errorLog() is not None else []
+        log = "; ".join(f"{event.errorDomain()} {event.errorStatusCode()} {event.errorComment()}" for event in events) or "없음"
+        print(f"{LOG_PREFIX} 재생이 멈춤: 재생기 상태 {self._player.status()} · 재생 속도 {rate:g} · 위치 {self.position()}/"
+              f"{'?' if duration != duration else round(duration * 1000)}ms · "
+              f"항목 오류 {'없음' if item.error() is None else _error_text(item.error())} · 항목 오류 기록 {log} · "
+              f"재생기 오류 {'없음' if self._player.error() is None else _error_text(self._player.error())} — {self._name}",
+              file=sys.stderr, flush=True)

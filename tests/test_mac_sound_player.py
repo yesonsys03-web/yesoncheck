@@ -115,6 +115,12 @@ class _FakeSoundPlayer:
     def setVolume(self, volume):
         self.volumes.append(volume)
 
+    def stop(self):
+        pass
+
+    def release(self):
+        pass
+
 
 @pytest.fixture
 def fake_sound_player(monkeypatch):
@@ -161,6 +167,18 @@ def test_property_lets_a_failing_avplayer_player_raise(new_player, dialogs, tmp_
         player.mediaPlayer
     assert player._media_player is None and player.findChildren(QMediaPlayer) == []
     assert QApplication.overrideCursor() is None
+
+
+def test_module_code_never_names_a_layer_or_video_output():
+    """레이어(AVPlayerLayer)·영상 출력(AVPlayerItemVideoOutput 등)은 AVPlayer 밖에서 붙이는 것이라 재생기에서 물어볼 길이 없음 —
+    그래서 모듈의 **코드**(설명 글 말고 이름·속성 참조)가 그 이름을 쓰지 않음을 AST로 봄."""
+    import ast
+
+    with open(mac_sound_player.__file__, encoding="utf-8") as fh:
+        tree = ast.parse(fh.read())
+    names = {node.id for node in ast.walk(tree) if isinstance(node, ast.Name)}
+    names |= {node.attr for node in ast.walk(tree) if isinstance(node, ast.Attribute)}
+    assert not {name for name in names if "Layer" in name or "VideoOutput" in name or name.endswith("Output_")}, names
 
 
 # ---------------------------------------------------------------- PyObjC 없이 import
@@ -210,6 +228,17 @@ def spin(qapp, seconds):
     while time.monotonic() < end:
         Foundation.NSRunLoop.currentRunLoop().runUntilDate_(Foundation.NSDate.dateWithTimeIntervalSinceNow_(0.01))
         qapp.processEvents()
+
+
+def settled(qapp, player, timeout=10.0):
+    """위치가 0.2초 동안 그대로일 때까지 기다림."""
+    end = time.monotonic() + timeout
+    while time.monotonic() < end:
+        before = player.position()
+        spin(qapp, 0.2)
+        if player.position() == before:
+            return
+    raise AssertionError(f"{timeout}초 안에 위치가 멈추지 않았습니다")
 
 
 def spin_until(qapp, condition, timeout=15.0):
@@ -269,13 +298,13 @@ def test_creation_line_says_it_does_not_decode_video(qapp, avf, capsys):
     player.deleteLater()
 
 
-def test_ready_item_has_every_video_track_disabled_and_no_layer(qapp, silent, clips, avf, capsys):
-    """고친 것의 구조적 증거: 항목이 준비되면 영상 항목 트랙이 모두 꺼져 있고(소리는 켜짐), 재생기는 AVPlayerLayer를 갖지 않음."""
+def test_ready_item_has_every_video_track_disabled_and_no_output(qapp, silent, clips, avf, capsys):
+    """고친 것의 구조적 증거: 항목이 준비되면 영상 항목 트랙이 모두 꺼져 있고(소리는 켜짐), 항목에 붙은 출력(AVPlayerItemOutput)이 없음."""
     _opened(qapp, silent, clips.with_audio)
-    tracks = silent._player.currentItem().tracks()
-    kinds = {(track.assetTrack().mediaType(), bool(track.isEnabled())) for track in tracks}
+    item = silent._player.currentItem()
+    kinds = {(track.assetTrack().mediaType(), bool(track.isEnabled())) for track in item.tracks()}
     assert kinds == {(avf.AVMediaTypeVideo, False), (avf.AVMediaTypeAudio, True)}, kinds
-    assert not any(isinstance(value, avf.AVPlayerLayer) for value in vars(silent).values())
+    assert list(item.outputs()) == []
     out = capsys.readouterr().out
     assert "[소리] 상태: 여는 중 — with_audio.mov" in out
     assert "[소리] 상태: 열림 — with_audio.mov" in out
@@ -289,7 +318,7 @@ def test_position_advances_while_playing_and_holds_while_paused(qapp, silent, cl
     spin_until(qapp, lambda: silent.position() >= 600)
     silent.pause()
     assert silent.state() == QMediaPlayer.PausedState
-    spin(qapp, 0.2)  # 멈춤이 소리 경로에 닿는 사이 1ms쯤 더 갈 수 있음(전체 실행에서 619 → 620) — 자리 잡은 뒤부터 섬
+    settled(qapp, silent)  # 멈춤이 소리 경로에 닿는 사이 1ms쯤 더 갈 수 있음(전체 실행에서 619 → 620) — 자리 잡은 뒤부터 섬
     held = silent.position()
     spin(qapp, 0.5)
     assert silent.position() == held
@@ -299,20 +328,19 @@ def test_position_advances_while_playing_and_holds_while_paused(qapp, silent, cl
 def test_set_position_is_an_exact_seek(qapp, silent, clips):
     _opened(qapp, silent, clips.with_audio)
     silent.setPosition(2345)
-    spin(qapp, 0.2)
-    assert silent.position() == 2345
+    spin_until(qapp, lambda: silent.position() == 2345, timeout=10)
     silent.setPosition(-50)  # QMediaPlayer처럼 0으로 자름 (앱은 '− 50ms' 오프셋을 줄 수 있음)
-    spin(qapp, 0.2)
-    assert silent.position() == 0
+    spin_until(qapp, lambda: silent.position() == 0, timeout=10)
 
 
 def test_stop_returns_to_zero_in_the_stopped_state(qapp, silent, clips):
     _opened(qapp, silent, clips.with_audio)
     silent.setPosition(1500)
     silent.play()
-    spin(qapp, 0.3)
+    spin_until(qapp, lambda: silent.position() > 1600)
     silent.stop()
     assert silent.state() == QMediaPlayer.StoppedState
+    spin_until(qapp, lambda: silent.position() == 0, timeout=10)
     spin(qapp, 0.3)
     assert silent.position() == 0 and silent.state() == QMediaPlayer.StoppedState
 
@@ -373,8 +401,8 @@ def test_end_of_media_stops_like_qmediaplayer(qapp, silent, clips):
     silent.play()
     spin_until(qapp, lambda: silent.state() == QMediaPlayer.StoppedState, timeout=10)
     silent.play()  # 끝에서 다시 Play — QMediaPlayer처럼 처음부터
-    spin(qapp, 0.2)
-    assert silent.state() == QMediaPlayer.PlayingState and silent.position() < 1500
+    spin_until(qapp, lambda: 0 < silent.position() < 1500, timeout=10)
+    assert silent.state() == QMediaPlayer.PlayingState
     silent.pause()
 
 
@@ -433,9 +461,9 @@ def test_seek_after_the_end_is_kept_by_play(qapp, silent, clips):
     spin_until(qapp, lambda: silent.state() == QMediaPlayer.StoppedState, timeout=10)
     silent.setPosition(2000)
     silent.play()
-    spin(qapp, 0.2)
+    spin_until(qapp, lambda: silent.position() > 2000, timeout=10)
     silent.pause()
-    assert 2000 <= silent.position() < 3000
+    assert 2000 < silent.position() < 3000
 
 
 class _RecordingSeeks:
@@ -467,3 +495,217 @@ def test_seeks_ask_for_zero_tolerance(qapp, silent, clips):
              CoreMedia.CMTimeCompare(after, CoreMedia.kCMTimeZero)) for target, before, after in recorder.seeks] == \
         [(1.234, 0, 0), (0.0, 0, 0), (0.0, 0, 0)]
     silent._player = recorder.player
+
+
+# ---------------------------------------------------------------- 준비 전의 위치 옮기기·정지
+
+
+def test_seek_before_the_item_is_ready_is_kept(qapp, silent, clips):
+    silent.setMedia(_content(clips.with_audio))
+    silent.setPosition(1500)  # 아직 여는 중
+    spin_until(qapp, lambda: _loaded(silent))
+    spin_until(qapp, lambda: silent.position() == 1500, timeout=10)
+    settled(qapp, silent)
+    assert silent.position() == 1500
+
+
+def test_stop_before_the_item_is_ready_leaves_zero(qapp, silent, clips):
+    silent.setMedia(_content(clips.with_audio))
+    silent.setPosition(1500)  # 아직 여는 중 — 뒤이은 stop이 이것을 덮어야 함
+    silent.stop()
+    spin_until(qapp, lambda: _loaded(silent))
+    settled(qapp, silent)
+    assert silent.position() == 0 and silent.state() == QMediaPlayer.StoppedState
+
+
+# ---------------------------------------------------------------- 재생 중 멈춤·실패는 조용하지 않음
+
+
+class _Stalled:
+    """AVPlayer를 감싸 재생 속도·재생기 상태·오류만 바꿔 보여 줌 (재생이 도중에 멈춘 꼴) — 나머지는 그대로 넘김."""
+
+    def __init__(self, player, rate=None, status=None, error=None):
+        self.player = player
+        self._rate, self._status, self._error = rate, status, error
+
+    def rate(self):
+        return self.player.rate() if self._rate is None else self._rate
+
+    def status(self):
+        return self.player.status() if self._status is None else self._status
+
+    def error(self):
+        return self.player.error() if self._error is None else self._error
+
+    def __getattr__(self, name):
+        return getattr(self.player, name)
+
+
+def _stall_lines(err):
+    return [line for line in err.splitlines() if line.startswith("[소리] 재생이 멈춤: ")]
+
+
+def test_rate_falling_to_zero_mid_file_is_reported_once_and_stops(qapp, silent, clips, capsys):
+    _opened(qapp, silent, clips.with_audio)
+    silent.play()
+    spin_until(qapp, lambda: silent.position() > 300)
+    real = silent._player
+    real.pause()  # AVFoundation이 도중에 재생을 멈춘 꼴: 속도 0, 끝이 아님 — 우리 상태는 재생 중
+    capsys.readouterr()
+    spin_until(qapp, lambda: silent.state() == QMediaPlayer.StoppedState, timeout=10)
+    spin(qapp, 0.5)
+    lines = _stall_lines(capsys.readouterr().err)
+    assert len(lines) == 1, lines
+    assert "재생 속도 0" in lines[0] and "항목 오류 없음" in lines[0] and lines[0].endswith("— with_audio.mov"), lines[0]
+    assert not silent._timer.isActive()
+
+
+def test_failed_player_status_mid_file_is_reported_with_its_error(qapp, silent, clips, capsys, avf):
+    import Foundation
+
+    _opened(qapp, silent, clips.with_audio)
+    silent.play()
+    spin_until(qapp, lambda: silent.position() > 300)
+    error = Foundation.NSError.errorWithDomain_code_userInfo_(
+        "AVFoundationErrorDomain", -11819, {Foundation.NSLocalizedDescriptionKey: "Cannot Complete Action"})
+    capsys.readouterr()
+    silent._player = _Stalled(silent._player, status=avf.AVPlayerStatusFailed, error=error)
+    try:
+        spin_until(qapp, lambda: silent.state() == QMediaPlayer.StoppedState, timeout=10)
+        lines = _stall_lines(capsys.readouterr().err)
+        assert len(lines) == 1, lines
+        assert "재생기 오류 Cannot Complete Action (도메인 AVFoundationErrorDomain, 코드 -11819)" in lines[0], lines[0]
+        assert not silent._timer.isActive()
+    finally:
+        silent._player = silent._player.player
+
+
+def test_normal_moments_with_rate_zero_stay_quiet(qapp, silent, clips, capsys):
+    """Play를 항목이 준비되기 전에 누름·재생 중 위치 옮기기·끝에 닿음 — 멈춤 줄이 나오면 안 됨."""
+    import CoreMedia
+
+    capsys.readouterr()
+    silent.setMedia(_content(clips.with_audio))
+    silent.play()  # 아직 여는 중
+    spin_until(qapp, lambda: silent.position() > 300)
+    for target in (2000, 500, 3000):
+        silent.setPosition(target)
+        spin(qapp, 0.15)
+    assert silent.state() == QMediaPlayer.PlayingState
+    duration = round(CoreMedia.CMTimeGetSeconds(silent._player.currentItem().duration()) * 1000)
+    silent.setPosition(duration - 300)
+    spin_until(qapp, lambda: silent.mediaStatus() == QMediaPlayer.EndOfMedia, timeout=10)
+    spin(qapp, 0.5)
+    assert _stall_lines(capsys.readouterr().err) == []
+
+
+# ---------------------------------------------------------------- 타이머 슬롯은 예외를 내보내지 않음
+
+
+def test_poll_exception_is_reported_once_and_polling_stops(qapp, silent, clips, monkeypatch):
+    reports = []
+    monkeypatch.setattr(mac_sound_player.error_window, "report_from_handler",
+                        lambda prefix, context: reports.append((prefix, context, sys.exc_info()[1])))
+    _opened(qapp, silent, clips.with_audio)
+    silent.play()
+
+    def boom():
+        raise RuntimeError("시험용 고장")
+
+    monkeypatch.setattr(silent, "_check_end", boom)
+    silent._poll()  # 슬롯 밖으로 예외가 나오지 않음
+    silent._poll()
+    assert len(reports) == 1 and reports[0][0] == "[소리]" and isinstance(reports[0][2], RuntimeError), reports
+    assert not silent._timer.isActive()
+    silent.play()  # 다시 Play해도 고장 난 확인을 되풀이하지 않음
+    spin(qapp, 0.3)
+    assert len(reports) == 1 and not silent._timer.isActive()
+    silent.pause()
+
+
+# ---------------------------------------------------------------- 창을 닫으면 놓음 (Mac 재생기만)
+
+
+def assert_clean_close(capsys):
+    """창 닫기 정리(_release_resources_on_close)는 예외를 잡아 한 줄만 찍으므로 그 줄이 없고 끝까지 갔는지 봄."""
+    out = capsys.readouterr().out
+    assert "빠른 리소스 정리 완료" in out and "앱 종료 중 오류" not in out, out
+
+
+def test_release_drops_the_item_and_stops_the_timer(qapp, silent, clips):
+    _opened(qapp, silent, clips.with_audio)
+    silent.play()
+    silent.release()
+    assert silent._player.currentItem() is None and not silent._timer.isActive()
+    assert silent.state() == QMediaPlayer.StoppedState and silent.mediaStatus() == QMediaPlayer.NoMedia
+
+
+def test_closing_the_window_releases_the_mac_player(new_player, dialogs, tmp_path, monkeypatch, clips, capsys):  # noqa: F811
+    monkeypatch.setenv(ENV, "avplayer")
+    player = new_player(make_config(str(tmp_path), {}))
+    player._media_volume = 0
+    assert player.open_file("A", clips.with_audio)
+    media = player._media_player
+    capsys.readouterr()
+    player.close()
+    assert_clean_close(capsys)
+    assert media._player.currentItem() is None and not media._timer.isActive()
+
+
+def test_closing_the_window_keeps_the_qmediaplayer_path(new_player, dialogs, tmp_path, monkeypatch, clips, capsys):  # noqa: F811
+    """QMediaPlayer(Windows·킬 스위치)는 닫을 때 예전처럼 stop만 — 미디어를 놓지 않음."""
+    monkeypatch.setenv(ENV, "qt")
+    player = new_player(make_config(str(tmp_path), {}))
+    player._media_volume = 0
+    assert player.open_file("A", clips.with_audio)
+    media = player._media_player
+    capsys.readouterr()
+    player.close()
+    assert_clean_close(capsys)
+    assert isinstance(media, QMediaPlayer) and not media.media().isNull()
+    assert media.state() == QMediaPlayer.StoppedState
+
+
+# ---------------------------------------------------------------- 앱의 진짜 흐름 (Mac 기본 = 이 재생기)
+
+
+def test_app_flow_with_the_mac_player(new_player, dialogs, tmp_path, monkeypatch, clips, qapp):  # noqa: F811
+    """영상 A 열기 → 재생 → 일시정지 → 정지 → 시퀀스 A(소리를 놓음) → 다른 영상 → 창 닫기를 진짜 VideoPlayer로."""
+    from tests.test_sequence_capture import make_seq
+
+    monkeypatch.setenv(ENV, "avplayer")
+    player = new_player(make_config(str(tmp_path), {}))
+    player._media_volume = 0  # 소리가 나지 않게
+
+    assert player.open_file("A", clips.with_audio)
+    media = player._media_player
+    assert isinstance(media, mac_sound_player.MacSoundPlayer) and media.volume() == 0
+    spin_until(qapp, lambda: _loaded(media))
+    assert media.state() == QMediaPlayer.StoppedState
+
+    player.play_video()
+    assert media.state() == QMediaPlayer.PlayingState
+    spin_until(qapp, lambda: media.position() > 400)
+
+    player.pause_video()
+    assert media.state() == QMediaPlayer.PausedState
+    settled(qapp, media)
+    held = media.position()
+    spin(qapp, 0.4)
+    assert media.position() == held > 400
+
+    player.stop_video()
+    assert media.state() == QMediaPlayer.StoppedState
+    spin_until(qapp, lambda: media.position() == 0, timeout=10)
+
+    assert player.open_file("A", make_seq(str(tmp_path / "shots"), "tk1", range(1, 7)))
+    assert player._media_player is media  # 새로 만들지 않음
+    assert media.mediaStatus() == QMediaPlayer.NoMedia and media._player.currentItem() is None
+    assert media.state() == QMediaPlayer.StoppedState and media.position() == 0
+
+    assert player.open_file("A", clips.no_audio)
+    spin_until(qapp, lambda: _loaded(media))
+    assert media._name == "no_audio.mov" and media.state() == QMediaPlayer.StoppedState
+
+    player.close()
+    assert media._player.currentItem() is None and not media._timer.isActive()

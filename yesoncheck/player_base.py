@@ -133,6 +133,7 @@ class VideoPlayerBase(PlayerHoverThumbsMixin, PlayerTransportMixin, PlayerToolsM
         self._user_file_problem_keys = set()
         # 소리 재생기(QMediaPlayer — Mac은 MacSoundPlayer)는 처음 쓸 때 만듦 (mediaPlayer 속성) — Windows에서 처음 만들 때 8초쯤 걸림
         self._media_player = None
+        self._media_player_mac = False  # 소리 재생기가 Mac의 MacSoundPlayer인가 (창을 닫을 때 놓음)
         self._media_volume = START_VOLUME  # 재생기를 만들기 전에 정한 볼륨 — 만들 때 재생기에 줌 (처음 50)
         self.media_player_create_seconds = None  # 재생기를 만드는 데 걸린 초 (만든 뒤에 채움)
         self._shared_config_load = None  # 실행 중인 공유 설정 불러오기 (SharedConfigLoad)
@@ -350,6 +351,7 @@ class VideoPlayerBase(PlayerHoverThumbsMixin, PlayerTransportMixin, PlayerToolsM
             finally:
                 QApplication.restoreOverrideCursor()
             self._media_player = player
+            self._media_player_mac = avplayer
             if not avplayer:  # 새 재생기는 [소리] 줄을 스스로 남김
                 self._media_player_log = media_player_log.attach(player)  # 출력 장치·상태·오류를 [소리] 줄로 (Windows 11 소리 조사, 2026-11-09)
             self.media_player_create_seconds = time.perf_counter() - started
@@ -1592,6 +1594,8 @@ class VideoPlayerBase(PlayerHoverThumbsMixin, PlayerTransportMixin, PlayerToolsM
             # 미디어 플레이어 정리 (만든 적이 없으면 만들지 않음 — mediaPlayer 속성은 처음 쓸 때 만듦)
             if getattr(self, '_media_player', None) is not None:
                 self._media_player.stop()
+                if self._media_player_mac:  # (Mac) AVPlayer·항목을 창이 GC될 때까지 쥐지 않게 바로 놓음 — QMediaPlayer 길은 예전 그대로
+                    self._media_player.release()
             
             # 타이머 정리
             if hasattr(self, 'timer') and self.timer.isActive():
