@@ -558,11 +558,12 @@ def test_bring_window_forward_leaves_an_open_modal_dialog_active(qapp):
         window.show()
         dialog.setModal(True)
         dialog.show()
-        process_events()
+        wait_until(lambda: QApplication.activeWindow() is dialog)  # 띄운 직후에는 대화 상자가 활성
         assert QApplication.activeModalWidget() is dialog
         app_module.bring_window_forward(window)
         process_events()
-        assert QApplication.activeWindow() is dialog
+        wait_until(lambda: QApplication.activeWindow() is dialog)  # (고치기 전에는 메인 창이 활성으로 넘어갔음)
+        assert QApplication.activeWindow() is not window
     finally:
         dialog.close()
         window.close()
