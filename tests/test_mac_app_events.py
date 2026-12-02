@@ -6,6 +6,11 @@
   설치(installEventFilter)는 대역 앱으로 확인 — 진짜 이벤트 전달은 빌드 앱에서 확인(모듈 설명).
 - reopen 처리기: Mac에서 자기 자신에게 'aevt'/'rapp' Apple Event를 보내면 등록된 처리기(Objective-C 객체 → IMP)로
   동기 전달된다 — 등록·IMP·콜백을 끝까지 탄다(화면 없는 offscreen에서도).
+- 누가 보낸 rapp인가 (2026-12-02 — 사용자: "독에 있는 아이콘 클릭하면 다시 앱이 실행되잖아. 이건 불편하니까 이 기능만 빼줘. 독 아이콘
+  선택하면 떠 있는 앱만 제일 앞으로 나오면 돼" + "앱 아이콘 더블클릭 시에는 멀티 실행되는 건 기존대로"): rapp를 **Dock이 보냈으면**(Dock
+  아이콘 클릭 — 이벤트의 보낸 프로세스가 Dock) 새 창을 띄우지 않고 `on_dock_click`(떠 있는 창을 앞으로), 그 밖(Finder에서 앱 아이콘
+  더블클릭·`open`·Spotlight 등)은 예전처럼 `on_reopen`(빈 새 창). 시험이 자기에게 보낸 rapp는 보낸 쪽이 이 프로세스라 '그 밖' —
+  Dock이 보낸 경우는 판정 함수(`sent_by_dock`)를 바꿔 끼워 봄(진짜 Dock 클릭은 화면이 있어야 함 — 진짜 앱으로 확인).
 """
 
 import ctypes
@@ -77,20 +82,21 @@ def wait_until(condition, timeout=10.0):
 
 @pytest.fixture
 def calls():
-    """라우터 콜백 기록: here(이 창에 연 파일), spawned(on_open_files에 넘긴 목록), reopens, registered(reopen 처리기 등록)."""
-    return SimpleNamespace(here=[], spawned=[], reopens=[], registered=[])
+    """라우터 콜백 기록: here(이 창에 연 파일), spawned(on_open_files에 넘긴 목록), reopens(Dock이 아닌 다시 실행),
+    dock_clicks(Dock 아이콘 클릭), registered(reopen 처리기 등록 — 넘긴 콜백 둘)."""
+    return SimpleNamespace(here=[], spawned=[], reopens=[], dock_clicks=[], registered=[])
 
 
 @pytest.fixture
 def fake_register(monkeypatch, calls):
     """reopen 처리기 등록(Objective-C)을 기록으로 바꿈 — 라우터 시험이 모든 플랫폼에서 같게."""
-    monkeypatch.setattr(mac_app_events, "register_reopen_handler", calls.registered.append)
+    monkeypatch.setattr(mac_app_events, "register_reopen_handler", lambda *callbacks: calls.registered.append(callbacks))
 
 
 def make_router(calls, argv_files, platform="darwin"):
     app = FakeApp()
-    router = mac_app_events.install(app, lambda: calls.reopens.append("reopen"), calls.spawned.append, argv_files,
-                                    platform=platform)
+    router = mac_app_events.install(app, lambda: calls.reopens.append("reopen"), lambda: calls.dock_clicks.append("dock"),
+                                    calls.spawned.append, argv_files, platform=platform)
     return app, router
 
 
@@ -103,7 +109,7 @@ def test_router_before_ready_first_file_here_rest_spawned(qapp, calls, fake_regi
     assert calls.here == [] and calls.spawned == [] and calls.registered == []  # 창을 보이기 전에는 모아만 둠
 
     router.ready(calls.here.append)
-    assert len(calls.registered) == 1  # reopen 처리기는 ready 안에서 동기로 (AppKit finishLaunching 뒤)
+    assert len(calls.registered) == 1 and len(calls.registered[0]) == 2  # reopen 처리기는 ready 안에서 동기로 — 콜백 둘(다시 실행·Dock 클릭)
     assert calls.here == [] and calls.spawned == []  # 여는 일은 Qt 루프에서 (launch가 먼저 예약한 일 뒤)
     process_events()
     assert calls.here == [a] and calls.spawned == [[b, c]] and calls.reopens == []  # 받은 차례 그대로
@@ -200,25 +206,86 @@ def send_reopen_to_self():
 
 @MAC_ONLY
 def test_reopen_handler_dispatch_calls_callback(qapp, calls):
-    """진짜 처리기: ready가 등록 → rapp → Objective-C 처리기 객체의 IMP → (Qt 루프에서) on_reopen 한 번."""
+    """진짜 처리기: ready가 등록 → rapp → Objective-C 처리기 객체의 IMP → (Qt 루프에서) on_reopen 한 번. 자기에게 보낸 rapp는
+    보낸 쪽이 Dock이 아니므로(앱 아이콘 더블클릭·open과 같은 갈래) 예전처럼 on_reopen — on_dock_click은 불리지 않음."""
     app, router = make_router(calls, [])
     router.ready(calls.here.append)
     send_reopen_to_self()
     assert calls.reopens == []  # IMP는 일을 Qt 루프로 미루고 바로 돌아옴 (AppKit의 Apple Event 처리를 막지 않게)
     process_events()
-    assert calls.reopens == ["reopen"] and calls.spawned == [] and calls.here == []
+    assert calls.reopens == ["reopen"] and calls.spawned == [] and calls.here == [] and calls.dock_clicks == []
 
     send_reopen_to_self()
     send_reopen_to_self()
     process_events()
-    assert calls.reopens == ["reopen"] * 3  # Apple Event 하나에 정확히 한 번
+    assert calls.reopens == ["reopen"] * 3 and calls.dock_clicks == []  # Apple Event 하나에 정확히 한 번
 
     # 다시 등록하면 콜백만 바뀜 (Objective-C 처리기 객체·클래스는 프로세스에 하나)
     other = []
-    mac_app_events.register_reopen_handler(lambda: other.append("other"))
+    mac_app_events.register_reopen_handler(lambda: other.append("other"), lambda: other.append("dock"))
     send_reopen_to_self()
     process_events()
     assert other == ["other"] and calls.reopens == ["reopen"] * 3
+
+
+@MAC_ONLY
+def test_reopen_sent_by_the_dock_brings_the_window_forward_instead(qapp, calls, monkeypatch):
+    """Dock 아이콘 클릭(rapp를 보낸 프로세스가 Dock): 새 창을 띄우지 않고 on_dock_click 한 번. 판정 함수에는 이벤트에서 읽은
+    보낸 쪽 pid가 감 — 자기에게 보낸 이벤트라 이 프로세스의 pid (ctypes로 'spid' 속성을 읽는 길을 끝까지 탐)."""
+    asked = []
+    monkeypatch.setattr(mac_app_events, "sent_by_dock", lambda pid: asked.append(pid) or True)
+    app, router = make_router(calls, [])
+    router.ready(calls.here.append)
+    send_reopen_to_self()
+    assert calls.dock_clicks == []  # 이것도 Qt 루프로 미룸
+    process_events()
+    assert calls.dock_clicks == ["dock"] and calls.reopens == [] and calls.spawned == []
+    assert asked == [os.getpid()]
+
+    send_reopen_to_self()
+    process_events()
+    assert calls.dock_clicks == ["dock"] * 2 and calls.reopens == []
+
+
+DOCK = "/System/Library/CoreServices/Dock.app/Contents/MacOS/Dock"
+
+
+def test_sent_by_dock_is_decided_by_the_senders_executable():
+    """보낸 프로세스의 실행 파일이 macOS의 Dock일 때만 Dock 클릭. 보낸 쪽을 모르거나(pid 없음) 이미 끝났거나(`open` 명령 — 보내고 곧
+    끝남) 들여다볼 수 없으면 Dock이 아님(→ 예전처럼 새 창; Dock은 늘 떠 있는 이 사용자의 프로세스라 그런 일이 없음)."""
+    import psutil
+
+    def gone(pid):
+        raise psutil.NoSuchProcess(pid)
+
+    def denied(pid):
+        raise psutil.AccessDenied(pid)
+
+    assert mac_app_events.sent_by_dock(842, process_exe=lambda pid: DOCK) is True
+    assert mac_app_events.sent_by_dock(1933, process_exe=lambda pid: "/usr/bin/open") is False
+    assert mac_app_events.sent_by_dock(77, process_exe=lambda pid: "/System/Library/CoreServices/Finder.app/Contents/MacOS/Finder") is False
+    assert mac_app_events.sent_by_dock(55, process_exe=lambda pid: "/Users/me/Dock") is False  # 이름만 같은 다른 프로그램
+    assert mac_app_events.sent_by_dock(1933, process_exe=gone) is False
+    assert mac_app_events.sent_by_dock(1, process_exe=denied) is False
+    assert mac_app_events.sent_by_dock(None, process_exe=lambda pid: DOCK) is False
+
+    def broken(pid):
+        raise RuntimeError("예상 못 한 오류")
+
+    with pytest.raises(RuntimeError):  # 그 밖의 오류는 삼키지 않음 (처리기가 오류 창으로 알림)
+        mac_app_events.sent_by_dock(3, process_exe=broken)
+
+
+@MAC_ONLY
+def test_the_real_dock_process_is_recognized():
+    """이 Mac에서 돌고 있는 진짜 Dock을 psutil로 찾아 그 pid가 Dock으로 판정되는지 (실행 파일 경로가 macOS마다 같은지의 확인)."""
+    import psutil
+
+    docks = [p.pid for p in psutil.process_iter(["name"]) if p.info["name"] == "Dock"]
+    if not docks:
+        pytest.skip("이 로그인 세션에 Dock 프로세스가 없음 (화면 없는 세션)")
+    assert all(mac_app_events.sent_by_dock(pid) for pid in docks)
+    assert mac_app_events.sent_by_dock(os.getpid()) is False
 
 
 @MAC_ONLY
@@ -231,7 +298,7 @@ def test_reopen_callback_failure_shows_error_window(qapp, dialogs, capsys):
         raise RuntimeError("새 YesonCheck 창을 띄우지 못했습니다 — open이 종료 코드 1로 끝났습니다.\n"
                            "명령: /usr/bin/open -n /Applications/YesonCheck_Autocut.app\n출력: (시험)")
 
-    mac_app_events.register_reopen_handler(failing_spawn)
+    mac_app_events.register_reopen_handler(failing_spawn, lambda: None)
     send_reopen_to_self()
     wait_until(lambda: dialogs.criticals)
     [text] = dialogs.criticals
@@ -241,6 +308,31 @@ def test_reopen_callback_failure_shows_error_window(qapp, dialogs, capsys):
     send_reopen_to_self()
     wait_until(lambda: len(dialogs.criticals) == 2)
     assert len(attempts) == 2
+
+
+@MAC_ONLY
+def test_dock_click_failures_show_an_error_window(qapp, dialogs, monkeypatch, capsys):
+    """Dock 클릭 처리가 실패하면(창을 앞으로 가져오다 오류, 또는 누가 보냈는지 알아내다 예상 못 한 오류) 기록과 오류 창 — 앱은 그대로."""
+    def failing_raise():
+        raise RuntimeError("창을 올리지 못함 (시험)")
+
+    monkeypatch.setattr(mac_app_events, "sent_by_dock", lambda pid: True)
+    mac_app_events.register_reopen_handler(lambda: None, failing_raise)
+    send_reopen_to_self()
+    wait_until(lambda: dialogs.criticals)
+    assert dialogs.criticals[0].startswith(mac_app_events.DOCK_CLICK_FAILED_TEXT) and "창을 올리지 못함 (시험)" in dialogs.criticals[0]
+
+    def broken_lookup(pid):
+        raise RuntimeError("보낸 쪽을 알 수 없음 (시험)")
+
+    spawned = []
+    monkeypatch.setattr(mac_app_events, "sent_by_dock", broken_lookup)
+    mac_app_events.register_reopen_handler(lambda: spawned.append("new"), lambda: spawned.append("dock"))
+    send_reopen_to_self()
+    wait_until(lambda: len(dialogs.criticals) == 2)
+    process_events()
+    assert "보낸 쪽을 알 수 없음 (시험)" in dialogs.criticals[1] and spawned == []  # 모르는 채 어느 쪽도 하지 않음
+    assert "보낸 쪽을 알 수 없음 (시험)" in capsys.readouterr().err
 
 
 def test_install_off_mac_routes_files_only(qapp, calls, fake_register, tmp_path):
@@ -265,7 +357,7 @@ def test_router_open_failure_shows_error_window_and_keeps_routing(qapp, calls, f
                            f"명령: /usr/bin/open -n /Applications/YesonCheck_Autocut.app --args {files[0]}\n출력: (시험)")
 
     app = FakeApp()
-    router = mac_app_events.install(app, calls.reopens.append, failing_spawn, [], platform="darwin")
+    router = mac_app_events.install(app, calls.reopens.append, calls.dock_clicks.append, failing_spawn, [], platform="darwin")
     router.ready(calls.here.append)
     app.deliver(FileOpenEvent(a))
     wait_until(lambda: dialogs.criticals)
@@ -291,7 +383,7 @@ def test_ready_reports_reopen_registration_failure_and_still_opens_files(qapp, c
     """reopen 처리기를 등록하지 못해도(예상 못 한 오류) 창은 쓰게: 오류 창 + 받은 파일은 그대로 엶."""
     a = str(tmp_path / "a.mov")
 
-    def broken(callback):
+    def broken(*callbacks):
         raise RuntimeError("objc 시험 실패")
 
     monkeypatch.setattr(mac_app_events, "register_reopen_handler", broken)
@@ -358,10 +450,11 @@ def launch_env(monkeypatch):
     installed = []
     real_install = mac_app_events.install
 
-    def recording_install(app, on_reopen, on_open_files, argv_files, **kwargs):
+    def recording_install(app, on_reopen, on_dock_click, on_open_files, argv_files, **kwargs):
         events.append("install")
-        installed.append(SimpleNamespace(on_reopen=on_reopen, on_open_files=on_open_files, argv_files=argv_files))
-        router = real_install(app, on_reopen, on_open_files, argv_files, **kwargs)
+        installed.append(SimpleNamespace(on_reopen=on_reopen, on_dock_click=on_dock_click, on_open_files=on_open_files,
+                                         argv_files=argv_files))
+        router = real_install(app, on_reopen, on_dock_click, on_open_files, argv_files, **kwargs)
         real_ready = router.ready
 
         def recording_ready(open_here):
@@ -381,7 +474,7 @@ def launch_env(monkeypatch):
         return False
 
     monkeypatch.setattr(mac_app_events, "install", recording_install)
-    monkeypatch.setattr(mac_app_events, "register_reopen_handler", lambda callback: events.append("register"))
+    monkeypatch.setattr(mac_app_events, "register_reopen_handler", lambda *callbacks: events.append("register"))
     monkeypatch.setattr(app_module, "QSplashScreen", RecordingSplash)
     monkeypatch.setattr(app_module, "update_in_progress_at_start", update_check)
     monkeypatch.setattr(app_module, "VideoPlayer",
@@ -422,12 +515,50 @@ def test_launch_opens_first_file_here_and_spawns_the_rest(qapp, launch_env, tmp_
 
 
 def test_launch_reopen_and_later_files_spawn_new_windows(qapp, launch_env):
-    """install에 넘기는 콜백: reopen(Dock 클릭·앱 다시 열기) → 파일 없는 새 창, 켜진 뒤 연 파일 → 그 파일의 새 창."""
+    """install에 넘기는 콜백: 앱 다시 실행(앱 아이콘 더블클릭 등 — Dock이 아닌 reopen) → 파일 없는 새 창, 켜진 뒤 연 파일 → 그 파일의 새 창."""
     assert launch_env.app.launch(["yesoncheck"]) == 0
     [installed] = launch_env.installed
     installed.on_reopen()
-    installed.on_open_files(["/Volumes/USA_DB/FL_901 컷/장면 #3.mov"])
-    assert launch_env.spawned == [[], ["/Volumes/USA_DB/FL_901 컷/장면 #3.mov"]]
+    installed.on_open_files(["/projects/MyShow 901 cut/scene #3.mov"])
+    assert launch_env.spawned == [[], ["/projects/MyShow 901 cut/scene #3.mov"]]
+
+
+def test_launch_dock_click_brings_the_window_forward_without_a_new_window(qapp, launch_env):
+    """install에 넘기는 Dock 클릭 콜백: 새 창을 띄우지 않고 이 창을 앞으로 — 내려 둔(최소화한) 창이면 올림 (사용자 2026-12-02
+    "독 아이콘 선택하면 떠 있는 앱만 제일 앞으로 나오면 돼"). 처리기를 바꾸면 AppKit이 내려 둔 창을 올려 주지 않아 앱이 직접 함."""
+    assert launch_env.app.launch(["yesoncheck"]) == 0
+    [installed] = launch_env.installed
+    [player] = launch_env.created
+    player.showMinimized()
+    process_events()
+    assert player.isMinimized()
+
+    installed.on_dock_click()
+    process_events()
+    assert not player.isMinimized() and player.isVisible()
+    assert launch_env.spawned == []
+
+    installed.on_dock_click()  # 떠 있는 창에서 한 번 더 — 그대로 (새 창 없음)
+    process_events()
+    assert not player.isMinimized() and launch_env.spawned == []
+
+
+def test_bring_window_forward_keeps_a_maximized_window_maximized(qapp):
+    """내려 둔 창을 올릴 때 내리기 전의 모양(최대화·전체 화면)으로 — showNormal로 보통 크기가 되지 않게."""
+    from yesoncheck import app as app_module
+
+    window = QWidget()
+    try:
+        window.showMaximized()
+        process_events()
+        window.showMinimized()
+        process_events()
+        assert window.isMinimized()
+        app_module.bring_window_forward(window)
+        process_events()
+        assert not window.isMinimized() and window.isMaximized()
+    finally:
+        window.close()
 
 
 def test_launch_spawn_failure_shows_error_and_keeps_window(qapp, launch_env, dialogs, monkeypatch, tmp_path):

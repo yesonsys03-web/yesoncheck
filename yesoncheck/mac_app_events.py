@@ -1,6 +1,6 @@
-"""앱 다시 열기(Mac 'reopen')와 파일 열기 받기 — 새 창(앱 프로세스)으로 보냄 (설계 3-1·3-2).
+"""앱 다시 열기(Mac 'reopen')와 파일 열기 받기 — 새 창(앱 프로세스)으로 보냄, Dock 아이콘 클릭만 떠 있는 창을 앞으로 (설계 3-1·3-2).
 
-`install(app, on_reopen, on_open_files, argv_files)`를 QApplication을 만든 바로 다음에 부르고, 창을 보인 뒤
+`install(app, on_reopen, on_dock_click, on_open_files, argv_files)`를 QApplication을 만든 바로 다음에 부르고, 창을 보인 뒤
 `FileOpenRouter.ready(open_here)`를 부른다(app.launch).
 
 - 받은 파일: 시작 인자(argv) + ready 전에 온 파일 열기 이벤트(`QFileOpenEvent`, Mac)를 받은 차례대로 모았다가 ready 때 첫
@@ -8,16 +8,29 @@
   이벤트마다 `on_open_files([파일])` — 이 창이나 다른 창에 열린 영상이어도 새 창("무조건 새 창").
 - 시작 인자와 같은 파일의 이벤트: 시작 중(ready 전)에만, 시작 인자 하나가 이벤트 하나만 흡수(한 번만 엶). 비교 키는
   `unicodedata.normalize("NFC", os.path.realpath(p))`. 실험에서는 이런 중복이 한 번도 없었다(아래) — 안전망.
-- Mac: ready 안에서 'aevt'/'rapp'(kAEReopenApplication — Dock 아이콘 클릭, 켜져 있을 때 Finder·Launchpad·Spotlight로 앱을
-  다시 실행) 처리기를 등록 → `on_reopen()`(→ new_window.spawn([]), 빈 새 창). 모든 창(프로세스)이 등록한다.
+- Mac: ready 안에서 'aevt'/'rapp'(kAEReopenApplication — Dock 아이콘 클릭, 켜져 있을 때 Finder·Spotlight 등으로 앱을
+  다시 실행) 처리기를 등록. 모든 창(프로세스)이 등록한다. **누가 보냈는지로 가름**(2026-12-02 — 아래 'Dock 클릭'):
+  rapp를 보낸 프로세스가 Dock이면(Dock 아이콘 클릭) `on_dock_click()`(→ app.bring_window_forward — 새 창 없이 떠 있는 창을
+  앞으로), 그 밖(Finder에서 앱 아이콘 더블클릭·`open`·Spotlight …)이면 `on_reopen()`(→ new_window.spawn([]), 빈 새 창).
 - Mac이 아니면 파일만 나눈다(이벤트 필터도 Apple Event도 없음 — Objective-C 런타임을 불러오지 않음). Windows에서 여러
   파일을 한 명령으로 받은 경우도 첫 파일은 이 창, 나머지는 새 창.
-- 콜백(open_here·on_open_files·on_reopen)은 Qt 루프에서 부른다(QTimer.singleShot(0) — 모달 대화 상자가 떠 있어도 그 안에서
+- 콜백(open_here·on_open_files·on_reopen·on_dock_click)은 Qt 루프에서 부른다(QTimer.singleShot(0) — 모달 대화 상자가 떠 있어도 그 안에서
   돎). 실패하면 바로 기록(stderr — 빌드 앱은 기록 파일)에 트레이스백(new_window의 RuntimeError면 명령·출력)을 남기고, 오류 창은
   Qt 루프에서 error_window로(빌드 앱은 앱의 예외 창 — 기록 파일 경로가 붙고 한 번에 하나만, 트레이스백은 끝 부분만이고 무엇이
   실패했는지는 그대로) — 이 창은 그대로. PyQt5는 eventFilter 같은 가상 함수·Qt 루프의 일에서 빠져나간 예외로 프로세스를
   끝내고(qFatal — 소스 실행), ctypes는 IMP에서 빠져나간 예외를 한 줄 남기고 버리므로, 모두 안에서 잡아 같은 방법으로 보인다.
   알리다 또 실패하면(기록 파일 쓰기·오류 창) 원래 stderr(sys.__stderr__)에 남긴다(_report_error·_last_resort).
+
+Dock 클릭 (2026-12-02 — 사용자: "독에 있는 아이콘 클릭하면 다시 앱이 실행되잖아. 이건 불편하니까 이 기능만 빼줘. 독 아이콘 선택하면
+떠 있는 앱만 제일 앞으로 나오면 돼" + "앱 아이콘 더블클릭 시에는 멀티 실행되는 건 기존대로"). 1.2.0 ~ 2.2.0은 rapp마다 빈 새 창을 띄웠다.
+실험(macOS 26.2 x86_64 — 셸 스크립트 실행 파일을 둔 실험 번들 + PyObjC로 rapp의 속성을 기록):
+- rapp의 'spid'(keySenderPIDAttr — 보낸 프로세스의 pid)가 갈린다: Dock 타일을 누르면(접근성 '누르기' 2번) Dock 프로세스
+  (`/System/Library/CoreServices/Dock.app/…/Dock`, 인자 `{ ~'frnt':1, 'disp':… }`), `open <번들>`·`open -a <번들>`은 그 `open`
+  프로세스(인자 `{ 'aapd':1 }` — 받을 때는 이미 끝나 있음). Finder 더블클릭·Spotlight는 보내 보지 않았다(같은 LaunchServices 길 — 보낸
+  쪽이 Dock일 까닭이 없음). **Dock이 보냈다고 확인된 것만 Dock 클릭**이고 나머지는(보낸 쪽을 모르거나 이미 끝났어도) 예전처럼 새 창.
+  (알고 둔 것: Launchpad가 Dock 프로세스의 일부인 macOS(15 이하)에서는 Launchpad로 다시 실행해도 Dock 클릭으로 보일 수 있음 — 확인 못 함.)
+- 처리기를 바꿔 두어도 **앱을 앞으로 가져오는 일은 macOS가 한다**(뒤에 있던 실험 앱이 Dock 누름에 Active가 됨). 내려 둔(최소화한)
+  창은 올라오지 않는다(AppKit 기본 처리기의 일) → `on_dock_click`이 직접 올린다.
 
 Step 1 실험 (2026-10-21, macOS 26.2 x86_64, PyQt5 5.15.11 / Qt 5.15.14, PyInstaller 6.14.1 onedir `argv_emulation`, 진짜 앱
 spec 모양의 실험 앱 — 빌드 앱과 소스 실행):
@@ -61,7 +74,7 @@ import os
 import sys
 import traceback
 import unicodedata
-from ctypes import CFUNCTYPE, c_bool, c_char_p, c_size_t, c_uint32, c_void_p
+from ctypes import CFUNCTYPE, c_bool, c_char_p, c_int32, c_size_t, c_uint32, c_void_p
 from typing import Callable
 
 from PyQt5.QtCore import QEvent, QObject, QTimer
@@ -69,13 +82,17 @@ from PyQt5.QtCore import QEvent, QObject, QTimer
 from yesoncheck import error_window
 
 LOG_PREFIX = "[앱 이벤트]"  # 기록 줄의 머리 (_report_error)
-REOPEN_FAILED_TEXT = "Dock 클릭·앱 다시 열기로 새 YesonCheck 창을 띄우지 못했습니다."
-REGISTER_FAILED_TEXT = "Dock 클릭·앱 다시 열기로 새 창을 띄우는 기능을 켜지 못했습니다 (이 창은 그대로 쓸 수 있습니다)."
+REOPEN_FAILED_TEXT = "앱 다시 열기로 새 YesonCheck 창을 띄우지 못했습니다."
+DOCK_CLICK_FAILED_TEXT = "Dock 아이콘 클릭으로 YesonCheck 창을 앞으로 가져오지 못했습니다."
+REOPEN_SENDER_FAILED_TEXT = "Dock 아이콘 클릭인지 앱 다시 열기인지 알아내지 못해 아무것도 하지 않았습니다."
+REGISTER_FAILED_TEXT = "Dock 클릭·앱 다시 열기를 받는 기능을 켜지 못했습니다 (이 창은 그대로 쓸 수 있습니다)."
 FILE_OPEN_FAILED_TEXT = "파일 열기(Finder 더블클릭·다음으로 열기)를 처리하지 못했습니다."
 
 # Apple Event 종류 (AEEventClass·AEEventID — 네 글자 UInt32)
 K_CORE_EVENT_CLASS = int.from_bytes(b"aevt", "big")  # kCoreEventClass
 K_AE_REOPEN_APPLICATION = int.from_bytes(b"rapp", "big")  # kAEReopenApplication
+K_SENDER_PID_ATTR = int.from_bytes(b"spid", "big")  # keySenderPIDAttr — 이벤트를 보낸 프로세스의 pid (AEKeyword)
+DOCK_EXECUTABLE = "/System/Library/CoreServices/Dock.app/Contents/MacOS/Dock"  # macOS의 Dock (rapp를 보낸 쪽이 이것이면 Dock 클릭)
 
 _LIBOBJC = "/usr/lib/libobjc.A.dylib"
 _FOUNDATION = "/System/Library/Frameworks/Foundation.framework/Foundation"  # NSAppleEventManager
@@ -93,10 +110,11 @@ def path_key(path: str) -> str:
 class FileOpenRouter(QObject):
     """받은 파일을 이 창·새 창으로 나눔 (모듈 설명). install이 만들고, Mac이면 QApplication의 이벤트 필터."""
 
-    def __init__(self, on_reopen: Callable[[], None], on_open_files: Callable[[list[str]], None],
-                 argv_files: list[str], platform: str):
+    def __init__(self, on_reopen: Callable[[], None], on_dock_click: Callable[[], None],
+                 on_open_files: Callable[[list[str]], None], argv_files: list[str], platform: str):
         super().__init__()
         self._on_reopen = on_reopen
+        self._on_dock_click = on_dock_click
         self._on_open_files = on_open_files
         self._platform = platform
         self._waiting = list(argv_files)  # ready 전: 받은 차례대로 (시작 인자 먼저)
@@ -141,7 +159,7 @@ class FileOpenRouter(QObject):
         files, self._waiting, self._absorbable = self._waiting, [], []
         if self._platform == "darwin":
             try:
-                register_reopen_handler(self._on_reopen)
+                register_reopen_handler(self._on_reopen, self._on_dock_click)
             except Exception:
                 _report_error(REGISTER_FAILED_TEXT)
         if not files:
@@ -153,13 +171,14 @@ class FileOpenRouter(QObject):
             _later(f"영상을 새 창으로 열지 못했습니다: {rest}", self._on_open_files, rest)
 
 
-def install(app, on_reopen: Callable[[], None], on_open_files: Callable[[list[str]], None], argv_files: list[str],
+def install(app, on_reopen: Callable[[], None], on_dock_click: Callable[[], None],
+            on_open_files: Callable[[list[str]], None], argv_files: list[str],
             platform: str = sys.platform) -> FileOpenRouter:
     """QApplication을 만든 바로 다음에 (스플래시의 processEvents·업데이트 확인보다 먼저 — 그사이 온 파일 열기를 놓치지 않게).
 
     Mac이면 파일 열기 이벤트 필터를 app에 걸고, 그 밖에는 시작 인자만 나누는 라우터. 돌려받은 라우터는 앱이 끝날 때까지
     붙잡아 둘 것(지워지면 필터도 빠짐)."""
-    router = FileOpenRouter(on_reopen, on_open_files, argv_files, platform)
+    router = FileOpenRouter(on_reopen, on_dock_click, on_open_files, argv_files, platform)
     if platform == "darwin":
         app.installEventFilter(router)
     return router
@@ -214,6 +233,27 @@ def _last_resort(message: str) -> None:
 # ---- Mac: 'aevt'/'rapp' 처리기 (ctypes — PyObjC 없음) ----
 
 
+def sent_by_dock(pid, process_exe: Callable[[int], str] = None) -> bool:
+    """rapp를 보낸 프로세스(pid — 이벤트의 'spid' 속성, 없으면 None)가 macOS의 Dock인지 = Dock 아이콘 클릭인지.
+
+    실행 파일 경로가 DOCK_EXECUTABLE일 때만 True. 보낸 쪽을 모르거나(None), 이미 끝났거나(`open` 명령은 보내고 곧 끝남 —
+    psutil.NoSuchProcess), 들여다볼 수 없으면(AccessDenied — 다른 사용자의 프로세스) Dock이 아님 → 부른 쪽이 예전처럼 새 창을 띄움
+    (Dock은 늘 떠 있는 이 사용자의 프로세스라 그 둘이 아님; 까닭은 기록에 한 줄). 그 밖의 오류는 그대로 올림.
+    process_exe: pid → 실행 파일 경로 (시험용 — 기본 psutil)."""
+    if pid is None:
+        return False
+    import psutil
+
+    if process_exe is None:
+        def process_exe(sender):
+            return psutil.Process(sender).exe()
+    try:
+        return process_exe(pid) == DOCK_EXECUTABLE
+    except (psutil.NoSuchProcess, psutil.AccessDenied) as exc:
+        print(f"[앱 다시 열기] 보낸 프로세스({pid})를 확인하지 못함 — Dock이 아닌 것으로 봄: {type(exc).__name__}", flush=True)
+        return False
+
+
 class _ObjCRuntime:
     """Objective-C 런타임 함수 (Mac에서 처음 쓸 때 한 번 불러옴 — 다른 플랫폼에서는 불러오지 않음).
 
@@ -240,6 +280,10 @@ class _ObjCRuntime:
         # -(void)setEventHandler:(id)h andSelector:(SEL)s forEventClass:(AEEventClass)c andEventID:(AEEventID)i
         self.send_set_handler = CFUNCTYPE(None, c_void_p, c_void_p, c_void_p, c_void_p, c_uint32, c_uint32)(
             self.msg_send)
+        # -(NSAppleEventDescriptor *)attributeDescriptorForKeyword:(AEKeyword)k
+        self.send_attribute = CFUNCTYPE(c_void_p, c_void_p, c_void_p, c_uint32)(self.msg_send)
+        # -(SInt32)int32Value
+        self.send_int32 = CFUNCTYPE(c_int32, c_void_p, c_void_p)(self.msg_send)
 
     def cls(self, name: bytes) -> int:
         found = self.lib.objc_getClass(name)
@@ -257,7 +301,8 @@ class _ReopenHandler:
 
     def __init__(self, runtime: _ObjCRuntime):
         self.runtime = runtime
-        self.callback = None
+        self.on_reopen = None
+        self.on_dock_click = None
         self.imp = _REOPEN_IMP_TYPE(self._imp)
         rt = runtime
         cls = rt.lib.objc_allocateClassPair(rt.cls(b"NSObject"), _HANDLER_CLASS_NAME, 0)
@@ -270,8 +315,9 @@ class _ReopenHandler:
         if not self.object:
             raise RuntimeError(f"[[{_HANDLER_CLASS_NAME.decode()} alloc] init]이 nil입니다")
 
-    def register(self, callback: Callable[[], None]) -> None:
-        self.callback = callback
+    def register(self, on_reopen: Callable[[], None], on_dock_click: Callable[[], None]) -> None:
+        self.on_reopen = on_reopen
+        self.on_dock_click = on_dock_click
         rt = self.runtime
         manager = rt.send_id(rt.cls(b"NSAppleEventManager"), rt.sel(b"sharedAppleEventManager"))
         if not manager:
@@ -279,14 +325,33 @@ class _ReopenHandler:
         rt.send_set_handler(manager, rt.sel(b"setEventHandler:andSelector:forEventClass:andEventID:"), self.object,
                             rt.sel(_REOPEN_SELECTOR), K_CORE_EVENT_CLASS, K_AE_REOPEN_APPLICATION)
 
+    def _sender_pid(self, event):
+        """rapp를 보낸 프로세스의 pid ('spid' 속성) — 이벤트나 속성이 없으면 None."""
+        rt = self.runtime
+        if not event:
+            return None
+        descriptor = rt.send_attribute(event, rt.sel(b"attributeDescriptorForKeyword:"), K_SENDER_PID_ATTR)
+        if not descriptor:
+            return None
+        return rt.send_int32(descriptor, rt.sel(b"int32Value"))
+
     def _imp(self, self_ptr, cmd, event, reply):
         # 메인 스레드, AppKit의 Apple Event 처리 안(모달 대화 상자의 중첩 루프 안일 수도) → 일은 Qt 루프로 미루고 바로 돌아옴
         try:
-            callback = self.callback
-            print("[앱 다시 열기] Dock 클릭·앱 다시 열기(reopen) → 새 창", flush=True)
-            _later(REOPEN_FAILED_TEXT, callback)
-        except BaseException:  # ctypes 콜백에서 빠져나가면 한 줄만 남고 사라짐
-            _report_error(REOPEN_FAILED_TEXT)
+            sender = self._sender_pid(event)
+            from_dock = sent_by_dock(sender)
+        except BaseException:  # ctypes 콜백에서 빠져나가면 한 줄만 남고 사라짐. 누가 보냈는지 모르는 채 어느 쪽도 하지 않음
+            _report_error(REOPEN_SENDER_FAILED_TEXT)
+            return
+        try:
+            if from_dock:
+                print("[앱 다시 열기] Dock 아이콘 클릭 → 떠 있는 창을 앞으로 (새 창 없음)", flush=True)
+                _later(DOCK_CLICK_FAILED_TEXT, self.on_dock_click)
+            else:
+                print(f"[앱 다시 열기] 앱 다시 열기(reopen — 보낸 프로세스 {sender}) → 새 창", flush=True)
+                _later(REOPEN_FAILED_TEXT, self.on_reopen)
+        except BaseException:
+            _report_error(DOCK_CLICK_FAILED_TEXT if from_dock else REOPEN_FAILED_TEXT)
 
 
 _objc = None  # _ObjCRuntime (Mac에서 처음 쓸 때)
@@ -300,11 +365,12 @@ def _objc_runtime() -> _ObjCRuntime:
     return _objc
 
 
-def register_reopen_handler(on_reopen: Callable[[], None]) -> None:
-    """(Mac) 'aevt'/'rapp'를 받으면 on_reopen()을 Qt 루프에서 부름. 다시 부르면 콜백만 바뀜.
+def register_reopen_handler(on_reopen: Callable[[], None], on_dock_click: Callable[[], None]) -> None:
+    """(Mac) 'aevt'/'rapp'를 받으면 Qt 루프에서: Dock이 보낸 것(Dock 아이콘 클릭)이면 on_dock_click(), 그 밖이면 on_reopen().
+    다시 부르면 콜백만 바뀜.
 
     AppKit finishLaunching 뒤(이 앱은 FileOpenRouter.ready)에 부를 것 — 그 전이면 AppKit이 오류 없이 덮어씀."""
     global _reopen_handler
     if _reopen_handler is None:
         _reopen_handler = _ReopenHandler(_objc_runtime())
-    _reopen_handler.register(on_reopen)
+    _reopen_handler.register(on_reopen, on_dock_click)
