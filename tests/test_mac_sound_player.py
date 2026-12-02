@@ -1101,18 +1101,26 @@ def test_seek_while_playing_counts_as_an_app_command(qapp, silent, clips, avf, c
     silent.pause()
 
 
-def test_note_near_the_end_of_a_short_play_does_not_resume(qapp, silent, clips, avf, capsys):
+def _no_poll(player, monkeypatch):
+    """확인 타이머가 돌지 않게 (열린 뒤에) — 알림 처리만 봄."""
+    monkeypatch.setattr(player._timer, "start", lambda *args: None)
+    player._timer.stop()
+
+
+def test_note_near_the_end_of_a_short_play_does_not_resume(qapp, silent, clips, avf, capsys, monkeypatch):
     """앱 명령 창 안이라도 지금 항목의 알림이 끝 가까이(길이 − 0.05초보다 앞이지만 0.25초 안)에서 오면 늦은 멈춤으로 보지 않음 — 진짜 끝이 길이보다
     조금 앞에서 오는 파일을 짧게 재생할 때 다시 재생 → 또 끝 → … 이 되지 않게. 위치는 멈춘 채 정확히 길이 − 150ms에 고정(진짜 끝 갈래를 타지 않게)."""
     import CoreMedia
 
     _opened(qapp, silent, clips.with_audio)
     duration = round(CoreMedia.CMTimeGetSeconds(silent._player.currentItem().duration()) * 1000)
+    _no_poll(silent, monkeypatch)  # 느린 러너에서 멈춤 확인이 먼저 정지로 바꾸면 알림이 _late_note까지 가지 않음
     silent.play()
     silent._player.pause()  # 길이보다 0.15초 앞에서 온 '진짜 끝'의 꼴 — 우리 상태는 재생 중
     silent.setPosition(duration - 150)  # 재생 중 옮기기 = 앱 명령 (창 안)
     spin_until(qapp, lambda: silent.position() == duration - 150, timeout=10)
     capsys.readouterr()
+    assert silent.state() == QMediaPlayer.PlayingState
     _post_end(avf, silent._player.currentItem())
     spin(qapp, 0.3)
     assert silent.position() == duration - 150 and silent.mediaStatus() != QMediaPlayer.EndOfMedia
@@ -1155,17 +1163,19 @@ def test_restart_at_the_end_of_a_very_short_clip_keeps_playing(qapp, silent, tin
     assert _stall_lines(captured.err) == []
 
 
-def test_short_item_threshold_scales_with_its_length(qapp, silent, tiny_clip, avf, capsys):
+def test_short_item_threshold_scales_with_its_length(qapp, silent, tiny_clip, avf, capsys, monkeypatch):
     """결정적 경계: 0.25초 항목에서 늦은 멈춤으로 보는 것은 끝에서 항목 길이의 절반보다 앞일 때 — 위치 0·40%는 다시 재생, 60% 자리는 아님
     (그 자리의 알림은 길이보다 앞에서 온 진짜 끝일 수 있음 — 다시 재생하면 또 끝 → … )."""
     _opened(qapp, silent, tiny_clip)
     duration = _tiny_duration(silent)
+    _no_poll(silent, monkeypatch)  # 느린 러너에서 멈춤 확인이 먼저 정지로 바꾸면 알림이 _late_note까지 가지 않음
     for position, resumes in ((0, True), (round(duration * 0.4), True), (round(duration * 0.6), False)):
         silent.play()
         silent._player.pause()
         silent.setPosition(position)  # 재생 중 옮기기 = 앱 명령 (창 안)
         spin_until(qapp, lambda: silent.position() == position, timeout=10)
         capsys.readouterr()
+        assert silent.state() == QMediaPlayer.PlayingState
         _post_end(avf, silent._player.currentItem())
         spin(qapp, 0.03)
         out = capsys.readouterr().out
