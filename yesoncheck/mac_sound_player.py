@@ -21,7 +21,10 @@ PyObjC는 함수 안(_pyobjc)에서만 불러온다 — 이 모듈은 PyObjC가 
 중 항목이 실패하면 stderr에 `[소리] 열 수 없음: <AVFoundation의 설명> (도메인 …, 코드 …[, 원인 …]) — <파일>`. 재생 중인데 재생기가
 실패했거나 끝이 아닌 자리에서 속도가 0으로 STALL_POLLS번 이어지면 stderr에 `[소리] 재생이 멈춤: 재생기 상태 · 재생 속도 · 위치/길이 · 항목
 오류 · 항목 오류 기록 · 재생기 오류 — <파일>` 한 줄 뒤 정지(타이머도 멈춤). 상태 확인(타이머 슬롯)의 예외는 한 번만
-error_window.report_from_handler(트레이스백 + 오류 창)로 알리고 그 뒤로는 확인하지 않음.
+error_window.report_from_handler(트레이스백 + 오류 창)로 알리고 그 파일에서는 더 확인하지 않음(Play도 타이머를 다시 켜지 않음) —
+setMedia가 걸쇠를 풀어 다음에 연 파일은 다시 확인함. 실패한 AVPlayer(status Failed)는 다시 쓸 수 없어 다음 setMedia가 새로 만듦(볼륨·끝 동작·
+기다림 설정을 그대로). automaticallyWaitsToMinimizeStalling은 켜 둠 — 멈춤 판정이 '느린 볼륨을 기다리는 동안 속도 1'을 가정하고, 기본값은
+실행 파일이 링크한 SDK에 따라 다름.
 
 항목 상태는 AVFoundation이 메인 실행 루프(CFRunLoop)에서 바꾼다 — 진짜 앱(cocoa)은 Qt 이벤트 루프가 그 루프라 POLL_MS마다 보는
 타이머로 충분하다(offscreen Qt는 그 루프를 돌리지 않음 — 시험은 따로 돌림). 타이머는 여는 동안과 재생 중에만 돈다.
@@ -107,11 +110,8 @@ class MacSoundPlayer(QObject):
         super().__init__(parent)
         self._av, self._cm, foundation = _pyobjc()
         self._url_for = foundation.NSURL.fileURLWithPath_
-        # 레이어(AVPlayerLayer)·영상 출력(AVPlayerItemVideoOutput)을 만들지 않는 맨 AVPlayer — 영상을 디코드하지 않음
-        self._player = self._av.AVPlayer.alloc().init()
-        self._player.setActionAtItemEnd_(self._av.AVPlayerActionAtItemEndPause)
         self._volume = 100  # QMediaPlayer 기본값
-        self._player.setVolume_(1.0)
+        self._player = self._new_player()
         self._state = QMediaPlayer.StoppedState
         self._status = QMediaPlayer.NoMedia
         self._name = ""
@@ -124,6 +124,15 @@ class MacSoundPlayer(QObject):
         print(f"{LOG_PREFIX} 재생기: AVPlayer(소리만 — 레이어·영상 출력 없음, 영상 트랙 끔: 영상을 디코드하지 않음) · 기본 출력 장치 {device}",
               flush=True)
 
+    def _new_player(self):
+        """레이어(AVPlayerLayer)·영상 출력을 만들지 않는 맨 AVPlayer — 영상을 디코드하지 않음. 끝에서 멈춤, 지금 볼륨."""
+        player = self._av.AVPlayer.alloc().init()
+        player.setActionAtItemEnd_(self._av.AVPlayerActionAtItemEndPause)
+        # 느린 볼륨(NAS)을 기다리는 동안 속도를 1로 둠 — 기본값은 실행 파일이 링크한 SDK에 따라 달라서 못 박음(멈춤 판정이 이것을 가정)
+        player.setAutomaticallyWaitsToMinimizeStalling_(True)
+        player.setVolume_(self._volume / 100)
+        return player
+
     # ---------------------------------------------------------------- QMediaPlayer의 부분
 
     def setVolume(self, volume):
@@ -134,9 +143,15 @@ class MacSoundPlayer(QObject):
         return self._volume
 
     def setMedia(self, content):
-        """content: QMediaContent — 비었으면 항목을 놓음(소리 없음), 아니면 그 로컬 파일을 엶. 어느 쪽이든 정지 상태."""
+        """content: QMediaContent — 비었으면 항목을 놓음(소리 없음), 아니면 그 로컬 파일을 엶. 어느 쪽이든 정지 상태.
+        실패한 AVPlayer(status Failed — 다시 쓸 수 없음)는 버리고 새로 만듦. 상태 확인의 고장 걸쇠는 파일마다 새로."""
         self._player.pause()
         self._state = QMediaPlayer.StoppedState
+        self._poll_broken = False
+        if self._player.status() == self._av.AVPlayerStatusFailed:
+            self._player.replaceCurrentItemWithPlayerItem_(None)
+            self._player = self._new_player()
+            print(f"{LOG_PREFIX} 실패한 재생기를 버리고 새 AVPlayer를 만듦", flush=True)
         url = content.canonicalUrl()
         if url.isEmpty():
             self._player.replaceCurrentItemWithPlayerItem_(None)
@@ -159,7 +174,8 @@ class MacSoundPlayer(QObject):
         self._player.play()
         self._state = QMediaPlayer.PlayingState
         self._zero_rate_polls = 0
-        self._timer.start()
+        if not self._poll_broken:  # 상태 확인이 고장 난 파일에서는 다시 켜지 않음 (파일을 다시 열면 새로)
+            self._timer.start()
 
     def pause(self):
         if self._player.currentItem() is None or self._status == QMediaPlayer.InvalidMedia:
@@ -207,7 +223,7 @@ class MacSoundPlayer(QObject):
 
     def _poll(self):
         """타이머 슬롯 — 본문의 예외는 밖으로 내보내지 않음(PyQt5 슬롯에서 빠져나간 예외는 소스 실행을 끝냄): 한 번만 트레이스백 + 오류 창
-        (error_window.report_from_handler)으로 알리고 그 뒤로는 확인하지 않음(같은 실패를 100ms마다 되풀이하지 않게)."""
+        (error_window.report_from_handler)으로 알리고 그 파일에서는 더 확인하지 않음(같은 실패를 100ms마다 되풀이하지 않게 — setMedia가 걸쇠를 풂)."""
         if self._poll_broken:
             self._timer.stop()
             return
@@ -216,7 +232,10 @@ class MacSoundPlayer(QObject):
         except BaseException:
             self._poll_broken = True
             self._timer.stop()
-            error_window.report_from_handler(LOG_PREFIX, f"소리 재생기의 상태를 확인하다 실패했습니다 — 이 재생기는 상태 확인을 멈춥니다: {self._name}")
+            error_window.report_from_handler(
+                LOG_PREFIX,
+                f"소리 재생기의 상태를 확인하다 실패했습니다: {self._name}\n이 파일에서는 열림·소리 트랙 기록, 열지 못함, 끝, 재생 멈춤을 더 알아채지 "
+                f"못합니다 — 파일을 다시 열면 다시 확인합니다. 계속되면 환경 변수 {SOUND_MODE_ENV}=qt 로 켜면 예전 소리 재생기를 씁니다.")
 
     def _poll_once(self):
         """여는 동안: 열림(영상 트랙 끄기·소리 트랙 기록)·실패. 재생 중: 실패·끝·멈춤. 둘 다 아니면 타이머를 멈춤."""
@@ -281,5 +300,6 @@ class MacSoundPlayer(QObject):
         print(f"{LOG_PREFIX} 재생이 멈춤: 재생기 상태 {self._player.status()} · 재생 속도 {rate:g} · 위치 {self.position()}/"
               f"{'?' if duration != duration else round(duration * 1000)}ms · "
               f"항목 오류 {'없음' if item.error() is None else _error_text(item.error())} · 항목 오류 기록 {log} · "
-              f"재생기 오류 {'없음' if self._player.error() is None else _error_text(self._player.error())} — {self._name}",
+              f"재생기 오류 {'없음' if self._player.error() is None else _error_text(self._player.error())}"
+              f"{' · 파일을 다시 열면 새 재생기를 만듦' if failed else ''} — {self._name}",
               file=sys.stderr, flush=True)

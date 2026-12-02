@@ -575,9 +575,45 @@ def test_failed_player_status_mid_file_is_reported_with_its_error(qapp, silent, 
         lines = _stall_lines(capsys.readouterr().err)
         assert len(lines) == 1, lines
         assert "재생기 오류 Cannot Complete Action (도메인 AVFoundationErrorDomain, 코드 -11819)" in lines[0], lines[0]
+        assert "파일을 다시 열면 새 재생기" in lines[0], lines[0]
         assert not silent._timer.isActive()
     finally:
         silent._player = silent._player.player
+
+
+def test_failed_player_is_replaced_on_the_next_open(qapp, silent, clips, capsys, avf):
+    """실패한 AVPlayer는 다시 쓸 수 없음 — 다음 setMedia가 새 AVPlayer를 만들고 볼륨·끝 동작·기다림 설정을 그대로 줌(레이어·출력 없음)."""
+    _opened(qapp, silent, clips.with_audio)
+    silent.play()
+    spin_until(qapp, lambda: silent.position() > 300)
+    old = silent._player
+    silent._player = _Stalled(old, status=avf.AVPlayerStatusFailed)
+    spin_until(qapp, lambda: silent.state() == QMediaPlayer.StoppedState, timeout=10)
+
+    silent.setMedia(_content(clips.no_audio))
+    fresh = silent._player
+    assert not isinstance(fresh, _Stalled) and fresh is not old and isinstance(fresh, avf.AVPlayer)
+    assert fresh.volume() == 0 and fresh.actionAtItemEnd() == avf.AVPlayerActionAtItemEndPause
+    assert fresh.automaticallyWaitsToMinimizeStalling() is True
+    spin_until(qapp, lambda: _loaded(silent))
+    assert list(fresh.currentItem().outputs()) == []
+    capsys.readouterr()
+    silent.play()
+    spin_until(qapp, lambda: silent.position() > 300)
+    silent.pause()
+    assert _stall_lines(capsys.readouterr().err) == []
+
+
+def test_healthy_player_is_kept_on_the_next_open(qapp, silent, clips):
+    _opened(qapp, silent, clips.with_audio)
+    player = silent._player
+    _opened(qapp, silent, clips.no_audio)
+    assert silent._player is player
+
+
+def test_player_waits_on_slow_media_instead_of_stopping(qapp, silent, avf):
+    """속도 0 = 멈춤으로 보는 규칙은 느린 볼륨을 기다리는 동안 속도가 1로 남는다고 가정 — 그 설정을 SDK 기본값에 맡기지 않고 켬."""
+    assert silent._player.automaticallyWaitsToMinimizeStalling() is True
 
 
 def test_normal_moments_with_rate_zero_stay_quiet(qapp, silent, clips, capsys):
@@ -616,10 +652,35 @@ def test_poll_exception_is_reported_once_and_polling_stops(qapp, silent, clips, 
     silent._poll()  # 슬롯 밖으로 예외가 나오지 않음
     silent._poll()
     assert len(reports) == 1 and reports[0][0] == "[소리]" and isinstance(reports[0][2], RuntimeError), reports
+    context = reports[0][1]
+    assert "다시 열" in context and "YESONCHECK_MAC_SOUND=qt" in context, context  # 무엇을 잃었고 어떻게 되살리는지
     assert not silent._timer.isActive()
-    silent.play()  # 다시 Play해도 고장 난 확인을 되풀이하지 않음
-    spin(qapp, 0.3)
-    assert len(reports) == 1 and not silent._timer.isActive()
+    silent.pause()
+    silent.play()  # 같은 파일에서는 다시 Play해도 타이머를 다시 켜지 않음 — 고장 난 확인을 되풀이하지 않음
+    assert not silent._timer.isActive()
+    silent.pause()
+
+
+def test_poll_exception_latch_is_reset_by_opening_a_file(qapp, silent, clips, monkeypatch, capsys):
+    """한 번 고장 나도 다음에 연 파일은 다시 확인함 (열림·소리 트랙 줄, 끝)."""
+    monkeypatch.setattr(mac_sound_player.error_window, "report_from_handler", lambda prefix, context: None)
+    _opened(qapp, silent, clips.with_audio)
+
+    def boom():
+        raise RuntimeError("시험용 고장")
+
+    monkeypatch.setattr(silent, "_check_end", boom)
+    silent.play()
+    silent._poll()
+    assert silent._poll_broken
+    monkeypatch.delattr(silent, "_check_end")  # 고장의 원인이 사라짐
+    silent.pause()
+    capsys.readouterr()
+    silent.setMedia(_content(clips.no_audio))
+    spin_until(qapp, lambda: _loaded(silent))
+    assert "[소리] 소리 트랙: 없음 — no_audio.mov" in capsys.readouterr().out
+    silent.play()
+    assert silent._timer.isActive()
     silent.pause()
 
 
