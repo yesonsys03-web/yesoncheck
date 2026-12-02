@@ -18,7 +18,7 @@ if __package__ in (None, ""):
     from yesoncheck.main_window import VideoPlayer  # type: ignore  # pylint: disable=import-error
     from yesoncheck import (  # type: ignore  # pylint: disable=import-error
         build_info, default_app, downscale_filter, error_window, file_associations, gl_video_item, hover_strip, launch_args, mac_app_events,
-        mac_mounts, mac_native_gate, mac_prefs, movie_pipe_source, new_window, paths, qt_messages, timing_log, ui_language, ui_text,
+        mac_mounts, mac_native_gate, mac_prefs, mac_sound_player, movie_pipe_source, new_window, paths, qt_messages, timing_log, ui_language, ui_text,
         update_install, user_files, video_list, windows_display,
     )
     from yesoncheck.player_base import EXIT_WAIT_S, wait_for_released_workers  # type: ignore  # pylint: disable=import-error
@@ -27,7 +27,7 @@ else:
     from .main_window import VideoPlayer
     from . import (
         build_info, default_app, downscale_filter, error_window, file_associations, gl_video_item, hover_strip, launch_args, mac_app_events,
-        mac_mounts, mac_native_gate, mac_prefs, movie_pipe_source, new_window, paths, qt_messages, timing_log, ui_language, ui_text,
+        mac_mounts, mac_native_gate, mac_prefs, mac_sound_player, movie_pipe_source, new_window, paths, qt_messages, timing_log, ui_language, ui_text,
         update_install, user_files, video_list, windows_display,
     )
     from .player_base import EXIT_WAIT_S, wait_for_released_workers
@@ -517,6 +517,8 @@ def launch(argv=None):
     # 네이티브 재생 토글(YESONCHECK_MAC_NATIVE)도 같은 이유로 여기서 — 값(native_mode)과 함께 on이 macOS 밖이면 ValueError (native_wanted가
     # 열 때마다 늦게 실패하지 않게)
     mac_native_gate.native_wanted()
+    # 소리 재생기 토글(YESONCHECK_MAC_SOUND)도 — 나쁜 값·macOS 밖의 avplayer는 첫 영상을 열 때가 아니라 여기서 ValueError
+    mac_sound_player.use_avplayer()
 
     # 스플래시 스크린 생성 (즉시 표시)
     pixmap = QPixmap(500, 300)

@@ -42,7 +42,7 @@ from PyQt5.QtWidgets import (
 
 from yesoncheck.video_widget import VIEWPORT_ENV, CustomVideoWidget
 from yesoncheck import bookmarks, build_info, default_app, downscale_filter, error_window, external_tools, file_associations, \
-    instance_link, instances, mac_native_gate, mac_open_panel, mac_prefs, manual_open, media_player_log, paths, timing_log, \
+    instance_link, instances, mac_native_gate, mac_open_panel, mac_prefs, mac_sound_player, manual_open, media_player_log, paths, timing_log, \
     tool_panel, \
     ui_text, user_files, video_list, windows_display
 from yesoncheck import sidebar_sort  # 사이드바 정렬 기준의 기본값 (SidebarSortMixin)
@@ -131,7 +131,7 @@ class VideoPlayerBase(PlayerHoverThumbsMixin, PlayerTransportMixin, PlayerToolsM
         # show_user_file_problems가 알림 (스플래시에 가리지 않게), 그 뒤에는 바로. 같은 문제는 창 세션에 한 번만
         self._user_file_problems = []  # 알릴 (제목, 글) — None이면 창이 보이는 중
         self._user_file_problem_keys = set()
-        # 소리 재생기(QMediaPlayer)는 처음 쓸 때 만듦 (mediaPlayer 속성) — Windows에서 처음 만들 때 8초쯤 걸림
+        # 소리 재생기(QMediaPlayer — Mac은 MacSoundPlayer)는 처음 쓸 때 만듦 (mediaPlayer 속성) — Windows에서 처음 만들 때 8초쯤 걸림
         self._media_player = None
         self._media_volume = START_VOLUME  # 재생기를 만들기 전에 정한 볼륨 — 만들 때 재생기에 줌 (처음 50)
         self.media_player_create_seconds = None  # 재생기를 만드는 데 걸린 초 (만든 뒤에 채움)
@@ -331,7 +331,8 @@ class VideoPlayerBase(PlayerHoverThumbsMixin, PlayerTransportMixin, PlayerToolsM
 
     @property
     def mediaPlayer(self):
-        """소리 재생기. 처음 쓸 때 만든다 (Windows에서 QMediaPlayer를 처음 만들면 수 초가 걸려 시작할 때는 만들지 않음).
+        """소리 재생기 (Mac은 mac_sound_player.MacSoundPlayer, 그 밖은 QMediaPlayer). 처음 쓸 때 만든다 (Windows에서 QMediaPlayer를 처음 만들면
+        수 초가 걸려 시작할 때는 만들지 않음).
 
         소리를 실제로 여는 곳(open_file의 setMedia)에서만 쓴다. 정지·위치·상태처럼 이미 있는 재생기만 다루면 되는
         곳은 _media_player(없으면 None)를 본다 — 소리를 연 적이 없으면 할 일이 없음.
@@ -341,12 +342,16 @@ class VideoPlayerBase(PlayerHoverThumbsMixin, PlayerTransportMixin, PlayerToolsM
             started = time.perf_counter()
             QApplication.setOverrideCursor(Qt.WaitCursor)  # Windows에서 처음 만들면 수 초 — 멈춘 것처럼 보이지 않게
             try:
-                player = QMediaPlayer(self)
+                # Mac은 영상 트랙을 디코드하지 않는 AVPlayer 재생기 (Qt의 재생기는 속에 AVPlayerLayer를 달아 영상을 한 번 더 디코드함 —
+                # mac_sound_player, 2026-12-02). 만들다 실패하면 예외 그대로 — QMediaPlayer로 넘어가지 않음 (킬 스위치 YESONCHECK_MAC_SOUND=qt)
+                avplayer = mac_sound_player.use_avplayer()
+                player = mac_sound_player.MacSoundPlayer(self) if avplayer else QMediaPlayer(self)
                 player.setVolume(self._media_volume)
             finally:
                 QApplication.restoreOverrideCursor()
             self._media_player = player
-            self._media_player_log = media_player_log.attach(player)  # 출력 장치·상태·오류를 [소리] 줄로 (Windows 11 소리 조사, 2026-11-09)
+            if not avplayer:  # 새 재생기는 [소리] 줄을 스스로 남김
+                self._media_player_log = media_player_log.attach(player)  # 출력 장치·상태·오류를 [소리] 줄로 (Windows 11 소리 조사, 2026-11-09)
             self.media_player_create_seconds = time.perf_counter() - started
             timing_log.log("소리", f"재생기 준비 ({timing_log.since(started)})")
         return self._media_player
