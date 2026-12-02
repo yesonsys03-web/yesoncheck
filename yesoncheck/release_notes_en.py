@@ -12,12 +12,12 @@ RELEASES = (
             (
                 ("Mac — Dock icon", (
                     "Clicking the YesonCheck icon in the Dock no longer opens a new window; **the open window comes to the "
-                    "front**. If the window was minimized to the Dock, it comes back up. (Up to 2.2.0, every click opened one "
-                    "more empty window.)",
+                    "front**. If the window was minimized to the Dock, it comes back up. If it is already in front, nothing "
+                    "changes. (Up to 2.2.0, every click opened one more empty window.)",
                     "To open one more empty window, **double-click** the YesonCheck icon in the Applications folder to launch it "
                     "again, as before.",
-                    "Double-clicking a video in Finder, or opening it with Open With (다음으로 열기), still opens it in a new "
-                    "window, as before.",
+                    "Double-clicking a video in Finder, or opening it with Open With (다음으로 열기), also works as before — if "
+                    "YesonCheck is already running, the video opens in a new window.",
                     "Nothing has changed on Windows.",
                 )),
                 ("Manual", (
