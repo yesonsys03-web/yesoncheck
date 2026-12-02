@@ -822,11 +822,11 @@ PAGES = (
          (
              ("h", "Opening more windows", "new"),
              ("list", (
-                 "**Mac** — launch YesonCheck again from the Applications folder (응용 프로그램 on a Korean Mac), Launchpad or Spotlight, or "
-                 "**click its icon in the Dock**, and one empty new window opens. Switching to it with ⌘Tab or by clicking a "
-                 "window does not open a new window.",
-                 "Windows that are already open stay as they are. To bring back a window that was minimized to the Dock, click "
-                 "that window's icon on the right side of the Dock.",
+                 "**Mac** — **double-click** the YesonCheck icon in the Applications folder (응용 프로그램 on a Korean Mac) to launch "
+                 "it again (or launch it from Spotlight), and one empty new window opens. Switching to it with ⌘Tab or by "
+                 "clicking a window does not open a new window.",
+                 "**Mac** — **clicking the icon in the Dock** does not open a new window; the open window comes to the front. "
+                 "If the window was minimized to the Dock, it comes back up. Other windows that are already open stay as they are.",
                  "If you **double-click** a video (.mov, .mp4) in Finder or File Explorer, or open it with **Open With** "
                  "(다음으로 열기; on Windows, **Open with** — 연결 프로그램), a new window opens that video in A and adds it to the Mov "
                  "list. If you open several at once, one window opens for each video.",
