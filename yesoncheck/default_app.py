@@ -11,7 +11,7 @@
     ⌘.도)도 [아니요]를 누르지 않고 닫으므로 기록하지 않음 (_AskBox — Qt 기본은 [아니요]를 누름).
   - 이미 기본 앱이면 묻지도 기록하지도 않는다(답한 것이 아님).
   - 같은 앱 자리의 다른 YesonCheck 창이 열려 있으면(instances.others — 창 기록) 묻지도 기록하지도 않는다: 답하기 전에 여러
-    파일·Dock 클릭으로 창을 여러 개 띄워도 질문은 처음 창에만. 그 창에서 단추 없이 닫으면 창 하나만 켜질 때 다시 묻는다.
+    파일·앱 다시 실행으로 창을 여러 개 띄워도 질문은 처음 창에만. 그 창에서 단추 없이 닫으면 창 하나만 켜질 때 다시 묻는다.
   - [예] → set_default → 같은 앱 ID의 다른 사본(other_copies)이 있으면 그 경로들과 지우라는 안내(지우지는 않음).
 - Help → 동영상 기본 앱으로 정하기…(MENU_KEY — Mac만 — Windows 항목은 file_associations): 묻지 않고 같은 일 + 정했다는 창. 소스 실행은 안내만.
 - dmg 안(/Volumes)·임시 격리 위치(AppTranslocation)에서 켠 앱은 정하지 않고 묻지도 않는다(location_problem): 그 상태에서는
@@ -360,7 +360,7 @@ def _ask_at_start(parent):
         return
     app_path = update_install.running_app_location()
     # 처음 켤 때 한 번(설계 3-3): 같은 앱 자리의 다른 창이 열려 있으면 묻지 않음 — 그 창이 묻고 있을 수 있고(답하기 전에 여러
-    # 파일·Dock 클릭으로 띄운 창마다 같은 질문이 쌓이지 않게), 답한 것이 아니므로 기록하지 않음(혼자 켜질 때 다시 물음).
+    # 파일·앱 다시 실행으로 띄운 창마다 같은 질문이 쌓이지 않게), 답한 것이 아니므로 기록하지 않음(혼자 켜질 때 다시 물음).
     # 이 창의 기록은 app.launch가 묻기 전에 남기지만(start_instance_link) others는 자기를 세지 않음
     others = instances.others(app_path)
     if others:

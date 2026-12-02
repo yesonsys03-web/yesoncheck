@@ -351,6 +351,23 @@ def screen_report(screen):
     )
 
 
+def bring_window_forward(window):
+    """(Mac) Dock 아이콘 클릭: 새 창을 띄우지 않고 이 창을 맨 앞으로 — 내려 둔(최소화한) 창이면 내리기 전의 모양(보통·최대화·전체
+    화면)으로 올림 (사용자 2026-12-02: "독 아이콘 선택하면 떠 있는 앱만 제일 앞으로 나오면 돼").
+
+    앱을 앞으로 가져오는 일은 macOS가 이미 함. reopen 처리기를 바꿔 두어(mac_app_events) AppKit이 내려 둔 창을 올려 주지 않으므로
+    여기서 올림 — 실험은 mac_app_events의 모듈 설명."""
+    if window.isMinimized():
+        window.setWindowState(window.windowState() & ~Qt.WindowMinimized)
+    window.raise_()
+    # 모달 대화 상자(알림 창 등)가 떠 있으면 그쪽을 활성으로 — 메인 창만 활성으로 만들면 대화 상자는 맨 위에 보이는데 키보드(Enter·Esc)가
+    # 메인 창으로 감 (진짜 화면에서 확인: 대화 상자는 가려지지 않지만 활성 창이 메인 창이 됐음)
+    front = QApplication.activeModalWidget() or window
+    if front is not window:
+        front.raise_()
+    front.activateWindow()
+
+
 def open_startup_file(player, file_path):
     """켤 때 받은 파일(명령줄·시작 중의 파일 열기 — mac_app_events가 고른 첫 파일, 새 창이 받은 파일)을 영상 A로 열고 Mov 목록에도 넣음.
 
@@ -447,7 +464,8 @@ def launch(argv=None):
     """Create and run the QApplication event loop.
 
     argv: sys.argv 그대로 (launch_args.parse — 첫 파일은 영상 A, 나머지 파일은 파일마다 새 창(new_window.spawn),
-    `--update-result TOKEN`은 지난 업데이트의 결과 판정에). Mac에서 켜진 뒤의 파일 열기·Dock 클릭(앱 다시 열기)은 새 창
+    `--update-result TOKEN`은 지난 업데이트의 결과 판정에). Mac에서 켜진 뒤의 파일 열기·앱 다시 열기(앱 아이콘 더블클릭 등)는 새 창,
+    Dock 아이콘 클릭은 이 창을 앞으로
     (mac_app_events — QApplication 바로 다음에 install, 창을 보인 뒤 ready).
     다른 창이 넘긴 업데이트가 진행 중이면(update_in_progress_at_start — 도우미가 켠 앱은 빼고) 스플래시·창을 만들지 않고
     "업데이트 중" 창만 보인 뒤(저절로도 닫힘 — show_update_in_progress) 0으로 끝냄: 이 앱이 업데이트(앱 바꾸기·결과 판정)를
@@ -463,10 +481,12 @@ def launch(argv=None):
         timing_log.startup("QApplication 만드는 중…")
         app = create_application(argv)
     # 받은 파일·앱 다시 열기(mac_app_events): QApplication 바로 다음 — (Mac) 업데이트 확인 창·스플래시의 processEvents
-    # 사이에 온 파일 열기도 받게 (늦게 달면 그 파일이 말없이 사라짐). 켜진 뒤의 파일 열기·Dock 클릭은 새 창(앱)
+    # 사이에 온 파일 열기도 받게 (늦게 달면 그 파일이 말없이 사라짐). 켜진 뒤의 파일 열기·앱 다시 실행(앱 아이콘 더블클릭 등)은
+    # 새 창(앱), Dock 아이콘 클릭만 이 창을 앞으로 (2026-12-02 — 2.2.0까지는 Dock 클릭도 빈 새 창)
     router = mac_app_events.install(
         app,
         on_reopen=lambda: new_window.spawn([]),
+        on_dock_click=lambda: bring_window_forward(player),  # player는 아래에서 만듦 — 처리기는 창을 보인 뒤(ready)에야 등록됨
         on_open_files=lambda files: new_window.spawn(files),
         argv_files=args.files,
     )

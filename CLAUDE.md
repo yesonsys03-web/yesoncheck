@@ -112,9 +112,9 @@ PlayerHoverThumbsMixin > PlayerTransportMixin > PlayerToolsMixin > PlayerMenusMi
   창(프로세스)마다 기록 파일 `yesoncheck_<날짜>_<pid>.log`로(Mac `~/Library/Logs/YesonCheck`, Windows
   `%LOCALAPPDATA%\YesonCheck\logs` — update.log와 같은 폴더, 30일 지난 것은 켤 때 지움) 보내고 예외 창(`sys.excepthook`)을
   설치. 업데이트 중(다른 창이 넘긴 업데이트 — 도우미가 `--update-result`로 켠 앱은 빼고)에 켜면 창을 만들지 않고
-  "업데이트 중입니다 — 끝난 뒤 다시 열어 주세요" 창만(8초 뒤 저절로 닫힘) 보이고 끝남. 받은 파일·Dock 클릭은
+  "업데이트 중입니다 — 끝난 뒤 다시 열어 주세요" 창만(8초 뒤 저절로 닫힘) 보이고 끝남. 받은 파일·앱 다시 열기는
   `mac_app_events`가 받아 첫 파일은 이 창의 A(`open_startup_file` — 있는지 보지 않고 `open_file`로, 열지 못하면 그 오류 창), 나머지와
-  켜진 뒤의 것은 새 창(`new_window`)으로 보내고, 창을 보인 뒤 Mac 빌드 앱은 처음 한 번 동영상 기본 앱을 묻고(`default_app`) Windows 빌드
+  켜진 뒤의 것은 새 창(`new_window`)으로 보내고(Dock 아이콘 클릭만 `bring_window_forward` — 새 창 없이 이 창을 앞으로, 2026-12-02), 창을 보인 뒤 Mac 빌드 앱은 처음 한 번 동영상 기본 앱을 묻고(`default_app`) Windows 빌드
   앱은 이 계정에 연결 프로그램을 등록(`file_associations`) —
   시작 순서는 아래 '여러 창과 업데이트'의 '새 창·동영상 열기·기본 앱'. 스플래시 전에 `movie_pipe_source.movie_source_mode()`·`frame_cache_mode()`를 한 번씩 불러
   `YESONCHECK_MOVIE_SOURCE`·`YESONCHECK_FRAME_CACHE`의 나쁜 값을 시작 때 ValueError로 멈춤 (같은 자리에서 `gl_video_item.video_item_mode`가 `YESONCHECK_VIDEO_ITEM`도, `mac_native_gate.native_wanted()`가 `YESONCHECK_MAC_NATIVE`도 — 값과 함께 macOS가 아닌데 `on`이면 여기서 ValueError, 열 때마다 늦게 실패하지 않게). 그 바로 앞에서 Mac이면 `load_playback_decoder()`가 재생 디코더 설정(`prefs.json`의 `playback_decoder` — `mac_prefs`)을 **한 번** 읽어 `mac_native_gate`의 캐시에 두고 기록 한 줄 `[재생] 디코더: <videotoolbox|ffmpeg> (<출처>)`(출처 넷 — 환경 변수 `YESONCHECK_MAC_NATIVE=on|off`·`prefs.json`·`기본값`·`prefs.json 읽기 실패 — 이 세션만 ffmpeg`); 깨진 파일·나쁜 값(`UserFileError`·`ValueError`)은 기본값으로 치지 않고 트레이스백 + 창 1회(`재생 디코더 설정` — 끝 줄 `PLAYBACK_DECODER_FALLBACK_NOTE` `이 세션은 예전 방식(ffmpeg)으로 재생합니다 — Settings → 재생 디코더 (Mac)에서 바꿀 수 있습니다`) 뒤 **그 세션만 ffmpeg**(`SOURCE_FALLBACK` — 설정을 읽지 못한 채 새 경로를 켜지 않음; 파일은 건드리지 않음). 같은 자리(창을 만들기 전, 모든 플랫폼)에서 `load_slider_thumbnails()`(2026-11-10)가 `prefs.json`의 `slider_thumbnails`를 한 번 읽어 `hover_strip`의 캐시에 두고 기록 `[슬라이더 썸네일] 설정: 켬|끔`; 깨진 파일·불리언이 아닌 값(`UserFileError`·`ValueError`)은 기본(켬)으로 치지 않고 트레이스백 + 경고 창 1회(제목 `hover_strip.SETTINGS_TITLE` `슬라이더 썸네일 설정` — 끝 글은 둘: 나쁜 값(`ValueError`)이면 `이 세션은 슬라이더 썸네일을 끕니다 — Settings → 슬라이더 썸네일에서 다시 켤 수 있습니다`(메뉴가 고른 값으로 고쳐 씀), 깨진 JSON(`UserFileError`)이면 `이 세션은 슬라이더 썸네일을 끕니다.` + 줄 바꿈 + `설정 파일을 고치거나 지운 뒤 다시 켜면 켜집니다 — Settings → 슬라이더 썸네일은 파일을 덮지 않습니다`(메뉴도 그 파일을 덮지 않아 '다시 켤 수 있음'이 거짓 — 최종 리뷰)) 뒤 **이 세션은 끔**(읽지 못한 채 ffmpeg를 돌리지 않음; 파일은 그대로)
@@ -432,12 +432,16 @@ PlayerHoverThumbsMixin > PlayerTransportMixin > PlayerToolsMixin > PlayerMenusMi
   `OPEN_TIMEOUT_S`(30초)까지 기다림(0이 아니거나 시간이 지나면 명령·출력이 든 `RuntimeError`). 소스 실행과 Windows 빌드 앱은
   프로세스를 바로 띄우고 기다리지 않음(Windows는 `PYINSTALLER_RESET_ENVIRONMENT=1`로 같은 exe를 새 앱으로). 실패(`OSError`·
   `RuntimeError`)는 감싸거나 삼키지 않고, 파일이 여럿일 때 한 파일이 실패하면 거기서 멈춤 — Qt 없음
-- `yesoncheck/mac_app_events.py` (310줄): 파일 열기·앱 다시 열기를 새 창으로 — `install`(QApplication 바로 다음)이 Mac이면 `FileOpenRouter`를
+- `yesoncheck/mac_app_events.py` (376줄): 파일 열기·앱 다시 열기를 새 창으로, Dock 아이콘 클릭만 떠 있는 창을 앞으로 — `install`(QApplication 바로 다음)이 Mac이면 `FileOpenRouter`를
   QApplication의 이벤트 필터(`QFileOpenEvent`)로 걸고, `ready(open_here)`(창을 보인 뒤)가 모아 둔 파일(시작 인자 + 시작 중 온
   이벤트, 받은 차례)의 첫 파일은 이 창의 A·나머지는 `new_window.spawn`, 그 뒤의 파일 열기는 이벤트마다 새 창. 같은 곳에서 Mac은
   `'aevt'/'rapp'`(kAEReopenApplication — Dock 클릭, 켜져 있을 때 Finder·Launchpad·Spotlight로 앱 다시 실행)를 받는 처리기를
-  ctypes로 등록(`NSAppleEventManager`에 Objective-C 클래스 하나, PyObjC 없음) → `spawn([])`(빈 새 창). 실패는 바로 기록하고 오류 창은
-  Qt 루프에서 `error_window`로(`_report_error`). 모듈 설명에 Step 1 실험(고른 방법·버린 방법·등록 시점·부작용)이 있음
+  ctypes로 등록(`NSAppleEventManager`에 Objective-C 클래스 하나, PyObjC 없음). **누가 보낸 rapp인지로 가름**(2026-12-02): 이벤트의
+  `'spid'`(보낸 프로세스의 pid — ctypes로 읽음)의 실행 파일이 macOS의 Dock(`DOCK_EXECUTABLE`)이면(`sent_by_dock` — psutil) Dock 아이콘
+  클릭 → `on_dock_click`(= `app.bring_window_forward` — 새 창 없이 이 창을 앞으로, 내려 둔 창이면 내리기 전의 모양으로 올림), 그 밖(Finder에서
+  앱 아이콘 더블클릭·`open`·Spotlight …; 보낸 쪽을 모르거나 이미 끝난 프로세스도)은 `on_reopen` → `spawn([])`(빈 새 창). 보낸 쪽을 알아내다
+  예상 못 한 오류가 나면 어느 쪽도 하지 않고 오류 창. 실패는 바로 기록하고 오류 창은 Qt 루프에서 `error_window`로(`_report_error`). 모듈 설명에
+  Step 1 실험(고른 방법·버린 방법·등록 시점·부작용)과 Dock 클릭 실험(보낸 쪽이 갈림·앱을 앞으로 가져오는 일은 macOS가 함)이 있음
 - `yesoncheck/default_app.py` (470줄): Mac 동영상(.mov·.mp4) 기본 앱 — LaunchServices C API를 ctypes로(`LSCopyDefaultRoleHandlerForContentType`·
   `LSSetDefaultRoleHandlerForContentType`(`kLSRolesAll`)·`LSRegisterURL`·`LSCopyApplicationURLsForBundleIdentifier`, PyObjC 없음).
   `set_default`는 정한 뒤 두 종류를 역할 All과 Viewer(더블클릭 — `VERIFIED_ROLES`)로 다시 읽어 확인(OSStatus·다시 읽은 값을 모두 담은
@@ -540,12 +544,15 @@ PlayerHoverThumbsMixin > PlayerTransportMixin > PlayerToolsMixin > PlayerMenusMi
 - **`QFileOpenEvent`**(Mac, Finder 더블클릭·다음으로 열기): ready 전(시작 중)에는 모아 두었다가 첫 파일은 이 창의 A·나머지는 새 창, ready 뒤에는
   이벤트마다 새 창 — 이 창이나 다른 창에 열린 영상이어도 무조건 새 창. 시작 인자와 같은 파일의 이벤트는 시작 중에만 인자 하나당 하나
   흡수(키 = NFC + realpath, `path_key`) — 실험에서 중복은 한 번도 없었고 안전망일 뿐.
-- **reopen**(Mac `'aevt'/'rapp'` — Dock 클릭, 켜져 있을 때 Finder·Launchpad·Spotlight로 앱 실행): 빈 새 창(`spawn([])`). AppleScript
+- **reopen**(Mac `'aevt'/'rapp'` — Dock 클릭, 켜져 있을 때 Finder·Spotlight 등으로 앱 실행): **Dock이 보낸 것(Dock 아이콘 클릭)은 새 창
+  없이 이 창을 앞으로**(`bring_window_forward` — 2026-12-02, 사용자: "독 아이콘 클릭하면 다시 앱이 실행되잖아 … 이 기능만 빼줘 … 떠 있는 앱만
+  제일 앞으로" + "앱 아이콘 더블클릭 시에는 멀티 실행되는 건 기존대로"), **그 밖은 예전처럼 빈 새 창**(`spawn([])`). 가르는 기준은 이벤트를 보낸
+  프로세스(`sent_by_dock`). AppleScript
   `activate`·⌘Tab·창 클릭·Mission Control은 rapp를 보내지 않아 새 창이 안 뜸. **모든 창(프로세스)이 처리기를 등록**해야 함 — Dock 타일은
   프로세스마다 하나씩이고 타일은 자기 프로세스에만, `open -a`는 먼저 켜진 프로세스에 rapp를 보냄. `open -n <번들> --args 파일`(새 창 띄우기)은
   새 프로세스의 argv로만 가고 옛 프로세스에는 아무 이벤트도 없음.
 
-콜백(`open_here`·`on_open_files`·`on_reopen`)은 Qt 루프에서(`QTimer.singleShot(0)`) 불림 — Apple Event 처리·이벤트 필터 안에서 `open`이 끝나기(Mac
+콜백(`open_here`·`on_open_files`·`on_reopen`·`on_dock_click`)은 Qt 루프에서(`QTimer.singleShot(0)`) 불림 — Apple Event 처리·이벤트 필터 안에서 `open`이 끝나기(Mac
 `spawn`, 최대 30초)를 기다리지 않게. 실패하면 바로 기록(stderr — 빌드 앱은 기록 파일)에 트레이스백(`new_window`의 `RuntimeError`면 명령·출력)을 남기고,
 오류 창은 Qt 루프에서 `error_window`로(빌드 앱은 앱의 예외 창 — 기록 파일 경로, 한 번에 하나만) — 이 창은 그대로. 알리다 또 실패하면 `sys.__stderr__`에
 (`_last_resort` — eventFilter·IMP·Qt 루프 밖으로 내보내지 않음).
@@ -565,14 +572,14 @@ PlayerHoverThumbsMixin > PlayerTransportMixin > PlayerToolsMixin > PlayerMenusMi
 5. `router.ready(open_here)` — 4의 일이 하나도 돌기 전에 launch 안에서 **동기로** 불림: 받은 첫 파일 열기(나머지 파일은 새 창)를 4의 일 뒤에 줄 세움.
    그래서 실제로 도는 차례는 4의 일 → 받은 첫 파일 열기 → (Mac 빌드 앱, `--update-result`로 켠 앱은 건너뜀) 동영상 기본 앱 묻기(창 기록이 이미 남아 있어
    다른 창이 이 창을 셈). 창을 보인 **뒤** Mac은 여기서 reopen 처리기를 **동기로** 등록(`register_reopen_handler`). 그 전에(`finishLaunching` 전)
-   등록하면 AppKit이 **오류 없이 덮어써서** 콜백이 0번이고 덮였는지 알려 주는 API도 없음 — Dock 클릭에 새 창이 안 뜨고 최소화한 창이 올라오면 이 증상.
+   등록하면 AppKit이 **오류 없이 덮어써서** 콜백이 0번이고 덮였는지 알려 주는 API도 없음 — 앱 아이콘 더블클릭(다시 실행)에 새 창이 안 뜨면 이 증상(Dock 클릭은 덮여도 똑같아 보임 — 2026-12-02부터 Dock 클릭은 원래 새 창이 안 뜸).
    `tests/test_mac_app_events.py`의 `test_launch_installs_router_first_and_readies_after_window_is_shown` 등이 순서를 지킴.
 
 **Mac 기본 앱** (`default_app`):
 - Info.plist의 `CFBundleDocumentTypes`(spec, `LSHandlerRank: Alternate`)가 "다음으로 열기"에 늘 보이게 함(BUILD.md 8-1). 더블클릭으로 여는 기본 앱은 이 모듈이 정함.
 - 처음 켤 때 한 번(`asks_on_start` → `ask_at_start`, 빌드한 Mac 앱만): `prefs.json`에 답이 있으면 LaunchServices도 보지 않고 끝 → dmg(`/Volumes`)·
   같은 앱 자리의 다른 창이 열려 있으면(`instances.others` — 그 창이 묻고 있을 수 있음) 묻지도 기록하지도 않음(창 하나만 켜질 때 물음 — 답하기 전에 여러 파일·
-  Dock 클릭으로 띄운 창마다 질문이 쌓이지 않게) → `AppTranslocation`이면 묻지도 기록하지도 않음(`location_problem`) → 두 종류가 두 역할(All·Viewer) 모두
+  앱 다시 실행으로 띄운 창마다 질문이 쌓이지 않게) → `AppTranslocation`이면 묻지도 기록하지도 않음(`location_problem`) → 두 종류가 두 역할(All·Viewer) 모두
   YesonCheck면 묻지도 기록하지도 않음(답한 것이 아님) →
   `ASK_TEXT` [예]/[아니요]. **단추를 누른 것만** 기록함 — Esc·⌘.(`_AskBox.keyPressEvent`가 `reject()`), 다른 창의 업데이트가 건 닫기 요청
   (`player_base.close_for_update`가 열린 대화 상자를 `reject()`), 앱 끝내기·로그아웃의 창 닫기는 답이 아님(다음에 켤 때 다시 물음). Qt 기본은 Esc가 탈출
@@ -598,7 +605,8 @@ PlayerHoverThumbsMixin > PlayerTransportMixin > PlayerToolsMixin > PlayerMenusMi
 - `objc_msgSend`는 가변 인자로 부르지 않음(arm64에서 인자가 깨짐) — 호출 모양마다 인자·반환 형을 정한 `CFUNCTYPE`을 그 주소로. `AEEventClass`·`AEEventID`는
   `c_uint32`. 처리기 클래스 `YesonCheckReopenHandler`는 이름당 한 번만 만들 수 있어 프로세스에 하나이고, `NSAppleEventManager`는 처리기를 붙잡아 주지 않으므로
   객체와 IMP(CFUNCTYPE)를 놓지 않음.
-- **처리기를 바꾸면 AppKit 기본 reopen 처리가 통째로 사라짐**: 최소화한 창을 올리지 않음(원하는 것). 그리고 Qt의 `applicationShouldHandleReopen`이 불리지 않아 Dock 클릭
+- **처리기를 바꾸면 AppKit 기본 reopen 처리가 통째로 사라짐**: 최소화한 창을 올리지 않음 — 그래서 Dock 클릭 때는 `bring_window_forward`가 직접 올림
+  (앱을 앞으로 가져오는 일은 처리기를 바꿔도 macOS가 함 — 실험 2026-12-02). 그리고 Qt의 `applicationShouldHandleReopen`이 불리지 않아 Dock 클릭
   때의 강제 `applicationStateChanged(ApplicationActive)`도 없음 — 사이드바 다시 읽기(`sidebar_refresh`의 `_on_application_state_changed`)가 이 신호를 쓰지만 다른 앱에서 돌아오는
   평범한 `Inactive→Active`는 그대로라 유지됨(아래 한계).
 - **LaunchServices가 돌려주는 앱 ID는 소문자일 수 있음**(Info.plist의 대문자가 섞인 앱 ID가 저장 파일에는 소문자로 있음을 확인) — 비교는 대소문자 무관(`_same_app`).
@@ -613,16 +621,17 @@ PlayerHoverThumbsMixin > PlayerTransportMixin > PlayerToolsMixin > PlayerMenusMi
   참조하지 않고 `box.deleteLater()`로 끝냄(다음 시험의 `app.launch`에서 간헐 세그폴트가 났었음).
 - Windows에서 같은 exe로 새 창을 띄울 때 `PYINSTALLER_RESET_ENVIRONMENT=1`을 줘야 함(`update_install._helper_env`와 같은 이유 — PyInstaller 6.9+는 `_PYI_*`를 물려받은
   같은 exe를 부모의 하위 프로세스로 봄). `installer/yesoncheck.iss`는 **UTF-8 + BOM** 유지(한글 값 — BUILD.md 8-2).
-- 소스 실행(`python -m yesoncheck.app`)의 Dock 타일 이름은 'python' — 그 클릭으로도 처리기가 불리지만 `open -a`로 소스 실행을 가리킬 수는 없음.
+- 소스 실행(`python -m yesoncheck.app`)의 Dock 타일 이름은 'python' — 그 클릭으로도 처리기가 불리지만 `open -a`로 소스 실행을 가리킬 수는 없음. **소스 실행에 경로를 인자로 주면 AppKit이 그것을 '열 파일'로 앱에 보냄**(`QFileOpenEvent`) — 실험 스크립트가 작업 폴더를 argv로 받으면 앱이 그 폴더를 영상으로 열다 오류 창을 띄워 결과를 흐림(2026-12-02에 겪음 → 환경 변수로 넘길 것). 시험 모듈(`tests.…`)을 import해도 화면 없는(offscreen) 설정이 걸림.
 
 **알고 둔 한계**:
-- 이미 맨 앞인 창의 Dock 아이콘을 누르면 이제 새 창이 뜸 — 예전에는 사이드바를 다시 읽었음. 다른 앱에서 돌아올 때의 다시 읽기는 그대로(새로고침 버튼·F5도).
-- 이미 닫히는 중인 창(작업을 멈추고 기다리는 동안, 최대 약 30초)에 간 reopen은 아무것도 하지 않음 — 그동안 Dock 클릭·앱 다시 실행은 새 창을 못 띄움. 같은 때
+- 이미 맨 앞인 창의 Dock 아이콘을 누르면 아무것도 바뀌지 않음(2026-12-02부터 — 1.2.0 ~ 2.2.0은 새 창, 그 전에는 사이드바 다시 읽기). 다른 앱에서 돌아올 때의 다시 읽기는 그대로(새로고침 버튼·F5도).
+- Launchpad가 Dock 프로세스의 일부인 macOS(15 이하)에서는 Launchpad로 다시 실행한 rapp도 보낸 쪽이 Dock일 수 있음 → 새 창 대신 앞으로만(확인 못 함 — 이 Mac은 26.2). Finder 더블클릭·Spotlight의 보낸 쪽도 직접 보지는 않음(`open` 명령으로만 — 같은 LaunchServices 길).
+- 이미 닫히는 중인 창(작업을 멈추고 기다리는 동안, 최대 약 30초)에 간 reopen은 아무것도 하지 않음 — 그동안 앱 다시 실행은 새 창을 못 띄움. 같은 때
   그 프로세스로 간 동영상 더블클릭·다음으로 열기(macOS는 켜져 있는 YesonCheck에 'odoc'을 보냄)도 열리지 않고 사라짐 — 오류 창도 없음. 확인한 경로: `app.exec_()`가
   끝난 뒤 `finish_released_workers`가 붙잡아 둔 작업을 최대 `EXIT_WAIT_S`(30초) 기다리는 동안은 Qt 루프가 없어 미룬 콜백(`QTimer.singleShot(0)`)도 이벤트 필터도
   돌지 않음.
-- 창을 만드는 몇 초 동안 누른 Dock은 Apple Event 큐에서 기다림(확인 안 함): 보통은 `splash.finish`의 이벤트 처리에서 아직 남은 AppKit 기본 처리기가 먹어 새 창이
-  뜨지 않고, ready가 처리기를 등록할 때까지 큐에 남아 있었다면 새 창이 하나 더 뜸 — 타이밍에 따라 다름.
+- 창을 만드는 몇 초 동안 온 reopen(Dock 클릭·다시 실행)은 Apple Event 큐에서 기다림(확인 안 함): 보통은 `splash.finish`의 이벤트 처리에서 아직 남은 AppKit 기본 처리기가 먹어 새 창이
+  뜨지 않고, ready가 처리기를 등록할 때까지 큐에 남아 있었다면 등록 뒤 처리됨(다시 실행이면 새 창이 하나 더, Dock 클릭이면 창을 앞으로) — 타이밍에 따라 다름.
 - 기본 앱 묻기는 다른 창이 열려 있으면 하지 않으므로, 첫 창의 질문을 단추 없이 닫은 채 다른 창이 남아 있으면 창 하나만 켜질 때까지 다시 묻지 않음. (거의 동시에
   켜진 두 창도 둘 다 묻지는 않음 — 창마다 자기 기록을 남긴 뒤에 다른 창을 세므로 늦게 센 쪽이 먼저 남긴 쪽을 봄. 둘 다 묻지 않을 수는 있음.)
 - Windows: 제거는 제거하는 계정의 HKCU만 지움 — 앱이 켤 때 다른 계정에 한 등록은 남아 없는 exe를 가리킴(그 계정에서 YesonCheck를 다시 설치하거나 켜면 새로 고쳐지고, 그 전에 고르면 Windows가 앱이 없다고 알려 다른 앱을 고르게 함 — 설정으로 지울 수 있다고 안내하지 않음). 설치하지 않은 frozen 사본을 켜면 그 계정의
@@ -1162,6 +1171,16 @@ UI를 건드린 변경은 소스 실행(`./run_app.sh`)으로 눈으로도 확�
 5. 다양한 비디오 콘텐츠 유형으로 테스트
 
 ## 최근 변경 사항
+
+### 2026-12-02 (Mac — Dock 아이콘 클릭은 새 창 대신 떠 있는 창을 앞으로, 앱 아이콘 더블클릭은 그대로 새 창)
+
+사용자: "지금 맥에서 독에 있는 아이콘 클릭하면 다시 앱이 실행되잖아. 이건 불편하니까 이 기능만 빼줘. 독 아이콘 선택하면 떠 있는 앱만 제일 앞으로 나오면 돼." → (처음 판을 확인한 뒤) "앱 아이콘 더블클릭 시에는 멀티 실행되는 건 기존대로 유지한 거지?"
+- **고침**: reopen Apple Event(`'aevt'/'rapp'`)를 **보낸 프로세스**로 가름 — `mac_app_events._ReopenHandler._imp`가 이벤트의 `'spid'`(keySenderPIDAttr)를 ctypes로 읽어 `sent_by_dock(pid)`(실행 파일이 `/System/Library/CoreServices/Dock.app/Contents/MacOS/Dock`인지 — psutil): 참이면 `on_dock_click` → `app.bring_window_forward(player)`(내려 둔 창이면 `windowState`에서 최소화만 떼어 내리기 전의 모양으로, `raise_`·`activateWindow` — 모달 대화 상자가 떠 있으면 그 대화 상자를 활성으로), 아니면 예전처럼 `on_reopen` → `new_window.spawn([])`. `install(app, on_reopen, on_dock_click, on_open_files, argv_files)`·`register_reopen_handler(on_reopen, on_dock_click)`. Windows는 무관.
+- **처음 판은 버림**: 처리기를 통째로 빼 AppKit 기본 동작에 맡겼음(Dock 클릭 → 앞으로·내려 둔 창 올림 — 진짜 화면에서 확인) — 그러면 앱 아이콘 더블클릭(다시 실행)도 새 창이 안 뜸. 그때 "Dock 클릭과 다시 실행은 같은 Apple Event라 가를 수 없다"고 **확인 없이** 사용자에게 말했고 틀렸음(이벤트의 보낸 쪽이 다름). 대가가 있는 설명은 실험 뒤에 할 것.
+- **실험(이 Intel Mac, macOS 26.2 — 내부 `records/2026-12-02-dock-click/`)**: ① 실험 번들 + PyObjC로 rapp 기록 — Dock 타일 누름(접근성 '누르기') 2번은 보낸 쪽이 Dock(pid 842, 인자 `{ ~'frnt':1, 'disp':… }`), `open <번들>`·`open -a <번들>`은 그 `open` 프로세스(인자 `{ 'aapd':1 }`, 받을 때는 이미 끝남) ② 처리기를 바꾼 채 Dock 누름: 뒤에 있던 앱은 macOS가 Active로 만듦, 내려 둔 창은 그대로(AppKit 기본 처리가 없어서) → 앱이 직접 올려야 함.
+- **확인**: 시험 `tests/test_mac_app_events.py`(자기에게 보낸 rapp → `on_reopen`만·판정이 참이면 `on_dock_click`만이고 판정 함수에 이 프로세스의 pid가 감·`sent_by_dock`의 갈래(Dock 경로·다른 경로·이름만 같은 프로그램·끝난 프로세스·들여다볼 수 없는 프로세스·pid 없음·0 이하·그 밖의 오류는 올림)·이 Mac의 진짜 Dock 프로세스 인식·`launch`의 Dock 클릭 콜백이 내려 둔 창을 올리고 새 창 0개·최대화한 창은 최대화로 올라옴·모달 대화 상자가 떠 있으면 그것이 활성 창·실패는 오류 창 — 고치기 전 코드에서 실패를 먼저 확인). 진짜 화면(소스 실행, 격리한 HOME, 접근성으로 Dock의 앱 타일을 실제로 누름 — 한 번): 뒤에 있을 때 → Active·창이 활성·새 창 0, 맨 앞일 때 → 그대로·새 창 0, 창을 내려 두고 뒤에 있을 때 → 0.3초 뒤 올라와 활성·새 창 0, 자기에게 보낸 rapp → 새 창 띄우기 1번; 모달 알림 창이 떠 있을 때 → 알림 창이 메인 창 위(층 8)에 그대로이고 활성 창(처음 판은 메인 창이 활성이 돼 고침). 이 Mac에서 빌드한 앱(`./build_app.sh` — 사용자의 설치판 2.2.0이 함께 켜져 있었음): 창을 내려 두고 다른 앱이 앞일 때 Dock 누름 2번·창이 떠 있고 뒤일 때 1번 → 맨 앞 앱·맨 위 창이 됨, 새 프로세스 없음; `open <번들>` → 새 프로세스 1개. **사용자도 빌드한 앱으로 확인("확인했어" — Dock 클릭·앱 아이콘 더블클릭).** 확인 못 한 것: Spotlight·Launchpad로 다시 실행, Apple Silicon 실기, 창(프로세스) 여럿일 때의 Dock 타일.
+- 문서: README 'Mac에서 창 더 열기 · Dock 아이콘', 매뉴얼 '여러 창' 쪽(한/영), BUILD.md 8-4.
+- **배포 노트에 넣을 글**(다음 배포의 0번에서): "Mac: Dock의 YesonCheck 아이콘을 누르면 새 창이 뜨지 않고 떠 있는 창이 맨 앞으로 나옵니다 (내려 둔 창이면 올라옵니다). 빈 새 창은 응용 프로그램 폴더에서 YesonCheck 아이콘을 더블클릭해 띄웁니다."
 
 ### 2026-11-30 (2.2.0 공개 — 끊긴 publish를 다시 실행 · 노트 날짜를 실제 공개일로)
 
