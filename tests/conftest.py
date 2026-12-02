@@ -22,6 +22,9 @@ os.environ.pop("YESONCHECK_JOB_SCAN_THREADS", None)  # job 목록 스레드 수 
 # Mac에서 기존 플레이어 시험의 작은(320×180) ProRes 클립이 VideoToolbox로 열려 파이프·cv2 단언이 깨진다. 네이티브를 겨누는 시험이
 # YESONCHECK_MAC_NATIVE=on을 명시하거나 native_wanted를 바꿔치기해 켠다
 os.environ["YESONCHECK_MAC_NATIVE"] = "off"
+# 소리 재생기 토글도 qt로 고정: auto(= macOS면 AVPlayer 소리 재생기)면 기존 시험(QMediaPlayer의 상태·media()·findChildren을 봄)이 Mac에서
+# 새 재생기를 만난다. 새 재생기를 보는 시험(tests/test_mac_sound_player.py)이 YESONCHECK_MAC_SOUND를 명시하거나 재생기를 직접 만든다
+os.environ["YESONCHECK_MAC_SOUND"] = "qt"
 # 화면 언어도 고정: 없으면 app.launch가 OS 언어를 따라(CI 러너는 영어) 글자 표의 언어가 프로세스 전체에서 바뀌고, 화면 글자를
 # 단언하는 시험이 기계마다 달라진다. 다른 길(prefs.json·OS 언어)을 보는 시험이 이 변수를 지운다 (tests/test_ui_language.py)
 os.environ["YESONCHECK_LANGUAGE"] = "ko"
