@@ -9,6 +9,8 @@
 - create_menu_bar: 재생 디코더 블록 바로 뒤 _add_quicktime_color_menu — Mac에서는 '재생 디코더 (Mac)' 바로 아래. macOS가 아니면 항목이 없음
   (quicktime_color_action = None — Windows·Linux의 메뉴는 그대로). 메뉴는 initUI보다 먼저 만들어지므로 그때는 체크만 맞춤.
 - initUI: streamPaintFailed 연결 바로 뒤 _color_widget_ready — 위젯의 colorConversionFailed(스트림 아이템의 색 실패 — Qt 루프에서)를 받고 메뉴를 다시 맞춤.
+  macOS의 스트림 아이템 창이면 창에 Move 필터(_ColorMoveFilter)를 검: 색이 켜져 있고 뷰포트 가운데의 모니터가 바뀌면 아이템을 다시 그림(멈춘 화면을
+  다른 모니터로 옮겨도 옛 모니터의 색이 남지 않게 — 같은 모니터 안에서는 다시 그리지 않음).
 - retranslate_settings_menus 끝: _sync_color_menu (툴팁은 상태에 따라 바뀌어 여기서 다시 넣음).
 - open_file(성공 길 — show_file_names 바로 앞)·swap_movie_captures_for_decoder(바꿔 끼운 쪽마다): _color_note_opened — 켜져 있는데 변환이 안 걸리는
   영상(이미지 시퀀스·네이티브가 아닌 영상)을 기록으로 드러내고, 걸리는 영상은 그 기준을 기록. 꺼진 길은 검사 하나뿐(그 밖의 호출 0).
@@ -22,6 +24,7 @@ import os
 import sys
 import traceback
 
+from PyQt5.QtCore import QEvent, QObject, QPoint
 from PyQt5.QtWidgets import QMessageBox
 
 from yesoncheck import error_window, mac_color, ui_text, user_files
@@ -45,8 +48,14 @@ class PlayerColorMixin:
         self._sync_color_menu()
 
     def _color_widget_ready(self) -> None:
-        """(initUI — videoWidget을 만든 뒤) 위젯의 색 실패 신호를 받고, GL이 아닌 창이면 켜져 있을 때 기록 한 줄, 메뉴를 맞춤."""
+        """(initUI — videoWidget을 만든 뒤) 위젯의 색 실패 신호를 받고, GL이 아닌 창이면 켜져 있을 때 기록 한 줄, 메뉴를 맞춤.
+        macOS의 스트림 아이템 창이면 창의 Move를 보는 작은 필터(_ColorMoveFilter)를 창에 검 — 멈춘 화면을 다른 모니터로 옮기면 paint가 오지 않을 수
+        있어(배율이 같은 두 모니터) 옛 모니터의 색이 남으므로. 그 밖(Windows·Linux·GL이 아닌 창)은 걸지 않음(_color_move_filter = None)."""
         self.videoWidget.colorConversionFailed.connect(self._on_color_failed)
+        self._color_move_filter = None
+        if sys.platform == "darwin" and self.videoWidget.video_item_stream:
+            self._color_move_filter = _ColorMoveFilter(self)  # 창이 parent — 창과 함께 지워지고 참조도 쥠
+            self.installEventFilter(self._color_move_filter)
         if sys.platform == "darwin" and not self.videoWidget.video_item_stream and mac_color.effective()[0]:
             print(f"{LOG_PREFIX} 이 창은 GL 화면이 아니어서 색 변환을 쓸 수 없음 (표시={self.videoWidget.display_path()})", flush=True)
         self._sync_color_menu()
@@ -110,6 +119,15 @@ class PlayerColorMixin:
             self.videoWidget.video_item.update()
         self._sync_color_menu()
 
+    def _color_check_display(self) -> None:
+        """(창이 움직임 — _ColorMoveFilter, 색이 켜져 있을 때만) 뷰포트 가운데가 놓인 모니터가 마지막으로 그린 모니터와 다르면 영상 아이템을 다시
+        그리게 예약 — 같은 모니터 안에서 움직이는 동안은 다시 그리지 않음(끄는 내내 4K를 다시 그리지 않게; 조회는 한 번 약 0.005ms)."""
+        viewport = self.videoWidget.viewport()
+        center = viewport.mapToGlobal(QPoint(viewport.width() // 2, viewport.height() // 2))  # 아이템의 _color_center와 같은 점
+        item = self.videoWidget.video_item
+        if item.display_changed_at((center.x(), center.y())):
+            item.update()
+
     def _on_color_failed(self, reason: str) -> None:
         """(슬롯 — CustomVideoWidget.colorConversionFailed, Qt 루프) 이 창을 색 실패로 표시(prefs.json은 그대로), 기록 한 줄, 메뉴를 맞춤.
         창은 띄우지 않음(아이템이 이미 띄움). 본문의 예외는 슬롯 밖으로 내보내지 않고 기록 + 오류 창(report_from_handler)."""
@@ -142,3 +160,31 @@ class PlayerColorMixin:
             self._on_color_failed(reason)
             return
         print(f"{LOG_PREFIX} 기준: {basis.label} — {name} ({side})", flush=True)
+
+
+class _ColorMoveFilter(QObject):
+    """(macOS의 스트림 아이템 창) 창의 Move를 보고, 색 변환이 켜져 있을 때만(mac_color.active() — 꺼져 있으면 모니터 조회도 다시 그리기도 없음)
+    플레이어의 _color_check_display를 부름. 늘 False(이벤트는 그대로 감). 본문의 예외는 필터 밖으로 내보내지 않음(PyQt5가 프로세스를 끝냄):
+    처음 한 번은 기록 + 오류 창(error_window.report_from_handler), 그 뒤로는 창 없이 기록(stderr) 한 줄씩 — 끄는 동안 창이 쌓이지 않게, 조용하지도 않게.
+    믹스인에 moveEvent를 정의하지 않는 까닭: 다른 믹스인·QMainWindow의 같은 이름을 가림(모듈 설명의 믹스인 규칙)."""
+
+    def __init__(self, player):
+        super().__init__(player)
+        self._player = player
+        self._reported = False
+
+    def eventFilter(self, obj, event):  # noqa: N802 (Qt 이름)
+        try:
+            if event.type() == QEvent.Move and mac_color.active():
+                self._player._color_check_display()
+        except BaseException:
+            if not self._reported:
+                self._reported = True
+                error_window.report_from_handler(LOG_PREFIX, "창을 옮긴 뒤 모니터를 다시 보다 오류가 났습니다")
+            else:
+                try:
+                    print(f"{LOG_PREFIX} 창을 옮긴 뒤 모니터를 다시 보다 또 오류: {traceback.format_exc().rstrip().splitlines()[-1]}",
+                          file=sys.stderr, flush=True)
+                except BaseException:
+                    pass  # 기록조차 못 함 — 필터 밖으로 내보내면 qFatal (첫 오류는 이미 창으로 알림)
+        return False

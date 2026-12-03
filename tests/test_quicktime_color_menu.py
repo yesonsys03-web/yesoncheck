@@ -225,3 +225,75 @@ def test_open_file_and_swap_call_the_note(new_player, dialogs, tmp_path, monkeyp
     assert seen == [("A", os.path.basename(prores_clip))]
     assert player.open_file("B", prores_clip)
     assert seen == [("A", os.path.basename(prores_clip)), ("B", os.path.basename(prores_clip))]
+
+
+# ---------------------------------------------------------------- 창을 다른 모니터로 옮기면 다시 그림 (F2)
+
+
+def move_window(player):
+    from PyQt5.QtCore import QPoint
+    from PyQt5.QtGui import QMoveEvent
+    from PyQt5.QtWidgets import QApplication
+    QApplication.sendEvent(player, QMoveEvent(QPoint(10, 10), QPoint(0, 0)))
+
+
+@pytest.fixture
+def moving(gl_player, monkeypatch):
+    """GL 창 + 가짜 모니터 조회(display_at — 부른 점을 at에) + 아이템의 update 횟수. 아이템은 모니터 77에서 변환해 그린 상태로 둠."""
+    from yesoncheck import mac_colorsync
+    player = gl_player()
+    at, display = [], {"id": 77}
+    monkeypatch.setattr(mac_colorsync, "display_at", lambda x, y: at.append((x, y)) or display["id"])
+    updates = []
+    player.videoWidget.video_item.update = lambda *a: updates.append(1)
+    player.videoWidget.video_item._color_display = 77
+    return player, at, display, updates
+
+
+@mac_only
+def test_moving_to_another_display_repaints_once(moving):
+    player, at, display, updates = moving
+    mac_color.set_preferred(True, mac_color.SOURCE_PREFS)
+    display["id"] = 88
+    move_window(player)
+    assert len(at) == 1 and updates == [1]
+
+
+@mac_only
+def test_moving_within_the_same_display_does_not_repaint(moving):
+    player, at, display, updates = moving
+    mac_color.set_preferred(True, mac_color.SOURCE_PREFS)
+    move_window(player)
+    move_window(player)
+    assert len(at) == 2 and updates == []
+
+
+@mac_only
+def test_moving_with_color_off_neither_looks_up_nor_repaints(moving):
+    player, at, display, updates = moving
+    display["id"] = 88
+    move_window(player)
+    assert at == [] and updates == []
+
+
+@pytest.mark.parametrize("platform", ["win32", "linux"])
+def test_no_move_filter_off_mac(gl_player, monkeypatch, platform):
+    with monkeypatch.context() as m:
+        m.setattr(sys, "platform", platform)
+        player = gl_player()
+    assert player._color_move_filter is None
+
+
+@mac_only
+def test_move_filter_error_does_not_escape(moving, monkeypatch, dialogs, capsys):
+    from yesoncheck import mac_colorsync
+    from tests.test_mac_app_events import wait_until
+    player, at, display, updates = moving
+    mac_color.set_preferred(True, mac_color.SOURCE_PREFS)
+    monkeypatch.setattr(mac_colorsync, "display_at", lambda x, y: (_ for _ in ()).throw(RuntimeError("모니터 조회 깨짐")))
+    move_window(player)  # 필터 밖으로 나가면 PyQt5가 프로세스를 끝냄
+    move_window(player)  # 두 번째부터는 창 없이 기록 한 줄
+    wait_until(lambda: dialogs.criticals)
+    assert len(dialogs.criticals) == 1 and "모니터 조회 깨짐" in dialogs.criticals[0] and updates == []
+    err = capsys.readouterr().err
+    assert "Traceback" in err and err.count("RuntimeError: 모니터 조회 깨짐") >= 2

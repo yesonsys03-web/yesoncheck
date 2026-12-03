@@ -407,6 +407,15 @@ class VideoFrameItem(QGraphicsPixmapItem):
         self._color_failed = False
         self.update()
 
+    def display_changed_at(self, point) -> bool:
+        """(그리기 밖 — 창을 옮길 때, PlayerColorMixin) 전역 점 point가 놓인 모니터가 마지막으로 변환해 그린 모니터와 다른가. 아직 변환해 그린 적이
+        없거나(모니터 없음) point가 어느 모니터 위도 아니면(그리기도 앞 모니터를 그대로 씀) False. 모니터 조회 한 번(mac_colorsync.display_at)뿐 —
+        GL·그리기 상태는 건드리지 않음(다음 paint의 _display_for가 모니터를 다시 고름). 부른 쪽은 mac_color.active()일 때만 부를 것."""
+        if self._color_display is None:
+            return False
+        display = mac_colorsync.display_at(*point)
+        return display is not None and display != self._color_display
+
     def setPixmap(self, pixmap):
         """stream=False면 부모 그대로. 스트림 모드: 빈 픽스맵은 배열까지 비우고, 비지 않은 픽스맵은 RGB 배열로 복사해 set_frame
         (느려도 됨 — 시험·레거시 경로뿐; 재생은 set_frame)."""

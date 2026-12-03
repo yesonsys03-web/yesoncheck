@@ -514,3 +514,21 @@ def test_gl_error_after_the_converted_quad_repaints_unconverted(color_item, monk
     again = repaints[0]
     assert again == [BEGIN, ENTRY, ("glBindTexture", (RECT, 6)), *setup(), *quad(RECT, 6, pixels(4, 2)), *END, FINISH]
     assert color_item.item.color_failure_count == 1 and not color_item.item.latched
+
+
+# ---------------------------------------------------------------- 모니터가 바뀌었는지 (그리기 밖 — 창을 옮길 때, F2)
+
+
+def test_display_changed_at_compares_with_the_drawn_display_without_gl(color_item):
+    """그린 모니터(77)와 다른 모니터 위의 점이면 True, 같은 모니터면 False, 아직 변환해 그린 적이 없으면 False — GL은 건드리지 않음."""
+    item = color_item.item
+    assert item.display_changed_at((1050, 125)) is False and color_item.at == []  # 그린 모니터가 없음 — 조회도 없음
+    item.set_surface(native_c(Slot("K709")))
+    color_item.paint()
+    color_item.gl.calls.clear()
+    color_item.displays[(3050, 125)] = 88
+    assert item.display_changed_at((3050, 125)) is True
+    assert item.display_changed_at((1060, 130)) is False  # 같은 모니터 77
+    color_item.displays[(9999, 0)] = None
+    assert item.display_changed_at((9999, 0)) is False  # 어느 모니터 위도 아님 — 그리기는 앞 모니터를 그대로 씀
+    assert color_item.gl.calls == []
