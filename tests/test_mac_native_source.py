@@ -16,6 +16,7 @@ import dataclasses
 import gc
 import math
 import os
+import random
 import re
 import threading
 import time
@@ -787,3 +788,77 @@ def test_color_slot_resolves_once_across_threads(monkeypatch):
 
 def test_frameworks_is_the_shared_import():
     assert mac_native_source.frameworks() is mac_native_source._pyobjc()
+
+
+# ---------------------------------------------------------------- H.264 (색이 걸린 창의 허용 코덱 — 2026-12-03)
+
+H264_CASES = [dict(count=200, gop=48), dict(count=120, gop=250, fps="24000/1001")]
+
+
+@pytest.fixture(scope="session")
+def h264_clips(tmp_path_factory):
+    """번호 H.264(libx264 4:2:0, B 프레임 기본) — 매개마다 하나씩 만들어 둠 (경로를 돌려주는 함수)."""
+    made = {}
+
+    def clip(count, gop, fps="24"):
+        key = (count, gop, fps)
+        if key not in made:
+            path = str(tmp_path_factory.mktemp("native_h264") / f"h264_{count}_{gop}.mp4")
+            prores_clips.make_numbered_h264(path, count=count, gop=gop, fps=fps)
+            made[key] = path
+        return made[key]
+    return clip
+
+
+@pytest.mark.parametrize("case", H264_CASES, ids=["200_gop48", "120_gop250_23976"])
+def test_h264_native_numbers_match_cv2_sequential(h264_clips, case):
+    """H.264(B 프레임·GOP 250·23.976)의 네이티브 번호열 = cv2 번호열 = range(nb_frames) — 주석 JSON의 번호를 cv2 기반 PC와 함께 씀.
+    EOF 불변식은 ProRes와 같음(끝에서 (False, None)·pos 그대로·열린 채·죽지 않음).
+
+    깨지는 변경: PTS → 번호가 B 프레임의 디코드 순서를 따르거나 트랙 시작(편집 목록)을 빼지 않으면 번호열이 어긋남."""
+    path = h264_clips(**case)
+    probe = probe_movie(path)
+    assert probe.codec == "h264" and native_ineligible_reason(probe, ("h264",)) is None, probe
+    cv2_numbers = [prores_clips.frame_number(f) for f in prores_clips.read_all_frames(path)]
+    cap = NativeVTCapture(path, probe)
+    try:
+        native_numbers = [number_of(f) for f in read_until_false(cap)]
+        for _ in range(2):
+            assert cap.read() == (False, None) and cap.get(POS) == float(probe.nb_frames)
+        assert cap.isOpened() and not cap.is_dead
+    finally:
+        cap.release()
+    assert native_numbers == cv2_numbers == list(range(probe.nb_frames)) and probe.nb_frames == case["count"]
+
+
+def test_h264_native_seek_numbers_match(h264_clips):
+    """먼 탐색(고정 시드 60곳) + 이어진 한 칸 뒤로 20번(링 8장을 넘김) + 한 칸 앞으로 20번 — 모두 그 번호의 그림.
+
+    깨지는 변경: 재시작 시각이 키프레임에 착지한 뒤 목표까지 버리지 않거나 B 프레임 PTS를 디코드 순서로 세면 번호가 어긋남."""
+    path = h264_clips(count=200, gop=48)
+    cap = open_capture(path)
+    rng = random.Random(20261203)
+    try:
+        targets = [rng.randrange(200) for _ in range(60)]
+        for n in targets:
+            assert seek_read(cap, n) == n
+        for n in range(149, 129, -1):
+            assert seek_read(cap, n) == n
+        for n in range(131, 151):
+            assert seek_read(cap, n) == n
+        assert not cap.is_dead
+    finally:
+        cap.release()
+
+
+def test_h264_open_line_codec_and_basis(h264_clips, capsys):
+    """열기 기록 줄은 지금 네이티브 줄 모양에 코덱 자리만 h264, 캡처의 codec은 probe의 코덱, 태그 없는 H.264의 색 기준은 기본(709)."""
+    path = h264_clips(count=200, gop=48)
+    cap = open_native_capture(path, probe_movie(path))
+    try:
+        out = capsys.readouterr().out
+        assert re.search(r"^\[재생\] 네이티브\(VideoToolbox\): .+ \(h264 320×180 24fps, 프레임 200, 32BGRA, hw=(yes|no|\?)\)$", out, re.M), out
+        assert cap.codec == "h264"
+        assert cap.color_basis().key == mac_color.DEFAULT_BASIS_KEY
+    finally:
+        cap.release()

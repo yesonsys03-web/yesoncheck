@@ -25,6 +25,10 @@ movie_pipe_source(ineligible_reason·MovieProbe — Qt는 알릴 때만 불러�
         일치·회전/화소 비율·시작 시각). 다시 구현하지 않고 부른다.
   ⑦    코덱이 prores. (① 파이프 대상 코덱이 늘어도 네이티브는 ProRes 디코더 전용이라 따로 둠)
   ⑨    HDR이 아님: 전달 함수가 smpte2084·arib-std-b67(PQ·HLG)이 아니고 원색이 bt2020이 아님.
+  ⑦′   color_codecs (색이 걸린 창만 — 사용자 결정 2026-12-03, 근거 스파이크): 부른 쪽(플레이어의 _color_native_codecs)이 'QuickTime과 같은 색 (Mac)'이
+        지금 걸리는 GL 스트림 아이템 창이면 COLOR_CODECS를 넘긴다. 코덱이 그 안에 있으면 ①·⑦을 면제하고 ②~⑥(ineligible_reason(probe, check_codec=False))과
+        ⑨만 본다 — 번호가 cv2와 같다는 근거가 ②~⑥(스파이크: 합성 번호 클립 GOP 12/48/250·B 프레임·23.976·4K에서 네이티브 번호 = cv2 번호 = 그린 번호).
+        목록은 양성 증거가 있는 h264뿐(HEVC 등은 비목표). 인자가 없으면(색이 꺼진 창·Windows) 아래 규칙 그대로 — 지금과 같은 ①.
 ①~⑥(파이프 게이트) 밖에 더해지는 조건은 ⑦·⑨ 둘뿐이다: 크기(4K 아니어도), 크로마(4:2:2도), 색 공간·범위 태그(없어도)는 보지 않는다. 옛 ⑥½(4K)·⑧(4:4:4)과
 옛 ⑨의 색 태그 조건은 지웠고 번호는 다시 매기지 않는다 (기록·문서의 "⑨ HDR(…)"이 그대로 읽히게).
 
@@ -58,6 +62,7 @@ SOURCE_FALLBACK = "prefs.json 읽기 실패 — 이 세션만 ffmpeg"  # 출처 
 SOURCE_GL_FALLBACK = "네이티브 화면 그리기 실패 — 이 창만 ffmpeg"  # 출처 — 네이티브(IOSurface) 프레임을 그리다 처음 실패해 플레이어가 이 창(프로세스)만 ffmpeg로 바꿈 (파일은 그대로 — 다음 창은 다시 시도)
 
 NATIVE_CODEC = "prores"  # ⑦
+COLOR_CODECS = ("h264",)  # ⑦′ 색이 걸린 창에서만 네이티브로 여는 코덱 (모듈 설명)
 HDR_TRANSFERS = ("smpte2084", "arib-std-b67")  # ⑨ PQ·HLG
 HDR_PRIMARIES = "bt2020"  # ⑨ HDR이 아닌 BT.2020 SDR도 원색이 다르므로 같이 거름
 
@@ -124,8 +129,11 @@ def _hdr_reason(probe):
     return None
 
 
-def native_ineligible_reason(probe):
-    """네이티브 재생을 쓰면 안 되는 이유 한 줄 (모듈 설명의 ①~⑥·⑦·⑨ 중 처음 어긋난 조건, 앞에 조건 번호와 받은 값) — 모두 통과하면 None."""
+def native_ineligible_reason(probe, color_codecs=()):
+    """네이티브 재생을 쓰면 안 되는 이유 한 줄 (모듈 설명의 ①~⑥·⑦·⑨ 중 처음 어긋난 조건, 앞에 조건 번호와 받은 값) — 모두 통과하면 None.
+    color_codecs(⑦′ — 색이 걸린 창만 COLOR_CODECS)에 든 코덱은 ①·⑦ 없이 ②~⑥과 ⑨만."""
+    if probe.codec in color_codecs:
+        return ineligible_reason(probe, check_codec=False) or _hdr_reason(probe)  # ②~⑥, 그다음 ⑨
     reason = ineligible_reason(probe)  # ①~⑥ 파이프 게이트 그대로
     if reason is not None:
         return reason
@@ -134,6 +142,6 @@ def native_ineligible_reason(probe):
     return _hdr_reason(probe)  # ⑨
 
 
-def native_eligible(probe):
+def native_eligible(probe, color_codecs=()):
     """네이티브 재생을 써도 되는 파일인가 (native_ineligible_reason이 None)."""
-    return native_ineligible_reason(probe) is None
+    return native_ineligible_reason(probe, color_codecs) is None

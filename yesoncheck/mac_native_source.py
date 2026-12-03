@@ -492,6 +492,7 @@ class NativeVTCapture:
         if probe.width < 1 or probe.height < 1 or (probe.nb_frames or 0) < 1 or probe.avg is None or probe.r is None:
             raise NativeCaptureError(f"네이티브로 열 수 없는 probe입니다 (크기·프레임 수·프레임 속도가 있어야 함): {probe}", path)
         self._path = path
+        self.codec = probe.codec  # probe의 코덱 글 ("prores"·"h264" — 색이 걸린 창의 H.264, mac_native_gate ⑦′)
         # 연 때의 파일 모습 — 도중 실패 때 '연 뒤에 다시 쓰였는지(다시 렌더링)' 견줌 (_die). 애셋을 만들기 전에 적음
         self._opened, self._stamp_problem = file_change.stamp_at_open(path)
         self._count = probe.nb_frames

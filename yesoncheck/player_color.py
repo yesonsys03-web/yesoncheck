@@ -32,6 +32,7 @@ from PyQt5.QtWidgets import QMessageBox
 from yesoncheck import error_window, mac_color, mac_colorsync, ui_text, user_files
 from yesoncheck.gl_video_item import window_screen_center
 from yesoncheck.mac_color import LOG_PREFIX
+from yesoncheck.mac_native_gate import COLOR_CODECS
 from yesoncheck.sequence_source import ImageSequenceCapture
 
 SURFACE_REFRESH_DELAY_MS = 250  # 모니터가 바뀐 뒤 옮기기가 멎고 이만큼 지나면 창 표면을 새로 만들게 함 (Move가 오면 다시 셈)
@@ -269,6 +270,13 @@ class PlayerColorMixin:
             self._sync_color_menu()
         except BaseException:
             error_window.report_from_handler(LOG_PREFIX, "색 변환 실패를 받아 이 창을 변환 없이 그리도록 바꾸다 오류가 났습니다")
+
+    def _color_native_codecs(self) -> tuple[str, ...]:
+        """(열 때 — player_playback._native_or_pipe_capture) 이 창에서 색 때문에 네이티브로 더 여는 코덱(mac_native_gate ⑦′): macOS이고 색 변환이 지금
+        걸리고(mac_color.active() — 이 창이 색에 실패했으면 거짓) GL 스트림 아이템 창이면 COLOR_CODECS, 아니면 () — 꺼진 창의 H.264는 지금 그대로 cv2."""
+        if sys.platform == "darwin" and mac_color.active() and self.videoWidget.video_item_stream:
+            return COLOR_CODECS
+        return ()
 
     def _color_note_opened(self, side: str, path: str, cap) -> None:
         """(열 때·디코더 바꿔 끼운 뒤) 색 변환이 걸려 있으면 이 쪽이 어떻게 그려지는지 기록 한 줄 — 걸리지 않는 영상(이미지 시퀀스·네이티브가

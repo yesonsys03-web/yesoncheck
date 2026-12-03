@@ -24,10 +24,10 @@ import pytest
 
 from tests.conftest import write_test_video
 from tests.native_fakes import FakeNativeCapture, spy_frames
-from tests.prores_clips import make_numbered_clip
+from tests.prores_clips import make_numbered_clip, make_numbered_h264, make_vfr_h264
 from tests.test_movie_pipe_integration import KILL_SWITCH_HINT
 from tests.test_work_paths_ui import make_config, new_player  # noqa: F401 (new_player: fixture)
-from yesoncheck import mac_native_source, movie_pipe_source, player_playback
+from yesoncheck import mac_color, mac_native_gate, mac_native_source, movie_pipe_source, player_playback
 from yesoncheck.frame_handles import native_surface_of
 from yesoncheck.gl_video_item import VIDEO_ITEM_ENV
 from yesoncheck.mac_native_gate import native_ineligible_reason
@@ -482,3 +482,149 @@ def test_maybe_pipe_capture_accepts_probe(clip_1080, mp4v_clip, monkeypatch, cap
     monkeypatch.setenv(ENV, "cv2")
     assert maybe_pipe_capture(clip_1080, probe=given[clip_1080]) is None
     assert capsys.readouterr().out == ""
+
+
+# ---------------------------------------------------------------- 색이 걸린 Mac GL 창의 H.264 (2026-12-03 — 게이트 허용 목록 h264)
+
+mac_only = pytest.mark.skipif(sys.platform != "darwin", reason="색 설정은 Mac 전용 (mac_color.active()는 darwin에서만 참)")
+PIPE_NOT_H264 = "① 코덱 h264은(는) 파이프 대상(prores)이 아님"
+
+
+@pytest.fixture(scope="module")
+def h264_clip(tmp_path_factory):
+    """번호 H.264 24장(libx264 4:2:0, B 프레임 기본) — 파이프 정확도 조건 ②~⑥ 양성, ① 음성."""
+    path = str(tmp_path_factory.mktemp("native_open_h264") / "h264.mp4")
+    make_numbered_h264(path, count=24, gop=12)
+    return path
+
+
+@pytest.fixture(scope="module")
+def vfr_h264(tmp_path_factory):
+    path = str(tmp_path_factory.mktemp("native_open_vfr") / "vfr.mp4")
+    make_vfr_h264(path)
+    return path
+
+
+@pytest.fixture
+def gl_window(new_player, dialogs, tmp_path, monkeypatch):  # noqa: F811
+    """GL 스트림 아이템 창을 만드는 함수 (tests/test_quicktime_color_menu.gl_player를 본뜸) — 색 토글은 auto(설정을 따름, 기본 끔)."""
+    monkeypatch.setenv(VIEWPORT_ENV, "gl")
+    monkeypatch.delenv(VIDEO_ITEM_ENV, raising=False)
+    monkeypatch.delenv("YESONCHECK_MAC_COLOR", raising=False)
+
+    def make():
+        player = new_player(make_config(str(tmp_path), {}))
+        assert player.videoWidget.video_item_stream
+        return player
+    return make
+
+
+@pytest.fixture
+def color_player(gl_window):
+    """GL 스트림 아이템 창 + 색 켬 (prefs에서 읽은 것처럼 — conftest가 시험마다 되돌림)."""
+    player = gl_window()
+    mac_color.set_preferred(True, mac_color.SOURCE_PREFS)
+    assert mac_color.active()
+    return player
+
+
+@mac_only
+def test_color_on_opens_h264_native(color_player, dialogs, rig, h264_clip):
+    """색이 걸린 GL 창 + 네이티브 원함 + 게이트(허용 h264) 양성 → open_native_capture가 준 캡처가 그대로, 그 probe는 h264, 파이프는 부르지 않음.
+
+    깨지는 변경: 열기 게이트에 color_codecs를 넘기지 않으면 ①로 opens가 빔."""
+    native_cap = SentinelCapture("native")
+    rig.native, rig.pipe = native_cap, AssertionError("파이프가 불렸다")
+
+    assert color_player._open_movie_capture(h264_clip) is native_cap
+
+    assert len(rig.opens) == 1 and rig.opens[0][0] == h264_clip and rig.opens[0][1].codec == "h264"
+    assert rig.pipes == [] and dialogs.messages == []
+
+
+def test_color_off_h264_lines_unchanged(gl_window, dialogs, rig, h264_clip, capsys):
+    """색이 꺼진 GL 창(설정 기본)의 H.264는 지금 그대로 — 네이티브 음성 ① 한 줄, 파이프 게이트의 cv2 한 줄, None(부른 쪽이 cv2), 네이티브 열기 없음.
+
+    깨지는 변경: 꺼진 창에도 허용 목록을 넘기면 opens가 생기고 줄이 바뀜."""
+    player = gl_window()
+    capsys.readouterr()
+
+    assert player._native_or_pipe_capture(h264_clip) is None
+
+    assert rig.opens == [] and dialogs.messages == []
+    assert play_lines(capsys.readouterr().out) == [
+        f"[재생] 네이티브(VideoToolbox): 아님 — {PIPE_NOT_H264}: h264.mp4",
+        f"[재생] cv2: h264.mp4 (파이프 아님 — {PIPE_NOT_H264})",
+    ]
+
+
+@mac_only
+@pytest.mark.parametrize("condition", ["decoder_ffmpeg", "fail_session", "raster", "movie_source_cv2"])
+def test_each_condition_keeps_h264_on_cv2(new_player, gl_window, dialogs, rig, h264_clip, monkeypatch, tmp_path, condition):  # noqa: F811
+    """조건(설계 1) 하나라도 아니면 H.264는 cv2: 재생 디코더 ffmpeg(native_wanted 거짓)·이 창의 색 실패(active 거짓)·GL이 아닌 창·
+    YESONCHECK_MOVIE_SOURCE=cv2 — 네이티브 열기 없음, None(부른 쪽이 cv2).
+
+    깨지는 변경: _color_native_codecs가 늘 COLOR_CODECS면 fail_session·raster 갈래; active() 대신 effective()[0]이면 fail_session 갈래;
+    native_wanted 검사를 빼면 decoder_ffmpeg 갈래가 opens를 만듦."""
+    rig.native = SentinelCapture("native")
+    if condition == "raster":
+        monkeypatch.setenv(VIEWPORT_ENV, "raster")
+        monkeypatch.delenv("YESONCHECK_MAC_COLOR", raising=False)
+        player = new_player(make_config(str(tmp_path), {}))
+        assert not player.videoWidget.video_item_stream
+    else:
+        player = gl_window()
+    mac_color.set_preferred(True, mac_color.SOURCE_PREFS)
+    if condition == "decoder_ffmpeg":
+        monkeypatch.delenv("YESONCHECK_MAC_NATIVE", raising=False)
+        mac_native_gate.set_preferred_decoder("ffmpeg", source=mac_native_gate.SOURCE_PREFS)
+        rig.wanted = mac_native_gate.native_wanted  # 진짜 판단 (캐시 ffmpeg → 거짓)
+    elif condition == "fail_session":
+        mac_color.fail_session("시험: 색 변환 실패")
+    elif condition == "movie_source_cv2":
+        monkeypatch.setenv(ENV, "cv2")
+
+    assert player._native_or_pipe_capture(h264_clip) is None
+
+    assert rig.opens == []
+
+
+@mac_only
+def test_color_on_ineligible_h264_logs_reason_then_cv2(color_player, dialogs, rig, vfr_h264, capsys):
+    """색이 걸린 창이어도 가변 프레임 레이트 H.264는 게이트 ② — 사유 한 줄 뒤 파이프 게이트(cv2 줄), None, 네이티브 열기 없음."""
+    capsys.readouterr()
+
+    assert color_player._native_or_pipe_capture(vfr_h264) is None
+
+    assert rig.opens == [] and dialogs.messages == []
+    lines = play_lines(capsys.readouterr().out)
+    assert len(lines) == 2 and lines[0].startswith("[재생] 네이티브(VideoToolbox): 아님 — ② ") and lines[0].endswith(": vfr.mp4"), lines
+    assert lines[1].startswith("[재생] cv2: vfr.mp4 (파이프 아님 — ① "), lines
+
+
+@mac_only
+def test_h264_native_failure_is_loud_then_opencv(color_player, dialogs, rig, h264_clip, capsys):
+    """색이 걸린 창에서 H.264를 네이티브로 못 열면(NativeCaptureError) 창 하나 — 첫 줄은 '예전 방식(OpenCV)으로 계속'(파이프가 아님 — H.264는
+    파이프 ① 음성), 트레이스백, 끝 줄 탈출구 — 기록 한 줄 뒤 같은 probe로 파이프 게이트(cv2 줄) → cv2.VideoCapture로 열림.
+
+    깨지는 변경: then을 늘 '파이프'로 두면 첫 줄·기록 줄; 창을 빼면 창 수; 실패를 삼키면 결과·창."""
+    rig.native = NativeCaptureError("AVAssetReader 시작 실패", h264_clip)
+    capsys.readouterr()
+
+    cap = color_player._open_movie_capture(h264_clip)
+    try:
+        assert type(cap) is cv2.VideoCapture and cap.isOpened()
+    finally:
+        cap.release()
+
+    assert len(dialogs.criticals) == 1, dialogs.messages
+    kind, title, text = dialogs.messages[-1]
+    assert (kind, title) == ("critical", NATIVE_WINDOW_TITLE)
+    assert text.splitlines()[0] == f"VideoToolbox(네이티브)로 영상을 열지 못해 예전 방식(OpenCV)으로 계속합니다: {h264_clip}", text
+    assert "이유: NativeCaptureError: AVAssetReader 시작 실패" in text and "Traceback" in text, text
+    assert text.endswith("\n" + NATIVE_ESCAPE_HINT), text
+    assert len(rig.pipes) == 1 and rig.pipes[0][1]["probe"] is rig.probed[0]
+    assert play_lines(capsys.readouterr().out) == [
+        "[재생] 네이티브(VideoToolbox): 열지 못해 예전 방식(OpenCV)으로 계속: h264.mp4",
+        f"[재생] cv2: h264.mp4 (파이프 아님 — {PIPE_NOT_H264})",
+    ]

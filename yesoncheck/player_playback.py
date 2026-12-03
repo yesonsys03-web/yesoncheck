@@ -27,7 +27,9 @@ from PyQt5.QtWidgets import (
 from yesoncheck.frame_handles import native_surface_of
 from yesoncheck.frame_utils import FrameCalculator
 from yesoncheck.mac_native_gate import native_ineligible_reason, native_wanted
-from yesoncheck.movie_pipe_source import PipeCaptureError, maybe_pipe_capture, movie_source_mode, probe_for_open, probe_movie
+from yesoncheck.movie_pipe_source import (
+    PipeCaptureError, maybe_pipe_capture, movie_source_mode, pipe_eligible, probe_for_open, probe_movie,
+)
 from yesoncheck.playback_clock import PlaybackClock
 from yesoncheck.overlay_text_layout import (  # noqa: F401 (overlay_metrics: 옛 import 경로 — tests/test_overlay_text_size.py가 여기서 부름)
     burn_overlay_label,
@@ -39,6 +41,8 @@ from yesoncheck.workers import FFmpegWorker
 from yesoncheck import external_tools, file_names, media_info, paths, thumbnails, video_list
 from yesoncheck.player_sidebar import ThumbnailContext
 
+NATIVE_THEN_PIPE = "ffmpeg 파이프로"  # 네이티브로 못 열었을 때 이어 가는 길 — 파이프 게이트 양성 (_native_or_pipe_capture의 기록·창 글)
+NATIVE_THEN_CV2 = "예전 방식(OpenCV)으로"  # 파이프 게이트도 음성 (색이 걸린 창의 H.264)
 DRAG_B_MAX_PIXELS = 1920 * 1080  # 와이프 중 슬라이더 드래그: B의 화소 수가 이 이하면 끄는 동안에도 B를 A와 같은 장으로 읽음(_drag_wipe_b — 사용자 결정 2026-11-20)
 
 
@@ -516,9 +520,10 @@ class PlayerPlaybackMixin:
         - native_wanted()가 아니면(Windows·Settings → 재생 디코더 (Mac)에서 ffmpeg·YESONCHECK_MAC_NATIVE=off) 예전 파이프 게이트 줄 그대로 —
           mac_native_source를 불러오지도 않음 (지연 import: Windows 앱은 이 모듈을 import하지 않음 — 스펙 §5.9).
         - 원하면 ffprobe 한 번(probe_for_open — 못 읽으면 파이프와 같은 규칙: auto는 기록 뒤 None이라 cv2, pipe는 PipeCaptureError)으로 네이티브
-          게이트를 보고 그 probe를 파이프 판정에 그대로 넘김(ffprobe를 두 번 돌리지 않음). 양성이면 네이티브 캡처(기록 줄은 open_native_capture가
+          게이트를 보고(색이 걸린 GL 창이면 허용 코덱 h264도 — _color_native_codecs, mac_native_gate ⑦′) 그 probe를 파이프 판정에 그대로 넘김(ffprobe를 두 번 돌리지 않음). 양성이면 네이티브 캡처(기록 줄은 open_native_capture가
           남김). 못 열면(NativeCaptureError — PyObjC 없음도 생성자가 이것으로 감쌈) 스택 트레이스·기록 한 줄·오류 창(끝 줄은 탈출구 안내
-          native_escape_hint())으로 알린 뒤 파이프로 계속(스펙 §5.3 — 조용한 폴백이 아니라 알린 뒤 이어감). 음성이면 사유 한 줄
+          native_escape_hint())으로 알린 뒤 파이프로 계속(스펙 §5.3 — 조용한 폴백이 아니라 알린 뒤 이어감 — 파이프 게이트도 음성인 파일(색이 걸린 창의
+          H.264)은 글이 '예전 방식(OpenCV)으로', NATIVE_THEN_CV2). 음성이면 사유 한 줄
           `[재생] 네이티브(VideoToolbox): 아님 — <사유>: <이름>` 뒤 파이프.
         PipeCaptureError(pipe 모드의 ffprobe 실패·게이트 불통과, 파이프를 열지 못함)는 그대로 올라가 _open_movie_capture의 파이프 오류 창으로.
         그 밖의 예외(ToolNotFoundError·코드 버그)도 잡지 않음."""
@@ -531,7 +536,7 @@ class PlayerPlaybackMixin:
         if probe is None:  # auto에서 ffprobe가 못 읽음 — 기록을 남겼고, 기존 cv2 줄로 (maybe_pipe_capture와 같은 규칙)
             return None
         name = os.path.basename(file_path)
-        reason = native_ineligible_reason(probe)
+        reason = native_ineligible_reason(probe, self._color_native_codecs())
         if reason is not None:
             print(f"{mac_native_source.NATIVE_LOG_PREFIX} 아님 — {reason}: {name}")
         else:
@@ -540,9 +545,10 @@ class PlayerPlaybackMixin:
             except mac_native_source.NativeCaptureError as e:
                 details = traceback.format_exc()
                 traceback.print_exc()
-                print(f"{mac_native_source.NATIVE_LOG_PREFIX} 열지 못해 ffmpeg 파이프로 계속: {name}")
+                then = NATIVE_THEN_PIPE if pipe_eligible(probe, check_codec=mode != "pipe") else NATIVE_THEN_CV2
+                print(f"{mac_native_source.NATIVE_LOG_PREFIX} 열지 못해 {then} 계속: {name}")
                 QMessageBox.critical(self, "영상을 열 수 없음(네이티브)",
-                                     f"VideoToolbox(네이티브)로 영상을 열지 못해 ffmpeg 파이프로 계속합니다: {file_path}\n"
+                                     f"VideoToolbox(네이티브)로 영상을 열지 못해 {then} 계속합니다: {file_path}\n"
                                      f"이유: {type(e).__name__}: {e}\n\n{details}\n{mac_native_source.native_escape_hint()}")
         return maybe_pipe_capture(file_path, full_cache=True, probe=probe)
 
