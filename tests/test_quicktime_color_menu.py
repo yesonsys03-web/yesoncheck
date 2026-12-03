@@ -390,6 +390,8 @@ def shown(moving):
     mac_color.set_preferred(True, mac_color.SOURCE_PREFS)
     player.show()
     pump()
+    move_window(player)  # 처음 판정 — 지금 모니터(77)를 '표면이 맞는 모니터'로 기억(새 창의 표면은 맞음 — 새로 만들지 않음)
+    assert not player._color_surface_timer.isActive()
     at.clear()
     updates.clear()
     return player, at, display, updates
@@ -434,11 +436,12 @@ def test_monitor_change_repaints_now_then_recreates_the_surface_after_moving_sto
     size = player.size()
     w, h = size.width(), size.height()
     resizes = spy_resize(player, monkeypatch)
+    changed = w - 1 if w > player.minimumWidth() else w + 1  # 최소 폭보다 넓으면 줄이고 아니면 늘림
     capsys.readouterr()
     fire_surface_timer(player)
-    assert resizes == [(w - 1, h)] and updates == [1]  # 이 차례에는 1픽셀 줄이기만
+    assert resizes == [(changed, h)] and player.width() == changed and updates == [1]  # 이 차례에는 1픽셀 바뀐 채
     pump()
-    assert resizes == [(w - 1, h), (w, h)] and updates == [1, 1]  # 다음 차례에 정확히 원래 크기 + 다시 그림
+    assert resizes == [(changed, h), (w, h)] and updates == [1, 1]  # 다음 차례에 정확히 원래 크기 + 다시 그림
     assert player.size() == size
     assert capsys.readouterr().out.count(SURFACE_LOG) == 1
 
@@ -545,3 +548,170 @@ def test_screen_changed_slot_error_does_not_escape(shown, monkeypatch, dialogs):
     handle.screenChanged.emit(handle.screen())
     wait_until(lambda: dialogs.criticals)
     assert "화면 조회 깨짐" in dialogs.criticals[0]
+
+
+# ---------------------------------------------------------------- 표면 새로 만들기의 기억은 그린 것과 따로 (F13)
+
+
+def wait_ms(ms):
+    """진짜 타이머가 울리게 ms 동안 이벤트를 돌림."""
+    import time
+    from PyQt5.QtWidgets import QApplication
+    deadline = time.monotonic() + ms / 1000
+    while time.monotonic() < deadline:
+        QApplication.processEvents()
+        time.sleep(0.005)
+    QApplication.processEvents()
+
+
+@mac_only
+def test_refresh_happens_even_when_the_item_already_painted_on_the_new_display(shown, capsys):
+    """버그: 창이 넘을 때 Qt가 배율 변화로 먼저 그려 아이템이 이미 새 모니터(88)로 그렸어도 — 표면 새로 만들기는 한 번 일어남."""
+    player, at, display, updates = shown
+    display["id"] = 88
+    player.videoWidget.video_item._color_display = 88  # Qt의 그리기가 판정보다 먼저 새 모니터로 그림
+    size = player.size()
+    capsys.readouterr()
+    move_window(player)
+    assert updates == []  # 그린 모니터는 이미 맞음 — 바로 다시 그릴 것 없음
+    wait_ms(400)  # 진짜 250ms 타이머 + 되돌리기 차례
+    assert capsys.readouterr().out.count(SURFACE_LOG) == 1 and player.size() == size and updates == [1]
+
+
+@mac_only
+def test_cross_and_come_back_within_the_debounce_does_not_refresh(shown, capsys):
+    player, at, display, updates = shown
+    capsys.readouterr()
+    display["id"] = 88
+    move_window(player)
+    display["id"] = 77
+    move_window(player)
+    wait_ms(400)
+    assert SURFACE_LOG not in capsys.readouterr().out
+
+
+@mac_only
+def test_after_a_refresh_moves_within_the_same_monitor_do_not_refresh_again(shown, capsys):
+    player, at, display, updates = shown
+    capsys.readouterr()
+    display["id"] = 88
+    move_window(player)
+    wait_ms(400)
+    player.videoWidget.video_item._color_display = 88
+    move_window(player)
+    move_window(player)
+    wait_ms(400)
+    assert capsys.readouterr().out.count(SURFACE_LOG) == 1 and not player._color_surface_timer.isActive()
+
+
+@mac_only
+def test_unconverted_content_refreshes_once_per_crossing_and_not_on_later_moves(shown, capsys):
+    """변환하지 않는 그림(set_frame·섞인 와이프 — 아이템의 그린 모니터가 옛 77에 머묾)이어도 넘을 때마다 한 번, 그 뒤 Move마다 되풀이하지 않음
+    (끝 검토 minor 1 — 예전에는 Move가 멎을 때마다 1픽셀 크기 변화·기록이 되풀이됐음)."""
+    player, at, display, updates = shown
+    capsys.readouterr()
+    display["id"] = 88
+    move_window(player)
+    wait_ms(400)
+    for _ in range(3):
+        move_window(player)
+        wait_ms(300)
+    display["id"] = 77
+    move_window(player)
+    wait_ms(400)
+    out = capsys.readouterr().out
+    assert out.count(SURFACE_LOG) == 2  # 77 → 88, 88 → 77 — 넘을 때마다 한 번
+    assert updates.count(1) <= 4  # 바로 다시 그리기도 넘을 때만(되돌리기 뒤 다시 그림 포함) — Move마다가 아님
+
+
+@pytest.fixture
+def shown_off(moving):
+    """moving + 창을 보임, 색은 끔."""
+    player, at, display, updates = moving
+    player.show()
+    pump()
+    return player, at, display, updates
+
+
+@mac_only
+def test_turning_on_from_the_menu_refreshes_the_surface_once(shown_off, capsys):
+    """끈 동안 넘은 창의 표면은 이미 옛 표지일 수 있음 — 메뉴로 켜면 한 번 새로 만듦(같은 타이머)."""
+    player, at, display, updates = shown_off
+    capsys.readouterr()
+    item(player)[0].trigger()
+    assert player._color_surface_timer.isActive()
+    wait_ms(400)
+    assert capsys.readouterr().out.count(SURFACE_LOG) == 1
+    move_window(player)
+    wait_ms(400)
+    assert SURFACE_LOG not in capsys.readouterr().out
+
+
+@mac_only
+def test_turning_off_from_the_menu_does_nothing(shown_off, capsys):
+    player, at, display, updates = shown_off
+    item(player)[0].trigger()
+    wait_ms(400)
+    capsys.readouterr()
+    at.clear()
+    item(player)[0].trigger()  # 끔
+    display["id"] = 88
+    move_window(player)
+    wait_ms(400)
+    assert at == [] and SURFACE_LOG not in capsys.readouterr().out and not player._color_surface_timer.isActive()
+
+
+@mac_only
+def test_startup_with_color_on_does_not_refresh(gl_player, monkeypatch, capsys):
+    from yesoncheck import mac_colorsync
+    monkeypatch.setattr(mac_colorsync, "display_at", lambda x, y: 77)
+    mac_color.set_preferred(True, mac_color.SOURCE_PREFS)
+    player = gl_player()
+    player.show()
+    wait_ms(400)
+    assert SURFACE_LOG not in capsys.readouterr().out and not player._color_surface_timer.isActive()
+
+
+def v_mode(player):
+    player.toggle_controls()
+    wait_ms(250)
+    assert not player.controls_visible and player.overlayFrame.isVisible()
+    player.overlayFrame.move(33, 44)
+
+
+@mac_only
+def test_surface_refresh_keeps_the_v_mode_controller_where_the_user_put_it(shown):
+    player, at, display, updates = shown
+    v_mode(player)
+    display["id"] = 88
+    move_window(player)
+    wait_ms(600)  # 타이머 250 + 되돌리기 + resizeEvent의 100ms 재배치가 있었다면 그것까지
+    assert (player.overlayFrame.x(), player.overlayFrame.y()) == (33, 44)
+    assert not player._color_surface_resizing
+
+
+@mac_only
+def test_ordinary_resize_still_repositions_the_v_mode_controller(shown):
+    player, at, display, updates = shown
+    v_mode(player)
+    player.resize(player.width() + 20, player.height())
+    wait_ms(300)
+    assert (player.overlayFrame.x(), player.overlayFrame.y()) != (33, 44)
+
+
+@mac_only
+def test_window_at_its_layout_minimum_grows_then_restores(shown, monkeypatch):
+    """레이아웃의 최소 크기에 닿은 창(setMinimumWidth(0)이어도 최상위 창의 레이아웃이 minimumWidth를 그 크기로 둠) — 늘렸다 되돌림."""
+    player, at, display, updates = shown
+    player.setMinimumWidth(0)
+    player.resize(player.minimumSizeHint().width(), player.height())
+    pump()
+    w, h = player.width(), player.height()
+    assert w <= player.minimumSizeHint().width()
+    resizes = spy_resize(player, monkeypatch)
+    display["id"] = 88
+    move_window(player)
+    fire_surface_timer(player)
+    assert resizes == [(w + 1, h)] and player.width() == w + 1
+    pump()
+    assert resizes == [(w + 1, h), (w, h)] and player.width() == w

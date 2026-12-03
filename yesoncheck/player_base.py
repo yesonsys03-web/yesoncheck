@@ -961,7 +961,7 @@ class VideoPlayerBase(PlayerHoverThumbsMixin, PlayerColorMixin, PlayerTransportM
         super().resizeEvent(event)
         
         # V 키 활성 상태에서 윈도우 크기 변경 시 오버레이 컨트롤러를 하단 중앙으로 재배치
-        if hasattr(self, 'controls_visible') and not self.controls_visible:
+        if hasattr(self, 'controls_visible') and not self.controls_visible and not getattr(self, '_color_surface_resizing', False):  # QuickTime 색의 1픽셀 표면 새로 만들기는 빼고 (PlayerColorMixin)
             if hasattr(self, 'overlayFrame') and self.overlayFrame and self.overlayFrame.isVisible():
                 QTimer.singleShot(100, self.reposition_overlay_to_bottom_center)
     

@@ -467,14 +467,12 @@ class VideoFrameItem(QGraphicsPixmapItem):
         self._color_failed = False
         self.update()
 
-    def display_changed_at(self, point) -> bool:
-        """(그리기 밖 — 창을 옮길 때, PlayerColorMixin) 전역 점 point가 놓인 모니터가 마지막으로 변환해 그린 모니터와 다른가. 아직 변환해 그린 적이
-        없거나(모니터 없음) point가 어느 모니터 위도 아니면(그리기도 앞 모니터를 그대로 씀) False. 모니터 조회 한 번(mac_colorsync.display_at)뿐 —
-        GL·그리기 상태는 건드리지 않음(다음 paint의 _display_for가 모니터를 다시 고름). 부른 쪽은 mac_color.active()일 때만 부를 것."""
-        if self._color_display is None:
-            return False
-        display = mac_colorsync.display_at(*point)
-        return display is not None and display != self._color_display
+    @property
+    def painted_display(self):
+        """마지막으로 변환해 그린 모니터(CGDirectDisplayID) — 아직 변환해 그린 적이 없으면 None. 읽기만(모니터 조회·GL 없음).
+        PlayerColorMixin이 창을 옮길 때 '바로 다시 그릴지'를 가르는 데 씀 — 창 표면을 새로 만들지는 이것에 기대지 않음(Qt가 배율 변화로 먼저 그리면
+        이미 새 모니터라 판정을 놓침 — 2026-12-03 실측)."""
+        return self._color_display
 
     def setPixmap(self, pixmap):
         """stream=False면 부모 그대로. 스트림 모드: 빈 픽스맵은 배열까지 비우고, 비지 않은 픽스맵은 RGB 배열로 복사해 set_frame
@@ -911,7 +909,8 @@ class VideoFrameItem(QGraphicsPixmapItem):
             display = self._color_display if self._color_display is not None else mac_colorsync.main_display()
             if not self._display_missing:
                 self._display_missing = True
-                print(f"{mac_color.LOG_PREFIX} 뷰포트 가운데에 모니터가 없어 모니터 {display}의 색으로 그림", flush=True)
+                print(f"{mac_color.LOG_PREFIX} 모니터를 고를 점(창이 속한 화면의 가운데, 없으면 뷰포트 가운데)이 어느 모니터 위도 아니어서 "
+                      f"모니터 {display}의 색으로 그림", flush=True)
         else:
             self._display_missing = False
         self._color_point, self._color_display = point, display

@@ -350,7 +350,7 @@ def test_center_outside_every_display_keeps_previous_display(color_item, capsys)
     finally:
         GlobalDevice.origin = QPoint(1000, 100)
     assert len(color_item.built) == 1 and color_item.item.color_failure_count == 0
-    assert capsys.readouterr().out.count("뷰포트 가운데에 모니터가 없어 모니터 77의 색으로 그림") == 1
+    assert capsys.readouterr().out.count("모니터를 고를 점(창이 속한 화면의 가운데, 없으면 뷰포트 가운데)이 어느 모니터 위도 아니어서 모니터 77의 색으로 그림") == 1
 
 
 def test_center_outside_every_display_at_first_uses_main_display(color_item, capsys):
@@ -358,7 +358,7 @@ def test_center_outside_every_display_at_first_uses_main_display(color_item, cap
     color_item.item.set_surface(native_c(Slot("K709")))
     color_item.paint()
     assert color_item.built == [(("공간", "K709"), ("모니터", 1))]
-    assert capsys.readouterr().out.count("뷰포트 가운데에 모니터가 없어 모니터 1의 색으로 그림") == 1
+    assert capsys.readouterr().out.count("모니터를 고를 점(창이 속한 화면의 가운데, 없으면 뷰포트 가운데)이 어느 모니터 위도 아니어서 모니터 1의 색으로 그림") == 1
 
 
 def test_lut_textures_beyond_the_cache_size_are_deleted(color_item, monkeypatch):
@@ -598,19 +598,15 @@ def test_gl_error_after_the_converted_quad_repaints_unconverted(color_item, monk
 # ---------------------------------------------------------------- 모니터가 바뀌었는지 (그리기 밖 — 창을 옮길 때, F2)
 
 
-def test_display_changed_at_compares_with_the_drawn_display_without_gl(color_item):
-    """그린 모니터(77)와 다른 모니터 위의 점이면 True, 같은 모니터면 False, 아직 변환해 그린 적이 없으면 False — GL은 건드리지 않음."""
+def test_painted_display_is_the_monitor_of_the_last_converted_paint_without_gl(color_item):
+    """painted_display — 마지막으로 변환해 그린 모니터(아직 없으면 None). 읽기만 — 모니터 조회·GL 없음 (표면 새로 만들기 판정은 이것에 기대지 않음)."""
     item = color_item.item
-    assert item.display_changed_at((1050, 125)) is False and color_item.at == []  # 그린 모니터가 없음 — 조회도 없음
+    assert item.painted_display is None and color_item.at == []
     item.set_surface(native_c(Slot("K709")))
     color_item.paint()
     color_item.gl.calls.clear()
-    color_item.displays[(3050, 125)] = 88
-    assert item.display_changed_at((3050, 125)) is True
-    assert item.display_changed_at((1060, 130)) is False  # 같은 모니터 77
-    color_item.displays[(9999, 0)] = None
-    assert item.display_changed_at((9999, 0)) is False  # 어느 모니터 위도 아님 — 그리기는 앞 모니터를 그대로 씀
-    assert color_item.gl.calls == []
+    at = list(color_item.at)
+    assert item.painted_display == 77 and color_item.at == at and color_item.gl.calls == []
 
 
 class TwoFlagsGL(QuadErrorGL):
