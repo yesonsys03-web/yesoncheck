@@ -114,7 +114,7 @@ def test_native_surface_is_drawn_through_the_lut_and_state_is_restored(color_ite
     color_item.item.set_surface(frame)
     calls = color_item.paint()
     assert calls[:2] == [BEGIN, ENTRY]
-    tail = [*colored_quad(6, 7, pixels(4, 2)), *gl_color.RESTORE_CALLS, *END, FINISH]
+    tail = [*colored_quad(6, 7, pixels(4, 2)), *gl_color.RESTORE_CALLS, ("check_error", ("색 변환 뒤",)), *END, FINISH]
     assert calls[-len(tail):] == tail
     assert color_item.bound == [color_item.contexts.current] and color_item.at == [(1050, 125)]
     assert color_item.built == [(("공간", "K709"), ("모니터", 77))]
@@ -456,3 +456,61 @@ def test_waits_for_prebuild_instead_of_drawing_unconverted(color_item):
     color_item.item.set_surface(native_c(Slot("K709")))
     calls = color_item.paint()
     assert color_item.built == [] and ("glUseProgram", (40,)) in calls
+
+
+class QuadErrorGL(ShaderGL):
+    """ShaderGL + GL 오류 상태: 프로그램 40이 켜진 채 glBegin하면 GL_INVALID_OPERATION을 남기고(그 사각형은 그려지지 않는 드라이버를 흉내),
+    다음 check_error가 그 오류를 올리고 비움(glGetError처럼)."""
+    def __init__(self):
+        super().__init__()
+        self.program, self.error = 0, None
+
+    def __getattr__(self, name):
+        call = super().__getattr__(name)
+
+        def tracked(*args):
+            result = call(*args)
+            if name == "glUseProgram":
+                self.program = args[0]
+            if name == "glBegin" and self.program == 40:
+                self.error = "GL_INVALID_OPERATION"
+            return result
+        return tracked
+
+    def check_error(self, where):
+        super().check_error(where)
+        if self.error:
+            error, self.error = self.error, None
+            raise gl_bindings.GLBindingError(f"{error} @ {where}")
+
+
+def test_gl_error_from_the_converted_quad_is_a_color_failure_not_a_blank_video(color_item, monkeypatch):
+    """셰이더로 그린 사각형이 남긴 GL 오류(begin의 확인 뒤에 생김)는 색 실패 — 영상 걸쇠·디코더 폴백 콜백으로 가지 않음."""
+    color_item.gl.__class__ = QuadErrorGL
+    color_item.gl.program, color_item.gl.error = 0, None
+    natives = []
+    color_item.item.set_failure_callback(natives.append)
+    color_item.item.set_surface(native_c(Slot("K709")))
+    calls = color_item.paint()
+    qapp_process_events()
+    assert calls[-1] == FINISH and ("check_error", ("draw sides",)) in calls
+    assert color_item.item.color_failure_count == 1 and color_item.item.color_failed
+    assert not color_item.item.latched and color_item.item.failure_count == 0 and natives == []
+    assert len(color_item.shown) == 1 and color_item.shown[0].startswith(mac_color.FAILURE_LINE)
+
+
+def test_gl_error_after_the_converted_quad_repaints_unconverted(color_item, monkeypatch):
+    """그 그림은 아무것도 못 그렸을 수 있음 — 멈춘 화면이어도 다음 프레임을 기다리지 않고 Qt 루프에서 다시 그리기를 예약하고, 그 그림은
+    프로그램 0으로(색 코드 없이) 사각형을 그림."""
+    color_item.gl.__class__ = QuadErrorGL
+    color_item.gl.program, color_item.gl.error = 0, None
+    color_item.item.set_surface(native_c(Slot("K709")))
+    repaints = []
+    monkeypatch.setattr(color_item.item, "update", lambda *a: repaints.append(color_item.paint()))
+    color_item.paint()
+    assert repaints == []  # paint 안에서 바로 다시 그리지 않음
+    qapp_process_events()
+    assert len(repaints) == 1
+    again = repaints[0]
+    assert again == [BEGIN, ENTRY, ("glBindTexture", (RECT, 6)), *setup(), *quad(RECT, 6, pixels(4, 2)), *END, FINISH]
+    assert color_item.item.color_failure_count == 1 and not color_item.item.latched

@@ -56,6 +56,7 @@ QGraphicsView는 paint를 부르지만 painter에 엔진이 없다(QPainter::beg
 유닛 0). 끄면 이 코드는 한 줄도 타지 않고 GL 호출 목록은 예전 그대로다.
 색 실패(셰이더 컴파일·링크, LUT 만들기, 색 기준·모니터를 알아내지 못함, 켜기)는 영상 걸쇠(_failed)와 **별개**인 색 걸쇠(_color_failed)를 걸고
 한 번만 크게 알린다(_color_fail — 기록 + 트레이스백, 오류 창 mac_color.FAILURE_LINE, 색 실패 콜백): 그 그림부터 변환 없이 계속 그리고
+(셰이더로 그린 사각형이 GL 오류를 남긴 경우 그 그림은 비었을 수 있어 Qt 루프에서 다시 그리기를 예약 — 멈춘 화면도 곧 변환 없이 보임)
 디코더 폴백도 부르지 않는다. 걸쇠는 reset_color_failure로 푼다.
 """
 
@@ -670,7 +671,10 @@ class VideoFrameItem(QGraphicsPixmapItem):
                     self._color_used = False
                     try:
                         gl_color.restore(gl)
-                    except Exception as exc:  # 되돌리기 실패도 색 실패 — 영상 걸쇠로 보내지 않고 아래 예전 복원은 그대로
+                        # 셰이더로 그린 사각형·끄기·되돌리기가 남긴 GL 오류(begin의 확인 뒤에 생김 — 드라이버의 프로그램·샘플러 불일치, 불완전한 3D 텍스처 등)를
+                        # 여기서 거둔다: 아래 check_error("draw sides")까지 가면 영상 실패(_fail — 영상 걸쇠·디코더 폴백)로 잘못 돌아감
+                        gl.check_error("색 변환 뒤")
+                    except Exception as exc:  # 되돌리기 실패·GL 오류도 색 실패 — 영상 걸쇠로 보내지 않고 아래 예전 복원은 그대로
                         self._color_fail(exc)
             finally:
                 gl.glDisable(GL_SCISSOR_TEST)
@@ -855,6 +859,10 @@ class VideoFrameItem(QGraphicsPixmapItem):
             QTimer.singleShot(0, lambda: _show_failure_window(text))
         except BaseException:  # str(exc)가 실패하는 예외 등
             _last_resort("색 변환 실패 창을 띄우지 못했습니다")
+        try:  # 실패한 그림은 아무것도 못 그렸을 수 있음(셰이더 사각형의 GL 오류) — 멈춘 화면도 다음 프레임을 기다리지 않게 Qt 루프에서 다시 그림(변환 없이)
+            QTimer.singleShot(0, lambda: _repaint_item(self))
+        except BaseException:
+            _last_resort("색 변환 실패 뒤 다시 그리기를 예약하지 못했습니다")
         callback = self._color_failure_callback
         if callback is None:
             return
@@ -952,6 +960,14 @@ def _run_failure_callback(callback, native):
         callback(native)
     except BaseException:
         _last_resort(f"GL 그리기 실패 콜백이 실패했습니다 (native={native}) — 플레이어에 넘기지 못함")
+
+
+def _repaint_item(item):
+    """(Qt 루프에서) 아이템 다시 그리기 예약 — 그사이 지워진 아이템(RuntimeError) 등 예외를 Qt 루프로 내보내지 않음(_last_resort)."""
+    try:
+        item.update()
+    except BaseException:
+        _last_resort("색 변환 실패 뒤 영상 아이템을 다시 그리지 못했습니다")
 
 
 def _run_color_failure_callback(callback, reason):
