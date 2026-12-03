@@ -31,7 +31,7 @@ import cv2  # noqa: E402
 import numpy as np  # noqa: E402
 
 from tests import prores_clips  # noqa: E402
-from yesoncheck import error_window, file_change, mac_native_source  # noqa: E402
+from yesoncheck import error_window, file_change, mac_color, mac_colorsync, mac_native_source  # noqa: E402
 from yesoncheck.frame_handles import native_surface_of, whole_surface_handle  # noqa: E402
 from yesoncheck.mac_native_gate import native_ineligible_reason  # noqa: E402
 from yesoncheck.mac_native_source import (  # noqa: E402
@@ -711,3 +711,79 @@ def test_sample_buffers_are_released(clip200):
 def test_constants_match_the_brief():
     assert (NATIVE_READAHEAD, NATIVE_KEEP_BEHIND, NATIVE_SEEK_FORWARD_MAX, NATIVE_READ_TIMEOUT_S) == (4, 8, 24, 30.0)
     assert NATIVE_LOG_PREFIX == "[재생] 네이티브(VideoToolbox):"
+
+
+# ---------------------------------------------------------------- 색 기준 (QuickTime과 같은 색 — 열 때 형식 설명을 캡처에)
+
+def test_frames_carry_the_captures_color_slot(clip30):
+    """깨지는 변경: 손잡이에 색 칸을 싣지 않음 / 프레임마다 새 칸 / 칸이 기준을 부를 때마다 다시 정함."""
+    cap = open_capture(clip30)
+    try:
+        ok, f0 = cap.read()
+        ok2, f1 = cap.read()
+        assert ok and ok2
+        assert f0.native.color is f1.native.color is cap._movie.color
+        basis = cap.color_basis()
+        assert basis is cap.color_basis() and basis.key == mac_color.DEFAULT_BASIS_KEY
+    finally:
+        cap.release()
+
+
+def test_opening_and_reading_never_resolve_the_color_basis(clip30, monkeypatch):
+    """설정을 끈 앱의 길(스펙 G4): 열기·읽기·탐색·닫기는 색 기준을 정하지 않음 — 정하는 것은 basis()를 부를 때만."""
+    calls = []
+    monkeypatch.setattr(mac_colorsync, "basis_from_format_description", lambda fd: calls.append(fd))
+    cap = open_capture(clip30)
+    try:
+        assert len(read_until_false(cap)) == 30
+        assert seek_read(cap, 3) == 3
+    finally:
+        cap.release()
+    assert calls == []
+
+
+def test_color_slot_failure_is_kept_and_raised_each_time(monkeypatch):
+    """깨지는 변경: 실패를 쥐지 않아 부를 때마다 다시 시도 / 원인을 잇지 않음 / 실패를 기본 기준으로 삼킴."""
+    calls = []
+
+    def broken(fd):
+        calls.append(fd)
+        raise RuntimeError("확장 없음")
+
+    monkeypatch.setattr(mac_colorsync, "basis_from_format_description", broken)
+    slot = mac_native_source.ColorSlot("fd")
+    for _ in range(2):
+        with pytest.raises(mac_color.ColorConversionError) as error:
+            slot.basis()
+        assert isinstance(error.value.__cause__, RuntimeError)
+    assert calls == ["fd"]
+
+
+def test_color_slot_resolves_once_across_threads(monkeypatch):
+    """두 스레드(그리기·열기 기록)가 처음 함께 불러도 한 번만 정함 (잠금 아래)."""
+    calls = []
+    entered = threading.Event()
+    release = threading.Event()
+    basis = mac_color.ColorBasis("k", "이름표", object())
+
+    def slow(fd):
+        calls.append(fd)
+        entered.set()
+        assert release.wait(WAIT_S)
+        return basis
+
+    monkeypatch.setattr(mac_colorsync, "basis_from_format_description", slow)
+    slot = mac_native_source.ColorSlot("fd")
+    got = []
+    threads = [threading.Thread(target=lambda: got.append(slot.basis())) for _ in range(2)]
+    threads[0].start()
+    assert entered.wait(WAIT_S)
+    threads[1].start()
+    release.set()
+    for t in threads:
+        t.join(WAIT_S)
+    assert calls == ["fd"] and got == [basis, basis] and got[0] is got[1]
+
+
+def test_frameworks_is_the_shared_import():
+    assert mac_native_source.frameworks() is mac_native_source._pyobjc()

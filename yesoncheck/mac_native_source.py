@@ -171,6 +171,39 @@ def _pyobjc():
         return _FRAMEWORKS
 
 
+def frameworks():
+    """_pyobjc()의 공개 이름 — 다른 모듈(mac_colorsync)이 같은 import 잠금으로 PyObjC를 얻는 길 (동작 그대로; 부를 때마다 _pyobjc를 찾아
+    시험의 바꿔치기도 닿음)."""
+    return _pyobjc()
+
+
+class ColorSlot:
+    """한 파일의 색 기준 칸 — 캡처(_Movie)가 연 때의 형식 설명을 쥐고, 처음 basis()를 부를 때 mac_colorsync.basis_from_format_description으로
+    정해 잠금 아래 쥔다(열기는 정하지 않음 — 'QuickTime과 같은 색'을 끈 앱은 색 코드를 한 줄도 타지 않음). 그 캡처의 프레임 손잡이가 모두
+    이 칸을 가리킨다(와이프는 면마다 자기 파일의 기준). 실패도 쥐고 부를 때마다 ColorConversionError(원인 사슬 그대로) — 다시 시도하지 않음."""
+
+    def __init__(self, format_description):
+        self._format_description = format_description
+        self._lock = threading.Lock()
+        self._basis = None
+        self._error = None
+
+    def basis(self):
+        from yesoncheck import mac_color, mac_colorsync  # 늦게 — 끈 앱은 부르지 않음
+
+        with self._lock:
+            if self._basis is None and self._error is None:
+                try:
+                    self._basis = mac_colorsync.basis_from_format_description(self._format_description)
+                except Exception as exc:  # 쥐고 아래에서 크게 올림
+                    self._error = exc
+                self._format_description = None  # 정했으면 더 쓰지 않음
+            if self._error is not None:
+                raise mac_color.ColorConversionError(
+                    f"영상의 색 기준을 정하지 못했습니다 — {type(self._error).__name__}: {self._error}") from self._error
+            return self._basis
+
+
 def _frame_index(value, timescale, start, rate):
     """PTS(value/timescale초) → 프레임 번호 = round((PTS − 트랙 시작 start초) × r) — 전부 정확한 분수(Fraction)라 프레임마다 따로
     계산해도 오차가 쌓이지 않는다 (23.976fps·시간 단위 600에서 1만 장 시험). 반올림은 0.5에서 위로 (파일이 반올림해 둔 PTS는 ±0.5틱
@@ -211,6 +244,7 @@ class _Movie:
             if not descriptions:
                 raise RuntimeError("영상 트랙에 형식 설명(format description)이 없습니다")
             self.codec_type = int(CM.CMFormatDescriptionGetMediaSubType(descriptions[0]))  # 'ap4h'·'apch' … (FourCharCode)
+            self.color = ColorSlot(descriptions[0])  # 색 기준 — 정하는 것은 처음 basis()를 부를 때 (ColorSlot)
 
     def index_of(self, pts):
         """샘플 PTS(CMTime) → 프레임 번호 (_frame_index). 유효하지 않은 PTS는 RuntimeError (읽기 스레드 실패 → 죽음)."""
@@ -298,7 +332,8 @@ def _wrap_sample(fw, movie, sample):
     row = Q.CVPixelBufferGetBytesPerRow(buffer)
     # as_buffer는 바탕 주소 위의 memoryview(복사 없음, 버퍼를 쥐지 않음) — 수명은 wrap_native의 .base 사슬 → 손잡이 → 주인이 지킴
     memory = Q.CVPixelBufferGetBaseAddress(buffer).as_buffer(height * row).cast("B", (height, row)).toreadonly()
-    handle = NativeHandle(iosurface=fw.objc.pyobjc_id(surface), width=width, height=height, index=index, keepalive=owner)
+    handle = NativeHandle(iosurface=fw.objc.pyobjc_id(surface), width=width, height=height, index=index, keepalive=owner,
+                          color=movie.color)
     return wrap_native(memory, handle)
 
 
@@ -501,6 +536,10 @@ class NativeVTCapture:
                 reason = f"리더가 {timeout:g}초 안에 첫 프레임을 주지 않았습니다"
             raise NativeCaptureError(f"VideoToolbox로 첫 프레임을 받지 못했습니다 — {reason}", path)
         self._session = session
+
+    def color_basis(self):
+        """이 파일의 색 기준 (mac_color.ColorBasis) — 처음 부를 때 정함, 못 정하면 ColorConversionError (ColorSlot)."""
+        return self._movie.color.basis()
 
     def isOpened(self):  # noqa: N802 (cv2 이름)
         return self._session is not None

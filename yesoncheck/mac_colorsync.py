@@ -1,0 +1,140 @@
+# -*- coding: utf-8 -*-
+"""Mac 'QuickTime과 같은 색'의 PyObjC 쪽 — 영상의 색 기준(형식 설명 → 색공간), 모니터 조회, ColorSync 3D LUT 만들기, 앱 시작 때 미리 만들기.
+
+규칙(어느 기준을 고를지·캐시 열쇠·LRU)은 mac_color(순수)에 있고 이 모듈은 그 규칙을 진짜 프레임워크에 잇는다. PyObjC(Quartz·CoreMedia)는
+함수 안에서 mac_native_source.frameworks()로만 얻는다 — 네이티브 캡처와 같은 import 잠금(두 스레드의 첫 동시 import가 멈춘 일이 있음)을 쓰고,
+이 모듈 자체는 PyObjC 없는 Windows에서도 import된다(모듈 수준에서는 mac_native_source도 부르지 않음 — 순환과 cv2 import를 피함).
+
+실측(2026-12-03, 이 Intel Mac·macOS 26.2·PyObjC 12.2.2): 공장 클립의 태그 없음·709 태그는 CoreMedia709, ICC sRGB 확장은 이름 있는
+kCGColorSpaceSRGB, P3 원색 + 709 전달은 이름 없는 공간(ICC 608바이트), 깨진 ICC는 None. 화면 밖 점의 CGGetDisplaysWithPoint는 오류 0·0개.
+"""
+
+import time
+
+import numpy as np
+
+from yesoncheck.mac_color import (
+    DEFAULT_BASIS_KEY, DEFAULT_BASIS_NAME, LOG_PREFIX, LUT_SIZE, ColorBasis, ColorConversionError, LutCache, LutKey, basis_choice, basis_key,
+)
+
+DEFAULT_LABEL = "CoreMedia709"
+NAME_PREFIX = "kCGColorSpace"  # 이름표에서 떼는 머리 (kCGColorSpaceSRGB → SRGB)
+MAX_DISPLAYS = 32  # CGGetOnlineDisplayList에 줄 칸 수
+
+
+def _quartz():
+    from yesoncheck import mac_native_source  # 늦게 — 모듈 설명
+
+    return mac_native_source.frameworks().Quartz
+
+
+def default_basis() -> ColorBasis:
+    """태그 없음·709 영상의 색 기준 — kCGColorSpaceCoreMedia709 (709 원색 + 감마 1.961, 11-05 실측의 QuickTime 변환)."""
+    Q = _quartz()  # noqa: N806
+    space = Q.CGColorSpaceCreateWithName(Q.kCGColorSpaceCoreMedia709)
+    if space is None:
+        raise ColorConversionError(f"색공간 {DEFAULT_BASIS_NAME}를 만들지 못했습니다")
+    return ColorBasis(DEFAULT_BASIS_KEY, DEFAULT_LABEL, space)
+
+
+def basis_from_format_description(fd) -> ColorBasis:
+    """형식 설명(CMFormatDescription)의 확장 → 색 기준 (스펙 §5.3 — 프레임 첨부가 아니라 형식 확장). 규칙은 mac_color.basis_choice:
+    "default"면 기본, 아니면 CVImageBufferCreateColorSpaceFromAttachments — ICC인데 공간이 안 나오면 ColorConversionError(기본으로 삼키지 않음),
+    그 밖의 태그인데 안 나오면 기본(QuickTime도 macOS 추정 CoreMedia709)."""
+    from yesoncheck import mac_native_source
+
+    fw = mac_native_source.frameworks()
+    Q = fw.Quartz  # noqa: N806
+    extensions = fw.CoreMedia.CMFormatDescriptionGetExtensions(fd) or {}
+    choice = basis_choice(extensions)
+    if choice == "default":
+        return default_basis()
+    space = Q.CVImageBufferCreateColorSpaceFromAttachments(extensions)
+    if space is None:
+        if choice == "icc":
+            raise ColorConversionError("형식 설명의 ICC 프로파일로 색공간을 만들지 못했습니다 (CVImageBufferCreateColorSpaceFromAttachments가 None)")
+        return default_basis()
+    name = Q.CGColorSpaceCopyName(space)
+    icc = Q.CGColorSpaceCopyICCData(space)
+    icc = bytes(icc) if icc is not None else None
+    try:
+        key = basis_key(name, icc)
+    except ValueError as exc:
+        raise ColorConversionError(f"형식 설명에서 만든 색공간을 알아볼 수 없습니다: {space}") from exc
+    label = name[len(NAME_PREFIX):] if name and name.startswith(NAME_PREFIX) else (name or f"ICC {len(icc)}바이트")
+    return ColorBasis(key, label, space)
+
+
+def display_at(x: float, y: float) -> int | None:
+    """전역 좌표(점) (x, y)가 놓인 모니터의 CGDirectDisplayID — 어느 모니터 위도 아니면 None. 오류 코드 ≠ 0이면 ColorConversionError."""
+    Q = _quartz()  # noqa: N806
+    err, ids, count = Q.CGGetDisplaysWithPoint((x, y), 1, None, None)
+    if err != 0:
+        raise ColorConversionError(f"CGGetDisplaysWithPoint 실패 (CGError {err}) — 좌표 {x}, {y}")
+    return int(ids[0]) if count else None
+
+
+def main_display() -> int:
+    return int(_quartz().CGMainDisplayID())
+
+
+def online_displays() -> list[int]:
+    """켜져 있는 모니터 — 주 모니터가 맨 앞. 오류 코드 ≠ 0이면 ColorConversionError."""
+    Q = _quartz()  # noqa: N806
+    err, ids, count = Q.CGGetOnlineDisplayList(MAX_DISPLAYS, None, None)
+    if err != 0:
+        raise ColorConversionError(f"CGGetOnlineDisplayList 실패 (CGError {err})")
+    main = main_display()
+    displays = [int(d) for d in ids[:count]]
+    return [main] + [d for d in displays if d != main] if main in displays else displays
+
+
+def display_space(display: int) -> object:
+    """모니터의 색공간(CGDisplayCopyColorSpace) — 목적지. None이면 ColorConversionError."""
+    space = _quartz().CGDisplayCopyColorSpace(display)
+    if space is None:
+        raise ColorConversionError(f"모니터 {display}의 색공간을 얻지 못했습니다 (CGDisplayCopyColorSpace가 None)")
+    return space
+
+
+def build_lut(src_space, dst_space, n: int = LUT_SIZE) -> np.ndarray:
+    """(n, n, n, 3) uint16 3D LUT — 축 B, G, R(R이 가장 빠름 = 3D 텍스처의 s·t·r 차례), 값은 src 공간의 격자 색을 ColorSync가 dst 공간으로
+    바꾼 것. 11월 시험판(qt_color.build_lut)의 방법 그대로: 격자 그림을 src 공간의 16비트 CGImage로 만들어 dst 공간의 비트맵 컨텍스트에
+    보간 없이·복사 혼합으로 그림 — 11-05 실측에서 QuickTime과 최대 1레벨을 낸 방법(바꾸지 말 것). 만들지 못하면 ColorConversionError."""
+    Q = _quartz()  # noqa: N806
+    level = np.round(np.arange(n) * 65535.0 / (n - 1)).astype(np.uint16)
+    b, g, r = np.meshgrid(level, level, level, indexing="ij")
+    grid = np.stack([r, g, b, np.full_like(r, 65535)], axis=-1).reshape(n, n * n, 4).astype("<u2")
+    w, h = n * n, n
+    info = Q.kCGImageAlphaNoneSkipLast | Q.kCGBitmapByteOrder16Little
+    data = grid.tobytes()
+    provider = Q.CGDataProviderCreateWithData(None, data, len(data), None)
+    image = Q.CGImageCreate(w, h, 16, 64, w * 8, src_space, info, provider, None, False, Q.kCGRenderingIntentDefault)
+    if image is None:
+        raise ColorConversionError(f"LUT 격자 그림(CGImageCreate)을 만들지 못했습니다 — 원본 공간 {src_space}")
+    ctx = Q.CGBitmapContextCreate(None, w, h, 16, w * 8, dst_space, info)
+    if ctx is None:
+        raise ColorConversionError(f"LUT 비트맵 컨텍스트(CGBitmapContextCreate)를 만들지 못했습니다 — 목적지 공간 {dst_space}")
+    Q.CGContextSetInterpolationQuality(ctx, Q.kCGInterpolationNone)
+    Q.CGContextSetBlendMode(ctx, Q.kCGBlendModeCopy)
+    Q.CGContextDrawImage(ctx, ((0, 0), (w, h)), image)
+    out = Q.CGBitmapContextCreateImage(ctx)
+    if out is None:
+        raise ColorConversionError("LUT 결과 그림(CGBitmapContextCreateImage)을 만들지 못했습니다")
+    raw = bytes(Q.CGDataProviderCopyData(Q.CGImageGetDataProvider(out)))
+    stride = Q.CGImageGetBytesPerRow(out)
+    arr = np.frombuffer(raw, "<u2").reshape(h, stride // 2)[:, :w * 4].reshape(n, n, n, 4)
+    return arr[..., :3].copy()
+
+
+def prebuild_default(cache: LutCache) -> None:
+    """(미리 만들기 스레드 — LutCache.start_prebuild) 기본 기준(CoreMedia709) → 켜져 있는 모니터마다 LUT를 cache에 넣고 기록.
+    예외는 그대로 올림 — LutCache가 받아 기록하고 다음 get이 ColorConversionError로 올린다."""
+    started = time.perf_counter()
+    basis = default_basis()
+    displays = online_displays()
+    for display in displays:
+        t = time.perf_counter()
+        cache.put(LutKey(basis.key, display), build_lut(basis.space, display_space(display)))
+        print(f"{LOG_PREFIX} LUT 만듦: {basis.label} → 모니터 {display} {(time.perf_counter() - t) * 1000:.0f}ms", flush=True)
+    print(f"{LOG_PREFIX} LUT 미리 만들기 끝: 모니터 {len(displays)}개 {(time.perf_counter() - started) * 1000:.0f}ms", flush=True)
