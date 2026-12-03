@@ -370,3 +370,178 @@ def test_basis_failure_at_open_fails_the_session_before_the_window(gl_player, mo
     monkeypatch.setattr(error_window, "show_window", lambda text: active_when_shown.append(mac_color.active()))
     player._color_note_opened("A", "/tmp/a.mov", BasisCap(error=mac_color.ColorConversionError("형식 확장 없음")))
     assert active_when_shown == [False]
+
+
+# ---------------------------------------------------------------- 창이 속한 화면·표면 새로 만들기 (F10·F11)
+
+SURFACE_LOG = "[색] 모니터가 바뀌어 창 표면을 새로 만듦"
+
+
+def pump(rounds=3):
+    from PyQt5.QtWidgets import QApplication
+    for _ in range(rounds):
+        QApplication.processEvents()
+
+
+@pytest.fixture
+def shown(moving):
+    """moving + 창을 보임(offscreen) — 창 핸들이 생김. 색은 켬."""
+    player, at, display, updates = moving
+    mac_color.set_preferred(True, mac_color.SOURCE_PREFS)
+    player.show()
+    pump()
+    at.clear()
+    updates.clear()
+    return player, at, display, updates
+
+
+def spy_resize(player, monkeypatch):
+    """창의 resize 요청을 (폭, 높이)로 기록하고 진짜 resize도 부름 — offscreen 플랫폼은 보이는 최상위 창의 크기를 이벤트 뒤에 반영하므로
+    '이 차례에 1픽셀 바꾸고 다음 차례에 되돌림'은 요청의 차례로 봄."""
+    from PyQt5.QtCore import QSize
+    from PyQt5.QtWidgets import QMainWindow
+    calls = []
+
+    def resize(*args):
+        size = args[0] if len(args) == 1 else QSize(*args)
+        calls.append((size.width(), size.height()))
+        QMainWindow.resize(player, size)
+    monkeypatch.setattr(player, "resize", resize)
+    return calls
+
+
+def fire_surface_timer(player):
+    timer = player._color_surface_timer
+    assert timer.isActive() and timer.interval() == 250 and timer.isSingleShot()
+    timer.stop()
+    timer.timeout.emit()
+
+
+@mac_only
+def test_display_check_uses_the_screen_the_window_belongs_to(shown):
+    player, at, display, updates = shown
+    move_window(player)
+    center = player.windowHandle().screen().geometry().center()
+    assert at == [(center.x(), center.y())]
+
+
+@mac_only
+def test_monitor_change_repaints_now_then_recreates_the_surface_after_moving_stops(shown, capsys, monkeypatch):
+    player, at, display, updates = shown
+    display["id"] = 88
+    move_window(player)
+    assert updates == [1]  # 바로 한 번
+    size = player.size()
+    w, h = size.width(), size.height()
+    resizes = spy_resize(player, monkeypatch)
+    capsys.readouterr()
+    fire_surface_timer(player)
+    assert resizes == [(w - 1, h)] and updates == [1]  # 이 차례에는 1픽셀 줄이기만
+    pump()
+    assert resizes == [(w - 1, h), (w, h)] and updates == [1, 1]  # 다음 차례에 정확히 원래 크기 + 다시 그림
+    assert player.size() == size
+    assert capsys.readouterr().out.count(SURFACE_LOG) == 1
+
+
+@mac_only
+def test_moves_while_the_timer_runs_postpone_it(shown):
+    player, at, display, updates = shown
+    display["id"] = 88
+    move_window(player)
+    starts = []
+    timer = player._color_surface_timer
+    timer.start = lambda *a: starts.append(a)
+    player.videoWidget.video_item._color_display = 88  # 그사이 새 모니터에서 그림 — 다음 Move는 같은 모니터
+    move_window(player)
+    assert starts == [(250,)]
+
+
+@mac_only
+def test_move_within_the_same_display_starts_no_timer(shown):
+    player, at, display, updates = shown
+    move_window(player)
+    assert updates == [] and (getattr(player, "_color_surface_timer", None) is None or not player._color_surface_timer.isActive())
+
+
+@mac_only
+def test_color_off_means_no_lookup_timer_or_resize(shown, monkeypatch):
+    player, at, display, updates = shown
+    mac_color.set_preferred(False, mac_color.SOURCE_PREFS)
+    display["id"] = 88
+    resizes = spy_resize(player, monkeypatch)
+    move_window(player)
+    player.windowHandle().screenChanged.emit(player.windowHandle().screen())
+    pump()
+    assert at == [] and updates == [] and resizes == []
+    assert getattr(player, "_color_surface_timer", None) is None or not player._color_surface_timer.isActive()
+
+
+@mac_only
+def test_window_at_minimum_width_grows_then_restores(shown, monkeypatch):
+    player, at, display, updates = shown
+    player.setMinimumWidth(player.width())
+    pump()
+    w, h = player.width(), player.height()
+    resizes = spy_resize(player, monkeypatch)
+    display["id"] = 88
+    move_window(player)
+    fire_surface_timer(player)
+    assert resizes == [(w + 1, h)]
+    pump()
+    assert resizes == [(w + 1, h), (w, h)]
+
+
+@mac_only
+@pytest.mark.parametrize("state", ["fullscreen", "minimized", "hidden", "turned_off"])
+def test_no_resize_when_fullscreen_minimized_hidden_or_turned_off(shown, monkeypatch, capsys, state):
+    player, at, display, updates = shown
+    display["id"] = 88
+    move_window(player)
+    size = player.size()
+    resizes = spy_resize(player, monkeypatch)
+    from PyQt5.QtCore import Qt
+    if state == "fullscreen":
+        monkeypatch.setattr(player, "windowState", lambda: Qt.WindowFullScreen)
+    elif state == "minimized":
+        monkeypatch.setattr(player, "windowState", lambda: Qt.WindowMinimized)
+    elif state == "hidden":
+        monkeypatch.setattr(player, "isVisible", lambda: False)
+    else:
+        mac_color.set_preferred(False, mac_color.SOURCE_PREFS)
+    capsys.readouterr()
+    fire_surface_timer(player)
+    pump()
+    assert resizes == [] and player.size() == size and SURFACE_LOG not in capsys.readouterr().out
+
+
+@mac_only
+def test_screen_changed_signal_runs_the_same_check(shown):
+    player, at, display, updates = shown
+    display["id"] = 88
+    handle = player.windowHandle()
+    handle.screenChanged.emit(handle.screen())
+    assert len(at) == 1 and updates == [1] and player._color_surface_timer.isActive()
+
+
+@mac_only
+def test_surface_refresh_error_does_not_escape(shown, monkeypatch, dialogs):
+    from tests.test_mac_app_events import wait_until
+    player, at, display, updates = shown
+    display["id"] = 88
+    move_window(player)
+    monkeypatch.setattr(player, "resize", lambda *a: (_ for _ in ()).throw(RuntimeError("크기 바꾸기 깨짐")))
+    fire_surface_timer(player)  # 타이머 슬롯 밖으로 나가면 PyQt5가 프로세스를 끝냄
+    wait_until(lambda: dialogs.criticals)
+    assert "크기 바꾸기 깨짐" in dialogs.criticals[0]
+
+
+@mac_only
+def test_screen_changed_slot_error_does_not_escape(shown, monkeypatch, dialogs):
+    from yesoncheck import mac_colorsync
+    from tests.test_mac_app_events import wait_until
+    player, at, display, updates = shown
+    monkeypatch.setattr(mac_colorsync, "display_at", lambda x, y: (_ for _ in ()).throw(RuntimeError("화면 조회 깨짐")))
+    handle = player.windowHandle()
+    handle.screenChanged.emit(handle.screen())
+    wait_until(lambda: dialogs.criticals)
+    assert "화면 조회 깨짐" in dialogs.criticals[0]

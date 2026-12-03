@@ -9,7 +9,9 @@
 - create_menu_bar: 재생 디코더 블록 바로 뒤 _add_quicktime_color_menu — Mac에서는 '재생 디코더 (Mac)' 바로 아래. macOS가 아니면 항목이 없음
   (quicktime_color_action = None — Windows·Linux의 메뉴는 그대로). 메뉴는 initUI보다 먼저 만들어지므로 그때는 체크만 맞춤.
 - initUI: streamPaintFailed 연결 바로 뒤 _color_widget_ready — 위젯의 colorConversionFailed(스트림 아이템의 색 실패 — Qt 루프에서)를 받고 메뉴를 다시 맞춤.
-  macOS의 스트림 아이템 창이면 창에 Move 필터(_ColorMoveFilter)를 검: 색이 켜져 있고 뷰포트 가운데의 모니터가 바뀌면 아이템을 다시 그림(멈춘 화면을
+  macOS의 스트림 아이템 창이면 창에 Move 필터(_ColorMoveFilter — 창 핸들의 screenChanged도 이음)를 검: 색이 켜져 있고 창이 속한 화면의 모니터가 바뀌면
+  아이템을 바로 다시 그리고, 옮기기가 멎고 0.25초 뒤 창 폭을 1픽셀 바꿨다 다음 차례에 되돌려 창의 GL 표면을 새로 만들게 함(_color_refresh_surface —
+  표면이 옛 모니터의 색공간 표지를 단 채 남으면 macOS가 변환을 한 번 더 걺; NSWindow.setColorSpace_는 쓰지 않음). 멈춘 화면을
   다른 모니터로 옮겨도 옛 모니터의 색이 남지 않게 — 같은 모니터 안에서는 다시 그리지 않음).
 - retranslate_settings_menus 끝: _sync_color_menu (툴팁은 상태에 따라 바뀌어 여기서 다시 넣음).
 - open_file(성공 길 — show_file_names 바로 앞)·swap_movie_captures_for_decoder(바꿔 끼운 쪽마다): _color_note_opened — 켜져 있는데 변환이 안 걸리는
@@ -24,12 +26,16 @@ import os
 import sys
 import traceback
 
-from PyQt5.QtCore import QEvent, QObject, QPoint
+from PyQt5.QtCore import QEvent, QObject, QPoint, Qt, QTimer
 from PyQt5.QtWidgets import QMessageBox
 
 from yesoncheck import error_window, mac_color, ui_text, user_files
+from yesoncheck.gl_video_item import window_screen_center
 from yesoncheck.mac_color import LOG_PREFIX
 from yesoncheck.sequence_source import ImageSequenceCapture
+
+SURFACE_REFRESH_DELAY_MS = 250  # 모니터가 바뀐 뒤 옮기기가 멎고 이만큼 지나면 창 표면을 새로 만들게 함 (Move가 오면 다시 셈)
+SURFACE_REFRESH_LOG = f"{LOG_PREFIX} 모니터가 바뀌어 창 표면을 새로 만듦"
 
 
 class PlayerColorMixin:
@@ -55,9 +61,16 @@ class PlayerColorMixin:
         self.videoWidget.colorConversionFailed.connect(self._on_color_failed)
         self.videoWidget.colorWipeMixed.connect(self._on_color_wipe_mixed)
         self._color_move_filter = None
+        self._color_surface_timer = None
+        self._color_screen_handle = None  # screenChanged를 이은 창 핸들 (창을 보인 뒤에야 생김 — 필터가 처음 볼 때 한 번 잇음)
         if sys.platform == "darwin" and self.videoWidget.video_item_stream:
             self._color_move_filter = _ColorMoveFilter(self)  # 창이 parent — 창과 함께 지워지고 참조도 쥠
             self.installEventFilter(self._color_move_filter)
+            timer = QTimer(self)  # 창의 자식 — 창을 닫으면 울리지 않음. 걸지 않은 채 둠(색이 켜져 있고 모니터가 바뀔 때만 start)
+            timer.setSingleShot(True)
+            timer.setInterval(SURFACE_REFRESH_DELAY_MS)
+            timer.timeout.connect(self._color_refresh_surface)
+            self._color_surface_timer = timer
         if sys.platform == "darwin" and not self.videoWidget.video_item_stream and mac_color.effective()[0]:
             print(f"{LOG_PREFIX} 이 창은 GL 화면이 아니어서 색 변환을 쓸 수 없음 (표시={self.videoWidget.display_path()})", flush=True)
         self._sync_color_menu()
@@ -125,13 +138,63 @@ class PlayerColorMixin:
         self._sync_color_menu()
 
     def _color_check_display(self) -> None:
-        """(창이 움직임 — _ColorMoveFilter, 색이 켜져 있을 때만) 뷰포트 가운데가 놓인 모니터가 마지막으로 그린 모니터와 다르면 영상 아이템을 다시
-        그리게 예약 — 같은 모니터 안에서 움직이는 동안은 다시 그리지 않음(끄는 내내 4K를 다시 그리지 않게; 조회는 한 번 약 0.005ms)."""
+        """(창이 움직임·창 핸들의 screenChanged — 색이 켜져 있을 때만) 창이 속한 화면(없으면 뷰포트 가운데)의 모니터가 마지막으로 그린 모니터와 다르면
+        영상 아이템을 바로 다시 그리게 예약하고(LUT를 곧 바꿈) 표면 새로 만들기 타이머를 (다시) 검. 타이머가 이미 걸려 있으면(옮기는 중) 같은 모니터여도
+        다시 걸어 멎은 뒤 한 번만. 같은 모니터 안에서 움직이는 동안은 다시 그리지 않음(끄는 내내 4K를 다시 그리지 않게; 조회는 한 번 약 0.005ms)."""
         viewport = self.videoWidget.viewport()
-        center = viewport.mapToGlobal(QPoint(viewport.width() // 2, viewport.height() // 2))  # 아이템의 _color_center와 같은 점
+        point = window_screen_center(viewport)  # 아이템의 _color_center와 같은 점
+        if point is None:
+            center = viewport.mapToGlobal(QPoint(viewport.width() // 2, viewport.height() // 2))
+            point = (center.x(), center.y())
         item = self.videoWidget.video_item
-        if item.display_changed_at((center.x(), center.y())):
+        changed = item.display_changed_at(point)
+        if changed:
             item.update()
+        timer = self._color_surface_timer
+        if timer is not None and (changed or timer.isActive()):
+            timer.start(SURFACE_REFRESH_DELAY_MS)
+
+    def _color_hook_screen_changed(self) -> None:
+        """(필터 — 창을 보인 뒤) 창 핸들의 screenChanged를 _on_color_screen_changed에 한 번 이음(핸들이 바뀌면 새 핸들에). 핸들이 없으면 아무것도."""
+        handle = self.windowHandle()
+        if handle is None or handle is self._color_screen_handle:
+            return
+        handle.screenChanged.connect(self._on_color_screen_changed)
+        self._color_screen_handle = handle
+
+    def _on_color_screen_changed(self, screen) -> None:
+        """(슬롯 — 창 핸들의 screenChanged) 색이 켜져 있을 때만 창 Move와 같은 판정(_color_check_display). 예외는 슬롯 밖으로 내보내지 않음."""
+        try:
+            if mac_color.active():
+                self._color_check_display()
+        except BaseException:
+            error_window.report_from_handler(LOG_PREFIX, "창의 화면이 바뀐 뒤 모니터를 다시 보다 오류가 났습니다")
+
+    def _color_refresh_surface(self) -> None:
+        """(타이머 — 모니터가 바뀌고 옮기기가 멎은 뒤) 창의 GL 표면을 새로 만들게 함: 최상위 창 폭을 1픽셀 바꾸고(minimumWidth보다 넓으면 줄이고 아니면
+        늘림) **다음 이벤트 차례에** 정확히 원래 크기로 되돌린 뒤 다시 그림(같은 차례에 되돌리면 Qt가 합쳐 진짜 크기 변화가 없을 수 있음).
+        왜: 표면이 옛 모니터의 색공간 표지를 단 채 남으면 macOS가 '옛 모니터 → 지금 모니터' 변환을 LUT 결과 위에 한 번 더 걺(2026-12-03 실측 — 도착의
+        약 3~8%). 1픽셀 바꿨다 되돌리면 표면을 다시 만들어 풀림. NSWindow.setColorSpace_는 쓰지 않음(그 값이 고정돼 모니터를 따라가지 않게 됨) — Qt만.
+        색이 꺼졌거나 창이 안 보이거나 전체화면(크기 변화가 듣지 않음)·최소화면 아무것도 안 함. 예외는 타이머 슬롯 밖으로 내보내지 않음."""
+        try:
+            # 전체화면·최소화는 창 상태로 봄 — 이 창은 isFullScreen이라는 이름의 bool 속성(player_base)이 QWidget 메서드를 가림
+            if not mac_color.active() or not self.isVisible() or self.windowState() & (Qt.WindowFullScreen | Qt.WindowMinimized):
+                return
+            size = self.size()
+            width = size.width() - 1 if size.width() > self.minimumWidth() else size.width() + 1
+            self.resize(width, size.height())
+            print(SURFACE_REFRESH_LOG, flush=True)
+            QTimer.singleShot(0, lambda: self._color_restore_size(size))
+        except BaseException:
+            error_window.report_from_handler(LOG_PREFIX, "모니터가 바뀐 뒤 창 표면을 새로 만들다 오류가 났습니다")
+
+    def _color_restore_size(self, size) -> None:
+        """(Qt 루프 — _color_refresh_surface의 다음 차례) 정확히 원래 크기로 되돌리고 영상 아이템을 다시 그림. 예외는 Qt 루프로 내보내지 않음."""
+        try:
+            self.resize(size)
+            self.videoWidget.video_item.update()
+        except BaseException:
+            error_window.report_from_handler(LOG_PREFIX, "창 표면을 새로 만든 뒤 크기를 되돌리다 오류가 났습니다")
 
     def _on_color_wipe_mixed(self, mixed: bool) -> None:
         """(슬롯 — CustomVideoWidget.colorWipeMixed, Qt 루프) 아이템이 와이프를 양쪽 모두 변환 없이 그리기 시작(True)·끝냄(False) — 메뉴 ④의 툴팁에
@@ -180,7 +243,7 @@ class PlayerColorMixin:
 
 
 class _ColorMoveFilter(QObject):
-    """(macOS의 스트림 아이템 창) 창의 Move를 보고, 색 변환이 켜져 있을 때만(mac_color.active() — 꺼져 있으면 모니터 조회도 다시 그리기도 없음)
+    """(macOS의 스트림 아이템 창) 창의 Show·WinIdChange에서 창 핸들의 screenChanged를 잇고(_color_hook_screen_changed), 창의 Move를 보고, 색 변환이 켜져 있을 때만(mac_color.active() — 꺼져 있으면 모니터 조회도 다시 그리기도 없음)
     플레이어의 _color_check_display를 부름. 늘 False(이벤트는 그대로 감). 본문의 예외는 필터 밖으로 내보내지 않음(PyQt5가 프로세스를 끝냄):
     처음 한 번은 기록 + 오류 창(error_window.report_from_handler), 그 뒤로는 창 없이 기록(stderr) 한 줄씩 — 끄는 동안 창이 쌓이지 않게, 조용하지도 않게.
     믹스인에 moveEvent를 정의하지 않는 까닭: 다른 믹스인·QMainWindow의 같은 이름을 가림(모듈 설명의 믹스인 규칙)."""
@@ -192,7 +255,10 @@ class _ColorMoveFilter(QObject):
 
     def eventFilter(self, obj, event):  # noqa: N802 (Qt 이름)
         try:
-            if event.type() == QEvent.Move and mac_color.active():
+            kind = event.type()
+            if kind in (QEvent.Show, QEvent.WinIdChange):  # 창 핸들이 생기거나 바뀜 — screenChanged를 이음(신호만 이음; 슬롯이 켜짐을 봄)
+                self._player._color_hook_screen_changed()
+            elif kind == QEvent.Move and mac_color.active():
                 self._player._color_check_display()
         except BaseException:
             if not self._reported:
