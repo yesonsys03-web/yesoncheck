@@ -149,13 +149,92 @@ def test_wipe_sides_use_their_own_basis(color_item):
     assert [k for k, _ in color_item.built] == [("공간", "K709"), ("공간", "ICC:abc")]
 
 
-def test_rgb_side_stays_unconverted_in_pr1(color_item):
-    color_item.item.set_sides(native_c(Slot("K709")), rgb(2, 4), "x", 0.25)
+def mixed_wipe_off_calls(a, b, native_first):
+    """섞인 와이프(한 면 네이티브 + 한 면 RGB)를 색 없이 그린 GL 호출 — 기존 test_set_sides_mixed_native_and_rgb_draws_both·test_off_wipe_draws_exactly_the_old_calls와
+    같은 목록(면 0 = A, 1 = B; 면 텍스처 6·7)."""
+    if native_first:
+        load = [*new_texture(RECT, 6), *surface_bind(6, a), *new_texture(GL_TEXTURE_2D, 7), *rgb_storage(7, b), *rgb_upload(7, b)]
+        quads = [*quad(RECT, 6, pixels(4, 2)), *scissor((30, 0, 170, 100)), *quad(GL_TEXTURE_2D, 7, UNIT)]
+    else:
+        load = [*new_texture(GL_TEXTURE_2D, 6), *rgb_storage(6, a), *rgb_upload(6, a), *new_texture(RECT, 7), *surface_bind(7, b)]
+        quads = [*quad(GL_TEXTURE_2D, 6, UNIT), *scissor((30, 0, 170, 100)), *quad(RECT, 7, pixels(4, 2))]
+    return [BEGIN, ENTRY, *load, *setup(), *quads, *END, FINISH]
+
+
+MIXED_LOG = "[색] 와이프의 한쪽이 변환되지 않는 영상이라 양쪽 모두 변환 없이 그립니다"
+BOTH_LOG = "[색] 와이프 양쪽 모두 변환함"
+
+
+@pytest.mark.parametrize("native_first", [True, False])
+def test_mixed_wipe_draws_both_sides_unconverted(color_item, capsys, native_first):
+    """한 면만 변환할 수 있는 와이프(네이티브 + RGB — 양쪽 방향)는 그 그림의 두 면 모두 변환 없이: GL 호출이 꺼진 길과 글자 그대로 같음
+    (와이프 선에 파일에 없는 색 차이를 만들지 않음 — 사용자 결정 12-03). 실패가 아님: 색 실패·오류 창·색 걸쇠 없음."""
+    native, flat = native_c(Slot("K709")), rgb(2, 4)
+    a, b = (native, flat) if native_first else (flat, native)
+    color_item.item.set_sides(a, b, "x", 0.25)
+    assert color_item.paint() == mixed_wipe_off_calls(a, b, native_first)
+    assert color_item.at == [] and color_item.built == [] and color_item.bound == []
+    assert color_item.item.color_failure_count == 0 and not color_item.item.color_failed and color_item.shown == []
+    assert capsys.readouterr().out.count(MIXED_LOG) == 1
+
+
+@pytest.mark.parametrize("leave", ["wipe_off", "b_native"])
+def test_mixed_wipe_notifies_once_on_enter_and_once_on_leave(color_item, capsys, leave):
+    """들어갈 때 기록·콜백(True) 한 번(두 번 그려도 한 번), 와이프를 끄거나 B가 네이티브로 바뀌면 다음 그림부터 변환 + 기록·콜백(False) 한 번."""
+    seen = []
+    color_item.item.set_wipe_mixed_callback(seen.append)
+    a = native_c(Slot("K709"))
+    color_item.item.set_sides(a, rgb(2, 4), "x", 0.25)
+    color_item.paint()
+    color_item.paint()
+    qapp_process_events()
+    assert seen == [True]
+    if leave == "wipe_off":
+        color_item.item.set_sides(a, None, None, 0.0)
+    else:
+        color_item.item.set_sides(a, native_c(Slot("K709"), 0x6000), "x", 0.25)
     calls = color_item.paint()
-    i = calls.index(("glBindTexture", (GL_TEXTURE_2D, 7)), len(calls) // 2)  # B의 2D 면 텍스처(7)로 그리는 사각형 — LUT는 8
-    assert calls[i - 2:i] == scissor((30, 0, 170, 100))
-    assert drawn_luts(calls) == [8]  # A만
-    assert [n for n, _ in calls[i:]].count("glUseProgram") == 1  # 남은 것은 복원의 glUseProgram(0) 하나뿐
+    color_item.paint()
+    qapp_process_events()
+    assert seen == [True, False] and ("glUseProgram", (40,)) in calls and drawn_luts(calls)
+    out = capsys.readouterr().out
+    assert out.count(MIXED_LOG) == 1 and out.count(BOTH_LOG) == 1
+    assert color_item.item.color_failure_count == 0 and color_item.shown == []
+
+
+def test_black_wipe_and_no_wipe_are_not_mixed(color_item, capsys):
+    """B가 없어 검게 그리는 와이프(면 하나만 그림)·와이프가 꺼진 그림은 지금처럼 — 네이티브 A를 변환, 알림 없음."""
+    seen = []
+    color_item.item.set_wipe_mixed_callback(seen.append)
+    color_item.item.set_sides(native_c(Slot("K709")), None, "x", 0.25)
+    assert drawn_luts(color_item.paint()) == [7]
+    color_item.item.set_sides(native_c(Slot("K709")), rgb(2, 4), None, 0.0)  # 와이프 꺼짐 — B는 쥐지도 그리지도 않음
+    assert drawn_luts(color_item.paint()) == [7]
+    qapp_process_events()
+    assert seen == [] and MIXED_LOG not in capsys.readouterr().out
+
+
+def test_mixed_wipe_with_color_off_says_nothing(color_item, monkeypatch, capsys):
+    monkeypatch.setenv("YESONCHECK_MAC_COLOR", "off")
+    seen = []
+    color_item.item.set_wipe_mixed_callback(seen.append)
+    color_item.item.set_sides(native_c(Slot("K709")), rgb(2, 4), "x", 0.25)
+    color_item.paint()
+    qapp_process_events()
+    assert seen == [] and "[색]" not in capsys.readouterr().out
+
+
+def test_wipe_mixed_callback_must_be_callable_and_its_error_does_not_escape(color_item, capfd):
+    with pytest.raises(TypeError):
+        color_item.item.set_wipe_mixed_callback(42)
+
+    def bad(mixed):
+        raise RuntimeError("콜백 실패")
+    color_item.item.set_wipe_mixed_callback(bad)
+    color_item.item.set_sides(native_c(Slot("K709")), rgb(2, 4), "x", 0.25)
+    color_item.paint()
+    qapp_process_events()
+    assert "와이프 섞임 콜백이 실패했습니다" in capfd.readouterr().err and color_item.item.failure_count == 0
 
 
 def test_side_color_is_the_handles_slot(qapp):

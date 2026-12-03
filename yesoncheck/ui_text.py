@@ -423,6 +423,9 @@ TEXTS = {
     "settings.qt_color.failed": {
         "ko": "색 변환 실패 — 이 창은 변환 없이 그립니다: {reason}",
         "en": "Color conversion failed — this window draws without conversion: {reason}"},
+    "settings.qt_color.wipe_mixed": {
+        "ko": "지금은 와이프의 한쪽이 변환되지 않는 영상이라 양쪽 모두 변환 없이 그립니다",
+        "en": "One side of the wipe is a video that is not converted, so both sides are drawn without conversion for now"},
     "settings.hover_thumbs": {"ko": "슬라이더 썸네일", "en": "Slider thumbnails"},
     "settings.hover_thumbs.tip": {
         "ko": "슬라이더 위에 커서를 올리면 그 프레임의 작은 그림을 보여 줍니다 — 이 창은 바로, 이미 열린 다른 창은 다음에 켤 때부터",

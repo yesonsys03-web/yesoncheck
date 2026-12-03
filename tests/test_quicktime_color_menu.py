@@ -297,3 +297,51 @@ def test_move_filter_error_does_not_escape(moving, monkeypatch, dialogs, capsys)
     assert len(dialogs.criticals) == 1 and "모니터 조회 깨짐" in dialogs.criticals[0] and updates == []
     err = capsys.readouterr().err
     assert "Traceback" in err and err.count("RuntimeError: 모니터 조회 깨짐") >= 2
+
+
+# ---------------------------------------------------------------- 한쪽만 변환할 수 있는 와이프 → 툴팁에 한 줄 (F3)
+
+WIPE_LINE = "지금은 와이프의 한쪽이 변환되지 않는 영상이라 양쪽 모두 변환 없이 그립니다"
+
+
+@mac_only
+def test_mixed_wipe_adds_a_tooltip_line_and_removes_it_when_it_ends(gl_player):
+    player = gl_player()
+    item(player)[0].trigger()  # 켬 — ④ (체크·활성)
+    base = ui_text.text(mac_color.TIP_KEY) + ui_text.text(mac_color.SCOPE_TIP_KEY)
+    player.videoWidget.colorWipeMixed.emit(True)
+    [action] = item(player)
+    assert action.toolTip() == f"{base}\n{WIPE_LINE}" and action.isChecked() and action.isEnabled()
+    player.videoWidget.colorWipeMixed.emit(False)
+    assert action.toolTip() == base
+
+
+@mac_only
+def test_mixed_wipe_line_only_in_the_checked_active_state(gl_player):
+    """끈 ④(해제)·실패 ③에서는 붙지 않음 — 변환이 걸려 있지 않으므로."""
+    player = gl_player()
+    player.videoWidget.colorWipeMixed.emit(True)
+    assert WIPE_LINE not in item(player)[0].toolTip()
+    item(player)[0].trigger()
+    assert WIPE_LINE in item(player)[0].toolTip()
+    player.videoWidget.colorConversionFailed.emit("ColorConversionError: x")
+    assert WIPE_LINE not in item(player)[0].toolTip()
+
+
+@mac_only
+def test_item_wipe_mixed_reaches_the_menu_through_the_widget(gl_player):
+    player = gl_player()
+    item(player)[0].trigger()
+    player.videoWidget.video_item._wipe_mixed_callback(True)
+    assert item(player)[0].toolTip().endswith("\n" + WIPE_LINE)
+
+
+@mac_only
+def test_mixed_wipe_line_follows_the_language(gl_player):
+    player = gl_player()
+    item(player)[0].trigger()
+    player.videoWidget.colorWipeMixed.emit(True)
+    ui_text.set_language("en")
+    player.retranslate_settings_menus()
+    assert player.quicktime_color_action.toolTip().endswith(
+        "\nOne side of the wipe is a video that is not converted, so both sides are drawn without conversion for now")

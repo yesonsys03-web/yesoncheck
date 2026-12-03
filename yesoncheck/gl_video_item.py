@@ -50,7 +50,10 @@ QGraphicsView는 paint를 부르지만 painter에 엔진이 없다(QPainter::beg
 색 변환(2026-12 — Mac, 설정 `QuickTime과 같은 색 (Mac)`): 면 그리기(set_sides·set_surface)에서 mac_color.active()(macOS·설정 켬·토글이 덮지
 않음·이 창이 실패하지 않음)이고 이 아이템의 색 걸쇠가 풀려 있을 때만, 네이티브 면(RECT)을 GLSL 셰이더 + 3D LUT(gl_color)로 그린다 — 파일의 색 기준 →
 뷰포트 가운데가 놓인 모니터(mac_colorsync.display_at, 앞 점과 같으면 조회 없음). 기준은 면마다 자기 파일의 것(_Side.color = 손잡이의 ColorSlot —
-와이프면 A·B가 따로). RGB 면·set_frame 길(_draw_native)은 PR 1에서 변환 없음. 셰이더 함수 묶기·프로그램·LUT 텍스처는 이 컨텍스트의 것이라
+와이프면 A·B가 따로). RGB 면·set_frame 길(_draw_native)은 PR 1에서 변환 없음 — 그래서 두 면을 함께 그리는 와이프에서 한 면만 변환할 수 있으면
+(네이티브 + RGB) 그 그림은 **두 면 모두 변환 없이**(GL 호출은 꺼진 길 그대로 — 와이프 선에 파일에 없는 색 차이를 만들지 않음, 사용자 결정 2026-12-03;
+실패가 아님): 그 상태에 들어갈 때·벗어날 때 한 번씩 기록(mac_color.WIPE_MIXED_LOG·WIPE_BOTH_LOG)과 콜백(set_wipe_mixed_callback → 위젯의 colorWipeMixed
+→ 메뉴 툴팁). 셰이더 함수 묶기·프로그램·LUT 텍스처는 이 컨텍스트의 것이라
 컨텍스트가 바뀌거나 죽으면 버리고(GL 이름은 컨텍스트와 함께 해제) 다음 그림에서 다시 만든다; LUT 배열은 프로세스 캐시(mac_color.LUTS — 미리 만들기가
 도는 중이면 끝나기를 기다림). 그린 뒤 _draw_sides의 finally 맨 앞에서 GL 상태를 되돌린다(gl_color.restore — 프로그램 0·유닛 1 바인딩 해제·활성
 유닛 0). 끄면 이 코드는 한 줄도 타지 않고 GL 호출 목록은 예전 그대로다.
@@ -233,6 +236,17 @@ def _wipes(axis, ratio):
     return tuple(zip(("x", "y") if axis == "xy" else (axis,), ratios))
 
 
+def _convertible(side):
+    """면을 색 변환할 수 있는가 — 네이티브(손잡이 — 기준이 없으면 그리기 때 색 실패로 드러남)이거나 색 기준 칸이 있음(PR 2가 RGB 면에 기준을 주면)."""
+    return side.handle is not None or side.color is not None
+
+
+def _wipe_mixed(sides):
+    """두 면을 함께 그리는 와이프(B가 있음)인데 한 면만 변환할 수 있는가 — 그러면 그 그림은 두 면 모두 변환 없이(와이프 선에 파일에 없는 색 차이를
+    만들지 않음 — 사용자 결정 2026-12-03). B가 없어 검게 그리는 와이프·와이프가 꺼진 그림은 아님(B는 set_sides가 이미 뺌)."""
+    return bool(sides.wipes) and sides.b is not None and _convertible(sides.a) != _convertible(sides.b)
+
+
 def _side(label, frame):
     """set_sides의 면 하나를 가른다 — 표면 전체 네이티브(whole_surface_handle — Ruling 14)면 손잡이와 함께, (높이, 너비, 3) uint8 C 연속 RGB면 손잡이
     None. 손잡이는 있지만 표면 전체가 아닌 뷰와 그 밖의 어긋남은 면 이름(label)과 조건을 넣은 ValueError — 복사·변환하지 않는다."""
@@ -289,6 +303,8 @@ class VideoFrameItem(QGraphicsPixmapItem):
         self._color_point = None  # 마지막으로 모니터를 찾은 뷰포트 가운데 (전역 점) — 컨텍스트와 상관없이 둠
         self._color_display = None  # 그 점에서 쓴 모니터 (CGDirectDisplayID)
         self._display_missing = False  # 가운데가 어느 모니터 위도 아님을 기록했음 — 모니터 위로 돌아오면 풂
+        self._wipe_mixed = False  # 지금 '한쪽만 변환할 수 있는 와이프라 양쪽 모두 변환 없이' 그리는 중 — 바뀔 때만 기록·콜백
+        self._wipe_mixed_callback = None  # 그 상태가 바뀔 때 콜백 (섞임: bool) -> None — set_wipe_mixed_callback
 
     # ------------------------------------------------------------ 프레임
 
@@ -401,6 +417,13 @@ class VideoFrameItem(QGraphicsPixmapItem):
             raise TypeError(f"색 변환 실패 콜백은 호출할 수 있어야 합니다(끄려면 None): {callback!r}")
         self._color_failure_callback = callback
 
+    def set_wipe_mixed_callback(self, callback) -> None:
+        """'와이프 섞임' 상태가 바뀔 때의 콜백 callback(섞임: bool) 등록 — None이면 끔. 들어갈 때 True, 벗어날 때 False를 한 번씩 Qt 루프로 미뤄 부른다
+        (그림마다가 아님 — _note_wipe_mixed). 콜백이 예외를 내면 _last_resort. 부를 수 없는 값은 TypeError."""
+        if callback is not None and not callable(callback):
+            raise TypeError(f"와이프 섞임 콜백은 호출할 수 있어야 합니다(끄려면 None): {callback!r}")
+        self._wipe_mixed_callback = callback
+
     def reset_color_failure(self) -> None:
         """색 걸쇠(_color_failed)만 풀고 다시 그리기를 예약 — 다음 paint가 색 변환을 다시 해 본다(다시 실패하면 다시 기록 + 창 1회).
         color_failure_count와 GL 상태는 그대로(프로그램·LUT 텍스처는 만든 뒤에만 기록하므로 실패한 단계부터 다시)."""
@@ -482,6 +505,11 @@ class VideoFrameItem(QGraphicsPixmapItem):
         transform = painter.combinedTransform()  # 아이템 좌표 → 물리 픽셀
         corners = [transform.map(QPointF(x, y)) for x, y in ((0, 0), (w, 0), (w, h), (0, h))]
         color_point = self._color_center(device) if self._sides is not None and not self._color_failed else None
+        if color_point is not None:  # 색 변환을 걸 그림 — 한쪽만 변환할 수 있는 와이프면 이 그림은 두 면 모두 변환 없이(GL 호출은 꺼진 길 그대로)
+            mixed = _wipe_mixed(self._sides)
+            self._note_wipe_mixed(mixed)
+            if mixed:
+                color_point = None
         painter.beginNativePainting()
         try:
             if context is not self._context:
@@ -882,6 +910,24 @@ class VideoFrameItem(QGraphicsPixmapItem):
         except BaseException:
             _last_resort("색 변환 실패 콜백을 예약하지 못했습니다")
 
+    def _note_wipe_mixed(self, mixed):
+        """(paint 안) '와이프 섞임' 상태가 바뀌었을 때만: 기록 한 줄(들어갈 때 mac_color.WIPE_MIXED_LOG, 벗어날 때 WIPE_BOTH_LOG)과 콜백(Qt 루프에서).
+        실패가 아님 — 오류 창·색 걸쇠 없음. paint 안이라 예외를 내보내지 않는다(알리다 실패하면 _last_resort — 영상 걸쇠로 가지 않게)."""
+        if mixed == self._wipe_mixed:
+            return
+        self._wipe_mixed = mixed
+        try:
+            print(mac_color.WIPE_MIXED_LOG if mixed else mac_color.WIPE_BOTH_LOG, flush=True)
+        except BaseException:
+            _last_resort("와이프 섞임 상태를 기록하지 못했습니다")
+        callback = self._wipe_mixed_callback
+        if callback is None:
+            return
+        try:
+            QTimer.singleShot(0, lambda: _run_wipe_mixed_callback(callback, mixed))
+        except BaseException:
+            _last_resort(f"와이프 섞임 콜백을 예약하지 못했습니다 (섞임={mixed})")
+
     def _draw_black(self, corners):
         """와이프인데 B가 없음(또는 크기가 다름) — B 자리(scissor 안)를 검정 사각형으로 (기존 numpy 합성의 np.zeros_like와 같은 그림)."""
         gl = self._gl
@@ -977,6 +1023,14 @@ def _repaint_item(item):
         item.update()
     except BaseException:
         _last_resort("색 변환 실패 뒤 영상 아이템을 다시 그리지 못했습니다")
+
+
+def _run_wipe_mixed_callback(callback, mixed):
+    """(Qt 루프에서) 와이프 섞임 콜백 callback(mixed) — 예외를 Qt 루프로 내보내지 않음(_last_resort)."""
+    try:
+        callback(mixed)
+    except BaseException:
+        _last_resort(f"와이프 섞임 콜백이 실패했습니다 (섞임={mixed})")
 
 
 def _run_color_failure_callback(callback, reason):

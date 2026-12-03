@@ -38,6 +38,7 @@ class PlayerColorMixin:
     def _add_quicktime_color_menu(self, settings_menu) -> None:
         """Settings → QuickTime과 같은 색 (Mac) — 체크 가능한 항목 하나 (macOS만). 그 밖은 quicktime_color_action = None만."""
         self.quicktime_color_action = None
+        self._color_wipe_mixed = False  # 스트림 아이템이 '한쪽만 변환할 수 있는 와이프라 양쪽 모두 변환 없이' 그리는 중 (_on_color_wipe_mixed)
         if sys.platform != "darwin":
             return
         settings_menu.setToolTipsVisible(True)  # 비활성 사유·실패 사유를 툴팁으로 알림
@@ -52,6 +53,7 @@ class PlayerColorMixin:
         macOS의 스트림 아이템 창이면 창의 Move를 보는 작은 필터(_ColorMoveFilter)를 창에 검 — 멈춘 화면을 다른 모니터로 옮기면 paint가 오지 않을 수
         있어(배율이 같은 두 모니터) 옛 모니터의 색이 남으므로. 그 밖(Windows·Linux·GL이 아닌 창)은 걸지 않음(_color_move_filter = None)."""
         self.videoWidget.colorConversionFailed.connect(self._on_color_failed)
+        self.videoWidget.colorWipeMixed.connect(self._on_color_wipe_mixed)
         self._color_move_filter = None
         if sys.platform == "darwin" and self.videoWidget.video_item_stream:
             self._color_move_filter = _ColorMoveFilter(self)  # 창이 parent — 창과 함께 지워지고 참조도 쥠
@@ -62,7 +64,8 @@ class PlayerColorMixin:
 
     def _sync_color_menu(self) -> None:
         """항목의 체크·활성·툴팁을 지금 상태에 맞춤 — 첫째 맞는 것: ① 스트림 아이템 아님 → 해제·비활성·NOT_GL ② 환경 변수가 덮음 → 그 값·비활성·ENV_TIP
-        ③ 이 창이 실패함 → 해제·활성·FAILED_TIP(사유) ④ 그 밖 → 캐시 값·활성·TIP + SCOPE_TIP. 항목이 없으면(macOS 아님) 할 일 없음,
+        ③ 이 창이 실패함 → 해제·활성·FAILED_TIP(사유) ④ 그 밖 → 캐시 값·활성·TIP + SCOPE_TIP (켜져 있고 한쪽만 변환할 수 있는 와이프를 그리는 중이면
+        끝에 줄 바꿈 + WIPE_MIXED_TIP). 항목이 없으면(macOS 아님) 할 일 없음,
         videoWidget이 아직 없으면(메뉴가 initUI보다 먼저) 체크만."""
         action = self.quicktime_color_action
         if action is None:
@@ -79,6 +82,8 @@ class PlayerColorMixin:
             checked, active, tip = False, True, ui_text.text(mac_color.FAILED_TIP_KEY).format(reason=mac_color.failed_reason())
         else:
             checked, active, tip = enabled, True, ui_text.text(mac_color.TIP_KEY) + ui_text.text(mac_color.SCOPE_TIP_KEY)
+            if enabled and self._color_wipe_mixed:  # 변환이 걸려 있는데 지금 와이프는 양쪽 모두 변환 없이 그리는 중
+                tip += "\n" + ui_text.text(mac_color.WIPE_MIXED_TIP_KEY)
         action.setChecked(checked)
         action.setEnabled(active)
         action.setToolTip(tip)
@@ -127,6 +132,15 @@ class PlayerColorMixin:
         item = self.videoWidget.video_item
         if item.display_changed_at((center.x(), center.y())):
             item.update()
+
+    def _on_color_wipe_mixed(self, mixed: bool) -> None:
+        """(슬롯 — CustomVideoWidget.colorWipeMixed, Qt 루프) 아이템이 와이프를 양쪽 모두 변환 없이 그리기 시작(True)·끝냄(False) — 메뉴 ④의 툴팁에
+        한 줄을 붙이거나 뗌(기록은 아이템이 이미 함). 실패가 아님. 본문의 예외는 슬롯 밖으로 내보내지 않고 기록 + 오류 창(report_from_handler)."""
+        try:
+            self._color_wipe_mixed = mixed
+            self._sync_color_menu()
+        except BaseException:
+            error_window.report_from_handler(LOG_PREFIX, "와이프 섞임 상태를 메뉴에 맞추다 오류가 났습니다")
 
     def _on_color_failed(self, reason: str) -> None:
         """(슬롯 — CustomVideoWidget.colorConversionFailed, Qt 루프) 이 창을 색 실패로 표시(prefs.json은 그대로), 기록 한 줄, 메뉴를 맞춤.
