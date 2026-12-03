@@ -11,7 +11,7 @@ from PyQt5.QtCore import QPoint, Qt
 from PyQt5.QtGui import QOpenGLContext, QTransform
 from PyQt5.QtWidgets import QApplication
 
-from tests.test_gl_color import ShaderGL
+from tests.test_gl_color import GainGL, ShaderGL
 from tests.test_gl_video_item import (  # noqa: F401 — 픽스처(gl_contexts·recording_gl·shown)도 이 이름으로 가져와야 pytest가 찾음
     BEGIN, CORNERS, END, ENTRY, FINISH, UNIT, FakeCGL, FakeDevice, FakeGLPainter, Owner, gl_contexts, new_texture, normalized,
     paint_gl, pixels, quad, recording_gl, rgb, rgb_storage, rgb_upload, scissor, setup, shown, surface_bind,
@@ -25,9 +25,14 @@ T3 = gl_color.GL_TEXTURE_3D
 
 
 class Slot:
-    """mac_native_source.ColorSlot 대역 — basis()가 부를 때마다 셈."""
-    def __init__(self, key):
+    """mac_native_source.ColorSlot 대역 — basis()·gain()이 부를 때마다 셈(배율은 기본 1.0)."""
+    def __init__(self, key, gain=1.0):
         self.key, self.calls = key, 0
+        self.gain_value, self.gain_calls = gain, 0
+
+    def gain(self):
+        self.gain_calls += 1
+        return self.gain_value
 
     def basis(self):
         self.calls += 1
@@ -938,3 +943,113 @@ def test_painted_basis_is_none_until_a_converted_paint(color_item):
     mac_color.set_preferred(True, mac_color.SOURCE_PREFS)
     color_item.paint()
     assert item.painted_basis == K
+
+
+# ---------------------------------------------------------------- H.264 배율 (LUT 앞에서 곱함 — 값이 바뀔 때만 유니폼)
+
+H264_GAIN = 0.995
+
+
+@pytest.fixture
+def gain_item(color_item):
+    """color_item + 유니폼 gain 위치 2(GainGL — 나머지 기록은 ShaderGL 그대로). 아이템·painter·CGL이 이미 쥔 가짜 GL을 그대로 쓰려고 클래스만 바꿈."""
+    color_item.gl.__class__ = GainGL
+    return color_item
+
+
+def gain_calls(gain=H264_GAIN):
+    return [("glGetUniformLocation", (40, b"gain")), ("glUniform1f", (2, gain)), ("check_error", ("배율 걸기",))]
+
+
+def uniform_sets(calls):
+    return [args for n, args in calls if n == "glUniform1f"]
+
+
+def test_gain_one_draws_exactly_the_old_calls(gain_item):
+    """배율 1인 면(ProRes 등)은 위치도 묻지 않고 유니폼도 걸지 않음 — 셰이더의 초기값(1.0)에 기댐, GL 호출은 예전 그대로."""
+    slot = Slot("K709")
+    gain_item.item.set_surface(native_c(slot))
+    calls = gain_item.paint()
+    tail = [*colored_quad(6, 7, pixels(4, 2)), *gl_color.RESTORE_CALLS, ("check_error", ("색 변환 뒤",)), *END, FINISH]
+    assert calls[-len(tail):] == tail
+    assert ("glGetUniformLocation", (40, b"gain")) not in calls and uniform_sets(calls) == []
+    assert slot.gain_calls == 1
+
+
+def test_h264_side_sets_gain_after_begin_and_before_quad(gain_item):
+    gain_item.item.set_surface(native_c(Slot("K709", H264_GAIN)))
+    calls = gain_item.paint()
+    begin = colored_quad(6, 7, pixels(4, 2))[:5]  # 프로그램·LUT 켜기 … check_error("색 변환 켜기")
+    tail = [*begin, *gain_calls(), *quad(RECT, 6, pixels(4, 2)), ("glUseProgram", (0,)),
+            *gl_color.RESTORE_CALLS, ("check_error", ("색 변환 뒤",)), *END, FINISH]
+    assert calls[-len(tail):] == tail
+    assert gain_item.item.color_failure_count == 0
+
+
+def test_gain_is_set_only_when_it_changes(gain_item):
+    item = gain_item.item
+    item.set_surface(native_c(Slot("K709", H264_GAIN)))
+    assert uniform_sets(gain_item.paint()) == [(2, H264_GAIN)]
+    second = gain_item.paint()
+    assert uniform_sets(second) == [] and ("glGetUniformLocation", (40, b"gain")) not in second
+    # 와이프 A 0.995 · B 1.0 ("xy" — B 상자 둘): 사각형마다 그 면의 값, 바뀔 때만
+    item.set_sides(native_c(Slot("K709", H264_GAIN), 0x5000), native_c(Slot("K709"), 0x6000), "xy", (0.25, 0.5))
+    assert uniform_sets(gain_item.paint()) == [(2, 1.0)]  # A는 이미 0.995 — B 첫 상자만, 둘째 상자는 같은 값
+    assert uniform_sets(gain_item.paint()) == [(2, H264_GAIN), (2, 1.0)]
+
+
+@pytest.mark.parametrize("how", ["loss", "switch"])
+def test_context_loss_resets_the_gain(gain_item, how):
+    """새 컨텍스트의 새 프로그램은 유니폼이 초기값(1.0) — 기억한 값도 1.0으로 되돌려 다시 건다."""
+    gain_item.item.set_surface(native_c(Slot("K709", H264_GAIN)))
+    gain_item.paint()
+    if how == "loss":
+        gain_item.contexts.current.aboutToBeDestroyed.emit()
+    gain_item.contexts.current = QOpenGLContext()
+    calls = gain_item.paint()
+    assert [n for n, _ in calls].count("glCreateShader") == 1 and uniform_sets(calls) == [(2, H264_GAIN)]
+
+
+def test_rebuilt_program_after_a_color_failure_resets_the_gain(gain_item, monkeypatch):
+    """색 걸쇠를 풀고 프로그램을 다시 만들면(같은 컨텍스트) 그 프로그램의 유니폼도 초기값 — 다시 건다."""
+    monkeypatch.setattr(gain_item.item, "update", lambda *a: None)
+    gain_item.item.set_surface(native_c(Slot("K709", H264_GAIN)))
+    gain_item.paint()
+    gain_item.item._color_program = None  # 다시 만들 자리 (컨텍스트는 그대로)
+    calls = gain_item.paint()
+    assert [n for n, _ in calls].count("glCreateShader") == 1 and uniform_sets(calls) == [(2, H264_GAIN)]
+
+
+@pytest.mark.parametrize("where", ["location", "gain"])
+def test_gain_failure_is_a_color_failure(gain_item, where):
+    """유니폼 gain이 없음(위치 −1)·배율을 못 구함(gain() 예외) — 색 실패 한 번, 영상은 변환 없이 그려짐(영상 걸쇠 아님)."""
+    class BadSlot(Slot):
+        def gain(self):
+            raise RuntimeError("배율을 재지 못함")
+    if where == "location":
+        gain_item.gl.gain_location = -1
+        slot = Slot("K709", H264_GAIN)
+    else:
+        slot = BadSlot("K709")
+    item = gain_item.item
+    item.set_surface(native_c(slot))
+    calls = gain_item.paint()
+    qapp_process_events()
+    assert ("glEnd", ()) in calls and calls[-1] == FINISH and program_when_quad_drawn(calls) == 0
+    assert uniform_sets(calls) == []
+    assert item.color_failure_count == 1 and item.color_failed and not item.latched and item.failure_count == 0
+    assert len(gain_item.shown) == 1 and gain_item.shown[0].startswith(mac_color.FAILURE_LINE)
+
+
+@pytest.mark.parametrize("off", ["env", "pref", "failed"])
+def test_off_never_asks_for_gain(gain_item, monkeypatch, off):
+    if off == "env":
+        monkeypatch.setenv("YESONCHECK_MAC_COLOR", "off")
+    elif off == "pref":
+        mac_color.set_preferred(False, mac_color.SOURCE_PREFS)
+    else:
+        mac_color.fail_session("x")
+    a, b = Slot("K709", H264_GAIN), Slot("K709", H264_GAIN)
+    gain_item.item.set_sides(native_c(a, 0x5000), native_c(b, 0x6000), "xy", (0.25, 0.5))
+    calls = gain_item.paint()
+    assert calls[-1] == FINISH and a.gain_calls == 0 and b.gain_calls == 0 and uniform_sets(calls) == []

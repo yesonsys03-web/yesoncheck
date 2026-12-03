@@ -64,6 +64,9 @@ QGraphicsView는 paint를 부르지만 painter에 엔진이 없다(QPainter::beg
 한 번만 크게 알린다(_color_fail — 기록 + 트레이스백, 오류 창 mac_color.FAILURE_LINE, 색 실패 콜백): 그 그림부터 변환 없이 계속 그리고
 (셰이더로 그린 사각형이 GL 오류를 남긴 경우 그 그림은 비었을 수 있어 Qt 루프에서 다시 그리기를 예약 — 멈춘 화면도 곧 변환 없이 보임)
 디코더 폴백도 부르지 않는다. 걸쇠는 reset_color_failure로 푼다.
+H.264 배율(2026-12-03 — 치우침 보정): 면마다 LUT와 함께 그 면의 ColorSlot.gain()을 받아(_color_luts — 같은 try라 그 실패·잼도 색 실패 길)
+셰이더가 LUT 앞에서 곱한다(gl_color 모듈 설명). 유니폼은 값이 바뀔 때만 건다(_gain_set — 프로그램을 만들거나 버리면 1.0): 배율 1인 면(ProRes 등)은
+셰이더 초기값에 기대 GL 호출이 예전과 같고, 같은 H.264를 이어 그리면 첫 그림 뒤로는 걸지 않는다.
 """
 
 import ctypes
@@ -339,6 +342,7 @@ class VideoFrameItem(QGraphicsPixmapItem):
         self._color_used = False  # 이번 그림이 색 코드를 탔음 — _draw_sides의 finally가 GL 상태를 되돌림
         self._shader_bound = False  # 이 컨텍스트의 _gl에 셰이더 함수를 묶었음 (gl_bindings.bind_shader)
         self._color_program = None  # 이 컨텍스트의 RECT 색 변환 프로그램 이름
+        self._gain_set = 1.0  # 그 프로그램의 유니폼 gain에 지금 걸린 배율 — 프로그램을 만들거나 버리면 1.0(셰이더 초기값)
         self._lut_textures = OrderedDict()  # LutKey → 이 컨텍스트의 LUT 3D 텍스처 이름 (가장 최근이 끝 — LUT_CACHE_SIZE까지)
         self._color_point = None  # 마지막으로 모니터를 찾은 점 (창이 속한 화면의 가운데, 없으면 뷰포트 가운데 — 전역 점) — 컨텍스트와 상관없이 둠
         self._color_display = None  # 그 점에서 쓴 모니터 (CGDirectDisplayID)
@@ -714,6 +718,7 @@ class VideoFrameItem(QGraphicsPixmapItem):
         _release_texture와 같은 이유). 모니터 점 캐시는 그대로(컨텍스트와 상관없음)."""
         self._shader_bound = False
         self._color_program = None
+        self._gain_set = 1.0
         self._lut_textures = OrderedDict()
 
     # ------------------------------------------------------------ 면 그리기 (set_sides·set_surface)
@@ -739,7 +744,7 @@ class VideoFrameItem(QGraphicsPixmapItem):
             gl.glLoadIdentity()
             gl.glDisable(GL_BLEND)  # 텍스처의 넷째 채널(BGRX의 X — 알파 아님)이 섞이지 않게
             gl.glColor4f(1, 1, 1, 1)
-            self._draw_textured(*drawn_a, corners, lut=luts.get(0))
+            self._draw_textured(*drawn_a, corners, color=luts.get(0))
             if sides.wipes:
                 gl.glEnable(GL_SCISSOR_TEST)
                 for axis, ratio in sides.wipes:  # "xy"면 상자 둘 — 겹친 곳은 같은 B를 두 번(blend 꺼짐 — 그림 같음)
@@ -747,7 +752,7 @@ class VideoFrameItem(QGraphicsPixmapItem):
                     if drawn_b is None:
                         self._draw_black(corners)
                     else:
-                        self._draw_textured(*drawn_b, corners, lut=luts.get(1))
+                        self._draw_textured(*drawn_b, corners, color=luts.get(1))
         finally:  # 실패해도 셰이더·scissor·텍스처를 켠 채 Qt 엔진으로 돌아가지 않음
             try:
                 if self._color_used:  # 색 변환 상태를 먼저 — 프로그램 0·유닛 1 바인딩 해제·활성 유닛 0 (끈 길은 이 줄을 타지 않음)
@@ -823,15 +828,20 @@ class VideoFrameItem(QGraphicsPixmapItem):
                                          GL_UNSIGNED_INT_8_8_8_8_REV, handle.iosurface, 0)
         self._gl.check_error("CGLTexImageIOSurface2D")
 
-    def _draw_textured(self, texture, coords, corners, lut=None):
-        """texture를 바인드해 켜고 corners에 텍스처 사각형(coords) → 끔. lut(LUT 3D 텍스처 이름)이 있으면 사각형 앞에 색 변환을 켜고(gl_color.begin)
-        뒤에 끈다(end) — 켜다 실패하면 색 실패(_color_fail)로 알리고 상태를 되돌린 뒤(restore) 변환 없이 그린다. 이 그림에서 이미 색 실패가 났으면
+    def _draw_textured(self, texture, coords, corners, color=None):
+        """texture를 바인드해 켜고 corners에 텍스처 사각형(coords) → 끔. color((LUT 3D 텍스처 이름, 배율))가 있으면 사각형 앞에 색 변환을 켜고(gl_color.begin)
+        배율이 지금 걸린 값(_gain_set)과 다를 때만 유니폼에 건 뒤(gl_color.set_gain — 배율 1인 면은 셰이더 초기값이라 GL 호출이 예전 그대로) 뒤에 끈다(end)
+        — 켜기·배율 걸기가 실패하면 색 실패(_color_fail)로 알리고 상태를 되돌린 뒤(restore) 변환 없이 그린다. 이 그림에서 이미 색 실패가 났으면
         (와이프의 A에서 실패한 뒤의 B) 켜지 않음."""
         gl = self._gl
         converted = False
-        if lut is not None and not self._color_failed:
+        if color is not None and not self._color_failed:
+            lut, gain = color
             try:
                 gl_color.begin(gl, self._color_program, lut)
+                if gain != self._gain_set:
+                    gl_color.set_gain(gl, self._color_program, gain)
+                    self._gain_set = gain
                 converted = True
             except Exception as exc:
                 self._color_fail(exc)
@@ -866,7 +876,8 @@ class VideoFrameItem(QGraphicsPixmapItem):
             return None
 
     def _color_luts(self, sides, point):
-        """(native 안, 면 내용을 올린 뒤) 그릴 면마다 LUT 텍스처 이름 {면: 이름} — 손잡이(네이티브)가 있는 면만(A, 와이프이고 B가 있으면 B).
+        """(native 안, 면 내용을 올린 뒤) 그릴 면마다 (LUT 텍스처 이름, 배율) {면: (이름, 배율)} — 손잡이(네이티브)가 있는 면만(A, 와이프이고 B가 있으면 B).
+        배율은 그 면의 ColorSlot.gain()(비디오 범위 8비트 H.264면 프로세스 배율 — 처음이면 그 자리에서 잼, 그 밖 1.0) — 실패도 아래 색 실패.
         이 컨텍스트에서 처음이면 셰이더 함수를 묶고 RECT 프로그램을 만든다. 어느 단계든 실패하면 색 실패(_color_fail)로 알리고 {} — 그 그림은 통째로
         변환 없이(한 면만 변환한 반쪽 그림을 보이지 않음). 들어오자마자 _color_used를 세워 _draw_sides가 GL 상태를 되돌리게 한다."""
         self._color_used = True
@@ -877,6 +888,7 @@ class VideoFrameItem(QGraphicsPixmapItem):
                 self._shader_bound = True
             if self._color_program is None:
                 self._color_program = gl_color.build_program(gl, GL_TEXTURE_RECTANGLE_ARB)
+                self._gain_set = 1.0  # 새 프로그램의 유니폼은 초기값
             display = self._display_for(point)
             hdr = self._hdr_for(display)
             luts = {}
@@ -887,7 +899,7 @@ class VideoFrameItem(QGraphicsPixmapItem):
                     raise mac_color.ColorConversionError("색 기준이 없는 네이티브 면입니다")
                 basis = side.color.basis()
                 key = mac_color.LutKey(mac_color.screen_basis_key(basis.key, hdr), display)
-                luts[slot] = self._lut_texture(key, basis, display)
+                luts[slot] = (self._lut_texture(key, basis, display), side.color.gain())
                 if slot == 0:
                     self._painted_basis = key.basis
             return luts

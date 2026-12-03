@@ -6,6 +6,12 @@
 
 LUT 모양은 (n, n, n, 3) uint16, 축은 B·G·R(R이 가장 빠름 = 3D 텍스처의 s·t·r 차례). 격자 보정 c·(N−1)/N + 0.5/N은 값 0과 1이
 격자 점의 중심에 닿게 한다.
+
+배율(gain — 2026-12-03, H.264 치우침 보정): 비디오 범위 8비트 H.264는 VideoToolbox가 RGB로 줄 때 정확한 값보다 약 1.0046배 밝게 준다(결정적 —
+mac_h264_gain이 그 Mac에서 재서 ColorSlot.gain()으로 내줌). 그 면은 LUT를 찾기 직전에 셰이더가 채널마다 배율을 곱한다 — CPU 쪽 픽셀 일 0을
+지키려면(IOSurface를 그대로 묶음) 셰이더뿐이다. 흰 끝(254.5/255 이상 — 8비트 255)은 곱하지 않고 그대로 둔다(step으로 가름 — 1.0 float 같음 비교에
+기대지 않음): 곱하면 k·255 ≈ 253.8이라 순백과 255로 잘린 채널이 254가 된다(스파이크 — LUT 마지막 마디만 고정하면 마지막 칸이 휨). 유니폼 초기값이 1.0이라 배율 1인 면(ProRes 등)은 set_gain을 부르지 않고
+GL 호출이 예전과 같다 — 부른 쪽(gl_video_item)은 값이 바뀔 때만 set_gain을 부르고 프로그램을 만들거나 버릴 때 기억한 값을 1.0으로 되돌린다.
 """
 
 import ctypes
@@ -43,9 +49,12 @@ FRAGMENT_SOURCES = {
 #extension GL_ARB_texture_rectangle : enable
 uniform sampler2DRect src;
 uniform sampler3D lut;
+uniform float gain = 1.0;
 const float N = 65.0;
+const float WHITE = 254.5 / 255.0;
 void main() {
     vec3 c = texture2DRect(src, gl_TexCoord[0].st).rgb;
+    c = mix(c * gain, c, step(WHITE, c));
     gl_FragColor = vec4(texture3D(lut, c * (N - 1.0) / N + 0.5 / N).rgb, 1.0);
 }
 """,
@@ -136,6 +145,15 @@ def begin(gl, program, lut_texture):
     gl.glBindTexture(GL_TEXTURE_3D, lut_texture)
     gl.glActiveTexture(GL_TEXTURE0)
     gl.check_error("색 변환 켜기")
+
+
+def set_gain(gl, program, gain):
+    """(begin 뒤 — program이 켜져 있음) 유니폼 gain에 배율을 건다. 프로그램에 그 유니폼이 없으면(위치 < 0) ColorShaderError — 걸지 않은 채 그리지 않음."""
+    location = gl.glGetUniformLocation(program, b"gain")
+    if location < 0:
+        raise ColorShaderError(f"색 변환 셰이더에 유니폼 gain이 없습니다(위치 {location}) — 배율을 걸지 못했습니다")
+    gl.glUniform1f(location, gain)
+    gl.check_error("배율 걸기")
 
 
 def end(gl):

@@ -102,22 +102,23 @@ EXPECTED_SHADER_SIGNATURES = {
     "glUseProgram": (None, [_U]),
     "glGetUniformLocation": (_I, [_U, ctypes.c_char_p]),
     "glUniform1i": (None, [_I, _I]),
+    "glUniform1f": (None, [_I, ctypes.c_float]),
 }
 
 def test_shader_function_signatures_are_pinned():
     assert gl_bindings.SHADER_FUNCTIONS == EXPECTED_SHADER_SIGNATURES
-    assert len(gl_bindings.SHADER_FUNCTIONS) == 15
+    assert len(gl_bindings.SHADER_FUNCTIONS) == 16
 
 def test_bind_does_not_ask_for_shader_functions(monkeypatch):
     monkeypatch.setattr(gl_bindings, "_read_max_texture_size", lambda fns: 1)
     ctx = StubContext(); gl_bindings.bind(ctx)
     assert not {n.decode() for n in ctx.asked} & set(gl_bindings.SHADER_FUNCTIONS)
 
-def test_bind_shader_adds_all_fifteen(monkeypatch):
+def test_bind_shader_adds_all_sixteen(monkeypatch):
     monkeypatch.setattr(gl_bindings, "_read_max_texture_size", lambda fns: 1)
     fns = gl_bindings.bind(StubContext()); ctx = StubContext()
     gl_bindings.bind_shader(ctx, fns)
-    assert len(gl_bindings.SHADER_FUNCTIONS) == 15
+    assert len(gl_bindings.SHADER_FUNCTIONS) == 16
     assert sorted(n.decode() for n in ctx.asked) == sorted(gl_bindings.SHADER_FUNCTIONS)
     assert all(isinstance(getattr(fns, n), ctypes._CFuncPtr) for n in gl_bindings.SHADER_FUNCTIONS)
 

@@ -72,7 +72,7 @@ FUNCTIONS = {
     "glGetIntegerv": (None, [_UINT, ctypes.POINTER(_INT)]),
 }
 
-# 'QuickTime과 같은 색'(Mac)을 켠 길에서만 따로 묶는 셰이더 함수 15개 — FUNCTIONS·bind()와 섞지 않아 꺼진 길은 이 함수들을 묻지도 않는다.
+# 'QuickTime과 같은 색'(Mac)을 켠 길에서만 따로 묶는 셰이더 함수 16개 — FUNCTIONS·bind()와 섞지 않아 꺼진 길은 이 함수들을 묻지도 않는다.
 # 시그니처는 스파이크(2026-11-04 quicktime-compare)에서 Mac(GL 2.1)로 검증한 것: 문자열 배열은 POINTER(c_char_p), 길이 배열·출력 길이는 c_void_p
 # (None 허용), 상태 출력(glGetShaderiv·glGetProgramiv)은 POINTER(c_int).
 SHADER_FUNCTIONS = {
@@ -91,6 +91,7 @@ SHADER_FUNCTIONS = {
     "glUseProgram": (None, [_UINT]),
     "glGetUniformLocation": (_INT, [_UINT, ctypes.c_char_p]),
     "glUniform1i": (None, [_INT, _INT]),
+    "glUniform1f": (None, [_INT, _FLOAT]),  # H.264 배율(gl_color.set_gain)
 }
 
 

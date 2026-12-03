@@ -103,3 +103,35 @@ def test_begin_end_restore():
                         *gl_color.RESTORE_CALLS]
     assert gl_color.RESTORE_CALLS == [("glUseProgram", (0,)), ("glActiveTexture", (gl_color.GL_TEXTURE1,)),
                                       ("glBindTexture", (gl_color.GL_TEXTURE_3D, 0)), ("glActiveTexture", (gl_color.GL_TEXTURE0,))]
+
+# ---------------------------------------------------------------- H.264 배율 (LUT 앞에서 곱함 — 255는 그대로)
+
+class GainGL(ShaderGL):
+    """ShaderGL + 유니폼 위치 gain 2 (gain_location으로 바꿈 — 음수면 '없는 유니폼')."""
+    gain_location = 2
+    def __getattr__(self, name):
+        if name != "glGetUniformLocation":
+            return super().__getattr__(name)
+        def location(program, uniform):
+            self.calls.append((name, (program, uniform)))
+            return {b"src": 0, b"lut": 1, b"gain": self.gain_location}[uniform]
+        return location
+
+def test_rect_source_has_gain_uniform_and_white_pin():
+    src = gl_color.FRAGMENT_SOURCES[RECT].decode()
+    assert "uniform float gain = 1.0;" in src and "const float WHITE = 254.5 / 255.0;" in src
+    lines = [line.strip() for line in src.splitlines()]
+    read = lines.index("vec3 c = texture2DRect(src, gl_TexCoord[0].st).rgb;")
+    assert lines[read + 1] == "c = mix(c * gain, c, step(WHITE, c));"
+    assert lines[read + 2] == "gl_FragColor = vec4(texture3D(lut, c * (N - 1.0) / N + 0.5 / N).rgb, 1.0);"
+
+def test_set_gain_calls():
+    gl = GainGL()
+    gl_color.set_gain(gl, 40, 0.995)
+    assert gl.calls == [("glGetUniformLocation", (40, b"gain")), ("glUniform1f", (2, 0.995)), ("check_error", ("배율 걸기",))]
+
+def test_missing_gain_uniform_is_loud():
+    gl = GainGL(); gl.gain_location = -1
+    with pytest.raises(gl_color.ColorShaderError, match="gain"):
+        gl_color.set_gain(gl, 40, 0.995)
+    assert "glUniform1f" not in names(gl)
