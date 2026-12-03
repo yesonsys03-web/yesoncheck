@@ -100,7 +100,15 @@ def display_space(display: int) -> object:
 def build_lut(src_space, dst_space, n: int = LUT_SIZE) -> np.ndarray:
     """(n, n, n, 3) uint16 3D LUT — 축 B, G, R(R이 가장 빠름 = 3D 텍스처의 s·t·r 차례), 값은 src 공간의 격자 색을 ColorSync가 dst 공간으로
     바꾼 것. 11월 시험판(qt_color.build_lut)의 방법 그대로: 격자 그림을 src 공간의 16비트 CGImage로 만들어 dst 공간의 비트맵 컨텍스트에
-    보간 없이·복사 혼합으로 그림 — 11-05 실측에서 QuickTime과 최대 1레벨을 낸 방법(바꾸지 말 것). 만들지 못하면 ColorConversionError."""
+    보간 없이·복사 혼합으로 그림 — 11-05 실측에서 QuickTime과 최대 1레벨을 낸 방법(바꾸지 말 것). 만들지 못하면 ColorConversionError.
+
+    메모리(2026-12-03 실측 — PyObjC 12.2.2): 시험판은 부를 때마다 약 5~6.5MB를 끝없이 남겼다. ① CGDataProviderCreateWithData는 넘긴 파이썬 버퍼의
+    참조를 하나 더 쥔 채 제공자가 사라져도 놓지 않음(격자 bytes 2.2MB가 남음) → 격자는 CFDataCreate로 CF가 복사해 쥐게 하고
+    CGDataProviderCreateWithCFData로 넘김(제공자가 놓이면 CFData도 놓임). ② 결과를 bytes(NSData)로 읽으면 PyObjC의 NSData.__bytes__
+    (= bytes(self.bytes()))가 부를 때마다 네이티브 메모리를 남김(retain count로는 안 보임) → memoryview(NSData)로 버퍼를 직접 읽고
+    마지막 .copy()가 떼어 냄. 바이트는 시험판과 같음(두 모니터 대조). 이 둘을 bytes·CreateWithData로 되돌리지 말 것.
+    고친 뒤에도 남는 것: CoreGraphics가 색 변환한 그림을 자기 캐시에 두어, 새 격자 그림을 그릴 때마다 처음 40번 안팎까지 RSS가 늘다가
+    약 150~190MB에서 멈춤(240번에도 그대로 — 새는 것이 아니라 상한이 있는 캐시; 앱은 LUT를 프로세스에 몇 번만 만듦)."""
     Q = _quartz()  # noqa: N806
     level = np.round(np.arange(n) * 65535.0 / (n - 1)).astype(np.uint16)
     b, g, r = np.meshgrid(level, level, level, indexing="ij")
@@ -108,7 +116,7 @@ def build_lut(src_space, dst_space, n: int = LUT_SIZE) -> np.ndarray:
     w, h = n * n, n
     info = Q.kCGImageAlphaNoneSkipLast | Q.kCGBitmapByteOrder16Little
     data = grid.tobytes()
-    provider = Q.CGDataProviderCreateWithData(None, data, len(data), None)
+    provider = Q.CGDataProviderCreateWithCFData(Q.CFDataCreate(None, data, len(data)))  # 위 ①
     image = Q.CGImageCreate(w, h, 16, 64, w * 8, src_space, info, provider, None, False, Q.kCGRenderingIntentDefault)
     if image is None:
         raise ColorConversionError(f"LUT 격자 그림(CGImageCreate)을 만들지 못했습니다 — 원본 공간 {src_space}")
@@ -121,7 +129,7 @@ def build_lut(src_space, dst_space, n: int = LUT_SIZE) -> np.ndarray:
     out = Q.CGBitmapContextCreateImage(ctx)
     if out is None:
         raise ColorConversionError("LUT 결과 그림(CGBitmapContextCreateImage)을 만들지 못했습니다")
-    raw = bytes(Q.CGDataProviderCopyData(Q.CGImageGetDataProvider(out)))
+    raw = memoryview(Q.CGDataProviderCopyData(Q.CGImageGetDataProvider(out)))  # 위 ② — 뷰가 CFData를 쥠, 끝의 copy()가 떼어 냄
     stride = Q.CGImageGetBytesPerRow(out)
     arr = np.frombuffer(raw, "<u2").reshape(h, stride // 2)[:, :w * 4].reshape(n, n, n, 4)
     return arr[..., :3].copy()

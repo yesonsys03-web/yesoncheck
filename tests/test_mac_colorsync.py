@@ -4,8 +4,10 @@
 Windows CI는 importorskip으로 건너뛴다.
 """
 
+import gc
 import subprocess
 import sys
+import tracemalloc
 
 import numpy as np
 import pytest
@@ -25,6 +27,8 @@ Quartz = pytest.importorskip("Quartz", reason="PyObjC 없음 — ColorSync 시�
 
 from tests import prores_clips  # noqa: E402
 from yesoncheck import mac_colorsync  # noqa: E402
+
+GRID_BYTES = 65 * 65 * 65 * 4 * 2  # 격자 그림 한 장 (RGBX 16비트) — 2.2MB
 
 
 def test_extension_key_names_match_corevideo():
@@ -50,6 +54,45 @@ def test_build_lut_shape_and_identity_when_spaces_match():
     assert np.abs(lut[:, 0, 0, 2].astype(int) - grid).max() <= 257  # B축
     assert np.abs(lut[0, :, 0, 1].astype(int) - grid).max() <= 257  # G축
     assert lut[0, 0, 64, 1] <= 257 and lut[0, 0, 64, 2] <= 257  # 빨강 끝에는 G·B가 없음 (채널이 섞이지 않음)
+
+
+def test_build_lut_keeps_no_python_buffer():
+    """깨지는 변경: 격자 바이트를 CGDataProviderCreateWithData에 넘김 — PyObjC 12.2.2의 이 함수는 넘긴 파이썬 버퍼의 참조를 하나
+    더 쥔 채 놓지 않아(제공자가 사라진 뒤에도 refcount +1, 이 Mac 실측) 부를 때마다 격자 bytes(2.2MB)가 남음. 파이썬 할당만 세는
+    tracemalloc이라 결정적: 고치기 전 5번에 +11.0MB, 고친 뒤 +0.0MB."""
+    srgb = Quartz.CGColorSpaceCreateWithName(Quartz.kCGColorSpaceSRGB)
+    mac_colorsync.build_lut(srgb, srgb)  # 첫 호출의 일회성 할당(캐시·import)을 재기 전에
+    gc.collect()
+    tracemalloc.start()
+    try:
+        before = tracemalloc.get_traced_memory()[0]
+        for _ in range(5):
+            mac_colorsync.build_lut(srgb, srgb)
+        gc.collect()
+        grown = tracemalloc.get_traced_memory()[0] - before
+    finally:
+        tracemalloc.stop()
+    assert grown < GRID_BYTES // 2, f"build_lut 5번에 파이썬 메모리 {grown / 1e6:.1f}MB가 남음"
+
+
+def test_build_lut_does_not_grow_process_memory():
+    """깨지는 변경: 위의 제공자 + 결과를 bytes(NSData)로 읽음 — PyObjC의 NSData.__bytes__(= bytes(self.bytes()))가 부를 때마다
+    네이티브 메모리를 남김(retain count·tracemalloc으로는 안 보이고 RSS로만). 고치기 전은 한 번에 약 4.5MB씩 끝없이(이 Mac 240번에
+    +1.2GB), 고친 뒤는 CoreGraphics의 색 변환 캐시가 처음 수십 번 동안 차오르다(약 170MB) 멈춤 — 그래서 먼저 60번 불러 캐시를 채운 뒤
+    다음 60번의 늘어남만 본다. 상한 80MB: 고치기 전 60번 ≈ 270MB(bytes(NSData) 하나만 새도 ≈ 130MB), 고친 뒤 꼬리는 이 Mac 단독
+    실행에서 30번에 0~14MB, pytest 안에서 가장 크게 본 것이 30번에 36MB(다른 시험의 할당이 섞임) — 60번이면 그 두 배 남짓이라 80MB 아래."""
+    psutil = pytest.importorskip("psutil")
+    process = psutil.Process()
+    src, dst = mac_colorsync.default_basis().space, mac_colorsync.display_space(mac_colorsync.main_display())
+    for _ in range(60):  # CoreGraphics 캐시가 찰 때까지 (이 Mac은 40번 안팎에서 평평해짐)
+        mac_colorsync.build_lut(src, dst)
+    gc.collect()
+    before = process.memory_info().rss
+    for _ in range(60):
+        mac_colorsync.build_lut(src, dst)
+    gc.collect()
+    grown = process.memory_info().rss - before
+    assert grown < 80_000_000, f"캐시를 채운 뒤 build_lut 60번에 RSS {grown / 1e6:.0f}MB 늘어남"
 
 
 def test_coremedia709_to_srgb_brightens_midgray():
