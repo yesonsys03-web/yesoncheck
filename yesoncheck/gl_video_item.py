@@ -49,7 +49,8 @@ QGraphicsView는 paint를 부르지만 painter에 엔진이 없다(QPainter::beg
 
 색 변환(2026-12 — Mac, 설정 `QuickTime과 같은 색 (Mac)`): 면 그리기(set_sides·set_surface)에서 mac_color.active()(macOS·설정 켬·토글이 덮지
 않음·이 창이 실패하지 않음)이고 이 아이템의 색 걸쇠가 풀려 있을 때만, 네이티브 면(RECT)을 GLSL 셰이더 + 3D LUT(gl_color)로 그린다 — 파일의 색 기준 →
-뷰포트 가운데가 놓인 모니터(mac_colorsync.display_at, 앞 점과 같으면 조회 없음). 기준은 면마다 자기 파일의 것(_Side.color = 손잡이의 ColorSlot —
+창이 속한 화면의 모니터(window_screen_center의 점 → mac_colorsync.display_at, 앞 점과 같으면 조회 없음; 창 핸들·화면이 없으면 뷰포트 가운데 —
+2026-12-03 끝 수정 2: 창 표면의 색공간 표지가 그 화면을 따르므로). 기준은 면마다 자기 파일의 것(_Side.color = 손잡이의 ColorSlot —
 와이프면 A·B가 따로). RGB 면·set_frame 길(_draw_native)은 PR 1에서 변환 없음 — 그래서 두 면을 함께 그리는 와이프에서 한 면만 변환할 수 있으면
 (네이티브 + RGB) 그 그림은 **두 면 모두 변환 없이**(GL 호출은 꺼진 길 그대로 — 와이프 선에 파일에 없는 색 차이를 만들지 않음, 사용자 결정 2026-12-03;
 실패가 아님): 그 상태에 들어갈 때·벗어날 때 한 번씩 기록(mac_color.WIPE_MIXED_LOG·WIPE_BOTH_LOG)과 콜백(set_wipe_mixed_callback → 위젯의 colorWipeMixed
@@ -239,6 +240,24 @@ def _wipes(axis, ratio):
     return tuple(zip(("x", "y") if axis == "xy" else (axis,), ratios))
 
 
+def window_screen_center(widget):
+    """widget의 창이 속한 화면(windowHandle().screen())의 가운데 — 전역 논리 좌표 (x, y). 창·핸들·화면을 얻지 못하면 None(부른 쪽이 뷰포트 가운데로).
+    왜 창의 화면인가(2026-12-03 실측): macOS는 창을 한 번에 한 화면에만 보이고 창 GL 표면의 색공간 표지도 그 화면을 따름 — 뷰포트 가운데 점은 창을
+    가장자리 밖으로 밀어 둔 때 다른 모니터 좌표에 있을 수 있어 LUT와 표지의 뜻이 어긋남. Qt만 씀(AppKit·PyObjC 없음)."""
+    window_of = getattr(widget, "window", None)
+    window = window_of() if window_of is not None else None
+    if window is None:
+        return None
+    handle = window.windowHandle()
+    if handle is None:
+        return None
+    screen = handle.screen()
+    if screen is None:
+        return None
+    center = screen.geometry().center()
+    return center.x(), center.y()
+
+
 def _drain_color_errors(gl):
     """(native 안, 색 변환 상태를 되돌린 뒤) 남은 GL 오류 깃발을 COLOR_ERROR_DRAIN_LIMIT번까지 읽어(check_error("색 변환 뒤") — 오류가 없으면 한 번으로 끝)
     하나라도 있었으면 그 글을 모두 모은 GLBindingError 하나로 올림 — 부른 쪽이 색 실패 하나로 알림."""
@@ -318,7 +337,7 @@ class VideoFrameItem(QGraphicsPixmapItem):
         self._shader_bound = False  # 이 컨텍스트의 _gl에 셰이더 함수를 묶었음 (gl_bindings.bind_shader)
         self._color_program = None  # 이 컨텍스트의 RECT 색 변환 프로그램 이름
         self._lut_textures = OrderedDict()  # LutKey → 이 컨텍스트의 LUT 3D 텍스처 이름 (가장 최근이 끝 — LUT_CACHE_SIZE까지)
-        self._color_point = None  # 마지막으로 모니터를 찾은 뷰포트 가운데 (전역 점) — 컨텍스트와 상관없이 둠
+        self._color_point = None  # 마지막으로 모니터를 찾은 점 (창이 속한 화면의 가운데, 없으면 뷰포트 가운데 — 전역 점) — 컨텍스트와 상관없이 둠
         self._color_display = None  # 그 점에서 쓴 모니터 (CGDirectDisplayID)
         self._display_missing = False  # 가운데가 어느 모니터 위도 아님을 기록했음 — 모니터 위로 돌아오면 풂
         self._wipe_mixed = False  # 지금 '한쪽만 변환할 수 있는 와이프라 양쪽 모두 변환 없이' 그리는 중 — 바뀔 때만 기록·콜백
@@ -694,7 +713,7 @@ class VideoFrameItem(QGraphicsPixmapItem):
         """(native painting 안에서) 들어온 GL 오류 확인 → 면마다 내용을 그 면의 텍스처에(_load_side — 바뀌었을 때만) → (색 변환이면) 면마다 LUT
         (_color_luts) → 뷰포트·투영(_draw_native와 같음), blend 끔 → A를 corners 전체에 → 와이프면 상자마다(wipes — "xy"면 둘) B를 glScissor(wipe_scissor)
         안에(B가 없으면 검정) → (실패해도) 색 변환을 탔으면 그 GL 상태를 먼저 되돌리고 scissor·RECT·2D를 끄고 바인딩 0 → 오류 확인.
-        corners: 물리 픽셀 (x, y) 네 개 — 아이템의 (0,0)(w,0)(w,h)(0,h)를 매핑한 값 그대로. color_point: 뷰포트 가운데의 전역 점 (x, y) — None이면
+        corners: 물리 픽셀 (x, y) 네 개 — 아이템의 (0,0)(w,0)(w,h)(0,h)를 매핑한 값 그대로. color_point: 목적지 모니터를 고를 전역 점 (x, y — _color_center) — None이면
         색 변환 없음(그때 GL 호출은 예전 그대로)."""
         gl = self._gl
         sides = self._sides
@@ -822,11 +841,15 @@ class VideoFrameItem(QGraphicsPixmapItem):
     # ------------------------------------------------------------ 색 변환 (모듈 설명의 '색 변환')
 
     def _color_center(self, device):
-        """(paint 안, native painting 전) 색 변환을 걸 그림이면 뷰포트 가운데의 전역 점 (x, y), 아니면 None — mac_color.active()가 거짓이면
-        여기서 끝(그 뒤 색 코드는 한 줄도 안 탐). 토글을 읽지 못하거나 점을 구하지 못하면 색 실패(_color_fail)로 알리고 None — 영상은 그대로 그림."""
+        """(paint 안, native painting 전) 색 변환을 걸 그림이면 LUT의 목적지 모니터를 고를 전역 점 (x, y), 아니면 None — mac_color.active()가 거짓이면
+        여기서 끝(그 뒤 색 코드는 한 줄도 안 탐). 점은 **그 위젯의 창이 속한 화면의 가운데**(window_screen_center — 창 표면의 색공간 표지가 그 화면을
+        따르므로), 창 핸들·화면이 없으면 뷰포트 가운데. 토글을 읽지 못하거나 점을 구하지 못하면 색 실패(_color_fail)로 알리고 None — 영상은 그대로 그림."""
         try:
             if not mac_color.active():
                 return None
+            point = window_screen_center(device)
+            if point is not None:
+                return point
             center = device.mapToGlobal(QPoint(device.width() // 2, device.height() // 2))
             return center.x(), center.y()
         except Exception as exc:
@@ -879,7 +902,7 @@ class VideoFrameItem(QGraphicsPixmapItem):
         return name
 
     def _display_for(self, point):
-        """뷰포트 가운데 point(전역 점)가 놓인 모니터 — 앞 점과 같으면 앞 모니터(조회 없음). 어느 모니터 위도 아니면 앞 모니터, 그것도 없으면 주 모니터
+        """point(전역 점 — _color_center)가 놓인 모니터 — 앞 점과 같으면 앞 모니터(조회 없음). 어느 모니터 위도 아니면 앞 모니터, 그것도 없으면 주 모니터
         — 그때 기록 한 줄(가운데가 모니터 밖으로 나간 때 한 번 — 점이 바뀔 때마다가 아님)."""
         if point == self._color_point and self._color_display is not None:
             return self._color_display

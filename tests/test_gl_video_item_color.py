@@ -659,3 +659,75 @@ def test_gl_error_drain_is_bounded(color_item, monkeypatch):
     qapp_process_events()  # 예약된 창을 이 시험 안에서 비움
     assert calls.count(("check_error", ("색 변환 뒤",))) == gl_video_item.COLOR_ERROR_DRAIN_LIMIT
     assert color_item.item.color_failure_count == 1 and color_item.shown[0].startswith(mac_color.FAILURE_LINE)
+
+
+# ---------------------------------------------------------------- LUT의 목적지 = 창이 속한 화면 (F10)
+
+
+class FakeScreen:
+    """QScreen 대역 — geometry()는 전역 논리 좌표의 화면 사각형."""
+    def __init__(self, rect):
+        self._rect = rect
+
+    def geometry(self):
+        return self._rect
+
+
+class FakeHandle:
+    def __init__(self, screen):
+        self._screen = screen
+
+    def screen(self):
+        return self._screen
+
+
+class FakeWindow:
+    def __init__(self, handle):
+        self._handle = handle
+
+    def windowHandle(self):  # noqa: N802 (Qt 이름)
+        return self._handle
+
+
+class WindowedDevice(GlobalDevice):
+    """GlobalDevice(뷰포트 가운데 (1050, 125)) + window() — 창 핸들이 속한 화면을 줌."""
+    window_obj = None
+
+    def window(self):
+        return self.window_obj
+
+
+def test_lut_destination_is_the_screen_the_window_belongs_to(color_item):
+    """표면의 색공간 표지는 창이 속한 화면을 따름 — 뷰포트 가운데 점이 다른 모니터 좌표에 있어도 창의 화면(그 가운데 점)의 모니터로 LUT."""
+    from PyQt5.QtCore import QRect
+    device = WindowedDevice(100, 50, 2.0)
+    device.window_obj = FakeWindow(FakeHandle(FakeScreen(QRect(2560, 0, 1920, 1080))))
+    color_item.painter.dev = device
+    color_item.displays[(3519, 539)] = 88  # QRect(2560, 0, 1920, 1080).center() — Qt의 center는 (x + w/2 − 1 반올림) 규칙
+    color_item.item.set_surface(native_c(Slot("K709")))
+    color_item.paint()
+    assert color_item.at == [(3519, 539)] and color_item.built == [(("공간", "K709"), ("모니터", 88))]
+
+
+@pytest.mark.parametrize("missing", ["handle", "screen", "window"])
+def test_without_window_handle_or_screen_falls_back_to_the_viewport_center(color_item, missing):
+    device = WindowedDevice(100, 50, 2.0)
+    device.window_obj = {"handle": FakeWindow(None), "screen": FakeWindow(FakeHandle(None)), "window": None}[missing]
+    color_item.painter.dev = device
+    color_item.item.set_surface(native_c(Slot("K709")))
+    color_item.paint()
+    assert color_item.at == [(1050, 125)]
+
+
+def test_window_screen_center_reads_the_real_qt_window(qapp):
+    """진짜 위젯: 보이지 않은 최상위 창은 핸들이 없어 None(→ 뷰포트 가운데), 보인 창은 그 화면 가운데."""
+    from PyQt5.QtWidgets import QWidget
+    top = QWidget()
+    child = QWidget(top)
+    assert gl_video_item.window_screen_center(child) is None
+    top.show()
+    try:
+        center = top.windowHandle().screen().geometry().center()
+        assert gl_video_item.window_screen_center(child) == (center.x(), center.y())
+    finally:
+        top.close()
