@@ -6,6 +6,7 @@ import threading
 
 import pytest
 
+from tests.test_mac_app_events import launch_env, process_events, wait_until  # noqa: F401 (launch_env: 픽스처 — 가짜 창으로 launch 차례를 기록)
 from yesoncheck import app, mac_color, mac_prefs
 
 mac_only = pytest.mark.skipif(sys.platform != "darwin", reason="Mac 전용")
@@ -123,6 +124,8 @@ def test_prebuild_on_loads_pyobjc_so_the_probe_is_sensitive():
 
 
 def test_launch_validates_toggle_and_orders_steps(monkeypatch, qapp):
+    """설정은 창을 만들기 전에 읽지만 미리 만들기는 창을 만들 때까지 불리지 않음 — 스플래시 앞에서 띄운 스레드가 창을 만드는 메인 스레드와
+    GIL을 다퉈 새로 띄운 창의 첫 그림이 +28~47ms 늦었음(실측, 기준 +10ms). 자리는 아래 줄 시험."""
     calls = []
     monkeypatch.setattr(app, "load_slider_thumbnails", lambda: calls.append("슬라이더 썸네일"))
     monkeypatch.setattr(app, "load_quicktime_color", lambda: calls.append("색 설정"))
@@ -130,7 +133,42 @@ def test_launch_validates_toggle_and_orders_steps(monkeypatch, qapp):
     stop_at_window(monkeypatch, calls)
     with pytest.raises(StopLaunch):
         app.launch(["yc"])
-    assert calls == ["슬라이더 썸네일", "색 설정", "미리 만들기", "창"]
+    assert calls == ["슬라이더 썸네일", "색 설정", "창"]
+
+
+@pytest.mark.parametrize("with_file", [True, False])
+def test_launch_queues_prebuild_after_startup_jobs_and_before_first_open(qapp, launch_env, monkeypatch, tmp_path, with_file):
+    """창을 보인 뒤 Qt 루프에서: 시작 일(… 공유 설정 읽기) → 미리 만들기 → 받은 첫 파일 열기. 파일 없이 켠 창도 같은 자리에서 한 번."""
+    events = launch_env.events
+    monkeypatch.setattr(app, "start_color_prebuild", lambda: events.append("미리 만들기"))
+    argv = ["yesoncheck"]
+    if with_file:
+        video = tmp_path / "a.mov"
+        video.write_bytes(b"x")
+        argv.append(str(video))
+    assert app.launch(argv) == 0
+    assert "미리 만들기" not in events  # launch 안(창을 보이기까지)에서는 부르지 않음 — 줄에만
+    if with_file:
+        wait_until(lambda: ("list", str(video)) in events)
+        assert events[-4:] == ["load", "미리 만들기", ("open", "A", str(video)), ("list", str(video))]
+    else:
+        wait_until(lambda: "미리 만들기" in events)
+        process_events()
+        assert events[-2:] == ["load", "미리 만들기"]
+    assert events.count("미리 만들기") == 1
+
+
+def test_queued_prebuild_failure_does_not_escape_the_qt_loop(qapp, launch_env, monkeypatch, dialogs, capsys):
+    """줄 세운 미리 만들기가 예외를 내도 Qt 루프로 내보내지 않음(PyQt5가 프로세스를 끝냄) — 기록(트레이스백) + 오류 창, 삼키지 않음."""
+    def broken():
+        launch_env.events.append("미리 만들기")
+        raise RuntimeError("미리 만들기 깨짐")
+    monkeypatch.setattr(app, "start_color_prebuild", broken)
+    assert app.launch(["yesoncheck"]) == 0
+    wait_until(lambda: dialogs.criticals)
+    assert "미리 만들기 깨짐" in dialogs.criticals[0]
+    err = capsys.readouterr().err
+    assert "[색] LUT 미리 만들기를 시작하지 못했습니다" in err and "Traceback" in err and "RuntimeError: 미리 만들기 깨짐" in err
 
 
 def test_launch_rejects_bad_toggle(monkeypatch, qapp):

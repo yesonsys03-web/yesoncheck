@@ -312,14 +312,28 @@ def load_quicktime_color():
 
 
 def start_color_prebuild():
-    """(Mac) 색 변환이 켜져 있으면 기본 기준의 LUT를 뒤 스레드에서 미리 만들기 시작 — 창을 만드는 동안 돎(첫 그리기는 끝나기를 기다림). 시작한 스레드를 돌려주고,
-    꺼져 있거나 macOS가 아니면 None (그때는 스레드도 없고 PyObjC 프레임워크도 불러지지 않음 — mac_colorsync 모듈 자체는 gl_video_item이 import하지만 PyObjC는 함수 안에서 늦게). 나쁜 토글 값은 launch가 이미 걸러 둠."""
+    """(Mac) 색 변환이 켜져 있으면 기본 기준의 LUT를 뒤 스레드에서 미리 만들기 시작 — launch가 창을 보인 뒤 Qt 루프에 줄 세워(run_color_prebuild_queued)
+    시작 일 다음, 받은 첫 파일 열기 바로 앞에서 부름(첫 그리기는 끝나기를 기다림). 시작한 스레드를 돌려주고,
+    꺼져 있거나 macOS가 아니면 None (그때는 스레드도 없고 PyObjC 프레임워크도 불러지지 않음 — mac_colorsync 모듈 자체는 gl_video_item이 import하지만 PyObjC는 함수 안에서 늦게). 나쁜 토글 값은 launch가 이미 걸러 둠.
+
+    왜 그 자리인가(2026-12-03 실측 — 이 Intel Mac, 진짜 launch, 합성 4K 4444): 처음에는 스플래시 앞에서 불렀는데 스레드(PyObjC import + LUT 둘)가 창을 만드는
+    메인 스레드와 GIL을 다퉈 새로 띄운 창의 첫 그림이 켬에서 +28.3ms(n=30씩)·+46.7ms(n=12씩) 늦었고(기준 +10ms), 미리 만들기 자체도 0.8~1.4초 걸렸음.
+    첫 파일 열기 바로 앞으로 옮긴 실험은 +2.8ms(n=30씩)·미리 만들기 215ms."""
     if sys.platform != "darwin" or not mac_color.active():
         return None
     from yesoncheck import mac_colorsync  # 켜져 있을 때만 부름 — 끄면(Windows 포함) 스레드도 PyObjC 로드도 없음
     thread = mac_color.LUTS.start_prebuild(mac_colorsync.prebuild_default)
     print(f"{mac_color.LOG_PREFIX} LUT 미리 만들기 시작", flush=True)
     return thread
+
+
+def run_color_prebuild_queued():
+    """(Qt 루프 — launch가 줄 세움) start_color_prebuild를 부르되 예외를 Qt 루프로 내보내지 않음(PyQt5가 프로세스를 끝냄): 트레이스백을 기록하고
+    오류 창(error_window.report_from_handler). 삼키지 않음 — 그 뒤 첫 그리기는 미리 만들기 없이 LUT를 그때 만들거나 색 실패로 크게 알림."""
+    try:
+        start_color_prebuild()
+    except BaseException:
+        error_window.report_from_handler(mac_color.LOG_PREFIX, "LUT 미리 만들기를 시작하지 못했습니다")
 
 
 def system_ui_languages():
@@ -559,9 +573,8 @@ def launch(argv=None):
     # 소리 재생기 토글(YESONCHECK_MAC_SOUND)도 — 나쁜 값·macOS 밖의 avplayer는 첫 영상을 열 때가 아니라 여기서 ValueError
     mac_sound_player.use_avplayer()
     # QuickTime 색 토글(YESONCHECK_MAC_COLOR)도 — 나쁜 값·macOS 밖의 on은 여기서 ValueError
+    # (LUT 미리 만들기는 여기가 아니라 창을 보인 뒤 — 아래 router.ready 바로 앞)
     mac_color.color_mode(os.environ)
-    # 켜져 있으면 기본 기준 LUT를 뒤에서 미리 — 창을 만드는 1초 남짓 동안 돎 (스플래시 앞)
-    start_color_prebuild()
 
     # 스플래시 스크린 생성 (즉시 표시)
     pixmap = QPixmap(500, 300)
@@ -609,6 +622,10 @@ def launch(argv=None):
     # 했으므로 읽기만, 같은 PC의 다른 계정은 여기서 처음 등록 (file_associations — 창을 보인 뒤라 시작을 늦추지 않음, 실패는 오류 창)
     if file_associations.registers_on_start():
         QTimer.singleShot(0, file_associations.register_at_start)
+    # (Mac, QuickTime 색이 켜져 있으면) 기본 기준 LUT를 뒤 스레드에서 미리 — 위의 시작 일 다음, 받은 첫 파일 열기(아래 ready가 줄 세움) 바로 앞.
+    # 파일 없이 켠 창도 같은 자리에서 한 번(사용자가 첫 파일을 열기 전에 끝남). 스플래시 앞에서 띄우면 창을 만드는 메인 스레드와 GIL을 다퉈
+    # 새로 띄운 창의 첫 그림이 늦었음 (start_color_prebuild의 실측)
+    QTimer.singleShot(0, run_color_prebuild_queued)
     # 받은 파일(명령줄 + 시작 중에 온 파일 열기)의 첫 파일은 이 창의 A, 나머지는 파일마다 새 창 — 창을 보인 뒤 위의 일 다음에
     # (여는 중 소리 재생기를 만들고(처음에는 수 초), 오류 창이 스플래시에 가려지지 않게. 공유 설정 불러오기를 먼저 시작해
     # 두어 그동안 백그라운드에서 읽음). (Mac) 여기서 Dock 클릭·앱 다시 열기(reopen) 처리기를 등록 — 스플래시의
