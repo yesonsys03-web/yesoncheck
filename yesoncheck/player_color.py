@@ -143,11 +143,14 @@ class PlayerColorMixin:
             error_window.report_from_handler(LOG_PREFIX, "와이프 섞임 상태를 메뉴에 맞추다 오류가 났습니다")
 
     def _on_color_failed(self, reason: str) -> None:
-        """(슬롯 — CustomVideoWidget.colorConversionFailed, Qt 루프) 이 창을 색 실패로 표시(prefs.json은 그대로), 기록 한 줄, 메뉴를 맞춤.
+        """(슬롯 — CustomVideoWidget.colorConversionFailed, Qt 루프 — 그리고 _color_note_opened) 이 창을 색 실패로 표시(prefs.json은 그대로), 기록 한 줄,
+        스트림 아이템을 다시 그림(변환 없는 그림으로), 메뉴를 맞춤.
         창은 띄우지 않음(아이템이 이미 띄움). 본문의 예외는 슬롯 밖으로 내보내지 않고 기록 + 오류 창(report_from_handler)."""
         try:
             mac_color.fail_session(reason)
             print(f"{LOG_PREFIX} 이 창은 색 변환 없이 그립니다 — {reason} (설정 파일은 그대로)", flush=True)
+            if self.videoWidget.video_item_stream:  # 어느 길로 실패가 오든(아이템·열 때 기준) 화면을 변환 없는 그림으로 맞춤 — 아이템의 예약에만 기대지 않음
+                self.videoWidget.video_item.update()
             self._sync_color_menu()
         except BaseException:
             error_window.report_from_handler(LOG_PREFIX, "색 변환 실패를 받아 이 창을 변환 없이 그리도록 바꾸다 오류가 났습니다")
@@ -170,8 +173,8 @@ class PlayerColorMixin:
             reason = f"{type(exc).__name__}: {exc}"
             print(f"{LOG_PREFIX} 색 기준을 정하지 못함 — {name} ({side})", file=sys.stderr, flush=True)
             traceback.print_exc()
+            self._on_color_failed(reason)  # 창(모달)보다 먼저 — 모달이 떠 있는 동안 그린 그림이 변환을 다시 걸지 않게(active()가 이미 거짓)
             error_window.show_window(f"{mac_color.FAILURE_LINE}\n\n{reason}")
-            self._on_color_failed(reason)
             return
         print(f"{LOG_PREFIX} 기준: {basis.label} — {name} ({side})", flush=True)
 

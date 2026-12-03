@@ -345,3 +345,28 @@ def test_mixed_wipe_line_follows_the_language(gl_player):
     player.retranslate_settings_menus()
     assert player.quicktime_color_action.toolTip().endswith(
         "\nOne side of the wipe is a video that is not converted, so both sides are drawn without conversion for now")
+
+
+# ---------------------------------------------------------------- 실패 받기 — 다시 그림·순서 (F5·F6)
+
+
+@mac_only
+def test_color_failure_signal_repaints_the_item(gl_player):
+    """어느 길로 색 실패가 오든 화면이 변환 없는 그림으로 맞춰지게 _on_color_failed가 아이템을 다시 그림 (아이템의 예약에만 기대지 않음)."""
+    player = gl_player()
+    item(player)[0].trigger()
+    updates = []
+    player.videoWidget.video_item.update = lambda *a: updates.append(1)
+    player.videoWidget.colorConversionFailed.emit("ColorConversionError: x")
+    assert updates == [1]
+
+
+@mac_only
+def test_basis_failure_at_open_fails_the_session_before_the_window(gl_player, monkeypatch):
+    """열 때 기준 실패: 창(모달)이 뜨는 순간 이 창은 이미 색 실패 — 모달이 떠 있는 동안 그린 그림이 변환을 다시 걸지 않게."""
+    player = gl_player()
+    mac_color.set_preferred(True, mac_color.SOURCE_PREFS)
+    active_when_shown = []
+    monkeypatch.setattr(error_window, "show_window", lambda text: active_when_shown.append(mac_color.active()))
+    player._color_note_opened("A", "/tmp/a.mov", BasisCap(error=mac_color.ColorConversionError("형식 확장 없음")))
+    assert active_when_shown == [False]

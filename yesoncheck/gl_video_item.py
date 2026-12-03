@@ -130,6 +130,9 @@ FAILURE_LINE = "영상 화면(GL 텍스처 스트리밍)을 그리지 못했습�
 
 GL_DEFAULT_UNPACK_ALIGNMENT = 4  # GL 기본값 — 업로드 뒤 되돌림 (endNativePainting은 픽셀 저장 상태를 되돌리지 않음)
 QUAD_TEX_COORDS = ((0, 0), (1, 0), (1, 1), (0, 1))  # 모서리 (0,0)(w,0)(w,h)(0,h)와 짝 — 텍스처 행 0 = 배열 행 0 = 위
+# 색 변환으로 그린 뒤 남은 GL 오류 깃발을 읽는 최대 횟수 — glGetError는 한 번에 하나씩 비우므로 모두 읽어 색 실패 하나로(남은 깃발이 check_error("draw sides")로
+# 가면 영상 걸쇠 + 디코더 폴백). 드라이버가 같은 오류를 끝없이 내도 paint가 돌지 않게 한도를 둠
+COLOR_ERROR_DRAIN_LIMIT = 8
 WIPE_AXES = ("x", "y", "xy", None)  # set_sides의 axis — B = 오른쪽·아래쪽·둘의 합집합(ratio = (rx, ry))·와이프 없음
 
 
@@ -234,6 +237,21 @@ def _wipes(axis, ratio):
     if axis is None:
         return ()
     return tuple(zip(("x", "y") if axis == "xy" else (axis,), ratios))
+
+
+def _drain_color_errors(gl):
+    """(native 안, 색 변환 상태를 되돌린 뒤) 남은 GL 오류 깃발을 COLOR_ERROR_DRAIN_LIMIT번까지 읽어(check_error("색 변환 뒤") — 오류가 없으면 한 번으로 끝)
+    하나라도 있었으면 그 글을 모두 모은 GLBindingError 하나로 올림 — 부른 쪽이 색 실패 하나로 알림."""
+    errors = []
+    for _ in range(COLOR_ERROR_DRAIN_LIMIT):
+        try:
+            gl.check_error("색 변환 뒤")
+        except GLBindingError as exc:
+            errors.append(str(exc))
+            continue
+        break
+    if errors:
+        raise GLBindingError(f"색 변환 뒤 GL 오류 {len(errors)}개: " + "; ".join(errors))
 
 
 def _convertible(side):
@@ -709,8 +727,8 @@ class VideoFrameItem(QGraphicsPixmapItem):
                     try:
                         gl_color.restore(gl)
                         # 셰이더로 그린 사각형·끄기·되돌리기가 남긴 GL 오류(begin의 확인 뒤에 생김 — 드라이버의 프로그램·샘플러 불일치, 불완전한 3D 텍스처 등)를
-                        # 여기서 거둔다: 아래 check_error("draw sides")까지 가면 영상 실패(_fail — 영상 걸쇠·디코더 폴백)로 잘못 돌아감
-                        gl.check_error("색 변환 뒤")
+                        # 여기서 **모두** 거둔다: 하나라도 아래 check_error("draw sides")까지 가면 영상 실패(_fail — 영상 걸쇠·디코더 폴백)로 잘못 돌아감
+                        _drain_color_errors(gl)
                     except Exception as exc:  # 되돌리기 실패·GL 오류도 색 실패 — 영상 걸쇠로 보내지 않고 아래 예전 복원은 그대로
                         self._color_fail(exc)
             finally:

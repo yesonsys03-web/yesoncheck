@@ -611,3 +611,51 @@ def test_display_changed_at_compares_with_the_drawn_display_without_gl(color_ite
     color_item.displays[(9999, 0)] = None
     assert item.display_changed_at((9999, 0)) is False  # 어느 모니터 위도 아님 — 그리기는 앞 모니터를 그대로 씀
     assert color_item.gl.calls == []
+
+
+class TwoFlagsGL(QuadErrorGL):
+    """QuadErrorGL과 같지만 셰이더로 그린 사각형이 오류 깃발을 burst만큼(기본 **둘**) 남김(glGetError는 한 번에 하나씩 비움 — 드라이버가 여러 오류를 쌓는 경우)."""
+    burst = ("GL_INVALID_OPERATION", "GL_INVALID_VALUE")
+    def __getattr__(self, name):
+        call = ShaderGL.__getattr__(self, name)
+
+        def tracked(*args):
+            result = call(*args)
+            if name == "glUseProgram":
+                self.program = args[0]
+            if name == "glBegin" and self.program == 40:
+                self.flags = list(self.burst)
+            return result
+        return tracked
+
+    def check_error(self, where):
+        ShaderGL.check_error(self, where)
+        if getattr(self, "flags", None):
+            raise gl_bindings.GLBindingError(f"{self.flags.pop(0)} @ {where}")
+
+
+def test_every_gl_error_flag_after_the_converted_quad_is_one_color_failure(color_item):
+    """'색 변환 뒤'에서 남은 깃발을 모두 읽어 색 실패 하나로 — 둘째 깃발이 check_error("draw sides")로 가면 영상 걸쇠 + 디코더 폴백(가장 나쁜 결과)."""
+    color_item.gl.__class__ = TwoFlagsGL
+    color_item.gl.program, color_item.gl.flags = 0, []
+    natives, reasons = [], []
+    color_item.item.set_failure_callback(natives.append)
+    color_item.item.set_color_failure_callback(reasons.append)
+    color_item.item.set_surface(native_c(Slot("K709")))
+    calls = color_item.paint()
+    qapp_process_events()
+    assert calls[-1] == FINISH and calls.count(("check_error", ("색 변환 뒤",))) == 3  # 둘을 읽고 비었음을 확인
+    assert color_item.item.color_failure_count == 1 and not color_item.item.latched and color_item.item.failure_count == 0
+    assert natives == [] and len(reasons) == 1
+    assert "GL_INVALID_OPERATION" in reasons[0] and "GL_INVALID_VALUE" in reasons[0]
+
+
+def test_gl_error_drain_is_bounded(color_item, monkeypatch):
+    """깃발이 끝없이 남아도(드라이버가 같은 오류를 계속 냄) 한도(COLOR_ERROR_DRAIN_LIMIT)까지만 읽고 색 실패로."""
+    color_item.gl.__class__ = TwoFlagsGL
+    color_item.gl.program, color_item.gl.flags, color_item.gl.burst = 0, [], ("E",) * 100
+    color_item.item.set_surface(native_c(Slot("K709")))
+    calls = color_item.paint()
+    qapp_process_events()  # 예약된 창을 이 시험 안에서 비움
+    assert calls.count(("check_error", ("색 변환 뒤",))) == gl_video_item.COLOR_ERROR_DRAIN_LIMIT
+    assert color_item.item.color_failure_count == 1 and color_item.shown[0].startswith(mac_color.FAILURE_LINE)
