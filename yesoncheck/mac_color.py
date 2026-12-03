@@ -39,7 +39,7 @@ WIPE_MIXED_TIP_KEY = "settings.qt_color.wipe_mixed"  # 한쪽만 변환할 수 �
 LOG_PREFIX = "[색]"
 SETTINGS_TITLE = "QuickTime과 같은 색 설정"  # 시작 때 읽기 실패·메뉴의 저장 실패 알림 창 제목
 FAILURE_LINE = "색 변환에 실패해 이 창은 색 변환 없이 그립니다 (설정 파일은 그대로)"
-# 와이프의 한 면은 변환할 수 있고(네이티브) 다른 면은 없으면(RGB — H.264·ffmpeg 방식·HDR·시퀀스) 그 그림은 두 면 모두 변환 없이 — 상태가 바뀔 때 한 번씩 기록
+# 와이프의 한 면은 변환할 수 있고(네이티브) 다른 면은 없으면(RGB — 조건에 맞지 않는 H.264·ffmpeg 방식·HDR·시퀀스) 그 그림은 두 면 모두 변환 없이 — 상태가 바뀔 때 한 번씩 기록
 WIPE_MIXED_LOG = f"{LOG_PREFIX} 와이프의 한쪽이 변환되지 않는 영상이라 양쪽 모두 변환 없이 그립니다"
 WIPE_BOTH_LOG = f"{LOG_PREFIX} 와이프 양쪽 모두 변환함"
 # 색이 켜진 창에서 변환이 걸리지 않는 영상을 열 때의 기록 한 줄 ({name} = 파일 이름 — player_color._color_note_opened)

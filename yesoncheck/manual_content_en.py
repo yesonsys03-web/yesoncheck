@@ -934,7 +934,7 @@ PAGES = (
                    "example when {{settings.decoder.ffmpeg}} is chosen in {{settings.decoder}}, or an H.264 whose frame rate is not "
                    "constant — open the earlier way and are not converted. The cost, measured with synthetic videos on one Intel Mac "
                    "used for development (without a screen): the first H.264 opened in each window appears a little later (about "
-                   "0.05–0.45 seconds more) and long jumps take about twice as long."),
+                   "0.2–0.45 seconds more, less in a window that has already prepared it) and long jumps take about twice as long."),
              ("h", "Speed", "speed"),
              ("list", (
                  "Use the `real` value in the fps box of the playback bar to see whether playback is running in real time. "
