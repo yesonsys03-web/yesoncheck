@@ -82,3 +82,49 @@ def test_bind_rejects_zero_texture_limit():
         pass  # 컨텍스트가 current가 아니면 GL은 값을 채우지 않는다
     with pytest.raises(gl_bindings.GLBindingError, match=r"GL_MAX_TEXTURE_SIZE=0.*current"):
         gl_bindings.bind(GetIntegervContext(leave_zero))
+
+# ---------------------------------------------------------------- 셰이더 함수 (QuickTime과 같은 색 — 켠 길에서만 묶음)
+
+_U, _I, _P = ctypes.c_uint, ctypes.c_int, ctypes.c_void_p
+EXPECTED_SHADER_SIGNATURES = {
+    "glActiveTexture": (None, [_U]),
+    "glTexImage3D": (None, [_U, _I, _I, _I, _I, _I, _I, _U, _U, _P]),
+    "glCreateShader": (_U, [_U]),
+    "glShaderSource": (None, [_U, _I, ctypes.POINTER(ctypes.c_char_p), _P]),
+    "glCompileShader": (None, [_U]),
+    "glGetShaderiv": (None, [_U, _U, ctypes.POINTER(_I)]),
+    "glGetShaderInfoLog": (None, [_U, _I, _P, ctypes.c_char_p]),
+    "glCreateProgram": (_U, []),
+    "glAttachShader": (None, [_U, _U]),
+    "glLinkProgram": (None, [_U]),
+    "glGetProgramiv": (None, [_U, _U, ctypes.POINTER(_I)]),
+    "glGetProgramInfoLog": (None, [_U, _I, _P, ctypes.c_char_p]),
+    "glUseProgram": (None, [_U]),
+    "glGetUniformLocation": (_I, [_U, ctypes.c_char_p]),
+    "glUniform1i": (None, [_I, _I]),
+}
+
+def test_shader_function_signatures_are_pinned():
+    assert gl_bindings.SHADER_FUNCTIONS == EXPECTED_SHADER_SIGNATURES
+    assert len(gl_bindings.SHADER_FUNCTIONS) == 15
+
+def test_bind_does_not_ask_for_shader_functions(monkeypatch):
+    monkeypatch.setattr(gl_bindings, "_read_max_texture_size", lambda fns: 1)
+    ctx = StubContext(); gl_bindings.bind(ctx)
+    assert not {n.decode() for n in ctx.asked} & set(gl_bindings.SHADER_FUNCTIONS)
+
+def test_bind_shader_adds_all_fifteen(monkeypatch):
+    monkeypatch.setattr(gl_bindings, "_read_max_texture_size", lambda fns: 1)
+    fns = gl_bindings.bind(StubContext()); ctx = StubContext()
+    gl_bindings.bind_shader(ctx, fns)
+    assert len(gl_bindings.SHADER_FUNCTIONS) == 15
+    assert sorted(n.decode() for n in ctx.asked) == sorted(gl_bindings.SHADER_FUNCTIONS)
+    assert all(isinstance(getattr(fns, n), ctypes._CFuncPtr) for n in gl_bindings.SHADER_FUNCTIONS)
+
+def test_bind_shader_names_the_missing_function_and_adds_nothing(monkeypatch):
+    monkeypatch.setattr(gl_bindings, "_read_max_texture_size", lambda fns: 1)
+    fns = gl_bindings.bind(StubContext())
+    with pytest.raises(gl_bindings.GLBindingError, match="glTexImage3D"):
+        gl_bindings.bind_shader(StubContext(missing=["glTexImage3D"]), fns)
+    assert not hasattr(fns, "glUseProgram")
+    assert not hasattr(fns, "glActiveTexture")

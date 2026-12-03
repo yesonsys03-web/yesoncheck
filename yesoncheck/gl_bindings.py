@@ -72,6 +72,27 @@ FUNCTIONS = {
     "glGetIntegerv": (None, [_UINT, ctypes.POINTER(_INT)]),
 }
 
+# 'QuickTime과 같은 색'(Mac)을 켠 길에서만 따로 묶는 셰이더 함수 15개 — FUNCTIONS·bind()와 섞지 않아 꺼진 길은 이 함수들을 묻지도 않는다.
+# 시그니처는 스파이크(2026-11-04 quicktime-compare)에서 Mac(GL 2.1)로 검증한 것: 문자열 배열은 POINTER(c_char_p), 길이 배열·출력 길이는 c_void_p
+# (None 허용), 상태 출력(glGetShaderiv·glGetProgramiv)은 POINTER(c_int).
+SHADER_FUNCTIONS = {
+    "glActiveTexture": (None, [_UINT]),
+    "glTexImage3D": (None, [_UINT, _INT, _INT, _INT, _INT, _INT, _INT, _UINT, _UINT, _PTR]),
+    "glCreateShader": (_UINT, [_UINT]),
+    "glShaderSource": (None, [_UINT, _INT, ctypes.POINTER(ctypes.c_char_p), _PTR]),
+    "glCompileShader": (None, [_UINT]),
+    "glGetShaderiv": (None, [_UINT, _UINT, ctypes.POINTER(_INT)]),
+    "glGetShaderInfoLog": (None, [_UINT, _INT, _PTR, ctypes.c_char_p]),
+    "glCreateProgram": (_UINT, []),
+    "glAttachShader": (None, [_UINT, _UINT]),
+    "glLinkProgram": (None, [_UINT]),
+    "glGetProgramiv": (None, [_UINT, _UINT, ctypes.POINTER(_INT)]),
+    "glGetProgramInfoLog": (None, [_UINT, _INT, _PTR, ctypes.c_char_p]),
+    "glUseProgram": (None, [_UINT]),
+    "glGetUniformLocation": (_INT, [_UINT, ctypes.c_char_p]),
+    "glUniform1i": (None, [_INT, _INT]),
+}
+
 
 class GLInfo(NamedTuple):
     """이 PC의 기본 GL — windows_display.gl_problem이 판단."""
@@ -166,3 +187,16 @@ def bind(context):
     fns = GLFunctions(functions, 0)  # 최대 크기는 glGetIntegerv가 묶인 뒤에야 읽을 수 있어 바로 아래에서 채운다
     fns.max_texture_size = _read_max_texture_size(fns)
     return fns
+
+
+def bind_shader(context, fns):
+    """SHADER_FUNCTIONS를 컨텍스트에서 찾아 fns(bind()의 결과)에 속성으로 더한다. 하나라도 못 찾으면 GLBindingError — 이때 fns엔 아무것도 더하지 않는다."""
+    functions = {}
+    for name, (restype, argtypes) in SHADER_FUNCTIONS.items():
+        proc = context.getProcAddress(name.encode())
+        address = int(proc) if proc is not None else 0
+        if address == 0:
+            raise GLBindingError(f"GL 함수 {name}을(를) 찾지 못했습니다")
+        functions[name] = ctypes.CFUNCTYPE(restype, *argtypes)(address)
+    for name, function in functions.items():
+        setattr(fns, name, function)
