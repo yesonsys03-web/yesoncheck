@@ -32,9 +32,10 @@ from tests.native_fakes import (  # noqa: F401 (new_player: 픽스처)
 from tests.test_mac_app_events import wait_until
 from tests.test_sequence_capture import make_seq
 from tests.test_work_paths_ui import make_config
-from yesoncheck import mac_color, mac_native_gate, mac_native_source, movie_pipe_source, player_playback
+from yesoncheck import gl_video_item, mac_color, mac_native_gate, mac_native_source, movie_pipe_source, player_playback, ui_text
 from yesoncheck.frame_handles import native_surface_of
 from yesoncheck.gl_video_item import VIDEO_ITEM_ENV
+from yesoncheck.mac_native_source import NativeCaptureError
 from yesoncheck.movie_pipe_source import SOURCE_MODE_ENV, MovieProbe
 from yesoncheck.sequence_source import ImageSequenceCapture
 from yesoncheck.video_widget import VIEWPORT_ENV
@@ -80,20 +81,24 @@ def world(new_player, dialogs, tmp_path, monkeypatch, qapp):  # noqa: F811 (new_
     make(a="h264", b=None, color=False, viewport="gl"): a·b는 열 면의 코덱("h264"·"prores", b=None이면 A만) — 진짜 열기 길로 엶.
     color=True면 창을 만들기 전에 색을 켬(prefs.json에서 읽은 것처럼). b가 있으면 와이프 체크를 켜고 처음으로 다시 탐색(B의 0번까지 읽음).
     재생 중 상태로 둠(타이머 — 저절로 울리지 않음). probes.calls: ffprobe가 받은 경로(열기·바꿔 끼움 모두), natives: 네이티브로 연 (경로, codec),
-    sides: 스트림 아이템의 set_sides 기록."""
+    sides: 스트림 아이템의 set_sides 기록. probes.fail: ffprobe가 못 읽을 파일 이름(RuntimeError), native_error: 네이티브 열기가 낼 예외(None이면 엶)."""
     monkeypatch.setenv(VIEWPORT_ENV, "gl")
     monkeypatch.delenv(VIDEO_ITEM_ENV, raising=False)
     monkeypatch.delenv("YESONCHECK_MAC_COLOR", raising=False)
     monkeypatch.delenv(mac_native_gate.NATIVE_MODE_ENV, raising=False)  # auto — 디코더 캐시(기본 videotoolbox)를 따름
-    rec = SimpleNamespace(player=None, probes=SimpleNamespace(calls=[], codecs={}), natives=[], sides=[], reads=[])
+    rec = SimpleNamespace(player=None, probes=SimpleNamespace(calls=[], codecs={}, fail=set()), natives=[], sides=[], reads=[], native_error=None)
     side_of = {}  # 파일 이름 → 면
 
     def probe(path):
         rec.probes.calls.append(path)
+        if os.path.basename(path) in rec.probes.fail:
+            raise RuntimeError(f"ffprobe가 파일을 읽지 못함 (종료 코드 1): {path}")
         return fake_probe(rec.probes.codecs[os.path.basename(path)])
 
     def open_native(path, given):
         rec.natives.append((path, given.codec))
+        if rec.native_error is not None:
+            raise rec.native_error
         return ColorNativeCapture(spy_frames(FAKE_FRAME_COUNT, rec.reads, side_of[os.path.basename(path)]), given.codec)
 
     monkeypatch.setattr(movie_pipe_source, "probe_movie", probe)  # 열기 길(probe_for_open)
@@ -366,3 +371,96 @@ def test_swap_error_does_not_escape_the_menu_slot(world, dialogs, monkeypatch):
     wait_until(lambda: len(dialogs.criticals) >= 1)
     assert len(dialogs.criticals) == 1 and "바꿔 끼움 깨짐" in dialogs.criticals[0]
     assert mac_color.preferred() == (True, "prefs.json")
+
+
+def test_decoder_swap_probe_failure_window_text_unchanged(world, dialogs):
+    """디코더 전환의 ffprobe 실패 창은 1eb6382의 글 그대로 — 제목 '재생 디코더를 바꾸지 못함', 본문 '재생 디코더를 바꾸려고 영상 A를 …'(트레이스백 앞까지 전문).
+
+    깨지는 변경: 색 전환과 함께 쓰는 ffprobe 처리(_probe_for_swap)가 본문 앞말을 label로 만들면 첫머리가 바뀜."""
+    rec = world(a="prores")
+    player = rec.player
+    rec.probes.fail.add(os.path.basename(player.filename_a))
+    dialogs.messages.clear()
+
+    assert player.swap_movie_captures_for_decoder() is False
+
+    [(kind, title, text)] = dialogs.messages
+    path = player.filename_a
+    assert (kind, title) == ("critical", "재생 디코더를 바꾸지 못함")
+    assert text.startswith(f"재생 디코더를 바꾸려고 영상 A를 ffprobe로 확인하다 실패해 지금 캡처 그대로 둡니다 (새 설정은 다음에 열 때부터): {path}\n"
+                           f"이유: RuntimeError: ffprobe가 파일을 읽지 못함 (종료 코드 1): {path}\n\nTraceback"), text
+
+
+def test_swap_error_after_swapping_does_not_note_twice(world, dialogs, monkeypatch, capsys):
+    """④가 A를 바꿔 끼운 뒤 예외를 내면(report_from_handler로 받은 길) ⑤의 열 때 기록을 건너뜀 — '[색] 기준' 줄은 바꿔 끼움이 남긴 한 줄뿐.
+
+    깨지는 변경: 예외 뒤에도 ⑤를 돌면(바꾼 쪽을 모름) 이미 바꾼 A의 기준 줄이 둘."""
+    rec = world(a="h264")
+    player = rec.player
+    real = player.swap_movie_captures_for_color
+
+    def swap_then_break():
+        real()
+        raise RuntimeError("바꾼 뒤 깨짐")
+
+    monkeypatch.setattr(player, "swap_movie_captures_for_color", swap_then_break)
+    dialogs.criticals.clear()
+    capsys.readouterr()
+
+    player.quicktime_color_action.trigger()
+
+    wait_until(lambda: len(dialogs.criticals) >= 1)
+    assert is_native_h264(player.cap_a)
+    assert len([line for line in capsys.readouterr().out.splitlines() if line.startswith(BASIS_LOG)]) == 1
+
+
+def test_turning_on_probe_failure_keeps_capture_and_says_so(world, dialogs, capsys):
+    """켤 때 H.264를 가르는 ffprobe가 실패: 창 'QuickTime 색으로 바꾸지 못함' 한 번, 캡처 그대로, 기록 '[색] 바꿔 끼우지 못한 쪽이 있음 — …' 한 줄."""
+    rec = world(a="h264")
+    player = rec.player
+    old = player.cap_a
+    rec.probes.fail.add(os.path.basename(player.filename_a))
+    dialogs.messages.clear()
+    capsys.readouterr()
+
+    player.quicktime_color_action.trigger()
+
+    assert [title for _, title, _ in dialogs.messages] == ["QuickTime 색으로 바꾸지 못함"]
+    assert player.cap_a is old and old.isOpened()
+    out = capsys.readouterr().out.splitlines()
+    assert out.count("[색] 바꿔 끼우지 못한 쪽이 있음 — 그 쪽은 다음에 열 때부터") == 1, out
+
+
+def test_turning_on_native_open_failure_is_loud_then_cv2_at_same_frame(world, dialogs):
+    """켤 때 H.264를 네이티브로 열지 못함(NativeCaptureError): 창 '영상을 열 수 없음(네이티브)' 한 번(열기 길의 큰 소리 폴백), 결과는 다시 연 cv2·같은 번호."""
+    rec = world(a="h264")
+    player = rec.player
+    old = player.cap_a
+    player.seek_to_frame(13)
+    rec.native_error = NativeCaptureError("AVAssetReader 시작 실패", player.filename_a)
+    dialogs.messages.clear()
+
+    player.quicktime_color_action.trigger()
+
+    assert [title for _, title, _ in dialogs.messages] == ["영상을 열 수 없음(네이티브)"]
+    assert type(player.cap_a) is cv2.VideoCapture and player.cap_a.isOpened()
+    assert player.cap_a is not old and player.get_current_frame_index() == 12
+
+
+def test_mixed_wipe_state_clears_after_turning_on(world):
+    """와이프 섞임(A 네이티브 ProRes + B cv2 H.264 — 한쪽만 변환할 수 있음) 상태에서 켜면 B도 네이티브라 섞임이 풀리고 메뉴 툴팁에 섞임 줄이 없음.
+    offscreen은 paint가 없어, 아이템이 paint에서 하는 일(_note_wipe_mixed(_wipe_mixed(지금 면)))을 바로 부름."""
+    rec = world(a="prores", b="h264")
+    player = rec.player
+    item = player.videoWidget.video_item
+    player.wipeXButton.setChecked(True)
+    item._note_wipe_mixed(gl_video_item._wipe_mixed(item._sides))
+    wait_until(lambda: player._color_wipe_mixed is True)
+
+    player.quicktime_color_action.trigger()
+    item._note_wipe_mixed(gl_video_item._wipe_mixed(item._sides))
+    wait_until(lambda: player._color_wipe_mixed is False)
+
+    assert player.cap_b.codec == "h264"
+    assert player.quicktime_color_action.isChecked()
+    assert ui_text.text(mac_color.WIPE_MIXED_TIP_KEY) not in player.quicktime_color_action.toolTip()

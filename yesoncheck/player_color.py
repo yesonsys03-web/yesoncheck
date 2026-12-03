@@ -115,7 +115,7 @@ class PlayerColorMixin:
         ② 캐시(출처 prefs.json), 켬이면 이 창의 실패를 지우고 아이템의 색 걸쇠를 풂(다시 시도) ③ 기록 한 줄
         ④ 열린 H.264를 그 자리에서 바꿔 끼움(swap_movie_captures_for_color — 켜면 네이티브로, 끄면 cv2로; 번호·재생·와이프 B 자리 유지). 예상 못 한
            예외는 메뉴 슬롯 밖으로 내보내지 않고 기록 + 오류 창(report_from_handler) — 설정은 이미 저장·적용됨. 못 바꾼 쪽이 있으면(창은 그 길이 띄웠음)
-           기록 한 줄 ⑤ 켬이면 열린 A·B마다 열 때 기록 — ④에서 바꾼 쪽은 바꿔 끼움이 이미 적었으므로 뺌
+           기록 한 줄 ⑤ 켬이면 열린 A·B마다 열 때 기록 — ④에서 바꾼 쪽은 바꿔 끼움이 이미 적었으므로 뺌(④가 예외를 냈으면 ⑤ 전체를 건너뜀)
         ⑥ 스트림 아이템을 다시 그림 ⑦ 메뉴를 맞춤."""
         if sys.platform != "darwin":
             raise RuntimeError(f"QuickTime과 같은 색 설정은 macOS 전용입니다 (이 시스템: {sys.platform})")
@@ -139,14 +139,14 @@ class PlayerColorMixin:
             if stream:
                 self.videoWidget.video_item.reset_color_failure()
         print(f"{LOG_PREFIX} 설정: {'켬' if enabled else '끔'} (Settings 메뉴)", flush=True)
-        swapped = ()
         try:
             ok, swapped = self.swap_movie_captures_for_color()
             if not ok:
                 print(f"{LOG_PREFIX} 바꿔 끼우지 못한 쪽이 있음 — 그 쪽은 다음에 열 때부터", flush=True)
         except BaseException:  # 메뉴 슬롯 안 — 내보내면 PyQt5가 프로세스를 끝냄
+            swapped = None  # 어느 쪽을 바꿨는지 모름 — ⑤를 건너뜀(이미 바꾼 쪽의 기준 줄이 두 번 남지 않게)
             error_window.report_from_handler(LOG_PREFIX, "열린 H.264를 바꿔 끼우다 오류가 났습니다")
-        if enabled:
+        if enabled and swapped is not None:
             for side, cap, path in (("A", self.cap_a, self.filename_a), ("B", self.cap_b, self.filename_b)):
                 if cap is not None and path and side not in swapped:
                     self._color_note_opened(side, path, cap)
@@ -291,7 +291,7 @@ class PlayerColorMixin:
         return COLOR_CODECS if self._color_applies() else ()
 
     def _color_note_opened(self, side: str, path: str, cap) -> None:
-        """(열 때·디코더 바꿔 끼운 뒤) 색 변환이 걸려 있으면 이 쪽이 어떻게 그려지는지 기록 한 줄 — 걸리지 않는 영상(이미지 시퀀스·네이티브가
+        """(열 때·디코더 전환이나 색 전환으로 바꿔 끼운 뒤·메뉴로 켠 뒤) 색 변환이 걸려 있으면 이 쪽이 어떻게 그려지는지 기록 한 줄 — 걸리지 않는 영상(이미지 시퀀스·네이티브가
         아닌 영상)도 드러냄. 기준을 정하지 못하면(color_basis 예외) 트레이스백 + 오류 창 1회 + 이 창을 색 실패로. 꺼진 길은 이 검사 하나뿐."""
         if not self._color_applies():
             return

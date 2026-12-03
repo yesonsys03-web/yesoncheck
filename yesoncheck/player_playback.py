@@ -649,7 +649,7 @@ class PlayerPlaybackMixin:
             cap, path = (self.cap_a, self.filename_a) if side == "A" else (self.cap_b, self.filename_b)
             if cap is None or not path or isinstance(cap, ImageSequenceCapture):
                 continue
-            probe = self._probe_for_swap(side, path, "디코더 전환", "재생 디코더를 바꾸지 못함")
+            probe = self._probe_for_swap(side, path, "디코더 전환", "재생 디코더를 바꾸지 못함", "재생 디코더를 바꾸려고")
             if probe is None:
                 ok = False
                 continue
@@ -682,7 +682,7 @@ class PlayerPlaybackMixin:
                 if not want:
                     sides.append(side)
             elif isinstance(cap, cv2.VideoCapture) and want:
-                probe = self._probe_for_swap(side, path, "색 전환", "QuickTime 색으로 바꾸지 못함")
+                probe = self._probe_for_swap(side, path, "색 전환", "QuickTime 색으로 바꾸지 못함", "QuickTime 색으로 바꾸려고")
                 if probe is None:
                     ok = False
                 elif probe.codec in COLOR_CODECS and native_ineligible_reason(probe, COLOR_CODECS) is None:
@@ -690,9 +690,9 @@ class PlayerPlaybackMixin:
         swap_ok, swapped = self._swap_movie_captures(sides, "색 전환")
         return ok and swap_ok, tuple(swapped)
 
-    def _probe_for_swap(self, side, path, label, title):
+    def _probe_for_swap(self, side, path, label, title, lead):
         """바꿔 끼울지 가르는 ffprobe 한 번(probe_movie — 전환은 드문 일이라 열 때의 probe를 쥐고 있지 않고 다시 읽음) → MovieProbe, 또는 None:
-        ffprobe가 파일을 못 읽으면(RuntimeError — NAS 끊김·깨진 파일) 열기 실패와 같게 기록(`[재생] <label>: …` + 트레이스백)·오류 창(title) 1회 —
+        ffprobe가 파일을 못 읽으면(RuntimeError — NAS 끊김·깨진 파일) 열기 실패와 같게 기록(`[재생] <label>: …` + 트레이스백)·오류 창(제목 title, 본문 첫머리 lead) 1회 —
         그 쪽은 옛 캡처 그대로. 그 밖의 예외(ToolNotFoundError·probe 해석 오류 — 코드·빌드 쪽)는 잡지 않음."""
         try:
             return probe_movie(path)
@@ -701,7 +701,7 @@ class PlayerPlaybackMixin:
             print(f"[재생] {label}: ffprobe가 {side}를 읽지 못해 지금 캡처 그대로 둠: {path}")
             traceback.print_exc()
             QMessageBox.critical(self, title,
-                                 f"{label} — 영상 {side}를 ffprobe로 확인하다 실패해 지금 캡처 그대로 둡니다 "
+                                 f"{lead} 영상 {side}를 ffprobe로 확인하다 실패해 지금 캡처 그대로 둡니다 "
                                  f"(새 설정은 다음에 열 때부터): {path}\n이유: {type(e).__name__}: {e}\n\n{details}")
             return None
 
