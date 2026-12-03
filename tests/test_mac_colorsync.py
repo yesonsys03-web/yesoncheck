@@ -165,8 +165,49 @@ def test_prebuild_default_fills_every_online_display(capsys):
     cache.start_prebuild(mac_colorsync.prebuild_default).join(30)
     assert cache.prebuild_error is None
     displays = mac_colorsync.online_displays()
-    for d in displays:
-        assert cache.get(mac_color.LutKey(mac_color.DEFAULT_BASIS_KEY, d), lambda: pytest.fail("미리 만들지 않음"))[1] is None
+    hdr = [bool(mac_colorsync.display_hdr(d)) for d in displays]  # 끝 수정 5: HDR 모드 모니터는 ITUR_709 기준 (그 밖은 그대로 CoreMedia709)
+    for d, h in zip(displays, hdr):
+        key = mac_color.HDR_BASIS_KEY if h else mac_color.DEFAULT_BASIS_KEY
+        assert cache.get(mac_color.LutKey(key, d), lambda: pytest.fail("미리 만들지 않음"))[1] is None
     out = capsys.readouterr().out
-    assert out.count("[색] LUT 만듦: CoreMedia709 → 모니터 ") == len(displays)
+    assert out.count("[색] LUT 만듦: CoreMedia709 → 모니터 ") == hdr.count(False)
+    assert out.count("[색] LUT 만듦: ITUR_709 → 모니터 ") == hdr.count(True)
     assert f"[색] LUT 미리 만들기 끝: 모니터 {len(displays)}개 " in out
+
+
+# ---- HDR 모드 모니터 (끝 수정 5 — F15). 숫자 닻(128 → 121 등)은 넣지 않음: ITUR_709의 해석이 macOS 판마다 다를 수 있음 ----
+
+
+def test_hdr_basis_is_itur_709():
+    basis = mac_colorsync.hdr_basis()
+    assert (basis.key, basis.label) == (mac_color.HDR_BASIS_KEY, "ITUR_709")
+    assert Quartz.CGColorSpaceCopyName(basis.space) == mac_color.HDR_BASIS_NAME == "kCGColorSpaceITUR_709"
+
+
+def test_display_hdr_of_every_online_display_is_a_bool_or_none():
+    for display in mac_colorsync.online_displays():
+        assert mac_colorsync.display_hdr(display) in (True, False, None)
+
+
+def test_display_hdr_of_an_unknown_display_is_none():
+    """깨지는 변경: 그 모니터의 NSScreen이 없을 때 값을 지어냄(False·첫 화면의 값) — 부른 쪽이 정해야 함."""
+    assert mac_colorsync.display_hdr(0xFFFFFFF0) is None
+
+
+@pytest.mark.parametrize("hdr", [True, False, None])
+def test_prebuild_default_uses_the_basis_each_display_needs(monkeypatch, capsys, hdr):
+    """깨지는 변경: HDR 모드 모니터에도 CoreMedia709 LUT를 미리 만듦(첫 그림이 기다려 다시 만들거나 틀린 색) · None을 HDR로 봄."""
+    asked, built = [], []
+    monkeypatch.setattr(mac_colorsync, "display_hdr", lambda d: asked.append(d) or hdr)
+    monkeypatch.setattr(mac_colorsync, "build_lut",
+                        lambda src, dst: built.append(Quartz.CGColorSpaceCopyName(src)) or np.zeros((2, 2, 2, 3), np.uint16))
+    cache = mac_color.LutCache(capacity=8)
+    cache.start_prebuild(mac_colorsync.prebuild_default).join(30)
+    assert cache.prebuild_error is None
+    displays = mac_colorsync.online_displays()
+    key, name, label = ((mac_color.HDR_BASIS_KEY, "kCGColorSpaceITUR_709", "ITUR_709") if hdr
+                        else (mac_color.DEFAULT_BASIS_KEY, "kCGColorSpaceCoreMedia709", "CoreMedia709"))
+    assert asked == displays and built == [name] * len(displays)
+    for d in displays:
+        assert cache.get(mac_color.LutKey(key, d), lambda: pytest.fail("미리 만들지 않음"))[1] is None
+    assert capsys.readouterr().out.count(f"[색] LUT 만듦: {label} → 모니터 ") == len(displays)

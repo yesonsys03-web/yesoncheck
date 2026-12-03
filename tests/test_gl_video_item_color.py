@@ -71,6 +71,19 @@ def color_item(qapp, gl_contexts, shown, monkeypatch):
     built = []
     monkeypatch.setattr(mac_colorsync, "build_lut",
                         lambda src, dst: built.append((src, dst)) or np.zeros((65, 65, 65, 3), np.uint16))
+    # 끝 수정 5: 모니터의 HDR 여부(기본 False — 모니터 → True/False/None 또는 예외)·HDR 기준·가짜 시계(gl_video_item.time.monotonic)
+    hdr, hdr_asked, hdr_bases, clock = {}, [], [], [1000.0]
+
+    def display_hdr(display):
+        hdr_asked.append(display)
+        value = hdr.get(display, False)
+        if isinstance(value, BaseException):
+            raise value
+        return value
+    monkeypatch.setattr(mac_colorsync, "display_hdr", display_hdr)
+    monkeypatch.setattr(mac_colorsync, "hdr_basis", lambda: hdr_bases.append(1) or mac_color.ColorBasis(
+        mac_color.HDR_BASIS_KEY, "ITUR_709", space=("공간", "ITUR_709")))
+    monkeypatch.setattr(gl_video_item, "time", SimpleNamespace(monotonic=lambda: clock[0]))
     item = VideoFrameItem(stream=True)
     item.setTransformationMode(Qt.SmoothTransformation)
     painter = FakeGLPainter(gl, QTransform(10, 0, 0, 10, 20, 10), width=100, height=50, dpr=2.0)
@@ -84,7 +97,7 @@ def color_item(qapp, gl_contexts, shown, monkeypatch):
         return normalized(gl.calls)
 
     return SimpleNamespace(item=item, gl=gl, paint=paint, at=at, built=built, bound=bound, displays=displays, painter=painter,
-                           contexts=gl_contexts, shown=shown)
+                           contexts=gl_contexts, shown=shown, hdr=hdr, hdr_asked=hdr_asked, hdr_bases=hdr_bases, clock=clock)
 
 
 def colored_quad(name, lut, coords, corners=CORNERS):
@@ -727,3 +740,201 @@ def test_window_screen_center_reads_the_real_qt_window(qapp):
         assert gl_video_item.window_screen_center(child) == (center.x(), center.y())
     finally:
         top.close()
+
+
+# ---------------------------------------------------------------- HDR 모드 모니터 (끝 수정 5 — F15·F16)
+
+K = mac_color.DEFAULT_BASIS_KEY
+H = mac_color.HDR_BASIS_KEY
+FILE_SPACE = ("공간", K)
+HDR_SPACE = ("공간", "ITUR_709")
+
+
+def on_display(color_item, origin, display):
+    """뷰포트 가운데가 그 모니터에 놓이게 GlobalDevice.origin을 옮김 (부른 쪽이 finally로 되돌림)."""
+    GlobalDevice.origin = origin
+    color_item.displays[(origin.x() + 50, origin.y() + 25)] = display
+
+
+def test_hdr_display_draws_the_default_basis_through_itur_709(color_item, capsys):
+    """깨지는 변경: HDR 모드 모니터에서도 CoreMedia709 LUT(QuickTime과 최대 21 차이) · 열쇠만 바꾸고 파일 공간으로 만듦(F16 변이 ④)."""
+    color_item.hdr[77] = True
+    color_item.item.set_surface(native_c(Slot(K)))
+    calls = color_item.paint()
+    assert color_item.built == [(HDR_SPACE, ("모니터", 77))] and drawn_luts(calls) == [7]
+    assert color_item.item.painted_basis == H and color_item.item.painted_display == 77
+    assert f"[색] LUT 만듦: ITUR_709 → 모니터 77 " in capsys.readouterr().out
+    assert color_item.item.color_failure_count == 0
+
+
+def test_sdr_display_keeps_coremedia709(color_item, capsys):
+    color_item.item.set_surface(native_c(Slot(K)))
+    color_item.paint()
+    assert color_item.built == [(FILE_SPACE, ("모니터", 77))] and color_item.hdr_bases == []
+    assert color_item.item.painted_basis == K
+    assert f"[색] LUT 만듦: {K} → 모니터 77 " in capsys.readouterr().out  # Slot의 라벨 = 열쇠 (파일 기준의 라벨 그대로)
+
+
+def test_icc_basis_on_hdr_display_keeps_its_key_and_file_space(color_item):
+    """ICC·다른 태그의 기준은 HDR에서도 그대로 (재지 못함)."""
+    color_item.hdr[77] = True
+    color_item.item.set_surface(native_c(Slot("ICC:abc")))
+    color_item.paint()
+    assert color_item.built == [(("공간", "ICC:abc"), ("모니터", 77))] and color_item.hdr_bases == []
+    assert color_item.item.painted_basis == "ICC:abc"
+
+
+def test_prebuilt_hdr_lut_is_used_without_building_or_making_the_hdr_space(color_item):
+    """앱 시작 때 미리 만든 (ITUR_709, 모니터) LUT를 씀 — 그때 ColorSync·색공간 만들기 0번."""
+    color_item.hdr[77] = True
+    mac_color.LUTS.put(mac_color.LutKey(H, 77), np.zeros((65, 65, 65, 3), np.uint16))
+    color_item.item.set_surface(native_c(Slot(K)))
+    calls = color_item.paint()
+    assert color_item.built == [] and color_item.hdr_bases == [] and drawn_luts(calls) == [7]
+
+
+@pytest.mark.parametrize("first_hdr", [False, True])
+def test_moving_between_sdr_and_hdr_displays_switches_the_key(color_item, first_hdr):
+    color_item.hdr.update({77: first_hdr, 88: not first_hdr})
+    color_item.item.set_surface(native_c(Slot(K)))
+    color_item.paint()
+    try:
+        on_display(color_item, QPoint(3000, 100), 88)
+        color_item.paint()
+        assert color_item.item.painted_basis == (K if first_hdr else H)
+        GlobalDevice.origin = QPoint(1000, 100)
+        back = color_item.paint()
+    finally:
+        GlobalDevice.origin = QPoint(1000, 100)
+    first = (HDR_SPACE if first_hdr else FILE_SPACE, ("모니터", 77))
+    second = (FILE_SPACE if first_hdr else HDR_SPACE, ("모니터", 88))
+    assert color_item.built == [first, second]  # 되돌아와서는 이 컨텍스트의 옛 텍스처 — 다시 만들지 않음
+    assert drawn_luts(back) == [7] and color_item.item.painted_basis == (H if first_hdr else K)
+
+
+def test_hdr_is_rechecked_only_after_the_interval_and_a_change_is_logged_once(color_item, capsys):
+    """깨지는 변경: 그림마다 NSScreen 조회(F16 변이 ③) · 바뀐 HDR 모드를 따라가지 않음 · 바뀔 때 기록이 없음/되풀이됨."""
+    color_item.item.set_surface(native_c(Slot(K)))
+    color_item.paint()
+    color_item.clock[0] += 0.5
+    color_item.paint()
+    color_item.clock[0] += 0.49
+    color_item.paint()
+    assert color_item.hdr_asked == [77]  # 1초 안의 그림은 조회 0번
+    color_item.hdr[77] = True
+    color_item.clock[0] += 0.01  # 처음 잰 때부터 1.0초
+    calls = color_item.paint()
+    assert color_item.hdr_asked == [77, 77] and color_item.built[-1] == (HDR_SPACE, ("모니터", 77)) and drawn_luts(calls) == [8]
+    color_item.paint()
+    color_item.hdr[77] = False
+    color_item.clock[0] += 1.0
+    calls = color_item.paint()
+    assert len(color_item.built) == 2 and drawn_luts(calls) == [7]  # CoreMedia709 텍스처를 다시 씀
+    out = capsys.readouterr().out
+    assert out.count("[색] 모니터 77 HDR 모드 켜짐 — 기본 기준 ITUR_709") == 1
+    assert out.count("[색] 모니터 77 HDR 모드 꺼짐 — 기본 기준 CoreMedia709") == 1
+
+
+def test_screen_not_found_at_first_is_sdr_with_one_log_line(color_item, capsys):
+    color_item.hdr[77] = None
+    color_item.item.set_surface(native_c(Slot(K)))
+    for _ in range(3):
+        color_item.paint()
+        color_item.clock[0] += 1.0
+    assert color_item.hdr_asked == [77, 77, 77] and color_item.built == [(FILE_SPACE, ("모니터", 77))]
+    assert color_item.item.color_failure_count == 0
+    assert capsys.readouterr().out.count("[색] 모니터 77의 화면을 찾지 못해 HDR 아님으로 봄") == 1
+
+
+def test_screen_not_found_later_keeps_the_previous_value(color_item, capsys):
+    color_item.hdr[77] = True
+    color_item.item.set_surface(native_c(Slot(K)))
+    color_item.paint()
+    color_item.hdr[77] = None
+    color_item.clock[0] += 1.0
+    calls = color_item.paint()
+    assert drawn_luts(calls) == [7] and color_item.item.painted_basis == H and len(color_item.built) == 1
+    out = capsys.readouterr().out
+    assert "HDR 아님으로 봄" not in out and "HDR 모드 꺼짐" not in out
+
+
+def test_screen_not_found_is_logged_once_per_display(color_item, capsys):
+    """'찾지 못함' 기록은 앞 값이 없는 모니터마다 한 줄."""
+    color_item.hdr.update({77: None, 88: None})
+    color_item.item.set_surface(native_c(Slot(K)))
+    color_item.paint()
+    try:
+        on_display(color_item, QPoint(3000, 100), 88)
+        color_item.paint()
+    finally:
+        GlobalDevice.origin = QPoint(1000, 100)
+    out = capsys.readouterr().out
+    assert out.count("[색] 모니터 77의 화면을 찾지 못해 HDR 아님으로 봄") == 1
+    assert out.count("[색] 모니터 88의 화면을 찾지 못해 HDR 아님으로 봄") == 1
+
+
+def test_display_hdr_failure_is_a_color_failure(color_item, capsys):
+    color_item.hdr[77] = RuntimeError("NSScreen")
+    color_item.item.set_surface(native_c(Slot(K)))
+    calls = color_item.paint()
+    second = color_item.paint()
+    qapp_process_events()
+    assert ("glEnd", ()) in calls and calls[-1] == FINISH and program_when_quad_drawn(calls) == 0
+    assert "glUseProgram" not in [n for n, _ in second]
+    assert color_item.item.color_failure_count == 1 and not color_item.item.latched and color_item.item.failure_count == 0
+    assert len(color_item.shown) == 1 and color_item.shown[0].startswith(mac_color.FAILURE_LINE) and "NSScreen" in color_item.shown[0]
+    assert "Traceback" in capsys.readouterr().err
+
+
+def test_hdr_basis_failure_is_a_color_failure(color_item, monkeypatch):
+    color_item.hdr[77] = True
+    monkeypatch.setattr(mac_colorsync, "hdr_basis", lambda: (_ for _ in ()).throw(mac_color.ColorConversionError("ITUR_709")))
+    color_item.item.set_surface(native_c(Slot(K)))
+    calls = color_item.paint()
+    qapp_process_events()
+    assert program_when_quad_drawn(calls) == 0 and color_item.item.color_failure_count == 1 and not color_item.item.latched
+    assert len(color_item.shown) == 1
+
+
+def test_wipe_sides_both_follow_the_hdr_rule_with_one_lookup(color_item):
+    color_item.hdr[77] = True
+    color_item.item.set_sides(native_c(Slot(K), 0x5000), native_c(Slot(K), 0x6000), "xy", (0.25, 0.5))
+    calls = color_item.paint()
+    assert drawn_luts(calls) == [8, 8, 8] and color_item.built == [(HDR_SPACE, ("모니터", 77))] and color_item.hdr_asked == [77]
+
+
+def test_wipe_with_icc_b_on_hdr_display_converts_only_the_default_side(color_item):
+    color_item.hdr[77] = True
+    color_item.item.set_sides(native_c(Slot(K), 0x5000), native_c(Slot("ICC:abc"), 0x6000), "xy", (0.25, 0.5))
+    color_item.paint()
+    assert color_item.built == [(HDR_SPACE, ("모니터", 77)), (("공간", "ICC:abc"), ("모니터", 77))]
+
+
+@pytest.mark.parametrize("off", ["env", "pref", "failed"])
+def test_off_never_asks_for_hdr(color_item, monkeypatch, off):
+    """깨지는 변경: 끈 길에서 display_hdr·hdr_basis를 부름(F16 변이 ⑤)."""
+    def trap(*args):
+        raise AssertionError("끈 길에서 HDR 조회")
+    monkeypatch.setattr(mac_colorsync, "display_hdr", trap)
+    monkeypatch.setattr(mac_colorsync, "hdr_basis", trap)
+    if off == "env":
+        monkeypatch.setenv("YESONCHECK_MAC_COLOR", "off")
+    elif off == "pref":
+        mac_color.set_preferred(False, mac_color.SOURCE_PREFS)
+    else:
+        mac_color.fail_session("x")
+    color_item.item.set_surface(native_c(Slot(K)))
+    calls = color_item.paint()
+    assert calls[-1] == FINISH and color_item.item.color_failure_count == 0 and color_item.item.painted_basis is None
+
+
+def test_painted_basis_is_none_until_a_converted_paint(color_item):
+    item = color_item.item
+    assert item.painted_basis is None
+    mac_color.set_preferred(False, mac_color.SOURCE_PREFS)
+    item.set_surface(native_c(Slot(K)))
+    color_item.paint()
+    assert item.painted_basis is None
+    mac_color.set_preferred(True, mac_color.SOURCE_PREFS)
+    color_item.paint()
+    assert item.painted_basis == K

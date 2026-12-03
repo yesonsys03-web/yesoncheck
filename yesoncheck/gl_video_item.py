@@ -51,7 +51,9 @@ QGraphicsView는 paint를 부르지만 painter에 엔진이 없다(QPainter::beg
 않음·이 창이 실패하지 않음)이고 이 아이템의 색 걸쇠가 풀려 있을 때만, 네이티브 면(RECT)을 GLSL 셰이더 + 3D LUT(gl_color)로 그린다 — 파일의 색 기준 →
 창이 속한 화면의 모니터(window_screen_center의 점 → mac_colorsync.display_at, 앞 점과 같으면 조회 없음; 창 핸들·화면이 없으면 뷰포트 가운데 —
 2026-12-03 끝 수정 2: 창 표면의 색공간 표지가 그 화면을 따르므로). 기준은 면마다 자기 파일의 것(_Side.color = 손잡이의 ColorSlot —
-와이프면 A·B가 따로). RGB 면·set_frame 길(_draw_native)은 PR 1에서 변환 없음 — 그래서 두 면을 함께 그리는 와이프에서 한 면만 변환할 수 있으면
+와이프면 A·B가 따로). 그 모니터가 HDR 모드로 켜진 외부 모니터면(_hdr_for → mac_colorsync.display_hdr, 모니터마다 mac_color.HDR_RECHECK_S 간격으로만
+다시 조회 — 2026-12-03 끝 수정 5) 기본 기준(CoreMedia709)의 면은 ITUR_709 기준으로(mac_color.screen_basis_key — QuickTime Player의 Digital Color Meter
+실측; 마지막에 쓴 A의 기준 열쇠는 painted_basis). RGB 면·set_frame 길(_draw_native)은 PR 1에서 변환 없음 — 그래서 두 면을 함께 그리는 와이프에서 한 면만 변환할 수 있으면
 (네이티브 + RGB) 그 그림은 **두 면 모두 변환 없이**(GL 호출은 꺼진 길 그대로 — 와이프 선에 파일에 없는 색 차이를 만들지 않음, 사용자 결정 2026-12-03;
 실패가 아님): 그 상태에 들어갈 때·벗어날 때 한 번씩 기록(mac_color.WIPE_MIXED_LOG·WIPE_BOTH_LOG)과 콜백(set_wipe_mixed_callback → 위젯의 colorWipeMixed
 → 메뉴 툴팁). 셰이더 함수 묶기·프로그램·LUT 텍스처는 이 컨텍스트의 것이라
@@ -66,6 +68,7 @@ QGraphicsView는 paint를 부르지만 painter에 엔진이 없다(QPainter::beg
 
 import ctypes
 import sys
+import time
 import traceback
 from collections import OrderedDict
 from collections.abc import Mapping
@@ -340,6 +343,8 @@ class VideoFrameItem(QGraphicsPixmapItem):
         self._color_point = None  # 마지막으로 모니터를 찾은 점 (창이 속한 화면의 가운데, 없으면 뷰포트 가운데 — 전역 점) — 컨텍스트와 상관없이 둠
         self._color_display = None  # 그 점에서 쓴 모니터 (CGDirectDisplayID)
         self._display_missing = False  # 가운데가 어느 모니터 위도 아님을 기록했음 — 모니터 위로 돌아오면 풂
+        self._hdr_seen = {}  # 모니터 → (HDR 모드로 봄: bool, 잰 시각 time.monotonic) — _hdr_for, HDR_RECHECK_S가 지나야 다시 조회
+        self._painted_basis = None  # 마지막으로 변환해 그린 A 면의 LUT 기준 열쇠 (painted_basis)
         self._wipe_mixed = False  # 지금 '한쪽만 변환할 수 있는 와이프라 양쪽 모두 변환 없이' 그리는 중 — 바뀔 때만 기록·콜백
         self._wipe_mixed_callback = None  # 그 상태가 바뀔 때 콜백 (섞임: bool) -> None — set_wipe_mixed_callback
 
@@ -473,6 +478,12 @@ class VideoFrameItem(QGraphicsPixmapItem):
         PlayerColorMixin이 창을 옮길 때 '바로 다시 그릴지'를 가르는 데 씀 — 창 표면을 새로 만들지는 이것에 기대지 않음(Qt가 배율 변화로 먼저 그리면
         이미 새 모니터라 판정을 놓침 — 2026-12-03 실측)."""
         return self._color_display
+
+    @property
+    def painted_basis(self):
+        """마지막으로 변환해 그린 A 면의 LUT 기준 열쇠(예: "kCGColorSpaceITUR_709" — HDR 모드 모니터의 기본 기준) — 아직 변환해 그린 적이 없으면 None.
+        painted_display와 같은 자리(변환하는 그림)에서만 바뀜. 읽기만 — 실기 대조·시험이 봄."""
+        return self._painted_basis
 
     def setPixmap(self, pixmap):
         """stream=False면 부모 그대로. 스트림 모드: 빈 픽스맵은 배열까지 비우고, 비지 않은 픽스맵은 RGB 배열로 복사해 set_frame
@@ -867,6 +878,7 @@ class VideoFrameItem(QGraphicsPixmapItem):
             if self._color_program is None:
                 self._color_program = gl_color.build_program(gl, GL_TEXTURE_RECTANGLE_ARB)
             display = self._display_for(point)
+            hdr = self._hdr_for(display)
             luts = {}
             for slot, side in ((0, sides.a), (1, sides.b if sides.wipes else None)):
                 if side is None or side.handle is None:
@@ -874,23 +886,34 @@ class VideoFrameItem(QGraphicsPixmapItem):
                 if side.color is None:
                     raise mac_color.ColorConversionError("색 기준이 없는 네이티브 면입니다")
                 basis = side.color.basis()
-                luts[slot] = self._lut_texture(mac_color.LutKey(basis.key, display), basis, display)
+                key = mac_color.LutKey(mac_color.screen_basis_key(basis.key, hdr), display)
+                luts[slot] = self._lut_texture(key, basis, display)
+                if slot == 0:
+                    self._painted_basis = key.basis
             return luts
         except Exception as exc:
             self._color_fail(exc)
             return {}
 
     def _lut_texture(self, key, basis, display):
-        """(native 안) key(LutKey)의 LUT 3D 텍스처 이름 — 이 컨텍스트에 있으면 그것(가장 최근으로), 없으면 프로세스 캐시(mac_color.LUTS — 없으면
-        ColorSync로 만듦, 미리 만들기가 도는 중이면 기다림)의 배열을 올림. 지금 만들었으면 기록 한 줄. 이 컨텍스트의 텍스처가 LUT_CACHE_SIZE를 넘으면
-        가장 오래 안 쓴 이름을 지움(native painting 안 — 컨텍스트가 current)."""
+        """(native 안) key(LutKey)의 LUT 3D 텍스처 이름 — 이 컨텍스트에 있으면 그것(가장 최근으로 — ColorSync·색공간 만들기 0번), 없으면 프로세스 캐시
+        (mac_color.LUTS — 없으면 ColorSync로 만듦, 미리 만들기가 도는 중이면 기다림)의 배열을 올림. key의 기준이 파일의 기준(basis.key)과 다르면
+        (HDR 모드 모니터의 기본 기준 — mac_color.screen_basis_key) 만들 때 그 기준(mac_colorsync.hdr_basis)의 공간으로. 지금 만들었으면 기록 한 줄
+        (라벨은 실제로 쓴 기준). 이 컨텍스트의 텍스처가 LUT_CACHE_SIZE를 넘으면 가장 오래 안 쓴 이름을 지움(native painting 안 — 컨텍스트가 current)."""
         textures = self._lut_textures
         if key in textures:
             textures.move_to_end(key)
             return textures[key]
-        lut, ms = mac_color.LUTS.get(key, lambda: mac_colorsync.build_lut(basis.space, mac_colorsync.display_space(display)))
+        used = [basis]  # 만들 때 실제로 쓴 기준 (기록의 라벨)
+
+        def build():
+            if key.basis != basis.key:
+                used[0] = mac_colorsync.hdr_basis()
+            return mac_colorsync.build_lut(used[0].space, mac_colorsync.display_space(display))
+
+        lut, ms = mac_color.LUTS.get(key, build)
         if ms is not None:
-            print(f"{mac_color.LOG_PREFIX} LUT 만듦: {basis.label} → 모니터 {display} {ms:.0f}ms", flush=True)
+            print(f"{mac_color.LOG_PREFIX} LUT 만듦: {used[0].label} → 모니터 {display} {ms:.0f}ms", flush=True)
         name = gl_color.upload_lut(self._gl, lut)
         textures[key] = name
         while len(textures) > mac_color.LUT_CACHE_SIZE:
@@ -915,6 +938,28 @@ class VideoFrameItem(QGraphicsPixmapItem):
             self._display_missing = False
         self._color_point, self._color_display = point, display
         return display
+
+    def _hdr_for(self, display):
+        """(native 안) 그 모니터를 HDR 모드로 볼지(mac_colorsync.display_hdr) — 모니터마다 (값, 잰 시각)을 기억하고 mac_color.HDR_RECHECK_S가 지나야
+        다시 조회(그 안의 그림은 조회 0번 — 시계는 time.monotonic을 모듈에서 이름으로 읽음). 조회가 None(그 모니터의 화면을 찾지 못함)이면 그 모니터의
+        앞 값, 앞 값이 없으면 False — 그때(앞 값이 없을 때) 기록 한 줄; 그 뒤로는 그 모니터에 앞 값이 있어 되풀이되지 않음(앞 값을 쓰는 동안은 기록 없음 —
+        'HDR 아님으로 봄'이 거짓이 되므로). 앞 값이 있었고 조회 값이 달라지면 기록 한 줄. 예외는 그대로(_color_luts가 색 실패로)."""
+        now = time.monotonic()
+        seen = self._hdr_seen.get(display)
+        if seen is not None and now - seen[1] < mac_color.HDR_RECHECK_S:
+            return seen[0]
+        value = mac_colorsync.display_hdr(display)
+        if value is None:
+            hdr = seen[0] if seen is not None else False
+            if seen is None:
+                print(f"{mac_color.LOG_PREFIX} 모니터 {display}의 화면을 찾지 못해 HDR 아님으로 봄", flush=True)
+        else:
+            hdr = value
+            if seen is not None and seen[0] != hdr:
+                state, label = ("켜짐", mac_colorsync.HDR_LABEL) if hdr else ("꺼짐", mac_colorsync.DEFAULT_LABEL)
+                print(f"{mac_color.LOG_PREFIX} 모니터 {display} HDR 모드 {state} — 기본 기준 {label}", flush=True)
+        self._hdr_seen[display] = (hdr, now)
+        return hdr
 
     def _color_fail(self, exc):
         """첫 색 실패만: 기록(트레이스백 전문)·오류 창(Qt 루프에서 — 첫 줄 mac_color.FAILURE_LINE)·색 실패 콜백(Qt 루프에서)으로 알리고 색 걸쇠를 건다.

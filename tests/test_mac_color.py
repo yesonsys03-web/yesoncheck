@@ -243,3 +243,34 @@ def test_reset_for_tests_clears_the_global_cache():
     mac_color.LUTS.put(LutKey("K", 1), lut(1))
     mac_color.reset_for_tests()
     assert mac_color.LUTS.get(LutKey("K", 1), lambda: lut(2))[1] is not None
+
+
+# ---- HDR 모드 모니터 (끝 수정 5 — F15) ----
+
+
+def test_hdr_constants():
+    assert mac_color.HDR_BASIS_NAME == mac_color.HDR_BASIS_KEY == "kCGColorSpaceITUR_709"
+    assert (mac_color.APPLE_VENDOR_ID, mac_color.HDR_RECHECK_S) == (0x610, 1.0)
+
+
+@pytest.mark.parametrize("builtin, vendor, edr, hdr", [
+    (False, 0x1E6D, 5.0, True),     # 외부·타사·HDR 켜짐
+    (True, 0x1E6D, 5.0, False),     # 내장 화면
+    (False, 0x610, 5.0, False),     # Apple 제조 (Studio Display·Pro Display XDR — 재지 못함, 지금 기준 그대로)
+    (False, 0x1E6D, 1.0, False),    # HDR 꺼짐
+    (False, 0x1E6D, 1.0001, True),  # 1을 조금이라도 넘으면
+])
+def test_hdr_video_display(builtin, vendor, edr, hdr):
+    assert mac_color.hdr_video_display(builtin, vendor, edr) is hdr
+
+
+@pytest.mark.parametrize("key, hdr, expected", [
+    (mac_color.DEFAULT_BASIS_KEY, True, mac_color.HDR_BASIS_KEY),
+    (mac_color.DEFAULT_BASIS_KEY, False, mac_color.DEFAULT_BASIS_KEY),
+    ("ICC:ba7816bf8f01cfea", True, "ICC:ba7816bf8f01cfea"),
+    ("kCGColorSpaceSRGB", True, "kCGColorSpaceSRGB"),
+    (mac_color.HDR_BASIS_KEY, True, mac_color.HDR_BASIS_KEY),
+    (mac_color.HDR_BASIS_KEY, False, mac_color.HDR_BASIS_KEY),
+])
+def test_screen_basis_key(key, hdr, expected):
+    assert mac_color.screen_basis_key(key, hdr) == expected

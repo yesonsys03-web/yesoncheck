@@ -52,6 +52,11 @@ LUT_CACHE_SIZE = 8  # (색 기준, 모니터)마다 하나 — 프로세스 안 
 LUT_WAIT_S = 10.0  # 미리 만들기가 도는 중일 때 get이 기다리는 최대 시간
 DEFAULT_BASIS_NAME = "kCGColorSpaceCoreMedia709"  # 태그가 없거나 709인 영상의 색 기준 (색공간 이름)
 DEFAULT_BASIS_KEY = "kCGColorSpaceCoreMedia709"  # 그 색 기준의 캐시 열쇠
+# HDR 모드로 켜진 외부 모니터에서는 기본 기준 영상을 QuickTime Player가 ITUR_709로 바꿈(2026-12-03 Digital Color Meter 실측 — screen_basis_key)
+HDR_BASIS_NAME = "kCGColorSpaceITUR_709"
+HDR_BASIS_KEY = "kCGColorSpaceITUR_709"
+APPLE_VENDOR_ID = 0x610  # CGDisplayVendorNumber — Apple 제조 화면(내장·Studio Display·Pro Display XDR)은 재지 못해 지금 기준 그대로
+HDR_RECHECK_S = 1.0  # 그리기가 모니터의 HDR 여부를 다시 조회하는 간격(초)
 ICC_KEY = "CVImageBufferICCProfile"  # 형식 설명 확장의 열쇠들
 PRIMARIES_KEY = "CVImageBufferColorPrimaries"
 TRANSFER_KEY = "CVImageBufferTransferFunction"
@@ -164,6 +169,22 @@ def basis_key(name: str | None, icc: bytes | None) -> str:
     if icc:
         return "ICC:" + hashlib.sha256(icc).hexdigest()[:16]
     raise ValueError("색 기준의 이름도 ICC 프로파일도 없습니다")
+
+
+def hdr_video_display(builtin: bool, vendor: int, edr_potential: float) -> bool:
+    """이 모니터에서 기본 기준 영상을 HDR 규칙(ITUR_709)으로 그릴지 — 외부(내장 아님)이고 Apple 제조가 아니고(vendor ≠ APPLE_VENDOR_ID)
+    HDR 모드로 켜져 있을 때(NSScreen의 maximumPotentialExtendedDynamicRangeColorComponentValue > 1.0)만 True.
+    근거(2026-12-03, 이 Intel Mac·macOS 26.2, Digital Color Meter 'Display native values'): HDR 모드 LG(값 5.0)에서 QuickTime Player 값은
+    ITUR_709 → 모니터 프로파일과 ±1, SDR DELL(1.0)·가상 모니터는 CoreMedia709와 0~1. Apple 화면·HDR을 끈 LG는 재지 못함."""
+    return not builtin and vendor != APPLE_VENDOR_ID and edr_potential > 1.0
+
+
+def screen_basis_key(key: str, hdr: bool) -> str:
+    """그 모니터에서 쓸 색 기준 열쇠 — HDR 모드 모니터(hdr_video_display)이고 기본 기준(DEFAULT_BASIS_KEY)이면 HDR_BASIS_KEY, 아니면 key 그대로
+    (ICC·다른 태그의 기준은 HDR에서 어떻게 되는지 재지 못해 그대로)."""
+    if hdr and key == DEFAULT_BASIS_KEY:
+        return HDR_BASIS_KEY
+    return key
 
 
 class LutKey(NamedTuple):

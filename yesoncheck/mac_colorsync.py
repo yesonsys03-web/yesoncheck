@@ -7,6 +7,11 @@
 
 실측(2026-12-03, 이 Intel Mac·macOS 26.2·PyObjC 12.2.2): 공장 클립의 태그 없음·709 태그는 CoreMedia709, ICC sRGB 확장은 이름 있는
 kCGColorSpaceSRGB, P3 원색 + 709 전달은 이름 없는 공간(ICC 608바이트), 깨진 ICC는 None. 화면 밖 점의 CGGetDisplaysWithPoint는 오류 0·0개.
+
+QuickTime Player가 쓰는 기준(2026-12-03 Digital Color Meter 'Display native values'로 잼 — 화면 캡처 API는 HDR 모드 모니터 위의 영상 레이어를
+SDR로 다시 합성한 값을 줘서 쓰지 않음): SDR 모니터(DELL·가상 모니터)에서는 기본 기준 영상이 CoreMedia709 → 모니터 프로파일과 0~1,
+HDR 모드로 켜진 외부 모니터(LG HDR 5K)에서는 ITUR_709 → 모니터 프로파일과 ±1(CoreMedia709면 최대 21 차이). 그래서 기본 기준은 모니터의
+HDR 여부(display_hdr — 규칙은 mac_color.hdr_video_display·screen_basis_key)에 따라 default_basis 또는 hdr_basis.
 """
 
 import time
@@ -14,10 +19,12 @@ import time
 import numpy as np
 
 from yesoncheck.mac_color import (
-    DEFAULT_BASIS_KEY, DEFAULT_BASIS_NAME, LOG_PREFIX, LUT_SIZE, ColorBasis, ColorConversionError, LutCache, LutKey, basis_choice, basis_key,
+    DEFAULT_BASIS_KEY, DEFAULT_BASIS_NAME, HDR_BASIS_KEY, HDR_BASIS_NAME, LOG_PREFIX, LUT_SIZE, ColorBasis, ColorConversionError, LutCache, LutKey,
+    basis_choice, basis_key, hdr_video_display,
 )
 
 DEFAULT_LABEL = "CoreMedia709"
+HDR_LABEL = "ITUR_709"
 NAME_PREFIX = "kCGColorSpace"  # 이름표에서 떼는 머리 (kCGColorSpaceSRGB → SRGB)
 MAX_DISPLAYS = 32  # CGGetOnlineDisplayList에 줄 칸 수
 
@@ -29,12 +36,22 @@ def _quartz():
 
 
 def default_basis() -> ColorBasis:
-    """태그 없음·709 영상의 색 기준 — kCGColorSpaceCoreMedia709 (709 원색 + 감마 1.961, 11-05 실측의 QuickTime 변환)."""
+    """태그 없음·709 영상의 색 기준 — kCGColorSpaceCoreMedia709 (709 원색 + 감마 1.961). SDR 모니터에서 QuickTime Player가 쓰는 기준
+    (2026-12-03 Digital Color Meter 실측 — 모듈 설명; HDR 모드 외부 모니터는 hdr_basis)."""
     Q = _quartz()  # noqa: N806
     space = Q.CGColorSpaceCreateWithName(Q.kCGColorSpaceCoreMedia709)
     if space is None:
         raise ColorConversionError(f"색공간 {DEFAULT_BASIS_NAME}를 만들지 못했습니다")
     return ColorBasis(DEFAULT_BASIS_KEY, DEFAULT_LABEL, space)
+
+
+def hdr_basis() -> ColorBasis:
+    """HDR 모드로 켜진 외부 모니터에서 기본 기준 영상의 색 기준 — kCGColorSpaceITUR_709 (모듈 설명의 실측). 만들지 못하면 ColorConversionError."""
+    Q = _quartz()  # noqa: N806
+    space = Q.CGColorSpaceCreateWithName(Q.kCGColorSpaceITUR_709)
+    if space is None:
+        raise ColorConversionError(f"색공간 {HDR_BASIS_NAME}를 만들지 못했습니다")
+    return ColorBasis(HDR_BASIS_KEY, HDR_LABEL, space)
 
 
 def basis_from_format_description(fd) -> ColorBasis:
@@ -89,6 +106,22 @@ def online_displays() -> list[int]:
     return [main] + [d for d in displays if d != main] if main in displays else displays
 
 
+def display_hdr(display: int) -> bool | None:
+    """그 모니터(CGDirectDisplayID)에서 기본 기준 영상을 HDR 규칙으로 그릴지 — 그 모니터의 NSScreen(deviceDescription의 NSScreenNumber가 같은 것)의
+    maximumPotentialExtendedDynamicRangeColorComponentValue·CGDisplayIsBuiltin·CGDisplayVendorNumber → mac_color.hdr_video_display.
+    그 모니터의 NSScreen이 없으면(막 뽑힘·미러) None — 값을 지어내지 않음(부른 쪽이 정함). AppKit은 frameworks()의 import 잠금을 지난 뒤에
+    (모듈 설명 — 그때는 이미 sys.modules에 있음). 뒤 스레드에서도 읽힘(이 Mac 실측 — prebuild_default)."""
+    Q = _quartz()  # noqa: N806
+    from AppKit import NSScreen  # 늦게 — 위 _quartz()가 같은 잠금으로 PyObjC를 먼저 불러옴
+
+    for screen in NSScreen.screens() or ():
+        number = screen.deviceDescription().get("NSScreenNumber")
+        if number is not None and int(number) == display:
+            return hdr_video_display(bool(Q.CGDisplayIsBuiltin(display)), int(Q.CGDisplayVendorNumber(display)),
+                                     float(screen.maximumPotentialExtendedDynamicRangeColorComponentValue()))
+    return None
+
+
 def display_space(display: int) -> object:
     """모니터의 색공간(CGDisplayCopyColorSpace) — 목적지. None이면 ColorConversionError."""
     space = _quartz().CGDisplayCopyColorSpace(display)
@@ -136,12 +169,14 @@ def build_lut(src_space, dst_space, n: int = LUT_SIZE) -> np.ndarray:
 
 
 def prebuild_default(cache: LutCache) -> None:
-    """(미리 만들기 스레드 — LutCache.start_prebuild) 기본 기준(CoreMedia709) → 켜져 있는 모니터마다 LUT를 cache에 넣고 기록.
+    """(미리 만들기 스레드 — LutCache.start_prebuild) 켜져 있는 모니터마다 기본 기준 영상의 LUT를 cache에 넣고 기록 — HDR 모드 모니터
+    (display_hdr가 True)는 hdr_basis(ITUR_709), 그 밖(False·None)은 default_basis(CoreMedia709); 열쇠는 그 기준의 열쇠.
     예외는 그대로 올림 — LutCache가 받아 기록하고 다음 get이 ColorConversionError로 올린다."""
     started = time.perf_counter()
-    basis = default_basis()
+    default = default_basis()
     displays = online_displays()
     for display in displays:
+        basis = hdr_basis() if display_hdr(display) else default
         t = time.perf_counter()
         cache.put(LutKey(basis.key, display), build_lut(basis.space, display_space(display)))
         print(f"{LOG_PREFIX} LUT 만듦: {basis.label} → 모니터 {display} {(time.perf_counter() - t) * 1000:.0f}ms", flush=True)
