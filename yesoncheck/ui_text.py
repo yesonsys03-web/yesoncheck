@@ -409,8 +409,8 @@ TEXTS = {
         "en": "Draws with the colors QuickTime Player shows on this Mac — videos (mov, mp4) only; image sequences stay as they are. "
               "Colors look different on each monitor (as in QuickTime). HDR is excluded."},
     "settings.qt_color.tip.scope": {
-        "ko": " 지금은 ProRes(VideoToolbox로 연 영상)만 — H.264·ffmpeg 방식으로 연 영상은 다음 판에서 바뀝니다.",
-        "en": " For now ProRes only (videos opened with VideoToolbox) — videos opened with H.264 or the ffmpeg method follow in the next version."},
+        "ko": " 지금은 VideoToolbox로 연 ProRes·H.264만 — ffmpeg 방식으로 연 영상·그 밖의 코덱은 그대로입니다.",
+        "en": " For now ProRes and H.264 opened with VideoToolbox only — videos opened with the ffmpeg method and other codecs stay as they are."},
     "settings.qt_color.env_tip.on": {
         "ko": "환경 변수 YESONCHECK_MAC_COLOR=on이 우선합니다 — 지우고 앱을 다시 켜면 이 설정을 씁니다",
         "en": "The environment variable YESONCHECK_MAC_COLOR=on takes precedence — remove it and restart the app to use this setting"},

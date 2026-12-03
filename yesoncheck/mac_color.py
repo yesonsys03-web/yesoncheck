@@ -42,6 +42,9 @@ FAILURE_LINE = "색 변환에 실패해 이 창은 색 변환 없이 그립니�
 # 와이프의 한 면은 변환할 수 있고(네이티브) 다른 면은 없으면(RGB — H.264·ffmpeg 방식·HDR·시퀀스) 그 그림은 두 면 모두 변환 없이 — 상태가 바뀔 때 한 번씩 기록
 WIPE_MIXED_LOG = f"{LOG_PREFIX} 와이프의 한쪽이 변환되지 않는 영상이라 양쪽 모두 변환 없이 그립니다"
 WIPE_BOTH_LOG = f"{LOG_PREFIX} 와이프 양쪽 모두 변환함"
+# 색이 켜진 창에서 변환이 걸리지 않는 영상을 열 때의 기록 한 줄 ({name} = 파일 이름 — player_color._color_note_opened)
+UNCONVERTED_MOVIE_LOG = (f"{LOG_PREFIX} 변환 없음 — 네이티브가 아닌 영상(ffmpeg 방식·HDR·조건에 맞지 않는 H.264·그 밖의 코덱 — 변환은 "
+                         "VideoToolbox로 연 ProRes·H.264만): {name}")
 SOURCE_PREFS = "prefs.json"
 SOURCE_DEFAULT = "기본값"
 SOURCE_READ_FAILED = "prefs.json 읽기 실패 — 이 세션은 끔"
@@ -260,7 +263,8 @@ class LutCache:
     def start_prebuild(self, job: Callable[["LutCache"], None], after: Callable[[], None] | None = None) -> threading.Thread:
         """job(self)을 데몬 스레드에서 부름. 스레드를 띄우기 전에 '도는 중'으로 표시해 그 사이의 get이 기다리게 한다. 이미 돌고 있으면 RuntimeError.
         after(있으면)는 '끝남'을 알린 **뒤** 같은 스레드에서 부름(get이 기다리지 않음 — 디코더 미리 깨우기), job이 실패해도 부름. after의 예외는
-        PREBUILD_AFTER_FAILED_LOG + 트레이스백(stderr)으로 남기고 스레드 밖으로 내보내지 않음(prebuild_error는 job의 것 그대로)."""
+        PREBUILD_AFTER_FAILED_LOG + 트레이스백(stderr)으로 남기고 스레드 밖으로 내보내지 않음(prebuild_error는 job의 것 그대로).
+        clear()가 떼어 낸 옛 스레드도 after를 돈다(캐시는 건드리지 않음)."""
         with self._lock:
             if not self._done.is_set():
                 raise RuntimeError("LUT 미리 만들기가 이미 돌고 있습니다")

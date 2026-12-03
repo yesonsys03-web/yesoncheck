@@ -172,8 +172,21 @@ def test_unconverted_opens_are_logged(gl_player, capsys):
     player = gl_player()
     mac_color.set_preferred(True, mac_color.SOURCE_PREFS)
     player._color_note_opened("A", "/tmp/clip_h264.mp4", object())
-    assert ("[색] 변환 없음 — 네이티브가 아닌 영상(H.264·ffmpeg 방식·HDR — 이번 판은 ProRes 네이티브만): clip_h264.mp4"
-            in capsys.readouterr().out)
+    assert ("[색] 변환 없음 — 네이티브가 아닌 영상(ffmpeg 방식·HDR·조건에 맞지 않는 H.264·그 밖의 코덱 — 변환은 VideoToolbox로 연 "
+            "ProRes·H.264만): clip_h264.mp4" in capsys.readouterr().out)
+
+
+def test_scope_tip_names_prores_and_h264():
+    """범위 툴팁(④)은 지금 변환하는 것 — VideoToolbox로 연 ProRes와 H.264 — 를 적고, 이미 한 일을 '다음 판'으로 미루지 않음(한/영)."""
+    tip = ui_text.text(mac_color.TIP_KEY)
+    assert (ui_text.text(mac_color.TIP_KEY) + ui_text.text(mac_color.SCOPE_TIP_KEY)
+            == tip + " 지금은 VideoToolbox로 연 ProRes·H.264만 — ffmpeg 방식으로 연 영상·그 밖의 코덱은 그대로입니다.")
+    assert "다음 판" not in ui_text.text(mac_color.SCOPE_TIP_KEY)
+    ui_text.set_language("en")  # conftest가 시험마다 ko로 되돌림
+    scope = ui_text.text(mac_color.SCOPE_TIP_KEY)
+    assert scope == (" For now ProRes and H.264 opened with VideoToolbox only — videos opened with the ffmpeg method and "
+                     "other codecs stay as they are.")
+    assert "ProRes and H.264" in scope and "next version" not in scope
 
 
 @mac_only

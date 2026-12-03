@@ -499,6 +499,7 @@ def main():
     modules, files = frozen_contents(bundle)
     missing = []
     # 데이터 파일: 검사하는 묶음이 Mac 앱(.app — frozen_contents가 Mac에서 읽는 Contents/Info.plist)일 때만
+    # (Mac에서 frozen_contents가 이미 Info.plist를 요구함 — 진짜 Mac 빌드에서는 늘 참)
     mac_bundle = os.path.isfile(os.path.join(bundle, "Contents", "Info.plist"))
     missing += [f"{name} (앱에 데이터 파일 없음 — tools/make_h264_warmup_clip.py·spec)"
                 for name in bundle_data_missing(files, platform="darwin" if mac_bundle else "other")]

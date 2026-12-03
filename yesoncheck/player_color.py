@@ -300,7 +300,7 @@ class PlayerColorMixin:
             if isinstance(cap, ImageSequenceCapture):
                 print(f"{LOG_PREFIX} 변환 없음 — 이미지 시퀀스: {name}", flush=True)
             else:
-                print(f"{LOG_PREFIX} 변환 없음 — 네이티브가 아닌 영상(H.264·ffmpeg 방식·HDR — 이번 판은 ProRes 네이티브만): {name}", flush=True)
+                print(mac_color.UNCONVERTED_MOVIE_LOG.format(name=name), flush=True)
             return
         try:
             basis = cap.color_basis()

@@ -37,6 +37,9 @@ from yesoncheck.video_widget import VIEWPORT_ENV
 
 NATIVE_ESCAPE_HINT = ("탈출구(네이티브 재생을 끄고 ffmpeg 파이프로 엶): Settings → 재생 디코더 (Mac) → ffmpeg (예전 방식) — "
                       "또는 환경 변수 YESONCHECK_MAC_NATIVE=off (그 실행만)")  # 한국어 화면의 글 — native_escape_hint()
+# H.264(색이 걸린 창에서만 네이티브)의 끝 줄 — 끄면 파이프가 아니라 예전 방식(OpenCV)으로 감 (native_escape_hint("h264"))
+NATIVE_ESCAPE_HINT_H264 = ("탈출구(네이티브 재생을 끄고 예전 방식(OpenCV)으로 엶): Settings → QuickTime과 같은 색 (Mac) 끄기 또는 "
+                           "Settings → 재생 디코더 (Mac) → ffmpeg (예전 방식) — 또는 환경 변수 YESONCHECK_MAC_NATIVE=off (그 실행만)")
 
 ENV = "YESONCHECK_MOVIE_SOURCE"
 PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -622,7 +625,7 @@ def test_h264_native_failure_is_loud_then_opencv(color_player, dialogs, rig, h26
     assert (kind, title) == ("critical", NATIVE_WINDOW_TITLE)
     assert text.splitlines()[0] == f"VideoToolbox(네이티브)로 영상을 열지 못해 예전 방식(OpenCV)으로 계속합니다: {h264_clip}", text
     assert "이유: NativeCaptureError: AVAssetReader 시작 실패" in text and "Traceback" in text, text
-    assert text.endswith("\n" + NATIVE_ESCAPE_HINT), text
+    assert text.endswith("\n" + NATIVE_ESCAPE_HINT_H264), text  # 'ffmpeg 파이프로 엶'이 아님 — H.264는 파이프 ① 음성
     assert len(rig.pipes) == 1 and rig.pipes[0][1]["probe"] is rig.probed[0]
     assert play_lines(capsys.readouterr().out) == [
         "[재생] 네이티브(VideoToolbox): 열지 못해 예전 방식(OpenCV)으로 계속: h264.mp4",

@@ -102,10 +102,15 @@ READER_STATUS = {0: "unknown", 1: "reading", 2: "completed", 3: "failed", 4: "ca
 _STACK_HEADER = "읽던 곳 (가장 최근 호출이 마지막):\n"
 
 
-def native_escape_hint():
-    """오류 창 글의 끝 줄 — 탈출구 안내. 문장은 한글 그대로이고 메뉴 이름은 지금 화면의 글(글자 표 — 언어를 따름)."""
-    return (f"탈출구(네이티브 재생을 끄고 ffmpeg 파이프로 엶): Settings → {ui_text.text('settings.decoder')} → "
-            f"{ui_text.text('settings.decoder.ffmpeg')} — 또는 환경 변수 {NATIVE_MODE_ENV}=off (그 실행만)")
+def native_escape_hint(codec="prores"):
+    """오류 창 글의 끝 줄 — 탈출구 안내. 문장은 한글 그대로이고 메뉴 이름은 지금 화면의 글(글자 표 — 언어를 따름).
+    codec "h264"(색이 걸린 창에서만 네이티브 — mac_native_gate ⑦′)는 끄면 파이프가 아니라 예전 방식(OpenCV)으로 가고 색 설정을 꺼도 그리 가므로
+    그 글; 그 밖(ProRes)은 예전 글 그대로."""
+    decoder = (f"Settings → {ui_text.text('settings.decoder')} → {ui_text.text('settings.decoder.ffmpeg')} — "
+               f"또는 환경 변수 {NATIVE_MODE_ENV}=off (그 실행만)")
+    if codec == "h264":
+        return f"탈출구(네이티브 재생을 끄고 예전 방식(OpenCV)으로 엶): Settings → {ui_text.text('settings.qt_color')} 끄기 또는 {decoder}"
+    return f"탈출구(네이티브 재생을 끄고 ffmpeg 파이프로 엶): {decoder}"
 
 # 세션에서 꺼낸 결과 (take·peek)
 _FRAME = "frame"  # 프레임 (값: NativeFrameArray)
@@ -745,17 +750,17 @@ class NativeVTCapture:
             _last_resort(f"{NATIVE_FAILURE_HEADLINE} — 알릴 글을 만들지 못했습니다: {self._path}\n원인: {reason}")
             return
         if note is None:
-            _report_failure(context, details)
+            _report_failure(context, details, self.codec)
             return
         from yesoncheck import movie_pipe_source  # (이 모듈은 PLAY_LOG_PREFIX만 모듈 수준에서 가져옴)
 
         movie_pipe_source._report_rewritten(NATIVE_LOG_PREFIX, note, technical)
 
 
-def _report_failure(context, details):
+def _report_failure(context, details, codec="prores"):
     """도중 실패 알림 — 어느 스레드에서 불러도 되고 예외를 내지 않는다 (movie_pipe_source._report_failure와 같은 모양, 머리만 다름).
     기록(stderr — 빌드 앱은 기록 파일)에는 지금 바로 한 번: context + details 전부. 오류 창은 QApplication이 있으면 GUI 스레드의 Qt
-    루프로 미뤄 한 번(파이프의 전달자 _window_relay — 프로세스에 하나): error_window.with_details(context, details) + 끝 줄 탈출구 안내.
+    루프로 미뤄 한 번(파이프의 전달자 _window_relay — 프로세스에 하나): error_window.with_details(context, details) + 끝 줄 탈출구 안내(그 코덱의 것).
     QApplication이 없으면(Qt 없는 쓰임) 기록만."""
     try:
         print(f"{NATIVE_LOG_PREFIX} {context}\n\n{details}", file=sys.stderr, flush=True)
@@ -764,7 +769,7 @@ def _report_failure(context, details):
         if QCoreApplication.instance() is not None:
             from yesoncheck import error_window, movie_pipe_source
 
-            text = f"{error_window.with_details(context, details)}\n\n{native_escape_hint()}"
+            text = f"{error_window.with_details(context, details)}\n\n{native_escape_hint(codec)}"
             movie_pipe_source._window_relay().requested.emit(text)
     except Exception:
         _last_resort(context)

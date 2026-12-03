@@ -43,6 +43,8 @@ from yesoncheck.movie_pipe_source import probe_movie  # noqa: E402
 
 NATIVE_ESCAPE_HINT = ("탈출구(네이티브 재생을 끄고 ffmpeg 파이프로 엶): Settings → 재생 디코더 (Mac) → ffmpeg (예전 방식) — "
                       "또는 환경 변수 YESONCHECK_MAC_NATIVE=off (그 실행만)")  # 한국어 화면의 글 — native_escape_hint()
+NATIVE_ESCAPE_HINT_H264 = ("탈출구(네이티브 재생을 끄고 예전 방식(OpenCV)으로 엶): Settings → QuickTime과 같은 색 (Mac) 끄기 또는 "
+                           "Settings → 재생 디코더 (Mac) → ffmpeg (예전 방식) — 또는 환경 변수 YESONCHECK_MAC_NATIVE=off (그 실행만)")
 
 POS = cv2.CAP_PROP_POS_FRAMES
 COLOR_TOLERANCE = 4  # 사용자 허용 폭 (스펙 — 4:4:4는 Stage 0 실측 최대 1)
@@ -847,6 +849,23 @@ def test_h264_native_seek_numbers_match(h264_clips):
         for n in range(131, 151):
             assert seek_read(cap, n) == n
         assert not cap.is_dead
+    finally:
+        cap.release()
+
+
+def test_h264_failure_window_names_the_opencv_way(h264_clips, qapp, windows, capsys):
+    """H.264 네이티브가 도중에 실패하면(짧은 파일 — EOF 불변식) 창의 끝 줄은 H.264 탈출구(예전 방식(OpenCV)으로 — 색 설정·디코더 메뉴),
+    ProRes의 'ffmpeg 파이프로 엶'이 아님. 깨지는 변경: 끝 줄을 코덱과 상관없이 ProRes 글로."""
+    path = h264_clips(count=200, gop=48)
+    cap = open_capture(path, nb_frames=210)
+    try:
+        read_until_false(cap)
+        assert_dead(cap)
+        capsys.readouterr()
+        qapp.processEvents()
+        assert len(windows) == 1
+        assert windows[0].rstrip().endswith("\n" + NATIVE_ESCAPE_HINT_H264), windows[0]
+        assert NATIVE_ESCAPE_HINT not in windows[0]
     finally:
         cap.release()
 
