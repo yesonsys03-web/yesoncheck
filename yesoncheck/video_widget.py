@@ -151,6 +151,9 @@ class CustomVideoWidget(QGraphicsView):
     # 스트림 아이템(VideoFrameItem)이 그리기에 실패해 알릴 때(걸쇠 사이마다 첫 실패 — Qt 루프에서) — 값: 그리던 그림에 네이티브(IOSurface) 면이 있었는가.
     # 플레이어가 받아 Mac의 네이티브 면 실패면 이 창만 ffmpeg로 바꿈 (스펙 2026-11-04 §5.8). 기록·오류 창은 아이템이 이미 냄
     streamPaintFailed = pyqtSignal(bool)
+    # 스트림 아이템이 색 변환(QuickTime과 같은 색 — Mac)에 실패해 알릴 때(Qt 루프에서) — 값: 사유 "<예외 종류>: <글>". 플레이어가 받아 이 창을 변환 없이
+    # (mac_color.fail_session)·메뉴에 사유. 기록·오류 창·변환 없는 다시 그리기는 아이템이 이미 함
+    colorConversionFailed = pyqtSignal(str)
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -187,6 +190,7 @@ class CustomVideoWidget(QGraphicsView):
         if self.video_item_stream:
             self.video_item = VideoFrameItem(stream=True)
             self.video_item.set_failure_callback(self._on_stream_failure)  # → streamPaintFailed
+            self.video_item.set_color_failure_callback(self._on_color_failure)  # → colorConversionFailed
             self.scene.addItem(self.video_item)
         else:
             # 픽스맵 아이템 — 축소 필터(Windows의 Settings — downscale_filter)가 '고품질'이면 줄여 그릴 때 면적 평균으로 줄인 그림을 그림
@@ -706,6 +710,10 @@ class CustomVideoWidget(QGraphicsView):
     def _on_stream_failure(self, native):
         """(Qt 루프 — 스트림 아이템의 _fail이 미뤄 부름) 아이템의 그리기 실패를 streamPaintFailed(native)로 넘김."""
         self.streamPaintFailed.emit(native)
+
+    def _on_color_failure(self, reason):
+        """(Qt 루프 — 스트림 아이템의 색 실패를 미뤄 부름) 사유를 colorConversionFailed(reason)로 넘김."""
+        self.colorConversionFailed.emit(reason)
 
     def set_overlay_b_provider(self, provider):
         """와이프 중 B 키 글자 공급자 등록 — provider() -> str | None. 플레이어가 창을 만들 때 한 번(_overlay_b_text); 그릴 때마다 불러 RGB 길은

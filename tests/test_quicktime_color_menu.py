@@ -1,0 +1,227 @@
+"""Settings → 'QuickTime과 같은 색 (Mac)' — 체크 항목 하나, prefs.json 저장, 이 창에 바로(다시 그림), 실패 받기, 열 때 기록 (PlayerColorMixin).
+
+- 메뉴는 macOS에서만(sys.platform == "darwin") — Windows·Linux는 sys.platform을 바꾼 창으로 항목이 없음을 본다.
+- 체크·활성·툴팁 차례: ① 스트림 아이템 아님(raster·픽스맵) → 해제·비활성·NOT_GL ② 환경 변수 YESONCHECK_MAC_COLOR가 덮음 → 그 값·비활성·ENV_TIP
+  ③ 이 창이 색 변환에 실패함 → 해제·활성·FAILED_TIP(사유) ④ 그 밖 → 캐시 값·활성·TIP + SCOPE_TIP.
+- 스트림 아이템이 필요한 시험은 YESONCHECK_VIEWPORT=gl을 창 만들기 전에 setenv(offscreen의 강제 GL은 엔진 없는 그리기라 그림은 안 그려짐).
+conftest가 YESONCHECK_MAC_COLOR=off를 고정하므로 메뉴를 보는 시험은 지우고(auto), mac_color 상태·HOME은 conftest가 시험마다 처음으로 돌린다.
+"""
+
+import os
+import sys
+
+import pytest
+
+from tests.native_fakes import new_player  # noqa: F401 (픽스처)
+from tests.prores_clips import make_numbered_clip
+from tests.test_decoder_menu import make_player, settings_menu  # noqa: F401 (make_player: 픽스처)
+from tests.test_work_paths_ui import make_config
+from yesoncheck import error_window, mac_color, mac_prefs, ui_text
+
+MENU = "QuickTime과 같은 색 (Mac)"
+mac_only = pytest.mark.skipif(sys.platform != "darwin", reason="Mac 전용 메뉴")
+
+
+@pytest.fixture
+def gl_player(make_player, monkeypatch):  # noqa: F811 (make_player: 픽스처)
+    """GL 뷰포트(스트림 아이템) 창을 만드는 함수 — 토글 auto(설정을 따름)."""
+    monkeypatch.setenv("YESONCHECK_VIEWPORT", "gl")
+    monkeypatch.delenv("YESONCHECK_MAC_COLOR", raising=False)
+    return make_player
+
+
+@pytest.fixture(scope="module")
+def prores_clip(tmp_path_factory):
+    """4444 24장 24fps 번호 클립 (파이프 게이트 양성)."""
+    path = str(tmp_path_factory.mktemp("qt_color_prores") / "numbered_4444.mov")
+    make_numbered_clip(path, count=24, fps="24", profile="4", pix_fmt="yuv444p10le")
+    return path
+
+
+def item(player):
+    return [a for a in settings_menu(player).actions() if a.text() == MENU]
+
+
+class BasisCap:
+    """color_basis가 있는 캡처 대역 (네이티브 캡처의 모양) — 창을 닫을 때의 release·isOpened도."""
+
+    def __init__(self, basis=None, error=None):
+        self._basis, self._error = basis, error
+
+    def color_basis(self):
+        if self._error is not None:
+            raise self._error
+        return self._basis
+
+    def isOpened(self):  # noqa: N802 (cv2 이름)
+        return True
+
+    def release(self):
+        pass
+
+
+@mac_only
+def test_menu_follows_the_decoder_menu(gl_player):
+    player = gl_player()
+    texts = [a.text() for a in settings_menu(player).actions()]
+    assert texts[texts.index("재생 디코더 (Mac)") + 1] == MENU and texts.count(MENU) == 1
+    [action] = item(player)
+    assert action is player.quicktime_color_action and action.isCheckable() and action.isEnabled() and not action.isChecked()
+    assert action.toolTip() == ui_text.text(mac_color.TIP_KEY) + ui_text.text(mac_color.SCOPE_TIP_KEY)
+
+
+@pytest.mark.parametrize("platform", ["win32", "linux"])
+def test_no_menu_off_mac(make_player, monkeypatch, platform):  # noqa: F811
+    with monkeypatch.context() as m:
+        m.setattr(sys, "platform", platform)
+        player = make_player()
+    assert item(player) == [] and player.quicktime_color_action is None
+    player._sync_color_menu()
+
+
+@mac_only
+def test_raster_window_disables_with_reason(make_player, monkeypatch, capsys):  # noqa: F811
+    monkeypatch.delenv("YESONCHECK_MAC_COLOR", raising=False)
+    mac_color.set_preferred(True, mac_color.SOURCE_PREFS)
+    player = make_player()  # offscreen 기본 = raster
+    [action] = item(player)
+    assert not action.isEnabled() and not action.isChecked() and action.toolTip() == "이 창은 GL 화면이 아니어서 쓸 수 없습니다"
+    assert "[색] 이 창은 GL 화면이 아니어서 색 변환을 쓸 수 없음 (표시=raster)" in capsys.readouterr().out
+
+
+@mac_only
+def test_raster_window_with_setting_off_logs_nothing(make_player, monkeypatch, capsys):  # noqa: F811
+    """설정이 꺼져 있으면 GL이 아닌 창도 기록 줄 없음 (메뉴는 비활성 + 사유)."""
+    monkeypatch.delenv("YESONCHECK_MAC_COLOR", raising=False)
+    player = make_player()
+    [action] = item(player)
+    assert not action.isEnabled() and not action.isChecked()
+    assert "[색]" not in capsys.readouterr().out
+
+
+@mac_only
+@pytest.mark.parametrize("value", ["on", "off"])
+def test_env_override_disables(gl_player, monkeypatch, value):
+    monkeypatch.setenv("YESONCHECK_MAC_COLOR", value)
+    player = gl_player()
+    [action] = item(player)
+    assert not action.isEnabled() and action.isChecked() == (value == "on")
+    assert action.toolTip() == ui_text.text(mac_color.ENV_TIP_KEYS[value])
+
+
+@mac_only
+def test_choosing_saves_applies_and_logs(gl_player, capsys):
+    player = gl_player()
+    updates = []
+    player.videoWidget.video_item.update = lambda *a: updates.append(1)
+    item(player)[0].trigger()
+    assert mac_prefs.read_prefs()["quicktime_color"] is True and mac_color.active() and updates
+    assert "[색] 설정: 켬 (Settings 메뉴)" in capsys.readouterr().out and item(player)[0].isChecked()
+    item(player)[0].trigger()
+    assert mac_prefs.read_prefs()["quicktime_color"] is False and not mac_color.active()
+    assert "[색] 설정: 끔 (Settings 메뉴)" in capsys.readouterr().out and not item(player)[0].isChecked()
+
+
+@mac_only
+def test_save_failure_reverts_check_and_keeps_cache(gl_player, dialogs, monkeypatch):
+    player = gl_player()
+    monkeypatch.setattr(mac_prefs, "update_pref", lambda *a, **k: (_ for _ in ()).throw(TimeoutError("잠금")))
+    item(player)[0].trigger()
+    assert dialogs.criticals and dialogs.criticals[0].startswith("설정을 저장하지 못해 바꾸지 않았습니다.")
+    assert not item(player)[0].isChecked() and mac_color.preferred() == (False, "기본값")
+
+
+@mac_only
+def test_failure_unchecks_with_reason_and_keeps_prefs(gl_player, monkeypatch, capsys):
+    player = gl_player()
+    item(player)[0].trigger()
+    before = open(mac_prefs.prefs_path(), encoding="utf-8").read()
+    capsys.readouterr()
+    player.videoWidget.colorConversionFailed.emit("ColorShaderError: 셰이더 컴파일 실패: x")
+    [action] = item(player)
+    assert not action.isChecked() and action.isEnabled()
+    assert action.toolTip() == "색 변환 실패 — 이 창은 변환 없이 그립니다: ColorShaderError: 셰이더 컴파일 실패: x"
+    assert open(mac_prefs.prefs_path(), encoding="utf-8").read() == before and not mac_color.active()
+    assert ("[색] 이 창은 색 변환 없이 그립니다 — ColorShaderError: 셰이더 컴파일 실패: x (설정 파일은 그대로)"
+            in capsys.readouterr().out)
+    resets = []
+    player.videoWidget.video_item.reset_color_failure = lambda: resets.append(1)
+    action.trigger()  # 다시 고르면 다시 시도
+    assert mac_color.active() and resets == [1] and action.isChecked()
+
+
+@mac_only
+def test_item_failure_reaches_the_menu_through_the_widget(gl_player):
+    """아이템의 색 실패 콜백 → 위젯의 colorConversionFailed → 플레이어 (fail_session) — 위젯이 스트림 아이템에 콜백을 등록함."""
+    player = gl_player()
+    item(player)[0].trigger()
+    player.videoWidget.video_item._color_failure_callback("ColorConversionError: LUT 없음")
+    assert mac_color.failed_reason() == "ColorConversionError: LUT 없음" and not item(player)[0].isChecked()
+
+
+@mac_only
+def test_turning_on_with_open_file_notes_basis_and_repaints(gl_player, capsys):
+    player = gl_player()
+    player.cap_a, player.filename_a = BasisCap(mac_color.ColorBasis("K709", "CoreMedia709", space=None)), "/tmp/SAMPLE_A.mov"
+    item(player)[0].trigger()
+    assert "[색] 기준: CoreMedia709 — SAMPLE_A.mov (A)" in capsys.readouterr().out
+
+
+@mac_only
+def test_unconverted_opens_are_logged(gl_player, capsys):
+    player = gl_player()
+    mac_color.set_preferred(True, mac_color.SOURCE_PREFS)
+    player._color_note_opened("A", "/tmp/clip_h264.mp4", object())
+    assert ("[색] 변환 없음 — 네이티브가 아닌 영상(H.264·ffmpeg 방식·HDR — 이번 판은 ProRes 네이티브만): clip_h264.mp4"
+            in capsys.readouterr().out)
+
+
+@mac_only
+def test_sequence_opens_are_logged(gl_player, capsys, monkeypatch):
+    from yesoncheck import player_color
+    player = gl_player()
+    mac_color.set_preferred(True, mac_color.SOURCE_PREFS)
+
+    class FakeSeq:
+        pass
+
+    monkeypatch.setattr(player_color, "ImageSequenceCapture", FakeSeq)
+    player._color_note_opened("B", "/tmp/shot/shot.seq", FakeSeq())
+    assert "[색] 변환 없음 — 이미지 시퀀스: shot.seq" in capsys.readouterr().out
+
+
+@mac_only
+def test_basis_failure_at_open_is_loud(gl_player, monkeypatch):
+    player = gl_player()
+    mac_color.set_preferred(True, mac_color.SOURCE_PREFS)
+    shown = []
+    monkeypatch.setattr(error_window, "show_window", shown.append)
+    player._color_note_opened("B", "/tmp/b.mov", BasisCap(error=mac_color.ColorConversionError("형식 확장 없음")))
+    assert shown == [f"{mac_color.FAILURE_LINE}\n\nColorConversionError: 형식 확장 없음"] and not mac_color.active()
+    assert mac_color.failed_reason() == "ColorConversionError: 형식 확장 없음"
+
+
+def test_off_note_does_nothing(gl_player, capsys):
+    player = gl_player()
+    player._color_note_opened("A", "/tmp/x.mov", BasisCap(error=AssertionError("꺼진 길에서 color_basis를 부름")))
+    assert "[색]" not in capsys.readouterr().out
+
+
+@mac_only
+def test_language_switch_retranslates_item(gl_player):
+    player = gl_player()
+    ui_text.set_language("en")
+    player.retranslate_settings_menus()
+    assert player.quicktime_color_action.text() == "Match QuickTime colors (Mac)"
+    assert player.quicktime_color_action.toolTip().startswith("Draws with the colors QuickTime Player shows")
+
+
+def test_open_file_and_swap_call_the_note(new_player, dialogs, tmp_path, monkeypatch, prores_clip):  # noqa: F811
+    """open_file이 연 쪽마다 한 번 _color_note_opened를 부름 (기록·창은 위 시험들이 봄)."""
+    player = new_player(make_config(str(tmp_path), {}))
+    seen = []
+    monkeypatch.setattr(player, "_color_note_opened", lambda side, path, cap: seen.append((side, os.path.basename(path))))
+    assert player.open_file("A", prores_clip)
+    assert seen == [("A", os.path.basename(prores_clip))]
+    assert player.open_file("B", prores_clip)
+    assert seen == [("A", os.path.basename(prores_clip)), ("B", os.path.basename(prores_clip))]

@@ -488,3 +488,17 @@ def test_swap_logs_each_replaced_side(player_with_fake_native_ab, probes, capsys
     assert lines == ["[재생] 디코더 전환: A 캡처 바꿔 끼움 — clip_a.mov (7번)",
                      "[재생] 디코더 전환: B 캡처 바꿔 끼움 — clip_b.mov (7번)"]
     assert all(re.search(r"\(\d+번\)$", line) for line in lines)
+
+
+def test_swap_notes_color_basis_for_each_replaced_side(player_with_fake_native_ab, probes, monkeypatch):
+    """QuickTime 색(2026-12-03): 바꿔 끼운 쪽마다 한 번 _color_note_opened(쪽, 경로, 새 캡처) — 디코더가 바뀌면 변환이 걸리는지·기준이 달라질 수
+    있으므로 열 때와 같은 기록을 남김. 기록·창은 tests/test_quicktime_color_menu.py가 봄."""
+    rig = player_with_fake_native_ab
+    player = rig.player
+    seen = []
+    monkeypatch.setattr(player, "_color_note_opened", lambda side, path, cap: seen.append((side, os.path.basename(path), cap)))
+
+    assert player.swap_movie_captures_for_decoder() is True
+
+    assert [(side, name) for side, name, _ in seen] == [("A", "clip_a.mov"), ("B", "clip_b.mov")]
+    assert seen[0][2] is player.cap_a and seen[1][2] is player.cap_b

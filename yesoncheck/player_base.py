@@ -54,6 +54,7 @@ from yesoncheck.main_window_styles import (
     POSITION_SCROLL_INITIAL_STYLE,
     POSITION_SCROLL_STYLE,
 )
+from yesoncheck.player_color import PlayerColorMixin
 from yesoncheck.player_hover_thumbs import PlayerHoverThumbsMixin
 from yesoncheck.player_language import PlayerLanguageMixin
 from yesoncheck.player_menus import PlayerMenusMixin
@@ -116,7 +117,7 @@ def korean_date(day):
     return f"{day.year}년 {day.month:02d}월 {day.day:02d}일"
 
 
-class VideoPlayerBase(PlayerHoverThumbsMixin, PlayerTransportMixin, PlayerToolsMixin, PlayerMenusMixin, PlayerLanguageMixin, PlayerOcrMixin,
+class VideoPlayerBase(PlayerHoverThumbsMixin, PlayerColorMixin, PlayerTransportMixin, PlayerToolsMixin, PlayerMenusMixin, PlayerLanguageMixin, PlayerOcrMixin,
                       PlayerOverlayMixin, QMainWindow):
     # 창을 닫을 때 실행 중인 공유 설정 불러오기를 기다리는 최대 시간 (그 뒤에는 로그만 남기고 닫음)
     SHARED_CONFIG_CLOSE_WAIT_MS = 5000
@@ -383,6 +384,7 @@ class VideoPlayerBase(PlayerHoverThumbsMixin, PlayerTransportMixin, PlayerToolsM
         self.videoWidget.set_overlay_b_provider(self._overlay_b_text)  # 와이프 중 B 키 글자(오른쪽 아래 — A 글자처럼 와이프 선에 잘리지 않음)
         self.videoWidget.set_annotation_provider(self._annotations_for_native)  # 주석도 — 네이티브 프레임은 위젯의 주석 층으로
         self.videoWidget.streamPaintFailed.connect(self._on_stream_paint_failed)  # (Mac) 네이티브 그리기 첫 실패 → 이 창만 ffmpeg
+        self._color_widget_ready()  # (Mac) QuickTime 색 — 아이템의 색 실패 받기·GL이 아닌 창 기록·메뉴 맞춤 (PlayerColorMixin)
         self.videoWidget.roiSelectionFinished.connect(self.on_roi_selected)
         # 영상 영역에서 우클릭 → 메뉴 막대의 메뉴 전부를 띄움 (player_menus — 영상 영역은 우클릭을 다른 데 쓰지 않음)
         self.videoWidget.setContextMenuPolicy(Qt.CustomContextMenu)
@@ -1045,6 +1047,7 @@ class VideoPlayerBase(PlayerHoverThumbsMixin, PlayerTransportMixin, PlayerToolsM
                 self.decoder_action_group.append(action)
                 self.decoder_actions[name] = action
             self._sync_decoder_menu()
+        self._add_quicktime_color_menu(settings_menu)  # (Mac) QuickTime과 같은 색 — 재생 디코더 바로 아래 (PlayerColorMixin)
         self._add_display_menu(settings_menu)
         self._add_downscale_menu(settings_menu)  # (Windows) 축소 필터 — Linear·고품질 (downscale_filter)
         self._add_hover_thumbs_menu(settings_menu)  # 슬라이더 썸네일 켜기/끄기 (PlayerHoverThumbsMixin)
@@ -1106,6 +1109,7 @@ class VideoPlayerBase(PlayerHoverThumbsMixin, PlayerTransportMixin, PlayerToolsM
                 action.setToolTip(ui_text.text(tip_key))
         self._sync_decoder_menu()
         self._sync_display_menu()
+        self._sync_color_menu()
     
     def set_playback_decoder(self, name: str) -> None:
         """(Mac) Settings → 재생 디코더 (Mac)에서 고른 디코더(mac_native_gate.DECODERS — videotoolbox·ffmpeg)를 이 Mac의 설정 파일에 저장하고 이 창에 바로 적용

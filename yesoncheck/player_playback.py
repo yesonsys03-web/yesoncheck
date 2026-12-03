@@ -419,6 +419,7 @@ class PlayerPlaybackMixin:
                 self.filename_b = file_path
                 self.cap_b = cap
 
+            self._color_note_opened(video_type, file_path, cap)  # (Mac) QuickTime 색이 켜져 있으면 이 쪽의 색 기준·변환 없음을 기록 (PlayerColorMixin)
             self.show_file_names()
 
             self.videoWidget.initial_fit = True
@@ -701,6 +702,7 @@ class PlayerPlaybackMixin:
             old_cap.release()
             swapped.append(side)
             print(f"[재생] 디코더 전환: {side} 캡처 바꿔 끼움 — {os.path.basename(path)} ({index}번)")
+            self._color_note_opened(side, path, new_cap)  # (Mac) QuickTime 색 — 새 디코더에서 변환이 걸리는지·기준을 기록
         if swapped:
             self.clear_cache()
             self._measure_run = None
