@@ -91,16 +91,16 @@ _IMPORT_LOCK = threading.Lock()
 
 
 def _pyobjc():
-    """(AVFoundation, CoreMedia, Foundation) — 처음 부를 때 잠금 아래에서 불러옴. PyObjC가 없으면 ModuleNotFoundError 그대로."""
+    """(AVFoundation, CoreMedia, Foundation) — 처음 부를 때 잠금 아래에서 불러옴. PyObjC가 없으면 ModuleNotFoundError 그대로.
+    세 모듈은 mac_native_source.import_prefetched로 — 네이티브 캡처의 읽기 스레드·LUT 스레드와 같은 잠금 아래 쓰는 이름을 미리 찾음(PyObjC의
+    첫 이름 찾기는 스레드 안전하지 않아 같은 이름(AVMediaTypeVideo·CMTimeMake·NSURL …)을 두 스레드가 처음 동시에 찾으면 KeyError)."""
     global _FRAMEWORKS
     with _IMPORT_LOCK:
         if _FRAMEWORKS is None:
             import objc  # noqa: F401 — PyObjC 자체가 없을 때 그 이름으로 실패하게 먼저
-            import AVFoundation
-            import CoreMedia
-            import Foundation
+            from yesoncheck import mac_native_source
 
-            _FRAMEWORKS = (AVFoundation, CoreMedia, Foundation)
+            _FRAMEWORKS = tuple(mac_native_source.import_prefetched(name) for name in ("AVFoundation", "CoreMedia", "Foundation"))
         return _FRAMEWORKS
 
 

@@ -109,12 +109,13 @@ def online_displays() -> list[int]:
 def display_hdr(display: int) -> bool | None:
     """그 모니터(CGDirectDisplayID)에서 기본 기준 영상을 HDR 규칙으로 그릴지 — 그 모니터의 NSScreen(deviceDescription의 NSScreenNumber가 같은 것)의
     maximumPotentialExtendedDynamicRangeColorComponentValue·CGDisplayIsBuiltin·CGDisplayVendorNumber → mac_color.hdr_video_display.
-    그 모니터의 NSScreen이 없으면(막 뽑힘·미러) None — 값을 지어내지 않음(부른 쪽이 정함). AppKit은 frameworks()의 import 잠금을 지난 뒤에
-    (모듈 설명 — 그때는 이미 sys.modules에 있음). 뒤 스레드에서도 읽힘(이 Mac 실측 — prebuild_default)."""
+    그 모니터의 NSScreen이 없으면(막 뽑힘·미러) None — 값을 지어내지 않음(부른 쪽이 정함). AppKit은 frameworks()와 같은 import 잠금
+    아래에서 불러오고 이름을 미리 찾음(mac_native_source.import_prefetched). 뒤 스레드에서도 읽힘(이 Mac 실측 — prebuild_default)."""
     Q = _quartz()  # noqa: N806
-    from AppKit import NSScreen  # 늦게 — 위 _quartz()가 같은 잠금으로 PyObjC를 먼저 불러옴
+    from yesoncheck import mac_native_source  # 늦게 — 모듈 설명
 
-    for screen in NSScreen.screens() or ():
+    AppKit = mac_native_source.import_prefetched("AppKit", "NSScreen")  # noqa: N806 — 같은 잠금 아래 import·이름 미리 찾기 (두 스레드의 첫 찾기 다툼)
+    for screen in AppKit.NSScreen.screens() or ():
         number = screen.deviceDescription().get("NSScreenNumber")
         if number is not None and int(number) == display:
             return hdr_video_display(bool(Q.CGDisplayIsBuiltin(display)), int(Q.CGDisplayVendorNumber(display)),
