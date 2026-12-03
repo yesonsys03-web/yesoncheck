@@ -20,6 +20,9 @@ import pytest
 from PyQt5.QtCore import QTimer
 
 from tests.conftest import write_test_video
+from tests.test_gl_color import GainGL
+from tests.test_gl_video_item import gl_contexts, recording_gl, shown  # noqa: F401 — color_item이 쓰는 픽스처
+from tests.test_gl_video_item_color import color_item  # noqa: F401 — 가짜 GL로 그리는 스트림 아이템(픽스처)
 from tests.native_fakes import (  # noqa: F401 (new_player: 픽스처)
     FAKE_FRAME_COUNT,
     FAKE_HEIGHT,
@@ -32,8 +35,10 @@ from tests.native_fakes import (  # noqa: F401 (new_player: 픽스처)
 from tests.test_mac_app_events import wait_until
 from tests.test_sequence_capture import make_seq
 from tests.test_work_paths_ui import make_config
-from yesoncheck import gl_video_item, mac_color, mac_native_gate, mac_native_source, movie_pipe_source, player_playback, ui_text
-from yesoncheck.frame_handles import native_surface_of
+from yesoncheck import (
+    gl_video_item, mac_color, mac_colorsync, mac_h264_gain, mac_native_gate, mac_native_source, movie_pipe_source, player_playback, ui_text,
+)
+from yesoncheck.frame_handles import NativeHandle, native_surface_of, wrap_native
 from yesoncheck.gl_video_item import VIDEO_ITEM_ENV
 from yesoncheck.mac_native_source import NativeCaptureError
 from yesoncheck.movie_pipe_source import SOURCE_MODE_ENV, MovieProbe
@@ -47,11 +52,14 @@ BASIS_LOG = "[색] 기준: "
 BASIS = mac_color.ColorBasis("K709", "CoreMedia709", space=None)
 
 
-def fake_probe(codec):
-    """게이트(②~⑥·⑨)를 통과하는 가짜 probe — codec만 고름 (tests/test_decoder_swap.fake_probe와 같은 값)."""
+def fake_probe(codec, pix_fmt=None):
+    """게이트(②~⑥·⑦′·⑨)를 통과하는 가짜 probe — codec만 고름 (tests/test_decoder_swap.fake_probe와 같은 값, 단 H.264의 픽셀 형식은 색 허용
+    목록의 yuv420p — 게이트 ⑦′, F3). pix_fmt를 주면 그 값."""
+    if pix_fmt is None:
+        pix_fmt = "yuv420p" if codec == "h264" else "yuv422p10le"
     return MovieProbe(codec=codec, width=FAKE_WIDTH, height=FAKE_HEIGHT, r=Fraction(24), avg=Fraction(24),
                       nb_frames=FAKE_FRAME_COUNT, duration_ts=FAKE_FRAME_COUNT * 512, time_base=Fraction(1, 12288),
-                      video_start=0.0, format_start=0.0, rotation=0, sar_ok=True, pix_fmt="yuv422p10le", codec_tag="apcn")
+                      video_start=0.0, format_start=0.0, rotation=0, sar_ok=True, pix_fmt=pix_fmt, codec_tag="apcn")
 
 
 class ColorNativeCapture(FakeNativeCapture):
@@ -81,19 +89,20 @@ def world(new_player, dialogs, tmp_path, monkeypatch, qapp):  # noqa: F811 (new_
     make(a="h264", b=None, color=False, viewport="gl"): a·b는 열 면의 코덱("h264"·"prores", b=None이면 A만) — 진짜 열기 길로 엶.
     color=True면 창을 만들기 전에 색을 켬(prefs.json에서 읽은 것처럼). b가 있으면 와이프 체크를 켜고 처음으로 다시 탐색(B의 0번까지 읽음).
     재생 중 상태로 둠(타이머 — 저절로 울리지 않음). probes.calls: ffprobe가 받은 경로(열기·바꿔 끼움 모두), natives: 네이티브로 연 (경로, codec),
-    sides: 스트림 아이템의 set_sides 기록. probes.fail: ffprobe가 못 읽을 파일 이름(RuntimeError), native_error: 네이티브 열기가 낼 예외(None이면 엶)."""
+    sides: 스트림 아이템의 set_sides 기록. probes.pix_fmts: 파일 이름 → probe의 픽셀 형식(없으면 fake_probe 기본). probes.fail: ffprobe가 못 읽을 파일 이름(RuntimeError), native_error: 네이티브 열기가 낼 예외(None이면 엶)."""
     monkeypatch.setenv(VIEWPORT_ENV, "gl")
     monkeypatch.delenv(VIDEO_ITEM_ENV, raising=False)
     monkeypatch.delenv("YESONCHECK_MAC_COLOR", raising=False)
     monkeypatch.delenv(mac_native_gate.NATIVE_MODE_ENV, raising=False)  # auto — 디코더 캐시(기본 videotoolbox)를 따름
-    rec = SimpleNamespace(player=None, probes=SimpleNamespace(calls=[], codecs={}, fail=set()), natives=[], sides=[], reads=[], native_error=None)
+    rec = SimpleNamespace(player=None, probes=SimpleNamespace(calls=[], codecs={}, pix_fmts={}, fail=set()), natives=[], sides=[], reads=[],
+                          native_error=None)
     side_of = {}  # 파일 이름 → 면
 
     def probe(path):
         rec.probes.calls.append(path)
         if os.path.basename(path) in rec.probes.fail:
             raise RuntimeError(f"ffprobe가 파일을 읽지 못함 (종료 코드 1): {path}")
-        return fake_probe(rec.probes.codecs[os.path.basename(path)])
+        return fake_probe(rec.probes.codecs[os.path.basename(path)], rec.probes.pix_fmts.get(os.path.basename(path)))
 
     def open_native(path, given):
         rec.natives.append((path, given.codec))
@@ -160,6 +169,42 @@ def test_turning_on_swaps_h264_to_native_at_same_frame(world, capsys):
     out = capsys.readouterr().out.splitlines()
     assert [line for line in out if line.startswith(COLOR_SWAP_LOG)] == [f"{COLOR_SWAP_LOG}A 캡처 바꿔 끼움 — h264_a.mov (17번)"]
     assert len([line for line in out if line.startswith(BASIS_LOG)]) == 1, out
+
+
+def test_turning_on_h264_carries_the_process_gain_to_the_uniform(world, color_item, monkeypatch):  # noqa: F811 (color_item: 픽스처)
+    """한 줄로 잇기: 색이 꺼진 창의 cv2 H.264(yuv420p)를 켬 → 네이티브로 바꿔 끼움 → 그 면의 진짜 ColorSlot(열 때의 probe)이 프로세스 배율
+    (mac_h264_gain.gain — 가짜 0.995)을 줌 → 스트림 아이템이 그 값으로 유니폼을 걺(가짜 GL — 창의 아이템은 offscreen이라 그리지 않으므로 같은 면을
+    color_item의 아이템에 넣어 그림).
+
+    깨지는 변경: 바꿔 끼운 캡처가 probe를 칸에 넘기지 않으면 gain()이 1.0이라 유니폼이 걸리지 않음; 아이템이 배율을 셰이더에 넘기지 않아도 같음."""
+    mac_color.set_preferred(False, mac_color.SOURCE_PREFS)  # color_item이 켜 둔 색 — 이 창은 꺼진 채 열고 메뉴로 켬
+    monkeypatch.setattr(mac_h264_gain, "gain", lambda: 0.995)
+    monkeypatch.setattr(mac_colorsync, "basis_from_format_description", lambda fd: BASIS)
+    opened = mac_native_source.open_native_capture
+
+    def open_with_slot(path, given):  # world의 가짜 캡처에 진짜 칸(열 때의 probe)을 단 손잡이 — NativeVTCapture처럼
+        cap = opened(path, given)
+        slot = mac_native_source.ColorSlot(object(), given)
+        cap.frames = [wrap_native(f.native.keepalive, NativeHandle(f.native.iosurface, f.native.width, f.native.height, f.native.index,
+                                                                    f.native.keepalive, color=slot)) for f in cap.frames]
+        return cap
+
+    monkeypatch.setattr(mac_native_source, "open_native_capture", open_with_slot)
+    rec = world(a="h264")
+    player = rec.player
+    assert type(player.cap_a) is cv2.VideoCapture
+    player.seek_to_frame(5)
+
+    player.quicktime_color_action.trigger()
+
+    assert is_native_h264(player.cap_a)
+    frame = rec.sides[-1].a
+    assert frame is player.frame_a and frame.native.color.gain() == 0.995
+    color_item.gl.__class__ = GainGL
+    color_item.item.set_surface(frame)
+    calls = color_item.paint()
+    assert [args for name, args in calls if name == "glUniform1f"] == [(2, 0.995)]
+    assert color_item.item.color_failure_count == 0
 
 
 def test_turning_off_swaps_native_h264_back_to_cv2(world):
@@ -294,6 +339,33 @@ def test_turning_on_again_after_color_failure_keeps_native_h264(world, monkeypat
 
     assert mac_color.active()
     assert hits == [] and player.cap_a is old and old.isOpened()
+
+
+def test_ten_bit_h264_stays_cv2_through_color_and_decoder_swaps(world, monkeypatch, capsys):
+    """10비트 H.264(yuv420p10le — 게이트 ⑦′ 밖)는 색을 켜도, 켠 창에서 재생 디코더를 ffmpeg → VideoToolbox로 바꿔도 cv2 그대로 —
+    바꿔 끼우기의 후보 판정(swap_movie_captures_for_color·_for_decoder)이 열기와 같은 게이트를 씀: 네이티브 열기 0번, 캡처 그대로.
+    색을 켠 채 다시 열어도 cv2(사유 '⑦′' 한 줄 + '[색] 변환 없음').
+
+    깨지는 변경: 바꿔 끼우기가 코덱만 보면 네이티브 열기가 불림(진짜 VideoToolbox면 '영상을 열 수 없음(네이티브)' 창)."""
+    rec = world(a="h264")
+    player = rec.player
+    rec.probes.pix_fmts["h264_a.mov"] = "yuv420p10le"
+    old = player.cap_a
+    assert type(old) is cv2.VideoCapture
+
+    player.quicktime_color_action.trigger()
+    assert player._color_native_codecs() == mac_native_gate.COLOR_CODECS
+    player.set_playback_decoder("ffmpeg")
+    player.set_playback_decoder("videotoolbox")
+
+    assert rec.natives == [] and player.cap_a is old and old.isOpened()
+
+    capsys.readouterr()
+    assert player.open_file("A", player.filename_a) is True
+    out = capsys.readouterr().out
+    assert type(player.cap_a) is cv2.VideoCapture and rec.natives == []
+    assert f"{mac_native_source.NATIVE_LOG_PREFIX} 아님 — ⑦′" in out and "(yuv420p10le)" in out, out
+    assert f"{mac_color.LOG_PREFIX} 변환 없음" in out, out
 
 
 def test_decoder_switch_with_color_on_moves_h264(world):

@@ -661,7 +661,8 @@ class PlayerPlaybackMixin:
     def swap_movie_captures_for_color(self):
         """(Mac) 'QuickTime과 같은 색 (Mac)'을 켜고 끈 뒤(set_quicktime_color ④) 열린 H.264를 그 자리에서 바꿔 끼움 — 켜면 cv2 → VideoToolbox 네이티브,
         끄면 네이티브 → cv2(_swap_movie_captures) → (다 바꿨거나 바꿀 것이 없으면 True, 바꿔 끼운 쪽 튜플).
-        색과 무관하게 길이 정해지는 것(ProRes — 색이 꺼져도 네이티브, 시퀀스, 게이트 밖 H.264)은 건드리지 않음 — ProRes·시퀀스는 ffprobe도 없음.
+        색과 무관하게 길이 정해지는 것(ProRes — 색이 꺼져도 네이티브, 시퀀스, 게이트 밖 H.264)은 건드리지 않음 — 네이티브·파이프로 연 영상과 시퀀스는
+        ffprobe도 없음. cv2로 연 영상은 코덱을 모르므로 켤 때 ffprobe를 한 번 함(H.264가 아니면 손대지 않음).
         H.264를 네이티브로 열 수 없는 창이면 아무것도 하지 않고 (True, ()): YESONCHECK_MOVIE_SOURCE=cv2·재생 디코더 ffmpeg(native_wanted 거짓)·
         GL 스트림 아이템이 아닌 창 — 열기 길(_native_or_pipe_capture)이 어느 쪽이든 cv2로 엶.
         후보(want = 지금 이 창이 H.264를 네이티브로 여는가 — _color_native_codecs):

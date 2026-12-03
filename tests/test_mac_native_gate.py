@@ -18,7 +18,7 @@ import pytest
 from tests.prores_clips import make_numbered_clip, make_numbered_h264, make_vfr_h264
 from yesoncheck import mac_native_gate, mac_prefs, movie_pipe_source, windows_display
 from yesoncheck.mac_native_gate import (
-    COLOR_CODECS, DECODERS, HDR_PRIMARIES, HDR_TRANSFERS, NATIVE_CODEC, NATIVE_MODE_ENV, NATIVE_MODES, PREF_KEY, SOURCE_FALLBACK,
+    COLOR_CODECS, COLOR_PIX_FMTS, DECODERS, HDR_PRIMARIES, HDR_TRANSFERS, NATIVE_CODEC, NATIVE_MODE_ENV, NATIVE_MODES, PREF_KEY, SOURCE_FALLBACK,
     effective_decoder,
     native_eligible, native_ineligible_reason, native_mode, native_wanted, preferred_decoder,
     set_preferred_decoder,
@@ -500,6 +500,28 @@ def test_other_codecs_are_not_widened(h264_probe, codec):
     probe = dataclasses.replace(h264_probe, codec=codec)
     reason = native_ineligible_reason(probe)
     assert reason.startswith("①") and native_ineligible_reason(probe, ("h264",)) == reason
+
+
+def test_color_pix_fmts_constant():
+    """색 허용 코덱의 픽셀 형식 허용 목록은 yuv420p 하나 — 번호·색을 잰 것(8비트 4:2:0 비디오 범위)만. 늘리면 이 시험이 실패 (F3)."""
+    assert COLOR_PIX_FMTS == ("yuv420p",)
+
+
+@pytest.mark.parametrize("pix_fmt", ["yuv420p10le", "yuv422p", "yuvj420p", ""])
+def test_h264_under_color_needs_yuv420p(h264_probe, pix_fmt):
+    """색이 걸린 창의 H.264도 픽셀 형식이 yuv420p가 아니면 사유(⑦′·받은 pix_fmt) — 10비트·4:2:2는 VideoToolbox가 못 풀 수 있어 열 때마다
+    '영상을 열 수 없음(네이티브)' 창이 뜸, yuvj420p(풀 범위)는 색 대조를 한 적이 없음, 빈 값은 확인하지 못함(양성 증거로만 켬).
+
+    깨지는 변경: 색 허용 코덱이 코덱만 보면 None; 사유에 받은 값을 빼면 둘째 단언."""
+    assert h264_probe.pix_fmt == "yuv420p" and native_ineligible_reason(h264_probe, COLOR_CODECS) is None
+    reason = native_ineligible_reason(dataclasses.replace(h264_probe, pix_fmt=pix_fmt), COLOR_CODECS)
+    assert reason is not None and reason.startswith("⑦′") and f"({pix_fmt or '없음'})" in reason, reason
+
+
+def test_h264_pix_fmt_does_not_touch_the_uncolored_answer(h264_probe):
+    """색이 걸리지 않은 창(인자 없음)의 10비트 H.264는 지금과 같은 ① — 픽셀 형식 조건은 색 허용 코덱의 길에만."""
+    probe = dataclasses.replace(h264_probe, pix_fmt="yuv420p10le")
+    assert native_ineligible_reason(probe).startswith("①")
 
 
 @pytest.mark.parametrize("change", [{}, dict(color_transfer="smpte2084"), dict(color_primaries="bt2020"), dict(nb_frames=None),

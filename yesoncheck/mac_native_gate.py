@@ -29,6 +29,8 @@ movie_pipe_source(ineligible_reason·MovieProbe — Qt는 알릴 때만 불러�
         지금 걸리는 GL 스트림 아이템 창이면 COLOR_CODECS를 넘긴다. 코덱이 그 안에 있으면 ①·⑦을 면제하고 ②~⑥(ineligible_reason(probe, check_codec=False))과
         ⑨만 본다 — 번호가 cv2와 같다는 근거가 ②~⑥(스파이크: 합성 번호 클립 GOP 12/48/250·B 프레임·23.976·4K에서 네이티브 번호 = cv2 번호 = 그린 번호).
         목록은 양성 증거가 있는 h264뿐(HEVC 등은 비목표). 인자가 없으면(색이 꺼진 창·Windows) 아래 규칙 그대로 — 지금과 같은 ①.
+        그 코덱도 픽셀 형식이 COLOR_PIX_FMTS(yuv420p — 번호·색을 잰 것)여야 함(②~⑥ 다음, ⑨ 앞 — 사유 '⑦′ 픽셀 형식 …(받은 값)'): 10비트·4:2:2 H.264는
+        VideoToolbox가 못 풀 수 있어 열 때마다 '영상을 열 수 없음(네이티브)' 창이 뜨고, yuvj420p(풀 범위)는 색 대조를 한 적이 없음 → 지금처럼 cv2(색 변환 없음).
 ①~⑥(파이프 게이트) 밖에 더해지는 조건은 ⑦·⑨ 둘뿐이다: 크기(4K 아니어도), 크로마(4:2:2도), 색 공간·범위 태그(없어도)는 보지 않는다. 옛 ⑥½(4K)·⑧(4:4:4)과
 옛 ⑨의 색 태그 조건은 지웠고 번호는 다시 매기지 않는다 (기록·문서의 "⑨ HDR(…)"이 그대로 읽히게).
 
@@ -63,6 +65,7 @@ SOURCE_GL_FALLBACK = "네이티브 화면 그리기 실패 — 이 창만 ffmpeg
 
 NATIVE_CODEC = "prores"  # ⑦
 COLOR_CODECS = ("h264",)  # ⑦′ 색이 걸린 창에서만 네이티브로 여는 코덱 (모듈 설명)
+COLOR_PIX_FMTS = ("yuv420p",)  # ⑦′ 그 코덱의 픽셀 형식 — 번호·색을 잰 8비트 4:2:0만 (모듈 설명)
 HDR_TRANSFERS = ("smpte2084", "arib-std-b67")  # ⑨ PQ·HLG
 HDR_PRIMARIES = "bt2020"  # ⑨ HDR이 아닌 BT.2020 SDR도 원색이 다르므로 같이 거름
 
@@ -131,9 +134,14 @@ def _hdr_reason(probe):
 
 def native_ineligible_reason(probe, color_codecs=()):
     """네이티브 재생을 쓰면 안 되는 이유 한 줄 (모듈 설명의 ①~⑥·⑦·⑨ 중 처음 어긋난 조건, 앞에 조건 번호와 받은 값) — 모두 통과하면 None.
-    color_codecs(⑦′ — 색이 걸린 창만 COLOR_CODECS)에 든 코덱은 ①·⑦ 없이 ②~⑥과 ⑨만."""
+    color_codecs(⑦′ — 색이 걸린 창만 COLOR_CODECS)에 든 코덱은 ①·⑦ 없이 ②~⑥, 픽셀 형식(COLOR_PIX_FMTS), ⑨."""
     if probe.codec in color_codecs:
-        return ineligible_reason(probe, check_codec=False) or _hdr_reason(probe)  # ②~⑥, 그다음 ⑨
+        reason = ineligible_reason(probe, check_codec=False)  # ②~⑥
+        if reason is not None:
+            return reason
+        if probe.pix_fmt not in COLOR_PIX_FMTS:  # ⑦′ 픽셀 형식
+            return f"⑦′ 픽셀 형식이 {'·'.join(COLOR_PIX_FMTS)}가 아님({probe.pix_fmt or '없음'})"
+        return _hdr_reason(probe)  # ⑨
     reason = ineligible_reason(probe)  # ①~⑥ 파이프 게이트 그대로
     if reason is not None:
         return reason

@@ -65,7 +65,7 @@ QGraphicsView는 paint를 부르지만 painter에 엔진이 없다(QPainter::beg
 (셰이더로 그린 사각형이 GL 오류를 남긴 경우 그 그림은 비었을 수 있어 Qt 루프에서 다시 그리기를 예약 — 멈춘 화면도 곧 변환 없이 보임)
 디코더 폴백도 부르지 않는다. 걸쇠는 reset_color_failure로 푼다.
 H.264 배율(2026-12-03 — 치우침 보정): 면마다 LUT와 함께 그 면의 ColorSlot.gain()을 받아(_color_luts — 같은 try라 그 실패·잼도 색 실패 길)
-셰이더가 LUT 앞에서 곱한다(gl_color 모듈 설명). 유니폼은 값이 바뀔 때만 건다(_gain_set — 프로그램을 만들거나 버리면 1.0): 배율 1인 면(ProRes 등)은
+셰이더가 LUT 앞에서 곱한다(gl_color 모듈 설명). 유니폼은 값이 바뀔 때만 건다(_gain_set — 프로그램을 만들거나 버리면 1.0, 걸기 전에 None(모름)이라 걸다 실패하면 다음 그림이 다시 걺): 배율 1인 면(ProRes 등)은
 셰이더 초기값에 기대 GL 호출이 예전과 같고, 같은 H.264를 이어 그리면 첫 그림 뒤로는 걸지 않는다.
 """
 
@@ -342,7 +342,7 @@ class VideoFrameItem(QGraphicsPixmapItem):
         self._color_used = False  # 이번 그림이 색 코드를 탔음 — _draw_sides의 finally가 GL 상태를 되돌림
         self._shader_bound = False  # 이 컨텍스트의 _gl에 셰이더 함수를 묶었음 (gl_bindings.bind_shader)
         self._color_program = None  # 이 컨텍스트의 RECT 색 변환 프로그램 이름
-        self._gain_set = 1.0  # 그 프로그램의 유니폼 gain에 지금 걸린 배율 — 프로그램을 만들거나 버리면 1.0(셰이더 초기값)
+        self._gain_set = 1.0  # 그 프로그램의 유니폼 gain에 지금 걸린 배율 — 프로그램을 만들거나 버리면 1.0(셰이더 초기값), 걸다 실패하면 None(모름)
         self._lut_textures = OrderedDict()  # LutKey → 이 컨텍스트의 LUT 3D 텍스처 이름 (가장 최근이 끝 — LUT_CACHE_SIZE까지)
         self._color_point = None  # 마지막으로 모니터를 찾은 점 (창이 속한 화면의 가운데, 없으면 뷰포트 가운데 — 전역 점) — 컨텍스트와 상관없이 둠
         self._color_display = None  # 그 점에서 쓴 모니터 (CGDirectDisplayID)
@@ -840,6 +840,7 @@ class VideoFrameItem(QGraphicsPixmapItem):
             try:
                 gl_color.begin(gl, self._color_program, lut)
                 if gain != self._gain_set:
+                    self._gain_set = None  # 모름 — set_gain이 유니폼을 건 뒤 check_error에서 실패하면 실제 값을 모르므로 다음 그림이 다시 걺
                     gl_color.set_gain(gl, self._color_program, gain)
                     self._gain_set = gain
                 converted = True

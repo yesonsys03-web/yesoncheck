@@ -311,28 +311,29 @@ def test_lut_thread_alongside_native_open_never_races():
 
 
 def test_users_outside_native_do_not_import_mac_native_source():
-    """새 프로세스(YESONCHECK_MAC_NATIVE=off): 소리 재생기·색·열기 창의 PyObjC 길(mac_pyobjc.prefetch)이 mac_native_source(cv2·네이티브 캡처)를
-    불러오지 않음 — 전역 제약 'native_wanted()가 거짓이면 mac_native_source는 import도 안 함'. 열기 창은 진짜 창을 띄우지 않고 그 묶음만.
+    """새 프로세스(YESONCHECK_MAC_NATIVE=off): 소리 재생기·색·열기 창의 PyObjC 길(mac_pyobjc.prefetch)이 mac_native_source(네이티브 캡처)도
+    cv2도 불러오지 않음 — 전역 제약 'native_wanted()가 거짓이면 mac_native_source는 import도 안 함'. 열기 창은 진짜 창을 띄우지 않고 그 묶음만.
     깨지는 변경: 이름 묶음·잠금이 mac_native_source에 있어 소리 재생기(창마다 만듦)가 그것을 불러옴."""
     pytest.importorskip("AVFoundation")
     env = dict(os.environ, YESONCHECK_MAC_NATIVE="off")
     code = (
         "import sys\n"
-        "from yesoncheck import mac_native_gate, mac_sound_player, mac_colorsync\n"
-        "print('WANTED', mac_native_gate.native_wanted())\n"
+        "from yesoncheck import mac_sound_player, mac_colorsync\n"
         "mac_sound_player._pyobjc()\n"
         "print('SOUND', 'yesoncheck.mac_native_source' in sys.modules)\n"
         "mac_colorsync.default_basis(); mac_colorsync.display_hdr(mac_colorsync.main_display())\n"
         "print('COLOR', 'yesoncheck.mac_native_source' in sys.modules)\n"
         "from yesoncheck import mac_pyobjc\n"
         "mac_pyobjc.prefetch('mac_open_panel')\n"
-        "print('PANEL', 'yesoncheck.mac_native_source' in sys.modules, 'cv2' in sys.modules)\n")
+        "print('PANEL', 'yesoncheck.mac_native_source' in sys.modules, 'cv2' in sys.modules)\n"
+        "from yesoncheck import mac_native_gate\n"  # 끝에 — 게이트는 movie_pipe_source(cv2)를 불러오므로 위의 cv2 단언을 가리지 않게
+        "print('WANTED', mac_native_gate.native_wanted())\n")
     result = subprocess.run([sys.executable, "-c", code], cwd=PROJECT_ROOT, env=dict(env, PYTHONIOENCODING="utf-8"),
                             capture_output=True, text=True, encoding="utf-8", timeout=300, check=False)
     assert result.returncode == 0, result.stderr
     assert "WANTED False" in result.stdout, result.stdout
     assert "SOUND False" in result.stdout and "COLOR False" in result.stdout, result.stdout
-    assert "PANEL False" in result.stdout, result.stdout
+    assert "PANEL False False" in result.stdout, result.stdout  # mac_native_source도 cv2도 안 불림
 
 
 def test_frozen_import_check_still_sees_appkit():

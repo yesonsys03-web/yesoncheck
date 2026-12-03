@@ -5,8 +5,10 @@
 8x8dct 없이 인코드)을 그 Mac의 VideoToolbox로 420v와 32BGRA로 한 번씩 풀어 면 가운데들로 맞춤(h264_gain.fit_gain). 기준 YCbCr는 ffmpeg가
 아니라 같은 디코드의 420v에서 읽음(디코더가 준 값이 기준).
 
-언제·몇 번: gain()이 프로세스에 한 번(잠금 아래) — prefs.json(mac_prefs)의 PREF_KEY에 이 Mac(macOS 판·아키텍처·CACHE_VERSION)의 값이
-있으면 디코드 없이 그 값, 없거나 다른 판이면 재서 저장. 깨우기 스레드(mac_decoder_warmup.run_in_background)가 깨운 뒤 구해 두고, 그 전에
+언제·몇 번: gain()이 프로세스에 한 번(잠금 아래) — prefs.json(mac_prefs)의 PREF_KEY에 이 Mac(macOS 판·아키텍처·기계 모델·CACHE_VERSION)의 값이
+있으면 디코드 없이 그 값, 없거나 다른 판이면 재서 저장(저장은 값을 정한 뒤 잠금 밖에서 — 다른 창이 prefs 잠금을 쥐고 있어도 다른 스레드의 gain()이
+기다리지 않게). 기계 모델(`/usr/sbin/sysctl -n hw.model`)은 마이그레이션으로 prefs.json이 다른 Mac에 옮겨 가도 옛 Mac의 배율을 쓰지 않게 —
+얻지 못하면 지어내지 않고 기록 한 줄 뒤 그 실행은 캐시를 읽지도 쓰지도 않고 재기만. 깨우기 스레드(mac_decoder_warmup.run_in_background)가 깨운 뒤 구해 두고, 그 전에
 첫 H.264 면이 필요로 하면(mac_native_source.ColorSlot.gain) 그 자리에서 한 번.
 
 실패(조용히 1로 두지 않음 — 그러면 +1이 말없이 남음): 못 재면(열기·디코드 실패, 면 모자람, ACCEPT_RANGE 밖) GAIN_DEFAULT_LOG + 트레이스백
@@ -16,6 +18,7 @@
 PyObjC는 함수 안에서 mac_native_source.frameworks()로, 쓰는 이름은 mac_pyobjc.prefetch("mac_h264_gain")가 같은 잠금 아래 미리 찾음 — 이 모듈은 어디서나 import됨.
 """
 import platform
+import subprocess
 import sys
 import threading
 import time
@@ -27,18 +30,18 @@ from yesoncheck import h264_gain, mac_decoder_warmup, mac_prefs
 from yesoncheck.user_files import UserFileError
 
 PREF_KEY = "h264_rgb_gain"
-CACHE_VERSION = 1  # 재는 법(클립·맞춤)을 바꾸면 올림 — 옛 값은 다시 잼
+CACHE_VERSION = 2  # 재는 법(클립·맞춤)이나 열쇠를 바꾸면 올림 — 옛 값은 다시 잼 (2: 열쇠에 기계 모델)
 GAIN_MEASURED_LOG = "[색] H.264 배율 잼: {gain:.5f} — 면 {used}개, 평균 오차 {before:+.2f} → {after:+.2f} · {ms:.0f}ms"
-GAIN_CACHED_LOG = "[색] H.264 배율: {gain:.5f} (prefs.json — macOS {macos} {arch})"
+GAIN_CACHED_LOG = "[색] H.264 배율: {gain:.5f} (prefs.json — macOS {macos} {arch} {model})"
 GAIN_REMEASURE_LOG = "[색] H.264 배율을 다시 잼: {reason}"
 GAIN_BROKEN_CACHE_LOG = "[색] prefs.json의 H.264 배율 값이 잘못되어 쓰지 않음: {value!r}"
 GAIN_DEFAULT_LOG = "[색] H.264 배율을 구하지 못해 기본값 {gain:.5f}(218/219 — Intel Mac 한 대에서 잰 값)을 씀: {reason}"
 GAIN_SAVE_FAILED_LOG = "[색] H.264 배율을 prefs.json에 저장하지 못함 — 다음에 켤 때 다시 잼: {reason}"
+GAIN_MODEL_UNKNOWN_LOG = "[색] 기계 모델을 알지 못해 H.264 배율을 캐시에서 읽지도 저장하지도 않고 잼: {reason}"
 GAIN_PREFS_UNREADABLE_LOG = "[색] prefs.json을 읽지 못해 H.264 배율을 캐시에서 읽지도 저장하지도 않음 (파일은 그대로): {reason}"
 
 _LOCK = threading.Lock()
 _GAIN = None  # 이 프로세스의 배율 (gain()이 처음 정함)
-
 
 
 def _stderr(text, error=None):
@@ -127,18 +130,36 @@ def measure():
     return fit
 
 
+def machine_model():
+    """이 Mac의 기계 모델(`sysctl -n hw.model` — 예: iMac19,1) — 실패·빈 값이면 RuntimeError(값을 지어내지 않음)."""
+    command = ["/usr/sbin/sysctl", "-n", "hw.model"]
+    result = subprocess.run(command, capture_output=True, text=True)
+    model = result.stdout.strip()
+    if result.returncode != 0 or not model:
+        raise RuntimeError(f"{' '.join(command)}: 종료 코드 {result.returncode}, 출력 {result.stdout!r}, 오류 {result.stderr!r}")
+    return model
+
+
 def _resolve():
+    """(배율, 저장할 캐시 값|None) — 저장은 부른 쪽(gain)이 잠금 밖에서."""
     macos, arch = platform.mac_ver()[0], platform.machine()
-    writable = True
     try:
-        value = mac_prefs.read_prefs().get(PREF_KEY)
-    except UserFileError as error:
-        _stderr(GAIN_PREFS_UNREADABLE_LOG.format(reason=error), error)
-        value, writable = None, False
-    cached, reason, broken = h264_gain.parse_cache(value, macos, arch, CACHE_VERSION)
+        model = machine_model()
+    except Exception as error:  # 모델을 모르면 캐시를 쓰지 않고 재기만 (모듈 설명)
+        _stderr(GAIN_MODEL_UNKNOWN_LOG.format(reason=f"{type(error).__name__}: {error}"), error)
+        model = None
+    writable = model is not None
+    value = None
+    if writable:
+        try:
+            value = mac_prefs.read_prefs().get(PREF_KEY)
+        except UserFileError as error:
+            _stderr(GAIN_PREFS_UNREADABLE_LOG.format(reason=error), error)
+            writable = False
+    cached, reason, broken = h264_gain.parse_cache(value, macos, arch, model, CACHE_VERSION)
     if cached is not None:
-        print(GAIN_CACHED_LOG.format(gain=cached, macos=macos, arch=arch), flush=True)
-        return cached
+        print(GAIN_CACHED_LOG.format(gain=cached, macos=macos, arch=arch, model=model), flush=True)
+        return cached, None
     if broken:
         _stderr(GAIN_BROKEN_CACHE_LOG.format(value=value) + f" — {reason}")
     elif reason is not None:
@@ -148,24 +169,32 @@ def _resolve():
         fit = measure()
     except Exception as error:  # 못 구함 — 기본값을 크게 (모듈 설명)
         _stderr(GAIN_DEFAULT_LOG.format(gain=h264_gain.DEFAULT_GAIN, reason=f"{type(error).__name__}: {error}"), error)
-        return h264_gain.DEFAULT_GAIN
+        return h264_gain.DEFAULT_GAIN, None
     ms = (time.perf_counter() - started) * 1000.0
     print(GAIN_MEASURED_LOG.format(gain=fit.gain, used=fit.used, before=fit.before, after=fit.after, ms=ms), flush=True)
-    if writable:
-        try:
-            mac_prefs.update_pref(PREF_KEY, {"gain": fit.gain, "macos": macos, "arch": arch, "version": CACHE_VERSION})
-        except (UserFileError, OSError) as error:  # 잠금 시간 초과(TimeoutError)도 OSError
-            _stderr(GAIN_SAVE_FAILED_LOG.format(reason=f"{type(error).__name__}: {error}"), error)
-    return fit.gain
+    record = {"gain": fit.gain, "macos": macos, "arch": arch, "model": model, "version": CACHE_VERSION} if writable else None
+    return fit.gain, record
+
+
+def _save(record):
+    try:
+        mac_prefs.update_pref(PREF_KEY, record)
+    except (UserFileError, OSError) as error:  # 잠금 시간 초과(TimeoutError)도 OSError
+        _stderr(GAIN_SAVE_FAILED_LOG.format(reason=f"{type(error).__name__}: {error}"), error)
 
 
 def gain():
-    """이 프로세스의 H.264 RGB 배율 — 처음 부를 때 잠금 아래에서 한 번 정함(캐시 → 재기 → 못 구하면 DEFAULT_GAIN), 그 뒤로는 그 값."""
+    """이 프로세스의 H.264 RGB 배율 — 처음 부를 때 잠금 아래에서 한 번 정함(캐시 → 재기 → 못 구하면 DEFAULT_GAIN), 그 뒤로는 그 값.
+    잰 값의 저장(prefs.json 파일 잠금 — 한도 10초)은 값을 _GAIN에 둔 뒤 잠금 밖에서, 정한 스레드만 한 번."""
     global _GAIN
+    record = None
     with _LOCK:
         if _GAIN is None:
-            _GAIN = _resolve()
-        return _GAIN
+            _GAIN, record = _resolve()
+        value = _GAIN
+    if record is not None:
+        _save(record)
+    return value
 
 
 def reset_for_tests():

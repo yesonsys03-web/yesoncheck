@@ -21,7 +21,8 @@ FIT = GainFit(gain=0.99541, used=48, before=0.61, after=0.01)
 
 
 def here():
-    return {"macos": platform.mac_ver()[0], "arch": platform.machine(), "version": mac_h264_gain.CACHE_VERSION}
+    return {"macos": platform.mac_ver()[0], "arch": platform.machine(), "model": mac_h264_gain.machine_model(),
+            "version": mac_h264_gain.CACHE_VERSION}
 
 
 @pytest.fixture
@@ -41,8 +42,8 @@ def stored():
 
 
 def test_gain_measures_once_then_writes_cache(measured, capsys):
-    """처음엔 재고(기록 한 줄 stdout) prefs.json에 값·macOS 판·아키텍처·판본을 씀, 같은 프로세스의 두 번째는 재지도 기록하지도 않음."""
-    assert mac_h264_gain.PREF_KEY == "h264_rgb_gain" and mac_h264_gain.CACHE_VERSION == 1
+    """처음엔 재고(기록 한 줄 stdout) prefs.json에 값·macOS 판·아키텍처·기계 모델·판본을 씀, 같은 프로세스의 두 번째는 재지도 기록하지도 않음."""
+    assert mac_h264_gain.PREF_KEY == "h264_rgb_gain" and mac_h264_gain.CACHE_VERSION == 2
     assert mac_h264_gain.gain() == FIT.gain
     assert mac_h264_gain.gain() == FIT.gain
     assert measured == [1]
@@ -54,7 +55,7 @@ def test_gain_measures_once_then_writes_cache(measured, capsys):
 
 
 def test_cached_value_is_used_without_decoding(monkeypatch, capsys):
-    """이 Mac(같은 판·아키텍처·판본)이 저장해 둔 값이면 디코드 없이 그 값 — 기록 한 줄(stdout)."""
+    """이 Mac(같은 판·아키텍처·기계 모델·판본)이 저장해 둔 값이면 디코드 없이 그 값 — 기록 한 줄(stdout)."""
     mac_prefs.update_pref(mac_h264_gain.PREF_KEY, {"gain": 0.99555, **here()})
 
     def boom():
@@ -64,13 +65,13 @@ def test_cached_value_is_used_without_decoding(monkeypatch, capsys):
     assert mac_h264_gain.gain() == 0.99555
     captured = capsys.readouterr()
     info = here()
-    assert captured.out == mac_h264_gain.GAIN_CACHED_LOG.format(gain=0.99555, macos=info["macos"], arch=info["arch"]) + "\n"
+    assert captured.out == mac_h264_gain.GAIN_CACHED_LOG.format(gain=0.99555, macos=info["macos"], arch=info["arch"], model=info["model"]) + "\n"
     assert captured.err == ""
 
 
-@pytest.mark.parametrize("key, value", [("macos", "11.0"), ("arch", "arm64-다른"), ("version", 0)])
+@pytest.mark.parametrize("key, value", [("macos", "11.0"), ("arch", "arm64-다른"), ("model", "Mac14,3-다른"), ("version", 0)])
 def test_other_macos_arch_or_version_measures_again(measured, capsys, key, value):
-    """macOS를 올렸거나 다른 아키텍처(Rosetta 빌드)·옛 판본이 쓴 값은 쓰지 않고 다시 재 덮어씀 — 사유 한 줄(stdout)."""
+    """macOS를 올렸거나 다른 아키텍처(Rosetta 빌드)·다른 기계(마이그레이션으로 옮겨 온 prefs.json)·옛 판본이 쓴 값은 쓰지 않고 다시 재 덮어씀 — 사유 한 줄(stdout)."""
     old = {"gain": 0.99555, **here(), key: value}
     mac_prefs.update_pref(mac_h264_gain.PREF_KEY, old)
     assert mac_h264_gain.gain() == FIT.gain
@@ -168,6 +169,75 @@ def test_concurrent_calls_measure_once(monkeypatch):
     for t in threads:
         t.join(WAIT_S)
     assert calls == [1] and got == [FIT.gain, FIT.gain]
+
+
+def test_machine_model_is_the_sysctl_value():
+    """기계 모델은 /usr/sbin/sysctl -n hw.model 그대로(지어내지 않음 — 빈 값·실패는 RuntimeError)."""
+    result = subprocess.run(["/usr/sbin/sysctl", "-n", "hw.model"], capture_output=True, text=True, check=True)
+    assert mac_h264_gain.machine_model() == result.stdout.strip() != ""
+
+
+def test_v1_cache_without_model_measures_again_quietly(measured, capsys):
+    """판본 1(모델 키 없음)이 쓴 값은 깨짐이 아니라 '다시 잼'(stdout 한 줄, stderr 없음) — 재서 모델과 함께 덮어씀.
+
+    깨지는 변경: CACHE_VERSION을 올리지 않으면 판본 1이 그대로 맞아 모델 없이 옛 값을 씀(키 없음 → 깨짐)."""
+    mac_prefs.update_pref(mac_h264_gain.PREF_KEY, {"gain": 0.99555, "macos": platform.mac_ver()[0], "arch": platform.machine(), "version": 1})
+    assert mac_h264_gain.gain() == FIT.gain and measured == [1]
+    assert stored() == {"gain": FIT.gain, **here()}
+    captured = capsys.readouterr()
+    assert captured.err == ""
+    assert captured.out.splitlines()[0] == mac_h264_gain.GAIN_REMEASURE_LOG.format(reason="저장 판본 1 → 2")
+
+
+def test_model_lookup_failure_measures_without_cache(measured, monkeypatch, capsys):
+    """기계 모델을 얻지 못하면 값을 지어내지 않고 기록 한 줄(사유·트레이스백 stderr) — 그 실행은 캐시를 읽지도 쓰지도 않고 재기만.
+
+    깨지는 변경: 모델 대신 빈 값·'unknown'으로 캐시를 읽거나 쓰면 저장된 값이 쓰이거나 prefs.json이 바뀜."""
+    mac_prefs.update_pref(mac_h264_gain.PREF_KEY, {"gain": 0.99555, **here()})
+    before = mac_prefs.read_prefs()
+
+    def fail():
+        raise RuntimeError("sysctl hw.model 실패")
+
+    monkeypatch.setattr(mac_h264_gain, "machine_model", fail)
+    assert mac_h264_gain.gain() == FIT.gain and measured == [1]
+    assert mac_prefs.read_prefs() == before
+    captured = capsys.readouterr()
+    assert captured.err.startswith(mac_h264_gain.GAIN_MODEL_UNKNOWN_LOG.format(reason="RuntimeError: sysctl hw.model 실패") + "\n")
+    assert "Traceback" in captured.err
+    assert "[색] H.264 배율 잼: " in captured.out
+
+
+def test_saving_happens_outside_the_process_lock(measured, monkeypatch):
+    """prefs.json 저장(update_pref — 파일 잠금, 한도 10초)이 막혀 있는 동안에도 다른 스레드의 gain()은 기다리지 않고 바로 값을 받음 — 저장은 한 번.
+
+    깨지는 변경: _LOCK을 쥔 채 저장하면 둘째 스레드가 저장이 끝날 때까지 멈춤(아래 wait가 시간 초과)."""
+    saving = threading.Event()
+    release = threading.Event()
+    saves = []
+    real = mac_prefs.update_pref
+
+    def blocked(key, value, path=None):
+        saves.append(value)
+        saving.set()
+        assert release.wait(WAIT_S)
+        return real(key, value, path)
+
+    monkeypatch.setattr(mac_prefs, "update_pref", blocked)
+    first = threading.Thread(target=mac_h264_gain.gain)
+    first.start()
+    try:
+        assert saving.wait(WAIT_S)
+        got = []
+        second = threading.Thread(target=lambda: got.append(mac_h264_gain.gain()))
+        second.start()
+        second.join(WAIT_S)
+        assert not second.is_alive() and got == [FIT.gain]
+    finally:
+        release.set()
+        first.join(WAIT_S)
+    assert measured == [1] and len(saves) == 1
+    assert stored() == {"gain": FIT.gain, **here()}
 
 
 def test_module_imports_without_pyobjc():

@@ -1020,6 +1020,37 @@ def test_rebuilt_program_after_a_color_failure_resets_the_gain(gain_item, monkey
     assert [n for n, _ in calls].count("glCreateShader") == 1 and uniform_sets(calls) == [(2, H264_GAIN)]
 
 
+@pytest.mark.parametrize("next_gain", [1.0, H264_GAIN], ids=["prores", "h264"])
+def test_after_a_failed_gain_set_the_next_paint_sets_it_again(gain_item, monkeypatch, next_gain):
+    """유니폼은 걸렸는데 check_error("배율 걸기")가 올림(색 실패) → 걸쇠를 푼 뒤(같은 프로그램) 다음 그림은 값이 무엇이든 다시 건다 — 기억(_gain_set)이
+    옛 값으로 남으면 ProRes 면(1.0)이 0.995배로 그려짐(조용한 틀린 색).
+
+    깨지는 변경: set_gain을 부르기 전에 기억을 '모름'으로 두지 않으면 prores 줄이 [](다시 걸지 않음)."""
+    monkeypatch.setattr(gain_item.item, "update", lambda *a: None)
+    gl = gain_item.gl
+    real = gl.check_error
+    fail = ["배율 걸기"]
+
+    def check_error(where):
+        real(where)
+        if where in fail:
+            fail.remove(where)
+            raise gl_bindings.GLBindingError(f"가짜 GL 오류 @ {where}")
+
+    gl.check_error = check_error
+    item = gain_item.item
+    item.set_surface(native_c(Slot("K709", H264_GAIN)))
+    first = gain_item.paint()
+    qapp_process_events()
+    assert uniform_sets(first) == [(2, H264_GAIN)] and item.color_failure_count == 1
+    program = item._color_program
+    item.reset_color_failure()
+    item.set_surface(native_c(Slot("K709", next_gain), 0x7000))
+    calls = gain_item.paint()
+    assert item._color_program == program and uniform_sets(calls) == [(2, next_gain)]
+    assert uniform_sets(gain_item.paint()) == []  # 성공한 뒤로는 바뀔 때만
+
+
 @pytest.mark.parametrize("where", ["location", "gain"])
 def test_gain_failure_is_a_color_failure(gain_item, where):
     """유니폼 gain이 없음(위치 −1)·배율을 못 구함(gain() 예외) — 색 실패 한 번, 영상은 변환 없이 그려짐(영상 걸쇠 아님)."""

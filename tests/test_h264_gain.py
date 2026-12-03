@@ -118,28 +118,29 @@ def test_patch_centers_median_and_spread():
     assert median.dtype == np.float64
 
 
-CURRENT = ("26.2", "x86_64", 1)
+CURRENT = ("26.2", "x86_64", "iMac19,1", 2)
 
 
 def cache(**changes):
-    value = {"gain": 0.99543, "macos": "26.2", "arch": "x86_64", "version": 1}
+    value = {"gain": 0.99543, "macos": "26.2", "arch": "x86_64", "model": "iMac19,1", "version": 2}
     value.update(changes)
     return value
 
 
 def test_parse_cache():
-    """prefs.json의 값 해석: 맞으면 (배율, None, False), 다른 macOS·아키텍처·판본이면 (None, 사유, False) — 다시 잼, 깨진 값(객체 아님·키 빠짐·
+    """prefs.json의 값 해석: 맞으면 (배율, None, False), 다른 macOS·아키텍처·기계 모델·판본이면 (None, 사유, False) — 다시 잼, 깨진 값(객체 아님·키 빠짐·
     숫자 아닌 배율·nan·허용 범위 밖·판본이 정수 아님)이면 (None, 사유, True) — 쓰지 않음, 없으면 (None, None, False).
 
-    깨지는 변경: macos 비교를 뺌 / 깨진 값을 씀(문자열 "1"·nan·1.02) / 범위 밖을 다시 잼으로 침."""
+    깨지는 변경: macos·model 비교를 뺌 / 깨진 값을 씀(문자열 "1"·nan·1.02) / 범위 밖을 다시 잼으로 침."""
     assert h264_gain.parse_cache(cache(), *CURRENT) == (0.99543, None, False)
     assert h264_gain.parse_cache(None, *CURRENT) == (None, None, False)
-    for changes, word in ((dict(macos="15.1"), "15.1"), (dict(arch="arm64"), "arm64"), (dict(version=2), "2")):
+    for changes, word in ((dict(macos="15.1"), "15.1"), (dict(arch="arm64"), "arm64"), (dict(model="Mac14,3"), "Mac14,3"),
+                          (dict(version=3), "3")):
         gain, reason, broken = h264_gain.parse_cache(cache(**changes), *CURRENT)
         assert gain is None and not broken and word in reason, changes
     broken_values = ["x", {"gain": "1"}, cache(gain=float("nan")), cache(gain=1.02), cache(gain=0.97), cache(gain=True),
-                     cache(gain="0.99543"), cache(version="1"), cache(macos=26.2), [0.99543]]
-    for key in ("gain", "macos", "arch", "version"):
+                     cache(gain="0.99543"), cache(version="1"), cache(macos=26.2), cache(model=19), [0.99543]]
+    for key in ("gain", "macos", "arch", "model", "version"):
         value = cache()
         del value[key]
         broken_values.append(value)
@@ -147,3 +148,16 @@ def test_parse_cache():
         gain, reason, broken = h264_gain.parse_cache(value, *CURRENT)
         assert gain is None and broken and reason, value
     assert math.isclose(h264_gain.parse_cache(cache(gain=1), *CURRENT)[0], 1.0)  # 정수 1도 숫자 (범위 안)
+
+
+def test_parse_cache_checks_version_before_shape():
+    """판본이 다른 값은 모양을 보기 전에 '다시 잼'(깨짐 아님) — 옛 판(모델 키가 없는 판본 1)도, 뒤 판(모양이 다른 판본 3)도 깨짐으로 크게 알리지 않음
+    (과제 5 Minor ④). 판본이 정수가 아니면 그때는 깨짐.
+
+    깨지는 변경: 판본 검사를 키·배율 검사 뒤에 두면 둘 다 broken."""
+    old = {"gain": 0.99543, "macos": "26.2", "arch": "x86_64", "version": 1}
+    newer = {"gain": [0.995, 0.996, 0.994], "machine": {"model": "iMac19,1"}, "version": 3}
+    for value, word in ((old, "1 → 2"), (newer, "3 → 2")):
+        gain, reason, broken = h264_gain.parse_cache(value, *CURRENT)
+        assert (gain, broken) == (None, False) and word in reason, value
+    assert h264_gain.parse_cache({"version": True}, *CURRENT)[2] is True

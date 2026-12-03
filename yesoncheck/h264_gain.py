@@ -88,15 +88,23 @@ def _number(value):
     return isinstance(value, (int, float)) and not isinstance(value, bool)
 
 
-def parse_cache(value, macos, arch, version):
-    """prefs.json에 저장해 둔 값({"gain", "macos", "arch", "version"}) → (배율|None, 사유|None, 깨짐).
-    없음(None) → (None, None, False). 이 Mac(같은 macOS 판·아키텍처·판본)의 값 → (배율, None, False). 다른 판·아키텍처·판본 → (None, 사유,
-    False) — 다시 잼. 모양이 틀렸거나 배율이 유한한 수가 아니거나 ACCEPT_RANGE 밖 → (None, 사유, True) — 쓰지 않음(지어내지 않음)."""
+def _version(value):
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
+def parse_cache(value, macos, arch, model, version):
+    """prefs.json에 저장해 둔 값({"gain", "macos", "arch", "model", "version"}) → (배율|None, 사유|None, 깨짐).
+    없음(None) → (None, None, False). 판본(정수)이 다르면 모양을 보기 전에 (None, 사유, False) — 다시 잼(옛 판·뒤 판의 값을 깨짐으로 알리지 않음).
+    이 Mac(같은 macOS 판·아키텍처·기계 모델 — prefs.json이 마이그레이션으로 다른 Mac에 옮겨 가도 옛 배율을 쓰지 않게)의 값 → (배율, None, False),
+    다른 판·아키텍처·모델 → (None, 사유, False) — 다시 잼. 모양이 틀렸거나 배율이 유한한 수가 아니거나 ACCEPT_RANGE 밖 → (None, 사유, True) —
+    쓰지 않음(지어내지 않음)."""
     if value is None:
         return None, None, False
     if not isinstance(value, dict):
         return None, f"객체가 아님 ({type(value).__name__})", True
-    missing = [key for key in ("gain", "macos", "arch", "version") if key not in value]
+    if _version(value.get("version")) and value["version"] != version:
+        return None, f"저장 판본 {value['version']} → {version}", False
+    missing = [key for key in ("gain", "macos", "arch", "model", "version") if key not in value]
     if missing:
         return None, f"키 없음: {', '.join(missing)}", True
     gain = value["gain"]
@@ -105,14 +113,14 @@ def parse_cache(value, macos, arch, version):
     low, high = ACCEPT_RANGE
     if not low <= gain <= high:
         return None, f"배율 {gain!r}이 허용 범위 [{low}, {high}] 밖", True
-    if not isinstance(value["macos"], str) or not isinstance(value["arch"], str):
-        return None, "macos·arch가 글자가 아님", True
-    if not isinstance(value["version"], int) or isinstance(value["version"], bool):
+    if not all(isinstance(value[key], str) for key in ("macos", "arch", "model")):
+        return None, "macos·arch·model이 글자가 아님", True
+    if not _version(value["version"]):
         return None, f"판본이 정수가 아님: {value['version']!r}", True
-    if value["version"] != version:
-        return None, f"저장 판본 {value['version']} → {version}", False
     if value["macos"] != macos:
         return None, f"macOS {value['macos']} → {macos}", False
     if value["arch"] != arch:
         return None, f"아키텍처 {value['arch']} → {arch}", False
+    if value["model"] != model:
+        return None, f"기계 모델 {value['model']} → {model}", False
     return float(gain), None, False
