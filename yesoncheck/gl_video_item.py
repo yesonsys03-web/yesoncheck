@@ -53,7 +53,7 @@ QGraphicsView는 paint를 부르지만 painter에 엔진이 없다(QPainter::beg
 2026-12-03 끝 수정 2: 창 표면의 색공간 표지가 그 화면을 따르므로). 기준은 면마다 자기 파일의 것(_Side.color = 손잡이의 ColorSlot —
 와이프면 A·B가 따로). 그 모니터가 HDR 모드로 켜진 외부 모니터면(_hdr_for → mac_colorsync.display_hdr, 모니터마다 mac_color.HDR_RECHECK_S 간격으로만
 다시 조회 — 2026-12-03 끝 수정 5) 기본 기준(CoreMedia709)의 면은 ITUR_709 기준으로(mac_color.screen_basis_key — QuickTime Player의 Digital Color Meter
-실측; 마지막에 쓴 A의 기준 열쇠는 painted_basis). RGB 면·set_frame 길(_draw_native)은 PR 1에서 변환 없음 — 그래서 두 면을 함께 그리는 와이프에서 한 면만 변환할 수 있으면
+실측; painted_basis — 마지막으로 색 변환 LUT를 얻은 A 면의 기준 열쇠 — 처음 변환하기 전에는 None, 끄거나 변환 없이 그린 뒤에도 마지막 값이 남음(painted_display와 같은 규칙)). RGB 면·set_frame 길(_draw_native)은 PR 1에서 변환 없음 — 그래서 두 면을 함께 그리는 와이프에서 한 면만 변환할 수 있으면
 (네이티브 + RGB) 그 그림은 **두 면 모두 변환 없이**(GL 호출은 꺼진 길 그대로 — 와이프 선에 파일에 없는 색 차이를 만들지 않음, 사용자 결정 2026-12-03;
 실패가 아님): 그 상태에 들어갈 때·벗어날 때 한 번씩 기록(mac_color.WIPE_MIXED_LOG·WIPE_BOTH_LOG)과 콜백(set_wipe_mixed_callback → 위젯의 colorWipeMixed
 → 메뉴 툴팁). 셰이더 함수 묶기·프로그램·LUT 텍스처는 이 컨텍스트의 것이라
@@ -344,7 +344,7 @@ class VideoFrameItem(QGraphicsPixmapItem):
         self._color_display = None  # 그 점에서 쓴 모니터 (CGDirectDisplayID)
         self._display_missing = False  # 가운데가 어느 모니터 위도 아님을 기록했음 — 모니터 위로 돌아오면 풂
         self._hdr_seen = {}  # 모니터 → (HDR 모드로 봄: bool, 잰 시각 time.monotonic) — _hdr_for, HDR_RECHECK_S가 지나야 다시 조회
-        self._painted_basis = None  # 마지막으로 변환해 그린 A 면의 LUT 기준 열쇠 (painted_basis)
+        self._painted_basis = None  # 마지막으로 색 변환 LUT를 얻은 A 면의 기준 열쇠 (painted_basis — 끄거나 변환 없이 그려도 남음)
         self._wipe_mixed = False  # 지금 '한쪽만 변환할 수 있는 와이프라 양쪽 모두 변환 없이' 그리는 중 — 바뀔 때만 기록·콜백
         self._wipe_mixed_callback = None  # 그 상태가 바뀔 때 콜백 (섞임: bool) -> None — set_wipe_mixed_callback
 
@@ -481,8 +481,8 @@ class VideoFrameItem(QGraphicsPixmapItem):
 
     @property
     def painted_basis(self):
-        """마지막으로 변환해 그린 A 면의 LUT 기준 열쇠(예: "kCGColorSpaceITUR_709" — HDR 모드 모니터의 기본 기준) — 아직 변환해 그린 적이 없으면 None.
-        painted_display와 같은 자리(변환하는 그림)에서만 바뀜. 읽기만 — 실기 대조·시험이 봄."""
+        """마지막으로 색 변환 LUT를 얻은 A 면의 기준 열쇠(예: "kCGColorSpaceITUR_709" — HDR 모드 모니터의 기본 기준) — 처음 변환하기 전에는 None,
+        끄거나 변환 없이 그린 뒤에도 마지막 값이 남음(painted_display와 같은 규칙 — 변환하는 그림에서만 바뀜). 읽기만 — 실기 대조·시험이 봄."""
         return self._painted_basis
 
     def setPixmap(self, pixmap):

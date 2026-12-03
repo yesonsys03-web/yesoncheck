@@ -922,7 +922,8 @@ PAGES = (
                    "only; other video such as H.264, the ffmpeg method, HDR and image sequences are drawn as before. When one side of "
                    "the wipe is a video that is not converted (H.264, an image sequence and so on), both sides are drawn without "
                    "conversion for that time. Colors look different on each monitor (as in QuickTime). On an external monitor with HDR "
-                   "turned on in the display settings, it also matches QuickTime (this is about the monitor setting, not HDR video). "
+                   "turned on in the display settings, it also matches QuickTime (this is about the monitor setting, not HDR video; "
+                   "MacBook screens and Apple monitors have not been measured yet and keep the earlier method). "
                    "→ [[settings]]"),
              ("h", "Speed", "speed"),
              ("list", (
