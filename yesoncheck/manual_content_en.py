@@ -797,7 +797,8 @@ PAGES = (
                   "right away to the video you are viewing. Mac only. → [[prores]]"),
                  ("{{settings.qt_color}}",
                   "Draws with the colors QuickTime Player shows (file color tag → monitor). Off by default. The choice is applied to "
-                  "this window right away. For now only ProRes changes; image sequences stay as they are. Mac only. → [[prores/color]]"),
+                  "this window right away. For now ProRes and H.264 opened with the Mac decoder change; image sequences stay as they are. "
+                  "Mac only. → [[prores/color]]"),
                  ("{{settings.display}}",
                   "How the picture is drawn — {{settings.display.cpu}} / {{settings.display.gpu}}. If 4K playback stutters, try "
                   "GPU. It applies from the next window you open, and the `This window:` line in the menu shows the method actually "
@@ -900,7 +901,8 @@ PAGES = (
                  ("Mac", "Opened with the decoder built into the Mac (VideoToolbox) and drawn straight on the GPU — all ProRes "
                          "that is not HDR."),
                  ("Windows", "Opened with the ffmpeg bundled in the app."),
-                 ("Other files", "Other formats such as h264 are opened exactly as before. Frame numbers are the same with every method."),
+                 ("Other files", "Other formats such as h264 are opened exactly as before (only H.264 opens with the Mac decoder when "
+                                 "{{settings.qt_color}} is on — [[prores/color]]). Frame numbers are the same with every method."),
              )),
              ("h", "Rewinding and seeking get faster after you pause (ffmpeg method)", "cache"),
              ("list", (
@@ -918,13 +920,21 @@ PAGES = (
              ("p", "The app draws the values in the file as they are, without converting them for the monitor. QuickTime Player "
                    "changes the colors according to the file's color tags and the monitor, so **the picture in the app can look "
                    "different from QuickTime.**"),
-             ("p", "On a Mac, turn on Settings → {{settings.qt_color}} to match QuickTime (off by default). This version matches ProRes "
-                   "only; other video such as H.264, the ffmpeg method, HDR and image sequences are drawn as before. When one side of "
-                   "the wipe is a video that is not converted (H.264, an image sequence and so on), both sides are drawn without "
+             ("p", "On a Mac, turn on Settings → {{settings.qt_color}} to match QuickTime (off by default). It matches ProRes and "
+                   "H.264 opened with the Mac decoder (VideoToolbox); videos opened with the ffmpeg method, HDR, image sequences and "
+                   "other formats are drawn as before. When one side of the wipe is a video that is not converted (an image sequence, "
+                   "a video opened with the ffmpeg method and so on), both sides are drawn without "
                    "conversion for that time. Colors look different on each monitor (as in QuickTime). On an external monitor with HDR "
                    "turned on in the display settings, it also matches QuickTime (this is about the monitor setting, not HDR video; "
                    "MacBook screens and Apple monitors have not been measured yet and keep the earlier method). "
                    "→ [[settings]]"),
+             ("p", "H.264 is opened with the Mac decoder only while this setting is on; when it is off, it opens as before (frame "
+                   "numbers are the same either way). Changing the setting reopens the H.264 videos already open, on the spot — the "
+                   "frame you were viewing, playback and the wipe stay as they were. Files that do not meet the conditions — for "
+                   "example when {{settings.decoder.ffmpeg}} is chosen in {{settings.decoder}}, or an H.264 whose frame rate is not "
+                   "constant — open the earlier way and are not converted. The cost, measured with synthetic videos on one Intel Mac "
+                   "used for development (without a screen): the first H.264 opened in each window appears a little later (about "
+                   "0.05–0.45 seconds more) and long jumps take about twice as long."),
              ("h", "Speed", "speed"),
              ("list", (
                  "Use the `real` value in the fps box of the playback bar to see whether playback is running in real time. "

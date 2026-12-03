@@ -692,7 +692,7 @@ PAGES = (
                  ("{{settings.decoder}}", "ProRes를 여는 방식 — {{settings.decoder.videotoolbox}} / {{settings.decoder.ffmpeg}}. 고르면 보던 영상에 바로 "
                                   "적용됩니다. Mac에만 있습니다. → [[prores]]"),
                  ("{{settings.qt_color}}", "QuickTime Player가 보여 주는 색(파일 색 태그 → 모니터)으로 그립니다. 기본은 끔. 고르면 이 창에 바로 적용됩니다. "
-                                         "지금은 ProRes만 바뀌고, 이미지 시퀀스는 그대로입니다. Mac에만 있습니다. → [[prores/color]]"),
+                                         "지금은 Mac 디코더로 연 ProRes와 H.264가 바뀌고, 이미지 시퀀스는 그대로입니다. Mac에만 있습니다. → [[prores/color]]"),
                  ("{{settings.display}}", "화면을 그리는 방식 — {{settings.display.cpu}} / {{settings.display.gpu}}. 4K 재생이 끊기면 GPU를 골라 보세요. 다음에 여는 "
                                       "창부터 적용되고, 메뉴의 `지금 이 창:` 줄에서 실제 방식을 볼 수 있습니다. Windows에만 있습니다."),
                  ("{{settings.downscale}}", "영상을 창에 맞춰 **줄여 볼 때** 쓰는 필터 — {{settings.downscale.linear}} / {{settings.downscale.area}}. 줄인 화면에서 가는 선이 "
@@ -774,7 +774,8 @@ PAGES = (
              ("table", None, (
                  ("Mac", "Mac에 들어 있는 디코더(VideoToolbox)로 열어 GPU에 곧바로 그립니다 — HDR이 아닌 ProRes 전부."),
                  ("Windows", "앱에 들어 있는 ffmpeg로 엽니다."),
-                 ("그 밖의 파일", "h264 같은 다른 형식은 예전과 똑같이 열립니다. 프레임 번호는 어느 방식에서나 같습니다."),
+                 ("그 밖의 파일", "h264 같은 다른 형식은 예전과 똑같이 열립니다 (H.264만은 Mac에서 {{settings.qt_color}}를 켜면 Mac 디코더로 — "
+                                  "[[prores/color]]). 프레임 번호는 어느 방식에서나 같습니다."),
              )),
              ("h", "멈춰 두면 되감기 · 탐색이 빨라집니다 (ffmpeg 방식)", "cache"),
              ("list", (
@@ -787,11 +788,17 @@ PAGES = (
              ("h", "화면 색", "color"),
              ("p", "앱은 파일의 값을 모니터에 맞춘 변환 없이 그대로 그립니다. QuickTime Player는 파일의 색 태그와 모니터에 맞춰 색을 "
                    "바꿔 보여 주므로, **앱 화면이 QuickTime과 다르게 보일 수 있습니다.**"),
-             ("p", "Mac에서 QuickTime과 맞추려면 Settings → {{settings.qt_color}}를 켭니다 (기본은 끔). 이번 판은 ProRes만 맞추고, H.264 등 다른 영상·"
-                   "ffmpeg 방식·HDR·이미지 시퀀스는 그대로 그립니다. 와이프의 한쪽이 변환되지 않는 영상(H.264·이미지 시퀀스 등)이면 그동안은 "
+             ("p", "Mac에서 QuickTime과 맞추려면 Settings → {{settings.qt_color}}를 켭니다 (기본은 끔). 맞추는 것은 Mac 디코더(VideoToolbox)로 연 "
+                   "ProRes와 H.264이고, ffmpeg 방식으로 연 영상·HDR·이미지 시퀀스·그 밖의 형식은 그대로 그립니다. 와이프의 한쪽이 변환되지 "
+                   "않는 영상(이미지 시퀀스·ffmpeg 방식으로 연 영상 등)이면 그동안은 "
                    "양쪽 모두 변환 없이 그립니다. 모니터마다 색이 다르게 보입니다 (QuickTime도 같습니다). 모니터 설정에서 HDR을 켜 둔 외장 "
                    "모니터에서도 QuickTime과 같은 값으로 맞춥니다 (HDR 영상이 아니라 모니터 설정 이야기입니다. 맥북 화면·Apple 모니터는 아직 "
                    "재지 않아 예전 방식 그대로입니다). → [[settings]]"),
+             ("p", "H.264는 이 설정을 켰을 때만 Mac 디코더로 열고, 끄면 예전 방식 그대로입니다 (프레임 번호는 어느 쪽이든 같습니다). 설정을 "
+                   "바꾸면 열려 있는 H.264를 그 자리에서 다시 엽니다 — 보던 프레임·재생·와이프는 그대로입니다. {{settings.decoder}}에서 "
+                   "{{settings.decoder.ffmpeg}}를 골랐거나 프레임 속도가 일정하지 않은 H.264처럼 조건에 맞지 않는 파일은 예전 방식으로 열려 "
+                   "변환되지 않습니다. 대가로, 개발에 쓴 Intel Mac 한 대에서 합성 영상으로 잰 값(화면 없이)으로는 창마다 처음 여는 H.264가 "
+                   "조금 늦게 뜨고 (약 0.05~0.45초 더) 멀리 건너뛰기가 약 2배 걸렸습니다."),
              ("h", "속도", "speed"),
              ("list", (
                  "실시간으로 재생되는지는 재생 줄 fps 칸의 `실제` 값으로 봅니다. → [[playback]]",
