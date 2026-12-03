@@ -36,6 +36,15 @@ CLIP_TIME_BASE = Fraction(1, 12288)  # 만든 클립의 ffprobe 값 (12장 × 51
 CLIP_DURATION_TS = 6144
 WARMED_LOG = "[색] H.264 디코더 미리 깨움: {ms:.0f}ms"
 WARMUP_FAILED_LOG = "[색] H.264 디코더 미리 깨우기 실패 — 색·재생은 그대로: {reason}"
+GAIN_THREAD_FAILED_LOG = "[색] H.264 배율 구하기 실패(스레드)"  # mac_h264_gain.gain()의 예상 못 한 예외 (+ 트레이스백)
+# 클립의 면 — H.264 RGB 배율 자가 보정(mac_h264_gain)이 첫 프레임의 면 가운데로 배율을 맞춤. 32px 면 10열 × 5행(320×160, 아래 20줄은 회색 바탕),
+# 차례는 행 우선. 회색 25 = Y round(linspace(30, 220, 25)), 유채색 25 = Y (64, 96, 128, 160, 192) × (Cb, Cr) 다섯 — 모두 정확한 RGB가
+# [0.5, 254.5] 안(잘리지 않음 — tools/make_h264_warmup_clip.py가 만들기 전에 확인).
+PATCH_SIZE = 32
+PATCH_GRID = (10, 5)  # (열, 행)
+PATCH_VALUES = tuple([(int(y), 128, 128) for y in (round(30 + i * (220 - 30) / 24) for i in range(25))]
+                     + [(y, cb, cr) for y in (64, 96, 128, 160, 192)
+                        for cb, cr in ((104, 152), (148, 108), (110, 110), (146, 146), (128, 150))])
 
 
 def clip_path():
@@ -67,7 +76,8 @@ def warm_up():
 
 
 def run_in_background():
-    """스레드 본문(LUT 미리 만들기 스레드의 after) — 성공은 WARMED_LOG 한 줄, 실패는 WARMUP_FAILED_LOG + 트레이스백(stderr), 내보내지 않음."""
+    """스레드 본문(LUT 미리 만들기 스레드의 after) — 성공은 WARMED_LOG 한 줄 뒤 mac_h264_gain.gain()(배율 구해 두기 — 그 예외는
+    GAIN_THREAD_FAILED_LOG + 트레이스백), 실패는 WARMUP_FAILED_LOG + 트레이스백(stderr), 내보내지 않음."""
     try:
         ms = warm_up()
     except BaseException as error:  # 최적화일 뿐 — 스레드 밖으로 내보내지 않고 크게 기록만 (모듈 설명)
@@ -76,3 +86,10 @@ def run_in_background():
         sys.stderr.flush()
         return
     print(WARMED_LOG.format(ms=ms), flush=True)
+    try:  # 깨운 뒤 같은 스레드에서 H.264 배율을 구해 둠 — 첫 H.264 그리기가 재지 않게 (못 구하면 gain()이 기본값을 크게 알림)
+        from yesoncheck import mac_h264_gain
+
+        mac_h264_gain.gain()
+    except BaseException as error:  # gain()의 버그 — 스레드 밖으로 내보내지 않고 크게 기록만
+        sys.stderr.write(GAIN_THREAD_FAILED_LOG + "\n" + "".join(traceback.format_exception(error)))
+        sys.stderr.flush()

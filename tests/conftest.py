@@ -211,9 +211,10 @@ def _isolated_prefs_and_decoder_cache(monkeypatch, tmp_path_factory):
     Windows의 expanduser는 USERPROFILE을 봄 — 둘 다. 게이트의 선호 디코더 캐시(프로세스에 하나)도 시험 앞뒤로 기본 videotoolbox로: app.launch가
     prefs를 읽어 정한 값·시험이 set_preferred_decoder로 바꾼 값이 다른 시험(다른 파일)에 남지 않게. 파일마다의 home 픽스처는 이 뒤에 돌아 HOME을 다시 바꿀 뿐 —
     무해. (mac_prefs.prefs_path를 바꿔치지 않는 이유: default_app이 from-import로 묶고 test_default_app이 default_app.prefs_path()를 직접 부름)"""
-    from yesoncheck import downscale_filter, mac_color, mac_native_gate, windows_display
+    from yesoncheck import downscale_filter, mac_color, mac_h264_gain, mac_native_gate, windows_display
 
     mac_color.reset_for_tests()  # 색 변환 캐시·실패 상태도 시험 앞뒤로 처음(끔)으로
+    mac_h264_gain.reset_for_tests()  # H.264 배율의 프로세스 값도 — 캐시(prefs.json)는 아래 새 HOME과 함께 비어 있음
     windows_display.set_preferred(windows_display.DEFAULT_RENDERER)
     downscale_filter.set_preferred(downscale_filter.DEFAULT_FILTER)  # 축소 필터 캐시도 시험 앞뒤로 기본(Linear — 예전 그리기)으로
     home = str(tmp_path_factory.mktemp("home"))

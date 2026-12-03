@@ -86,7 +86,7 @@ from fractions import Fraction
 
 import cv2
 
-from yesoncheck import file_change, ui_text
+from yesoncheck import file_change, h264_gain, ui_text
 from yesoncheck.frame_handles import NativeHandle, wrap_native
 from yesoncheck.mac_native_gate import NATIVE_MODE_ENV
 from yesoncheck.movie_pipe_source import PLAY_LOG_PREFIX
@@ -185,13 +185,24 @@ def frameworks():
 class ColorSlot:
     """한 파일의 색 기준 칸 — 캡처(_Movie)가 연 때의 형식 설명을 쥐고, 처음 basis()를 부를 때 mac_colorsync.basis_from_format_description으로
     정해 잠금 아래 쥔다(열기는 정하지 않음 — 'QuickTime과 같은 색'을 끈 앱은 색 코드를 한 줄도 타지 않음). 그 캡처의 프레임 손잡이가 모두
-    이 칸을 가리킨다(와이프는 면마다 자기 파일의 기준). 실패도 쥐고 부를 때마다 ColorConversionError(원인 사슬 그대로) — 다시 시도하지 않음."""
+    이 칸을 가리킨다(와이프는 면마다 자기 파일의 기준). 실패도 쥐고 부를 때마다 ColorConversionError(원인 사슬 그대로) — 다시 시도하지 않음.
+    probe: 그 파일의 MovieProbe(없으면 None) — gain()이 H.264 RGB 배율을 걸 면인지 봄."""
 
-    def __init__(self, format_description):
+    def __init__(self, format_description, probe=None):
         self._format_description = format_description
+        self._probe = probe
         self._lock = threading.Lock()
         self._basis = None
         self._error = None
+
+    def gain(self):
+        """이 파일의 면에 곱할 RGB 배율 — 비디오 범위 8비트 H.264(h264_gain.gain_wanted)면 프로세스의 배율(mac_h264_gain.gain() — 처음이면
+        그 자리에서 한 번 잼), 그 밖·probe 없음은 1.0(mac_h264_gain을 불러오지도 않음)."""
+        if self._probe is None or not h264_gain.gain_wanted(self._probe):
+            return 1.0
+        from yesoncheck import mac_h264_gain  # 늦게 — 대상 면이 있을 때만
+
+        return mac_h264_gain.gain()
 
     def basis(self):
         from yesoncheck import mac_color, mac_colorsync  # 늦게 — 끈 앱은 부르지 않음
@@ -223,9 +234,10 @@ def _valid_time(CM, t):  # noqa: N803
 
 
 class _Movie:
-    """AVURLAsset의 첫 영상 트랙과 번호·시각 계산 값. rate: probe의 r_frame_rate (정확한 분수 — 탐색 시각과 PTS → 번호 둘 다)."""
+    """AVURLAsset의 첫 영상 트랙과 번호·시각 계산 값. rate: probe의 r_frame_rate (정확한 분수 — 탐색 시각과 PTS → 번호 둘 다).
+    probe: 연 파일의 MovieProbe — 색 칸(ColorSlot)이 H.264 RGB 배율을 걸지 봄."""
 
-    def __init__(self, fw, path, rate):
+    def __init__(self, fw, path, rate, probe=None):
         AVF, CM = fw.AVFoundation, fw.CoreMedia  # noqa: N806
         if rate.numerator > 0x7FFFFFFF:  # 프레임 시각 index/r의 분모가 CMTime 시간 단위(int32)에 들어가야 함
             raise RuntimeError(f"프레임 속도 {rate}의 분자가 CMTime 시간 단위(32비트)를 넘습니다")
@@ -249,7 +261,7 @@ class _Movie:
             if not descriptions:
                 raise RuntimeError("영상 트랙에 형식 설명(format description)이 없습니다")
             self.codec_type = int(CM.CMFormatDescriptionGetMediaSubType(descriptions[0]))  # 'ap4h'·'apch' … (FourCharCode)
-            self.color = ColorSlot(descriptions[0])  # 색 기준 — 정하는 것은 처음 basis()를 부를 때 (ColorSlot)
+            self.color = ColorSlot(descriptions[0], probe=probe)  # 색 기준 — 정하는 것은 처음 basis()를 부를 때 (ColorSlot)
 
     def index_of(self, pts):
         """샘플 PTS(CMTime) → 프레임 번호 (_frame_index). 유효하지 않은 PTS는 RuntimeError (읽기 스레드 실패 → 죽음)."""
@@ -514,7 +526,7 @@ class NativeVTCapture:
         self.is_dead = False
         try:
             fw = _pyobjc()
-            movie = _Movie(fw, path, probe.r)
+            movie = _Movie(fw, path, probe.r, probe=probe)
         except Exception as exc:  # PyObjC 없음·AVFoundation이 못 읽음 — 원인 사슬을 이어 올림
             raise NativeCaptureError(f"AVFoundation으로 영상을 열지 못했습니다 — {type(exc).__name__}: {exc}", path) from exc
         if (movie.width, movie.height) != (probe.width, probe.height):

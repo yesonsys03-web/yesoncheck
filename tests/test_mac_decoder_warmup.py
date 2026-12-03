@@ -4,6 +4,7 @@ import subprocess
 import sys
 import threading
 
+import numpy as np
 import pytest
 
 from tests import prores_clips
@@ -104,3 +105,89 @@ def test_warmup_alongside_main_thread_open(tmp_path, capsys):
     assert not thread.is_alive()
     assert numbers == list(range(48))
     assert "실패" not in capsys.readouterr().err
+
+
+# ---------------------------------------------------------------- H.264 RGB 배율 (2026-12-03 덧붙임 — 클립 면·깨운 뒤 배율 구하기)
+
+def test_background_resolves_gain_after_warming(monkeypatch, capsys):
+    """깨우기 성공 줄 뒤 같은 스레드에서 mac_h264_gain.gain()을 한 번 — 첫 줄은 WARMED_LOG(깨운 시간이 배율 재기에 섞이지 않게 먼저)."""
+    from yesoncheck import mac_h264_gain
+
+    order = []
+    monkeypatch.setattr(mac_decoder_warmup, "warm_up", lambda: order.append("warm") or 12.0)
+
+    def fake_gain():
+        order.append("gain")
+        print("배율 줄")
+        return 0.995
+
+    monkeypatch.setattr(mac_h264_gain, "gain", fake_gain)
+    assert mac_decoder_warmup.run_in_background() is None
+    assert order == ["warm", "gain"]
+    assert capsys.readouterr().out.splitlines() == [mac_decoder_warmup.WARMED_LOG.format(ms=12.0), "배율 줄"]
+
+
+@pytest.mark.parametrize("error", [RuntimeError("배율 버그"), KeyboardInterrupt("끊김")])
+def test_background_gain_bug_is_contained(monkeypatch, capsys, error):
+    """배율 구하기의 예상 못 한 예외(gain()은 못 구하면 기본값을 주므로 버그뿐)는 GAIN_THREAD_FAILED_LOG + 트레이스백(stderr)만, 스레드 밖으로
+    내지 않음 — 깨우기 성공 줄은 그대로."""
+    from yesoncheck import mac_h264_gain
+
+    monkeypatch.setattr(mac_decoder_warmup, "warm_up", lambda: 5.0)
+
+    def broken():
+        raise error
+
+    monkeypatch.setattr(mac_h264_gain, "gain", broken)
+    assert mac_decoder_warmup.run_in_background() is None
+    captured = capsys.readouterr()
+    assert captured.out == mac_decoder_warmup.WARMED_LOG.format(ms=5.0) + "\n"
+    assert captured.err.startswith(mac_decoder_warmup.GAIN_THREAD_FAILED_LOG + "\n")
+    assert "Traceback" in captured.err and str(error) in captured.err
+
+
+def test_clip_patches_match_the_constants():
+    """넣어 둔 클립의 첫 프레임을 ffmpeg로 풀어 면 가운데 YCbCr가 PATCH_VALUES와 ±1 — 면 50개(회색 25·유채색 25), 32px, 10×5, 모두 RGB 범위 안.
+
+    깨지는 변경: 상수를 바꾸고 클립을 다시 만들지 않음 / 면 크기·격자가 클립과 어긋남."""
+    from yesoncheck import h264_gain
+
+    values = np.array(mac_decoder_warmup.PATCH_VALUES, dtype=np.float64)
+    assert mac_decoder_warmup.PATCH_SIZE == 32 and mac_decoder_warmup.PATCH_GRID == (10, 5)
+    assert values.shape == (50, 3)
+    assert values[:25, 0].tolist() == np.round(np.linspace(30, 220, 25)).tolist() and (values[:25, 1:] == 128).all()
+    exact = h264_gain.exact_rgb(values)
+    assert (exact >= 0.5).all() and (exact <= 254.5).all()
+    width, height = mac_decoder_warmup.CLIP_SIZE
+    raw = subprocess.run([prores_clips.ffmpeg_exe(), "-v", "error", "-i", mac_decoder_warmup.clip_path(), "-frames:v", "1",
+                          "-f", "rawvideo", "-pix_fmt", "yuv420p", "-"], capture_output=True, check=True).stdout
+    assert len(raw) == width * height * 3 // 2
+    y = np.frombuffer(raw[:width * height], np.uint8).reshape(height, width)
+    u = np.frombuffer(raw[width * height:width * height * 5 // 4], np.uint8).reshape(height // 2, width // 2)
+    v = np.frombuffer(raw[width * height * 5 // 4:], np.uint8).reshape(height // 2, width // 2)
+    grid, size = mac_decoder_warmup.PATCH_GRID, mac_decoder_warmup.PATCH_SIZE
+    my, sy = h264_gain.patch_centers(y, grid, size, 1)
+    mu, su = h264_gain.patch_centers(u, grid, size // 2, 1)
+    mv, sv = h264_gain.patch_centers(v, grid, size // 2, 1)
+    got = np.hstack([my, mu, mv])
+    assert np.abs(got - values).max() <= 1, np.abs(got - values).max(0)
+
+
+def test_clip_encoder_has_no_8x8dct():
+    """클립 인코드는 rawvideo 12장을 -qp 1 · 8x8dct=0으로 (libx264 기본 8x8dct 켬이면 극단 색에서 VideoToolbox의 색차가 어긋난 일 — 스파이크),
+    넣어 둔 클립의 x264 설정 글에도 8x8dct=0."""
+    import importlib.util
+
+    script = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "tools", "make_h264_warmup_clip.py")
+    spec = importlib.util.spec_from_file_location("make_h264_warmup_clip", script)
+    make_h264_warmup_clip = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(make_h264_warmup_clip)
+    command = make_h264_warmup_clip.encode_command("/tmp/x.mov")
+    joined = " ".join(command)
+    assert "-f rawvideo" in joined and "-pix_fmt yuv420p" in joined and "-s 320x180" in joined
+    assert command[command.index("-qp") + 1] == "1"
+    assert command[command.index("-x264-params") + 1] == "8x8dct=0"
+    assert command[-1] == "/tmp/x.mov"
+    with open(mac_decoder_warmup.clip_path(), "rb") as f:
+        data = f.read()
+    assert b"x264" in data and b"8x8dct=0" in data and b"8x8dct=1" not in data

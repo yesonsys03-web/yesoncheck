@@ -881,3 +881,51 @@ def test_h264_open_line_codec_and_basis(h264_clips, capsys):
         assert cap.color_basis().key == mac_color.DEFAULT_BASIS_KEY
     finally:
         cap.release()
+
+
+# ---------------------------------------------------------------- H.264 RGB 배율 (ColorSlot.gain — 2026-12-03 덧붙임)
+
+def _probe_of(**fields):
+    base = dict(codec="h264", width=320, height=180, r=Fraction(24), avg=Fraction(24), nb_frames=12, duration_ts=6144,
+                time_base=Fraction(1, 12288), video_start=0.0, format_start=0.0, rotation=0, sar_ok=True, pix_fmt="yuv420p",
+                color_space="bt709", color_range="tv", color_transfer="bt709", color_primaries="bt709", codec_tag="avc1")
+    base.update(fields)
+    from yesoncheck.movie_pipe_source import MovieProbe
+    return MovieProbe(**base)
+
+
+@pytest.mark.parametrize("probe", [None, "prores", "pc", "yuv420p10le"])
+def test_color_slot_without_h264_probe_is_one_and_imports_nothing(monkeypatch, probe):
+    """probe가 없거나(옛 호출처) 대상이 아닌 면(ProRes·풀 범위·10비트)은 배율 1.0 — mac_h264_gain을 불러오지도 않음(재지 않음).
+
+    깨지는 변경: probe 없이도 mac_h264_gain.gain()을 부름 / gain_wanted를 보지 않음."""
+    import sys
+
+    import yesoncheck
+    probes = {None: None, "prores": _probe_of(codec="prores", pix_fmt="yuv422p10le"), "pc": _probe_of(color_range="pc"),
+              "yuv420p10le": _probe_of(pix_fmt="yuv420p10le")}
+    monkeypatch.delitem(sys.modules, "yesoncheck.mac_h264_gain", raising=False)
+    monkeypatch.delattr(yesoncheck, "mac_h264_gain", raising=False)
+    slot = mac_native_source.ColorSlot("fd") if probe is None else mac_native_source.ColorSlot("fd", probe=probes[probe])
+    assert slot.gain() == 1.0
+    assert "yesoncheck.mac_h264_gain" not in sys.modules
+
+
+def test_color_slot_h264_asks_the_process_gain(monkeypatch, clip30):
+    """비디오 범위 8비트 H.264 면은 프로세스의 배율(mac_h264_gain.gain()) — 칸은 값을 쥐지 않고 부를 때마다 물음(한 번 재는 것은 그 모듈).
+    캡처가 연 파일의 probe가 칸까지 감 (_Movie(…, probe=))."""
+    from yesoncheck import mac_h264_gain
+
+    monkeypatch.setattr(mac_h264_gain, "gain", lambda: 0.995)
+    slot = mac_native_source.ColorSlot("fd", probe=_probe_of())
+    assert slot.gain() == 0.995
+    monkeypatch.setattr(mac_h264_gain, "gain", lambda: 0.996)
+    assert slot.gain() == 0.996
+    # 진짜 캡처: ProRes 클립의 칸은 1.0 (probe가 칸까지 왔고 대상이 아님)
+    cap = open_capture(clip30)
+    try:
+        ok, frame = cap.read()
+        assert ok and native_surface_of(frame).color.gain() == 1.0
+        assert native_surface_of(frame).color._probe is not None
+    finally:
+        cap.release()
