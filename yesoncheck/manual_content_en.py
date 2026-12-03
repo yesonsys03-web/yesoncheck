@@ -794,7 +794,8 @@ PAGES = (
              ("table", ("Item", "What it does"), (
                  ("{{settings.decoder}}",
                   "How ProRes is opened — {{settings.decoder.videotoolbox}} / {{settings.decoder.ffmpeg}}. The choice is applied "
-                  "right away to the video you are viewing. Mac only. → [[prores]]"),
+                  "right away to the video you are viewing. H.264 in a window with {{settings.qt_color}} turned on follows this "
+                  "setting too. Mac only. → [[prores]]"),
                  ("{{settings.qt_color}}",
                   "Draws with the colors QuickTime Player shows (file color tag → monitor). Off by default. The choice is applied to "
                   "this window right away. For now ProRes and H.264 opened with the Mac decoder change; image sequences stay as they are. "
@@ -932,9 +933,13 @@ PAGES = (
                    "numbers are the same either way). Changing the setting reopens the H.264 videos already open, on the spot — the "
                    "frame you were viewing, playback and the wipe stay as they were. Files that do not meet the conditions — for "
                    "example when {{settings.decoder.ffmpeg}} is chosen in {{settings.decoder}}, or an H.264 whose frame rate is not "
-                   "constant — open the earlier way and are not converted. The cost, measured with synthetic videos on one Intel Mac "
-                   "used for development (without a screen): the first H.264 opened in each window appears a little later (about "
-                   "0.2–0.45 seconds more, less in a window that has already prepared it) and long jumps take about twice as long."),
+                   "constant — open the earlier way and are not converted. Only common 8-bit 4:2:0 H.264 files get the matching "
+                   "colors; 10-bit and 4:2:2 H.264 open the earlier way and their colors do not change."),
+             ("p", "Measured on one Intel Mac used for development (one monitor), turning it on did not make the first picture "
+                   "appear later. The first time on a Mac, though, the first picture can be about 0.1–0.3 seconds late while the "
+                   "app measures a color correction value; after that it uses the saved value. Measured on the same Mac with "
+                   "synthetic videos without a screen, long jumps took about twice as long (jumps in the app's picture, real work "
+                   "files and other Macs have not been measured yet)."),
              ("h", "Speed", "speed"),
              ("list", (
                  "Use the `real` value in the fps box of the playback bar to see whether playback is running in real time. "
