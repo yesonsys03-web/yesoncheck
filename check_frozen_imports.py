@@ -99,6 +99,15 @@ def source_imports():
     return sorted(names)
 
 
+def pyobjc_modules():
+    """PyObjC 모듈 이름(AppKit·Quartz …) — 소스는 이것들을 import 문이 아니라 mac_pyobjc.prefetch의 importlib.import_module(글자 이름)로만
+    부르므로 source_imports()에 잡히지 않는다(그러면 MAC_REQUIRED 가드가 볼 '건너뛴 줄'이 생기지 않음). 이름 묶음(PYOBJC_NAMES)의 모듈들 —
+    VideoToolbox 래퍼는 빼고(선택 모듈: 빌드에 넣지 않음, 없으면 ctypes — mac_native_source._hardware_decode_supported)."""
+    from yesoncheck.mac_pyobjc import PYOBJC_NAMES  # 표준 라이브러리만 쓰는 모듈 (PyObjC 없는 Windows에서도 불림)
+
+    return sorted({module for groups in PYOBJC_NAMES.values() for module in groups} - {"VideoToolbox"})
+
+
 EXR_SKIPPED = "exr 건너뜀 (이 cv2는 OpenEXR 코덱 비활성)"
 
 
@@ -258,7 +267,7 @@ def exercise_native_decode():
     return f"네이티브 디코드: VideoToolbox {NATIVE_READ_FRAMES}장 {width}×{height} 32BGRA (hw={hw})"
 
 
-MAC_REQUIRED = ("AppKit",)  # Mac 앱이 꼭 쓰는 모듈 — '폴더 열기'의 기본 열기 창(yesoncheck.mac_open_panel, 함수 안의 지연 import)
+MAC_REQUIRED = ("AppKit",)  # Mac 앱이 꼭 쓰는 모듈 — '폴더 열기'의 기본 열기 창(yesoncheck.mac_open_panel → mac_pyobjc.prefetch의 지연 import)
 
 
 def mac_required_missing(skipped, platform=None):
@@ -288,7 +297,7 @@ def exercise_app():
     sys.path.insert(0, PROJECT_ROOT)
     sys.meta_path.insert(0, BlockExcluded(spec_excludes()))
     skipped = []
-    for name in source_imports():
+    for name in source_imports() + pyobjc_modules():
         try:
             importlib.import_module(name)
         except ImportError as exc:

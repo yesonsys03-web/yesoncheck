@@ -2,8 +2,8 @@
 """Mac 'QuickTime과 같은 색'의 PyObjC 쪽 — 영상의 색 기준(형식 설명 → 색공간), 모니터 조회, ColorSync 3D LUT 만들기, 앱 시작 때 미리 만들기.
 
 규칙(어느 기준을 고를지·캐시 열쇠·LRU)은 mac_color(순수)에 있고 이 모듈은 그 규칙을 진짜 프레임워크에 잇는다. PyObjC(Quartz·CoreMedia)는
-함수 안에서 mac_native_source.prefetch("mac_colorsync")로만 얻는다(_pyobjc) — 네이티브 캡처와 같은 import 잠금(두 스레드의 첫 동시 import가 멈춘
-일이 있음, 첫 이름 찾기도 스레드 안전하지 않아 이 모듈이 쓰는 이름을 그 잠금 아래 미리 찾음 — mac_native_source.PYOBJC_NAMES)을 쓰고,
+함수 안에서 mac_pyobjc.prefetch("mac_colorsync")로만 얻는다(_pyobjc) — 네이티브 캡처와 같은 import 잠금(두 스레드의 첫 동시 import가 멈춘
+일이 있음, 첫 이름 찾기도 스레드 안전하지 않아 이 모듈이 쓰는 이름을 그 잠금 아래 미리 찾음 — mac_pyobjc.PYOBJC_NAMES)을 쓰고,
 이 모듈 자체는 PyObjC 없는 Windows에서도 import된다(모듈 수준에서는 mac_native_source도 부르지 않음 — 순환과 cv2 import를 피함).
 
 실측(2026-12-03, 이 Intel Mac·macOS 26.2·PyObjC 12.2.2): 공장 클립의 태그 없음·709 태그는 CoreMedia709, ICC sRGB 확장은 이름 있는
@@ -31,11 +31,11 @@ MAX_DISPLAYS = 32  # CGGetOnlineDisplayList에 줄 칸 수
 
 
 def _pyobjc():
-    """{모듈 이름: 모듈}(Quartz·CoreMedia·AppKit) — mac_native_source.prefetch("mac_colorsync"): 처음에만 네이티브 캡처와 같은 import 잠금
+    """{모듈 이름: 모듈}(Quartz·CoreMedia·AppKit) — mac_pyobjc.prefetch("mac_colorsync"): 처음에만 네이티브 캡처와 같은 import 잠금
     아래에서 불러오고 이 모듈이 쓰는 이름을 미리 찾음(PyObjC의 첫 이름 찾기는 스레드 안전하지 않음 — 모듈 설명), 그 뒤는 잠금 없이."""
-    from yesoncheck import mac_native_source  # 늦게 — 모듈 설명
+    from yesoncheck import mac_pyobjc  # 늦게 — 모듈 설명
 
-    return mac_native_source.prefetch("mac_colorsync")
+    return mac_pyobjc.prefetch("mac_colorsync")
 
 
 def _quartz():

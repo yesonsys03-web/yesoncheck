@@ -22,10 +22,10 @@ def pick_folders_or_files(title):
       디스크에 없을 때 모양만 다른 실제 경로를 찾는 일은 부른 쪽이 함 (player_sidebar._as_on_disk → paths.find_unicode_variant).
     - 파일 경로가 없는 URL은 ValueError (글자 'None'을 경로로 돌려주지 않음).
     """
-    from yesoncheck import mac_native_source  # 여기서만: Windows 빌드에는 PyObjC가 없음
+    from yesoncheck import mac_pyobjc  # 여기서만(PyObjC는 그 안에서 늦게): Windows 빌드에는 PyObjC가 없음
 
     # 다른 스레드(색 기준을 정하는 mac_colorsync)와 같은 잠금 아래 import·이름 미리 찾기 — PyObjC의 첫 이름 찾기는 스레드 안전하지 않음
-    AppKit = mac_native_source.prefetch("mac_open_panel")["AppKit"]  # noqa: N806
+    AppKit = mac_pyobjc.prefetch("mac_open_panel")["AppKit"]  # noqa: N806
 
     panel = AppKit.NSOpenPanel.openPanel()
     panel.setCanChooseFiles_(True)
