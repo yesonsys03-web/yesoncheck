@@ -795,6 +795,9 @@ PAGES = (
                  ("{{settings.decoder}}",
                   "How ProRes is opened — {{settings.decoder.videotoolbox}} / {{settings.decoder.ffmpeg}}. The choice is applied "
                   "right away to the video you are viewing. Mac only. → [[prores]]"),
+                 ("{{settings.qt_color}}",
+                  "Draws with the colors QuickTime Player shows (file color tag → monitor). Off by default. The choice is applied to "
+                  "this window right away. For now only ProRes changes; image sequences stay as they are. Mac only. → [[prores/color]]"),
                  ("{{settings.display}}",
                   "How the picture is drawn — {{settings.display.cpu}} / {{settings.display.gpu}}. If 4K playback stutters, try "
                   "GPU. It applies from the next window you open, and the `This window:` line in the menu shows the method actually "
@@ -813,7 +816,7 @@ PAGES = (
                   "At first it follows the language of the OS. Secondary windows (OCR review, bookmark manager and so on) and "
                   "error messages are in Korean."),
              )),
-             ("note", "The playback decoder, display rendering, downscale filter, slider thumbnail and language settings are saved "
+             ("note", "The playback decoder, QuickTime-matching color, display rendering, downscale filter, slider thumbnail and language settings are saved "
                       "**on this PC only**. Other YesonCheck windows that are already open pick up the change the next time they "
                       "are started."),
          )),
@@ -915,6 +918,9 @@ PAGES = (
              ("p", "The app draws the values in the file as they are, without converting them for the monitor. QuickTime Player "
                    "changes the colors according to the file's color tags and the monitor, so **the picture in the app can look "
                    "different from QuickTime.**"),
+             ("p", "On a Mac, turn on Settings → {{settings.qt_color}} to match QuickTime (off by default). This version matches ProRes "
+                   "only; other video such as H.264, the ffmpeg method, HDR and image sequences are drawn as before. Colors look "
+                   "different on each monitor (as in QuickTime). → [[settings]]"),
              ("h", "Speed", "speed"),
              ("list", (
                  "Use the `real` value in the fps box of the playback bar to see whether playback is running in real time. "

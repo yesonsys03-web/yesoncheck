@@ -922,6 +922,8 @@ def menu_shot(st, name, title):
 
 
 def shot_settings_menu(st):
+    # offscreen은 raster라 항목이 회색으로 찍힘 — 진짜 Mac 창(GL)처럼 활성으로
+    st.player().quicktime_color_action.setEnabled(True)
     menu_shot(st, "settings_menu", "&Settings")
 
 

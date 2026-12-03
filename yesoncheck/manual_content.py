@@ -691,6 +691,8 @@ PAGES = (
              ("table", ("항목", "하는 일"), (
                  ("{{settings.decoder}}", "ProRes를 여는 방식 — {{settings.decoder.videotoolbox}} / {{settings.decoder.ffmpeg}}. 고르면 보던 영상에 바로 "
                                   "적용됩니다. Mac에만 있습니다. → [[prores]]"),
+                 ("{{settings.qt_color}}", "QuickTime Player가 보여 주는 색(파일 색 태그 → 모니터)으로 그립니다. 기본은 끔. 고르면 이 창에 바로 적용됩니다. "
+                                         "지금은 ProRes만 바뀌고, 이미지 시퀀스는 그대로입니다. Mac에만 있습니다. → [[prores/color]]"),
                  ("{{settings.display}}", "화면을 그리는 방식 — {{settings.display.cpu}} / {{settings.display.gpu}}. 4K 재생이 끊기면 GPU를 골라 보세요. 다음에 여는 "
                                       "창부터 적용되고, 메뉴의 `지금 이 창:` 줄에서 실제 방식을 볼 수 있습니다. Windows에만 있습니다."),
                  ("{{settings.downscale}}", "영상을 창에 맞춰 **줄여 볼 때** 쓰는 필터 — {{settings.downscale.linear}} / {{settings.downscale.area}}. 줄인 화면에서 가는 선이 "
@@ -701,7 +703,7 @@ PAGES = (
                  ("언어 (Language)", "메인 창의 글자를 한국어 / English로 바꿉니다. 고르면 이 창에 바로 적용됩니다. 처음에는 OS의 언어를 "
                                    "따릅니다. 딸린 창(OCR 검토·북마크 관리 등)과 오류 글은 한국어입니다."),
              )),
-             ("note", "재생 디코더, 화면 그리기, 축소 필터, 슬라이더 썸네일, 언어는 **이 PC에만** 저장됩니다. 이미 열려 있는 다른 YesonCheck 창에는 "
+             ("note", "재생 디코더, QuickTime과 같은 색, 화면 그리기, 축소 필터, 슬라이더 썸네일, 언어는 **이 PC에만** 저장됩니다. 이미 열려 있는 다른 YesonCheck 창에는 "
                       "다음에 켤 때부터 적용됩니다."),
          )),
     Page("windows", "여러 창 · 동영상 기본 앱", "설정과 관리",
@@ -785,6 +787,8 @@ PAGES = (
              ("h", "화면 색", "color"),
              ("p", "앱은 파일의 값을 모니터에 맞춘 변환 없이 그대로 그립니다. QuickTime Player는 파일의 색 태그와 모니터에 맞춰 색을 "
                    "바꿔 보여 주므로, **앱 화면이 QuickTime과 다르게 보일 수 있습니다.**"),
+             ("p", "Mac에서 QuickTime과 맞추려면 Settings → {{settings.qt_color}}를 켭니다 (기본은 끔). 이번 판은 ProRes만 맞추고, H.264 등 다른 영상·"
+                   "ffmpeg 방식·HDR·이미지 시퀀스는 그대로 그립니다. 모니터마다 색이 다르게 보입니다 (QuickTime도 같습니다). → [[settings]]"),
              ("h", "속도", "speed"),
              ("list", (
                  "실시간으로 재생되는지는 재생 줄 fps 칸의 `실제` 값으로 봅니다. → [[playback]]",
