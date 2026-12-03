@@ -18,7 +18,7 @@ if __package__ in (None, ""):
     from yesoncheck.main_window import VideoPlayer  # type: ignore  # pylint: disable=import-error
     from yesoncheck import (  # type: ignore  # pylint: disable=import-error
         build_info, default_app, downscale_filter, error_window, file_associations, gl_video_item, hover_strip, launch_args, mac_app_events,
-        mac_mounts, mac_native_gate, mac_prefs, mac_sound_player, movie_pipe_source, new_window, paths, qt_messages, timing_log, ui_language, ui_text,
+        mac_color, mac_mounts, mac_native_gate, mac_prefs, mac_sound_player, movie_pipe_source, new_window, paths, qt_messages, timing_log, ui_language, ui_text,
         update_install, user_files, video_list, windows_display,
     )
     from yesoncheck.player_base import EXIT_WAIT_S, wait_for_released_workers  # type: ignore  # pylint: disable=import-error
@@ -27,7 +27,7 @@ else:
     from .main_window import VideoPlayer
     from . import (
         build_info, default_app, downscale_filter, error_window, file_associations, gl_video_item, hover_strip, launch_args, mac_app_events,
-        mac_mounts, mac_native_gate, mac_prefs, mac_sound_player, movie_pipe_source, new_window, paths, qt_messages, timing_log, ui_language, ui_text,
+        mac_color, mac_mounts, mac_native_gate, mac_prefs, mac_sound_player, movie_pipe_source, new_window, paths, qt_messages, timing_log, ui_language, ui_text,
         update_install, user_files, video_list, windows_display,
     )
     from .player_base import EXIT_WAIT_S, wait_for_released_workers
@@ -284,6 +284,44 @@ def load_slider_thumbnails():
     print(f"{hover_strip.LOG_PREFIX} 설정: {'켬' if hover_strip.enabled() else '끔'}", flush=True)
 
 
+def load_quicktime_color():
+    """(Mac) 'QuickTime과 같은 색' 설정(prefs.json의 "quicktime_color")을 시작 때 한 번 읽어 mac_color의 캐시에 둠 — 창(Settings 메뉴 체크)·그리기가 그 캐시를 봄.
+    키가 없으면(파일이 없는 것 포함) 기본 끔(출처 "기본값"), 있으면 그 값(출처 "prefs.json"). 환경 변수 YESONCHECK_MAC_COLOR가 on·off면 파일을 읽지 않고
+    기록만(환경 변수가 덮음). 끝에 한 줄: `[색] 설정: 켬|끔 (<출처>)`.
+    나쁜 환경 변수 값은 ValueError 그대로 — 파일 읽기의 try 밖에서 먼저 봐서 '설정 파일이 깨졌다'는 창으로 둔갑하지 않게 (시작이 스플래시 전에 멈춤).
+    깨진 prefs.json(UserFileError)·불리언 아닌 값(ValueError)은 트레이스백·창 한 번 뒤 이 세션은 끔 — 읽지 못한 채 켜지 않음. 파일은 건드리지 않는다.
+    창의 끝 글은 둘: 나쁜 값은 메뉴로 켜면 고쳐 쓰므로 '다시 켤 수 있습니다', 깨진 JSON은 메뉴도 덮지 않아 '설정 파일을 고치거나 지운 뒤'. macOS가 아니면 아무것도 안 함."""
+    if sys.platform != "darwin":
+        return
+    if mac_color.color_mode(os.environ) == "auto":
+        try:
+            prefs = mac_prefs.read_prefs()
+            mac_color.set_preferred(mac_color.read_enabled(), mac_color.SOURCE_PREFS if mac_color.PREF_KEY in prefs else mac_color.SOURCE_DEFAULT)
+        except (user_files.UserFileError, ValueError) as exc:
+            traceback.print_exc()
+            menu = ui_text.text(mac_color.MENU_KEY)
+            if isinstance(exc, user_files.UserFileError):
+                note = (f"이 세션은 QuickTime과 같은 색을 끕니다.\n설정 파일을 고치거나 지운 뒤 다시 켜면 켜집니다 — Settings → {ui_text.with_particle(menu, '은')} "
+                        "파일을 덮지 않습니다")
+            else:
+                note = f"이 세션은 QuickTime과 같은 색을 끕니다 — Settings → {menu}에서 다시 켤 수 있습니다"
+            QMessageBox.warning(None, mac_color.SETTINGS_TITLE, f"{exc}\n\n{note}")
+            mac_color.set_preferred(False, mac_color.SOURCE_READ_FAILED)
+    enabled, source = mac_color.effective()
+    print(f"{mac_color.LOG_PREFIX} 설정: {'켬' if enabled else '끔'} ({source})", flush=True)
+
+
+def start_color_prebuild():
+    """(Mac) 색 변환이 켜져 있으면 기본 기준의 LUT를 뒤 스레드에서 미리 만들기 시작 — 창을 만드는 동안 돎(첫 그리기는 끝나기를 기다림). 시작한 스레드를 돌려주고,
+    꺼져 있거나 macOS가 아니면 None (그때는 mac_colorsync를 import조차 하지 않음). 나쁜 토글 값은 launch가 이미 걸러 둠."""
+    if sys.platform != "darwin" or not mac_color.active():
+        return None
+    from yesoncheck import mac_colorsync  # PyObjC가 든 모듈 — 켜져 있을 때만 (Windows·끈 Mac은 import 안 함)
+    thread = mac_color.LUTS.start_prebuild(mac_colorsync.prebuild_default)
+    print(f"{mac_color.LOG_PREFIX} LUT 미리 만들기 시작", flush=True)
+    return thread
+
+
 def system_ui_languages():
     """OS의 화면 언어 목록 (앞이 먼저 — 예 ['ko-KR', 'en-US']). 지역(날짜·숫자 형식)이 아니라 화면 언어를 봄:
     영문 macOS를 한국 지역으로 쓰면 QLocale.system().name()은 en_KR이고 이 목록의 첫 항목은 en-KR."""
@@ -513,12 +551,17 @@ def launch(argv=None):
     load_playback_decoder()
     load_display_renderer()  # (Windows) 화면 그리기 설정 — 창(뷰포트)을 만들기 전에
     load_slider_thumbnails()  # 슬라이더 썸네일 켬/끔 — 창(Settings 메뉴 체크)을 만들기 전에
+    load_quicktime_color()  # (Mac) QuickTime과 같은 색 — 메뉴 이름을 인용하므로 load_language 뒤, 창을 만들기 전에
     load_downscale_filter()  # (Windows) 축소 필터 — 창(Settings 메뉴 체크·영상 아이템)을 만들기 전에
     # 네이티브 재생 토글(YESONCHECK_MAC_NATIVE)도 같은 이유로 여기서 — 값(native_mode)과 함께 on이 macOS 밖이면 ValueError (native_wanted가
     # 열 때마다 늦게 실패하지 않게)
     mac_native_gate.native_wanted()
     # 소리 재생기 토글(YESONCHECK_MAC_SOUND)도 — 나쁜 값·macOS 밖의 avplayer는 첫 영상을 열 때가 아니라 여기서 ValueError
     mac_sound_player.use_avplayer()
+    # QuickTime 색 토글(YESONCHECK_MAC_COLOR)도 — 나쁜 값·macOS 밖의 on은 여기서 ValueError
+    mac_color.color_mode(os.environ)
+    # 켜져 있으면 기본 기준 LUT를 뒤에서 미리 — 창을 만드는 1초 남짓 동안 돎 (스플래시 앞)
+    start_color_prebuild()
 
     # 스플래시 스크린 생성 (즉시 표시)
     pixmap = QPixmap(500, 300)
