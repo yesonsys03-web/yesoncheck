@@ -921,7 +921,9 @@ PAGES = (
              ("p", "On a Mac, turn on Settings → {{settings.qt_color}} to match QuickTime (off by default). This version matches ProRes "
                    "only; other video such as H.264, the ffmpeg method, HDR and image sequences are drawn as before. When one side of "
                    "the wipe is a video that is not converted (H.264, an image sequence and so on), both sides are drawn without "
-                   "conversion for that time. Colors look different on each monitor (as in QuickTime). → [[settings]]"),
+                   "conversion for that time. Colors look different on each monitor (as in QuickTime). On an external monitor with HDR "
+                   "turned on in the display settings, it also matches QuickTime (this is about the monitor setting, not HDR video). "
+                   "→ [[settings]]"),
              ("h", "Speed", "speed"),
              ("list", (
                  "Use the `real` value in the fps box of the playback bar to see whether playback is running in real time. "

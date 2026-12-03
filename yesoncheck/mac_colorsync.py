@@ -133,7 +133,9 @@ def display_space(display: int) -> object:
 def build_lut(src_space, dst_space, n: int = LUT_SIZE) -> np.ndarray:
     """(n, n, n, 3) uint16 3D LUT — 축 B, G, R(R이 가장 빠름 = 3D 텍스처의 s·t·r 차례), 값은 src 공간의 격자 색을 ColorSync가 dst 공간으로
     바꾼 것. 11월 시험판(qt_color.build_lut)의 방법 그대로: 격자 그림을 src 공간의 16비트 CGImage로 만들어 dst 공간의 비트맵 컨텍스트에
-    보간 없이·복사 혼합으로 그림 — 11-05 실측에서 QuickTime과 최대 1레벨을 낸 방법(바꾸지 말 것). 만들지 못하면 ColorConversionError.
+    보간 없이·복사 혼합으로 그림 — 이 ColorSync 변환(기준 → 모니터 프로파일)의 값이 QuickTime Player의 화면 값과 0~1(SDR DELL·CoreMedia709)·±1(HDR
+    모드 LG·ITUR_709) — 2026-12-03 Digital Color Meter 실측, 32면(바꾸지 말 것; 11-05의 'LG에서 최대 1레벨'은 화면 캡처 대조라 HDR 모드 LG에서는
+    화면 값이 아니었음 — 모듈 설명). 만들지 못하면 ColorConversionError.
 
     메모리(2026-12-03 실측 — PyObjC 12.2.2): 시험판은 부를 때마다 약 5~6.5MB를 끝없이 남겼다. ① CGDataProviderCreateWithData는 넘긴 파이썬 버퍼의
     참조를 하나 더 쥔 채 제공자가 사라져도 놓지 않음(격자 bytes 2.2MB가 남음) → 격자는 CFDataCreate로 CF가 복사해 쥐게 하고
