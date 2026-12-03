@@ -402,6 +402,27 @@ TEXTS = {
         "ko": "줄여 볼 때 가는 선이 고르게 보입니다 — 프레임마다 CPU로 줄이므로 4K 재생이 느려지면 Linear로 되돌리세요 (이 창에 바로 적용)",
         "en": "Thin lines look even when the video is scaled down — every frame is scaled on the CPU, so switch back to Linear "
               "if 4K playback slows down (applies to this window right away)"},
+    "settings.qt_color": {"ko": "QuickTime과 같은 색 (Mac)", "en": "Match QuickTime colors (Mac)"},
+    "settings.qt_color.tip": {
+        "ko": "Mac의 QuickTime Player가 보여 주는 색으로 그립니다 — 영상(mov·mp4)만, 이미지 시퀀스는 그대로. "
+              "모니터마다 색이 다르게 보입니다(QuickTime과 같음). HDR은 제외.",
+        "en": "Draws with the colors QuickTime Player shows on this Mac — videos (mov, mp4) only; image sequences stay as they are. "
+              "Colors look different on each monitor (as in QuickTime). HDR is excluded."},
+    "settings.qt_color.tip.scope": {
+        "ko": " 지금은 ProRes(VideoToolbox로 연 영상)만 — H.264·ffmpeg 방식으로 연 영상은 다음 판에서 바뀝니다.",
+        "en": " For now ProRes only (videos opened with VideoToolbox) — videos opened with H.264 or the ffmpeg method follow in the next version."},
+    "settings.qt_color.env_tip.on": {
+        "ko": "환경 변수 YESONCHECK_MAC_COLOR=on이 우선합니다 — 지우고 앱을 다시 켜면 이 설정을 씁니다",
+        "en": "The environment variable YESONCHECK_MAC_COLOR=on takes precedence — remove it and restart the app to use this setting"},
+    "settings.qt_color.env_tip.off": {
+        "ko": "환경 변수 YESONCHECK_MAC_COLOR=off가 우선합니다 — 지우고 앱을 다시 켜면 이 설정을 씁니다",
+        "en": "The environment variable YESONCHECK_MAC_COLOR=off takes precedence — remove it and restart the app to use this setting"},
+    "settings.qt_color.not_gl": {
+        "ko": "이 창은 GL 화면이 아니어서 쓸 수 없습니다",
+        "en": "Not available: this window does not draw with GL"},
+    "settings.qt_color.failed": {
+        "ko": "색 변환 실패 — 이 창은 변환 없이 그립니다: {reason}",
+        "en": "Color conversion failed — this window draws without conversion: {reason}"},
     "settings.hover_thumbs": {"ko": "슬라이더 썸네일", "en": "Slider thumbnails"},
     "settings.hover_thumbs.tip": {
         "ko": "슬라이더 위에 커서를 올리면 그 프레임의 작은 그림을 보여 줍니다 — 이 창은 바로, 이미 열린 다른 창은 다음에 켤 때부터",

@@ -22,6 +22,8 @@ os.environ.pop("YESONCHECK_JOB_SCAN_THREADS", None)  # job 목록 스레드 수 
 # Mac에서 기존 플레이어 시험의 작은(320×180) ProRes 클립이 VideoToolbox로 열려 파이프·cv2 단언이 깨진다. 네이티브를 겨누는 시험이
 # YESONCHECK_MAC_NATIVE=on을 명시하거나 native_wanted를 바꿔치기해 켠다
 os.environ["YESONCHECK_MAC_NATIVE"] = "off"
+# 색 변환 토글도 off로 고정: 켜 두면(auto + prefs) 기존 시험의 그리기에 셰이더·LUT가 끼어든다. 색 변환을 보는 시험이 delenv하거나 on을 명시한다
+os.environ["YESONCHECK_MAC_COLOR"] = "off"
 # 소리 재생기 토글도 qt로 고정: auto(= macOS면 AVPlayer 소리 재생기)면 기존 시험(QMediaPlayer의 상태·media()·findChildren을 봄)이 Mac에서
 # 새 재생기를 만난다. 새 재생기를 보는 시험(tests/test_mac_sound_player.py)이 YESONCHECK_MAC_SOUND를 명시하거나 재생기를 직접 만든다
 os.environ["YESONCHECK_MAC_SOUND"] = "qt"
@@ -209,8 +211,9 @@ def _isolated_prefs_and_decoder_cache(monkeypatch, tmp_path_factory):
     Windows의 expanduser는 USERPROFILE을 봄 — 둘 다. 게이트의 선호 디코더 캐시(프로세스에 하나)도 시험 앞뒤로 기본 videotoolbox로: app.launch가
     prefs를 읽어 정한 값·시험이 set_preferred_decoder로 바꾼 값이 다른 시험(다른 파일)에 남지 않게. 파일마다의 home 픽스처는 이 뒤에 돌아 HOME을 다시 바꿀 뿐 —
     무해. (mac_prefs.prefs_path를 바꿔치지 않는 이유: default_app이 from-import로 묶고 test_default_app이 default_app.prefs_path()를 직접 부름)"""
-    from yesoncheck import downscale_filter, mac_native_gate, windows_display
+    from yesoncheck import downscale_filter, mac_color, mac_native_gate, windows_display
 
+    mac_color.reset_for_tests()  # 색 변환 캐시·실패 상태도 시험 앞뒤로 처음(끔)으로
     windows_display.set_preferred(windows_display.DEFAULT_RENDERER)
     downscale_filter.set_preferred(downscale_filter.DEFAULT_FILTER)  # 축소 필터 캐시도 시험 앞뒤로 기본(Linear — 예전 그리기)으로
     home = str(tmp_path_factory.mktemp("home"))
@@ -220,6 +223,7 @@ def _isolated_prefs_and_decoder_cache(monkeypatch, tmp_path_factory):
     mac_native_gate.set_preferred_decoder("videotoolbox")
     yield
     mac_native_gate.set_preferred_decoder("videotoolbox")
+    mac_color.reset_for_tests()
     windows_display.set_preferred(windows_display.DEFAULT_RENDERER)
     downscale_filter.set_preferred(downscale_filter.DEFAULT_FILTER)
 
