@@ -26,7 +26,7 @@ from PyQt5.QtWidgets import (
 
 from yesoncheck.frame_handles import native_surface_of
 from yesoncheck.frame_utils import FrameCalculator
-from yesoncheck.mac_native_gate import native_ineligible_reason, native_wanted
+from yesoncheck.mac_native_gate import COLOR_CODECS, native_ineligible_reason, native_wanted
 from yesoncheck.movie_pipe_source import (
     PipeCaptureError, maybe_pipe_capture, movie_source_mode, pipe_eligible, probe_for_open, probe_movie,
 )
@@ -540,12 +540,13 @@ class PlayerPlaybackMixin:
         if reason is not None:
             print(f"{mac_native_source.NATIVE_LOG_PREFIX} 아님 — {reason}: {name}")
         else:
+            # 실패 뒤 이어 갈 길의 글은 try 앞에서 — 이 계산이 예외를 내도 열기 실패 알림을 가리지 않게
+            then = NATIVE_THEN_PIPE if pipe_eligible(probe, check_codec=mode != "pipe") else NATIVE_THEN_CV2
             try:
                 return mac_native_source.open_native_capture(file_path, probe)
             except mac_native_source.NativeCaptureError as e:
                 details = traceback.format_exc()
                 traceback.print_exc()
-                then = NATIVE_THEN_PIPE if pipe_eligible(probe, check_codec=mode != "pipe") else NATIVE_THEN_CV2
                 print(f"{mac_native_source.NATIVE_LOG_PREFIX} 열지 못해 {then} 계속: {name}")
                 QMessageBox.critical(self, "영상을 열 수 없음(네이티브)",
                                      f"VideoToolbox(네이티브)로 영상을 열지 못해 {then} 계속합니다: {file_path}\n"
@@ -630,7 +631,83 @@ class PlayerPlaybackMixin:
 
     def swap_movie_captures_for_decoder(self):
         """재생 디코더 설정이 바뀐 뒤(Setting 메뉴·네이티브 그리기 실패 폴백) 열린 A·B 중 **디코더가 실제로 바뀌는 영상 파일**의 캡처만 지금 유효한
-        디코더로 다시 열어 바꿔 끼움 → 다 바꿨거나 바꿀 것이 없으면 True, 한 쪽이라도 못 바꿨으면 False (스펙 2026-11-04 §5.4 ③·§7-4).
+        디코더로 다시 열어 바꿔 끼움(_swap_movie_captures) → 다 바꿨거나 바꿀 것이 없으면 True, 한 쪽이라도 못 바꿨으면 False (스펙 2026-11-04 §5.4 ③·§7-4).
+
+        후보(쪽마다 — 캡처와 파일 이름이 있는 영상; 시퀀스는 건너뜀, ffprobe 한 번 _probe_for_swap — 못 읽으면 창 1회·그 쪽 그대로·False):
+        - 네이티브 게이트를 이 창의 색 허용 코덱으로 통과(native_ineligible_reason(probe, _color_native_codecs()) — _native_or_pipe_capture와 같은 판단):
+          그런 파일만 설정에 따라 네이티브 ↔ 파이프·cv2가 갈림. 게이트 밖(색이 꺼진 창의 H.264·HDR·VFR ProRes 등)은 어느 설정에서나 같은 길이라
+          다시 열지 않음(파이프 → 파이프로 다시 열면 채운 전체 프레임 캐시만 버림).
+        - 또는 지금 캡처가 네이티브 H.264(codec이 COLOR_CODECS — 색이 걸린 창에서 연 것): 색 실패 뒤에는 게이트가 h264를 받지 않지만 ffmpeg를 고르면
+          cv2로 옮겨야 함(장부 Ruling — 아니면 ffmpeg를 골라도 H.264가 VideoToolbox에 남음).
+        YESONCHECK_MOVIE_SOURCE=cv2(킬 스위치 — ffprobe도 하지 않기로 한 모드)면 아무것도 하지 않고 True."""
+        if movie_source_mode() == "cv2":
+            return True
+        sides = []
+        ok = True
+        color_codecs = self._color_native_codecs()
+        for side in ("A", "B"):
+            cap, path = (self.cap_a, self.filename_a) if side == "A" else (self.cap_b, self.filename_b)
+            if cap is None or not path or isinstance(cap, ImageSequenceCapture):
+                continue
+            probe = self._probe_for_swap(side, path, "디코더 전환", "재생 디코더를 바꾸지 못함")
+            if probe is None:
+                ok = False
+                continue
+            if native_ineligible_reason(probe, color_codecs) is None or getattr(cap, "codec", None) in COLOR_CODECS:
+                sides.append(side)
+        swap_ok, _ = self._swap_movie_captures(sides, "디코더 전환")
+        return ok and swap_ok
+
+    def swap_movie_captures_for_color(self):
+        """(Mac) 'QuickTime과 같은 색 (Mac)'을 켜고 끈 뒤(set_quicktime_color ④) 열린 H.264를 그 자리에서 바꿔 끼움 — 켜면 cv2 → VideoToolbox 네이티브,
+        끄면 네이티브 → cv2(_swap_movie_captures) → (다 바꿨거나 바꿀 것이 없으면 True, 바꿔 끼운 쪽 튜플).
+        색과 무관하게 길이 정해지는 것(ProRes — 색이 꺼져도 네이티브, 시퀀스, 게이트 밖 H.264)은 건드리지 않음 — ProRes·시퀀스는 ffprobe도 없음.
+        H.264를 네이티브로 열 수 없는 창이면 아무것도 하지 않고 (True, ()): YESONCHECK_MOVIE_SOURCE=cv2·재생 디코더 ffmpeg(native_wanted 거짓)·
+        GL 스트림 아이템이 아닌 창 — 열기 길(_native_or_pipe_capture)이 어느 쪽이든 cv2로 엶.
+        후보(want = 지금 이 창이 H.264를 네이티브로 여는가 — _color_native_codecs):
+        - 지금 캡처가 네이티브 H.264이고 not want(끔) → 후보(ffprobe 없음 — 캡처가 코덱을 앎)
+        - 지금 캡처가 cv2이고 want(켬) → ffprobe 한 번(_probe_for_swap — 못 읽으면 창 1회·그 쪽 그대로·False), 코덱이 h264이고 색 허용 코덱으로 게이트를
+          통과하면 후보(통과 못 하는 H.264 — VFR 등 — 는 켜도 cv2라 다시 열지 않음)
+        색 실패(걸쇠) 길에서는 부르지 않음(장부 Ruling — 네이티브인 채 변환 없이 그림)."""
+        if movie_source_mode() == "cv2" or not native_wanted() or not self.videoWidget.video_item_stream:
+            return True, ()
+        want = bool(self._color_native_codecs())
+        sides = []
+        ok = True
+        for side in ("A", "B"):
+            cap, path = (self.cap_a, self.filename_a) if side == "A" else (self.cap_b, self.filename_b)
+            if cap is None or not path:
+                continue
+            if getattr(cap, "codec", None) in COLOR_CODECS:
+                if not want:
+                    sides.append(side)
+            elif isinstance(cap, cv2.VideoCapture) and want:
+                probe = self._probe_for_swap(side, path, "색 전환", "QuickTime 색으로 바꾸지 못함")
+                if probe is None:
+                    ok = False
+                elif probe.codec in COLOR_CODECS and native_ineligible_reason(probe, COLOR_CODECS) is None:
+                    sides.append(side)
+        swap_ok, swapped = self._swap_movie_captures(sides, "색 전환")
+        return ok and swap_ok, tuple(swapped)
+
+    def _probe_for_swap(self, side, path, label, title):
+        """바꿔 끼울지 가르는 ffprobe 한 번(probe_movie — 전환은 드문 일이라 열 때의 probe를 쥐고 있지 않고 다시 읽음) → MovieProbe, 또는 None:
+        ffprobe가 파일을 못 읽으면(RuntimeError — NAS 끊김·깨진 파일) 열기 실패와 같게 기록(`[재생] <label>: …` + 트레이스백)·오류 창(title) 1회 —
+        그 쪽은 옛 캡처 그대로. 그 밖의 예외(ToolNotFoundError·probe 해석 오류 — 코드·빌드 쪽)는 잡지 않음."""
+        try:
+            return probe_movie(path)
+        except RuntimeError as e:  # ffprobe 종료 코드 ≠ 0 — 파일 쪽 문제 (probe_for_open과 같은 경계)
+            details = traceback.format_exc()
+            print(f"[재생] {label}: ffprobe가 {side}를 읽지 못해 지금 캡처 그대로 둠: {path}")
+            traceback.print_exc()
+            QMessageBox.critical(self, title,
+                                 f"{label} — 영상 {side}를 ffprobe로 확인하다 실패해 지금 캡처 그대로 둡니다 "
+                                 f"(새 설정은 다음에 열 때부터): {path}\n이유: {type(e).__name__}: {e}\n\n{details}")
+            return None
+
+    def _swap_movie_captures(self, sides, label):
+        """고른 쪽(sides — "A"·"B")의 캡처를 지금 설정으로 다시 열어 바꿔 끼움 → (못 연 쪽이 없으면 True, 바꿔 끼운 쪽 목록).
+        디코더 전환(swap_movie_captures_for_decoder)과 색 전환(swap_movie_captures_for_color)이 함께 씀 — label은 기록 줄의 머리.
 
         왜 open_file을 쓰지 않나(builder check): open_file은 새 미디어를 여는 길이라 OCR 상태를 지우고(reset_ocr_state — 돌아가는 분석을 멈추고
         검토 창을 닫고 저장 안 한 결과를 버림), 주석을 다시 읽고, 소리를 다시 setMedia하고, 줌을 처음 맞춤으로(initial_fit) 되돌리고, 재생을
@@ -638,55 +715,29 @@ class PlayerPlaybackMixin:
         캡처만 바꾸고 filename_*·mediaPlayer·annotation_store·OCR 상태·videoWidget.initial_fit·와이프 체크/축/위치·is_playlist_playing은 건드리지 않는다.
 
         차례:
-        1. YESONCHECK_MOVIE_SOURCE=cv2(킬 스위치 — 디코더 설정이 쓰이지 않고 ffprobe도 하지 않기로 한 모드)면 아무것도 하지 않고 True.
-        2. 쪽마다(A, B — 캡처와 파일 이름이 있는 쪽): 시퀀스(ImageSequenceCapture)는 건너뜀, 영상이면 ffprobe 한 번(probe_movie — 전환은 드문
-           일이라 열 때의 probe를 쥐고 있지 않고 다시 읽음)으로 네이티브 게이트(native_ineligible_reason — _native_or_pipe_capture와 같은 함수)를
-           통과하는 쪽만 고름: 그런 파일만 설정에 따라 네이티브 ↔ 파이프가 갈리고, 게이트 밖(h264·HDR·VFR ProRes 등)은 어느 설정에서나 같은 길이라
-           다시 열지 않음(파이프 → 파이프로 다시 열면 채운 전체 프레임 캐시만 버림) — 그대로, 성공으로 셈.
-           ffprobe가 파일을 못 읽으면(RuntimeError — NAS 끊김·깨진 파일) 열기 실패와 같게: 기록(트레이스백)·오류 창 1회, 그 쪽은 옛 캡처 그대로, False.
-           그 밖의 예외(ToolNotFoundError·probe 해석 오류 — 코드·빌드 쪽)는 잡지 않음.
-        3. 고른 쪽이 없으면 끝 — 재생·캐시·프레임 무엇도 건드리지 않음.
-        4. 지금 번호(get_current_frame_index — A의 자리가 플레이어의 자리)와 B의 자리(다음에 읽을 번호, 그리고 B가 읽어 둔 프레임이 있는지)를 한 번
+        1. 고른 쪽이 없으면 끝 — 재생·캐시·프레임 무엇도 건드리지 않음.
+        2. 지금 번호(get_current_frame_index — A의 자리가 플레이어의 자리)와 B의 자리(다음에 읽을 번호, 그리고 B가 읽어 둔 프레임이 있는지)를 한 번
            기억: B는 A와 몇 장 어긋나 있을 수 있음(2026-11-20 전에는 ←→가 A만 움직였음 — 지금은 B도 함께; 그래도 큰 B를 끄는 동안·B를 따로
            옮긴 때·B가 A보다 짧을 때는 어긋남).
-           재생 중이었으면 pause_video로 멈춤: 새 캡처를 여는 동안 뜰 수 있는 창(네이티브 실패 → 파이프로 계속, 열기 실패)의 이벤트 루프에서 재생
+           재생 중이었으면 pause_video로 멈춤: 새 캡처를 여는 동안 뜰 수 있는 창(네이티브 실패 → 파이프·cv2로 계속, 열기 실패)의 이벤트 루프에서 재생
            틱이 진행하지 않게, 그리고 끝의 play_video가 다시 켤 수 있게(play_video는 타이머가 돌고 있으면 아무것도 안 함). 소리도 함께 멈췄다가
            play_video가 그 번호에 맞춰 이어 줌.
-        5. 쪽마다 _open_movie_capture(path) — 지금 유효한 디코더로(_native_or_pipe_capture의 native_wanted()가 바뀐 캐시를 봄; 열기 규칙은 그대로).
+        3. 쪽마다 _open_movie_capture(path) — 지금 설정으로(_native_or_pipe_capture가 바뀐 디코더 캐시·색 설정을 봄; 열기 규칙은 그대로).
            None이면(창은 _open_movie_capture가 띄웠음) 그 쪽은 옛 캡처·프레임 그대로, False. 열렸으면 캡처를 바꾸고(새 B는 옛 B의 자리로 옮겨 둠 —
            새 캡처는 0번에서 시작) 옛 캡처는 release, 프레임은 None — 옛 프레임은 다시 쓰지 않음(실패한 GL 길을 가리키는 네이티브 프레임일 수 있음).
-        6. 한 쪽이라도 바꿨으면: 드래그 미리보기 캐시를 비움(clear_cache — 옛 디코더가 준 RGB 사본; 디코더마다 픽셀이 조금 다르므로 섞지 않음),
+           바꾼 쪽마다 기록 `[재생] <label>: <쪽> 캡처 바꿔 끼움 — <이름> (<번호>번)`과 _color_note_opened.
+        4. 한 쪽이라도 바꿨으면: 드래그 미리보기 캐시를 비움(clear_cache — 옛 디코더가 준 RGB 사본; 디코더마다 픽셀이 조금 다르므로 섞지 않음),
            [측정] 기록을 줄 없이 닫음(_measure_run = None — 도중에 멈춘 Play처럼; 한 줄이 두 디코더에 걸치지 않게), seek_to_frame(번호 + 1) 한 번
            (seek_to_frame은 1부터 셈 — 같은 A 프레임을 새 캡처에서 다시 읽음; 와이프면 B도 그 번호로 맞춤). 그 뒤 B를 원래 자리로: B가 읽어 둔 프레임이
            있었고 (와이프인데 그 번호가 A와 달랐거나 — 탐색이 B를 A에 맞춰 버림 — 와이프가 아닌데 B를 바꿔 끼웠으면 — 새 B에는 프레임이 없음)
            B의 그 번호를 한 번 읽어(set + read → process_frame — 플레이어가 B를 읽는 길) frame_b로 두고, 와이프면 update_frame으로 그 쌍을 다시 그림.
-           그래서 A·B의 어긋남·다음 재생 틱의 B 번호가 바꾸기 전과 같음(B를 바꾸지 않은 h264여도).
-        7. 재생 중이었으면 play_video로 이어 재생(새 [측정] 기록은 여기서) — 바꾸지 못한 쪽이 있어도 보던 영상은 이어 감.
-        스크롤 범위(positionScroll)는 다시 정하지 않음: 네이티브 게이트가 파이프 게이트 ①~⑥을 포함하므로 같은 파일의 네이티브·파이프 캡처는 같은
+           그래서 A·B의 어긋남·다음 재생 틱의 B 번호가 바꾸기 전과 같음(B를 바꾸지 않았어도).
+        5. 재생 중이었으면 play_video로 이어 재생(새 [측정] 기록은 여기서) — 바꾸지 못한 쪽이 있어도 보던 영상은 이어 감.
+        스크롤 범위(positionScroll)는 다시 정하지 않음: 네이티브 게이트가 파이프 게이트 ②~⑥을 포함하므로 같은 파일의 네이티브·파이프·cv2 캡처는 같은
         probe의 nb_frames를 알림."""
-        if movie_source_mode() == "cv2":
-            return True
-        sides = []
-        ok = True
-        for side in ("A", "B"):
-            cap, path = (self.cap_a, self.filename_a) if side == "A" else (self.cap_b, self.filename_b)
-            if cap is None or not path or isinstance(cap, ImageSequenceCapture):
-                continue
-            try:
-                probe = probe_movie(path)
-            except RuntimeError as e:  # ffprobe 종료 코드 ≠ 0 — 파일 쪽 문제 (probe_for_open과 같은 경계)
-                details = traceback.format_exc()
-                print(f"[재생] 디코더 전환: ffprobe가 {side}를 읽지 못해 지금 캡처 그대로 둠: {path}")
-                traceback.print_exc()
-                QMessageBox.critical(self, "재생 디코더를 바꾸지 못함",
-                                     f"재생 디코더를 바꾸려고 영상 {side}를 ffprobe로 확인하다 실패해 지금 캡처 그대로 둡니다 "
-                                     f"(새 설정은 다음에 열 때부터): {path}\n이유: {type(e).__name__}: {e}\n\n{details}")
-                ok = False
-                continue
-            if native_ineligible_reason(probe) is None:
-                sides.append(side)
         if not sides:
-            return ok
+            return True, []
+        ok = True
         index = self.get_current_frame_index()
         b_next = int(self.cap_b.get(cv2.CAP_PROP_POS_FRAMES)) if self.cap_b is not None else 0
         b_shown = self.frame_b is not None and b_next >= 1  # B가 읽어 둔 프레임 — 그 번호는 b_next - 1
@@ -707,8 +758,8 @@ class PlayerPlaybackMixin:
                 old_cap, self.cap_b, self.frame_b = self.cap_b, new_cap, None
             old_cap.release()
             swapped.append(side)
-            print(f"[재생] 디코더 전환: {side} 캡처 바꿔 끼움 — {os.path.basename(path)} ({index}번)")
-            self._color_note_opened(side, path, new_cap)  # (Mac) QuickTime 색 — 새 디코더에서 변환이 걸리는지·기준을 기록
+            print(f"[재생] {label}: {side} 캡처 바꿔 끼움 — {os.path.basename(path)} ({index}번)")
+            self._color_note_opened(side, path, new_cap)  # (Mac) QuickTime 색 — 새 캡처에서 변환이 걸리는지·기준을 기록
         if swapped:
             self.clear_cache()
             self._measure_run = None
@@ -722,7 +773,7 @@ class PlayerPlaybackMixin:
                     self.update_frame()
         if was_playing:
             self.play_video()
-        return ok
+        return ok, swapped
 
     def process_frame(self, frame, gpu=True):
         """캡처 프레임을 화면용으로: BGR → RGB(use_gpu면 고른 GPU 백엔드로). 네이티브 프레임(IOSurface 위 BGRX — frame_handles)은 그대로

@@ -14,7 +14,7 @@
   표면이 옛 모니터의 색공간 표지를 단 채 남으면 macOS가 변환을 한 번 더 걺; NSWindow.setColorSpace_는 쓰지 않음). 멈춘 화면을
   다른 모니터로 옮겨도 옛 모니터의 색이 남지 않게 — 같은 모니터 안에서는 다시 그리지 않음).
 - retranslate_settings_menus 끝: _sync_color_menu (툴팁은 상태에 따라 바뀌어 여기서 다시 넣음).
-- open_file(성공 길 — show_file_names 바로 앞)·swap_movie_captures_for_decoder(바꿔 끼운 쪽마다): _color_note_opened — 켜져 있는데 변환이 안 걸리는
+- open_file(성공 길 — show_file_names 바로 앞)·_swap_movie_captures(디코더·색 전환에서 바꿔 끼운 쪽마다): _color_note_opened — 켜져 있는데 변환이 안 걸리는
   영상(이미지 시퀀스·네이티브가 아닌 영상)을 기록으로 드러내고, 걸리는 영상은 그 기준을 기록. 꺼진 길은 검사 하나뿐(그 밖의 호출 0).
 
 색 실패는 큰 소리 폴백: 아이템이 이미 기록·오류 창 1회·변환 없는 다시 그리기를 했으므로 여기서는 이 창(프로세스)을 실패로 표시(mac_color.fail_session —
@@ -112,8 +112,11 @@ class PlayerColorMixin:
         """메뉴에서 고른 켬/끔을 prefs.json에 저장하고 이 창에 바로 적용 (이미 열린 다른 창은 다음에 켤 때부터). macOS 밖은 RuntimeError.
         ① 저장 — 파일이 이미 그 값이면 쓰지 않음, 파일 값이 불리언이 아니면 트레이스백 뒤 고른 값으로 고침; 실패(깨진 파일·쓰기·잠금 시간 초과)면
            트레이스백 + 창 1회 + 메뉴를 되돌리고 끝(캐시 그대로 — 저장하지 못한 설정을 이 창에만 몰래 적용하지 않음)
-        ② 캐시(출처 prefs.json), 켬이면 이 창의 실패를 지우고 아이템의 색 걸쇠를 풂(다시 시도) ③ 기록 한 줄 ④ 켬이면 열린 A·B마다 열 때 기록
-        ⑤ 스트림 아이템을 다시 그림 ⑥ 메뉴를 맞춤."""
+        ② 캐시(출처 prefs.json), 켬이면 이 창의 실패를 지우고 아이템의 색 걸쇠를 풂(다시 시도) ③ 기록 한 줄
+        ④ 열린 H.264를 그 자리에서 바꿔 끼움(swap_movie_captures_for_color — 켜면 네이티브로, 끄면 cv2로; 번호·재생·와이프 B 자리 유지). 예상 못 한
+           예외는 메뉴 슬롯 밖으로 내보내지 않고 기록 + 오류 창(report_from_handler) — 설정은 이미 저장·적용됨. 못 바꾼 쪽이 있으면(창은 그 길이 띄웠음)
+           기록 한 줄 ⑤ 켬이면 열린 A·B마다 열 때 기록 — ④에서 바꾼 쪽은 바꿔 끼움이 이미 적었으므로 뺌
+        ⑥ 스트림 아이템을 다시 그림 ⑦ 메뉴를 맞춤."""
         if sys.platform != "darwin":
             raise RuntimeError(f"QuickTime과 같은 색 설정은 macOS 전용입니다 (이 시스템: {sys.platform})")
         try:
@@ -136,9 +139,16 @@ class PlayerColorMixin:
             if stream:
                 self.videoWidget.video_item.reset_color_failure()
         print(f"{LOG_PREFIX} 설정: {'켬' if enabled else '끔'} (Settings 메뉴)", flush=True)
+        swapped = ()
+        try:
+            ok, swapped = self.swap_movie_captures_for_color()
+            if not ok:
+                print(f"{LOG_PREFIX} 바꿔 끼우지 못한 쪽이 있음 — 그 쪽은 다음에 열 때부터", flush=True)
+        except BaseException:  # 메뉴 슬롯 안 — 내보내면 PyQt5가 프로세스를 끝냄
+            error_window.report_from_handler(LOG_PREFIX, "열린 H.264를 바꿔 끼우다 오류가 났습니다")
         if enabled:
             for side, cap, path in (("A", self.cap_a, self.filename_a), ("B", self.cap_b, self.filename_b)):
-                if cap is not None and path:
+                if cap is not None and path and side not in swapped:
                     self._color_note_opened(side, path, cap)
         if stream:
             self.videoWidget.video_item.update()
@@ -271,17 +281,19 @@ class PlayerColorMixin:
         except BaseException:
             error_window.report_from_handler(LOG_PREFIX, "색 변환 실패를 받아 이 창을 변환 없이 그리도록 바꾸다 오류가 났습니다")
 
+    def _color_applies(self) -> bool:
+        """이 창에서 색 변환이 지금 걸리는가 — macOS이고 mac_color.active()(이 창이 색에 실패했으면 거짓)이고 GL 스트림 아이템 창."""
+        return sys.platform == "darwin" and mac_color.active() and self.videoWidget.video_item_stream
+
     def _color_native_codecs(self) -> tuple[str, ...]:
-        """(열 때 — player_playback._native_or_pipe_capture) 이 창에서 색 때문에 네이티브로 더 여는 코덱(mac_native_gate ⑦′): macOS이고 색 변환이 지금
-        걸리고(mac_color.active() — 이 창이 색에 실패했으면 거짓) GL 스트림 아이템 창이면 COLOR_CODECS, 아니면 () — 꺼진 창의 H.264는 지금 그대로 cv2."""
-        if sys.platform == "darwin" and mac_color.active() and self.videoWidget.video_item_stream:
-            return COLOR_CODECS
-        return ()
+        """(열 때 — player_playback._native_or_pipe_capture, 바꿔 끼움의 후보) 이 창에서 색 때문에 네이티브로 더 여는 코덱(mac_native_gate ⑦′):
+        색 변환이 지금 걸리면(_color_applies) COLOR_CODECS, 아니면 () — 꺼진 창의 H.264는 지금 그대로 cv2."""
+        return COLOR_CODECS if self._color_applies() else ()
 
     def _color_note_opened(self, side: str, path: str, cap) -> None:
         """(열 때·디코더 바꿔 끼운 뒤) 색 변환이 걸려 있으면 이 쪽이 어떻게 그려지는지 기록 한 줄 — 걸리지 않는 영상(이미지 시퀀스·네이티브가
         아닌 영상)도 드러냄. 기준을 정하지 못하면(color_basis 예외) 트레이스백 + 오류 창 1회 + 이 창을 색 실패로. 꺼진 길은 이 검사 하나뿐."""
-        if not (sys.platform == "darwin" and mac_color.active() and self.videoWidget.video_item_stream):
+        if not self._color_applies():
             return
         name = os.path.basename(path)
         if not hasattr(cap, "color_basis"):
