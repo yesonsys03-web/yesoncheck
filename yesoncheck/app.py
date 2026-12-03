@@ -322,7 +322,13 @@ def start_color_prebuild():
     if sys.platform != "darwin" or not mac_color.active():
         return None
     from yesoncheck import mac_colorsync  # 켜져 있을 때만 부름 — 끄면(Windows 포함) 스레드도 PyObjC 로드도 없음
-    thread = mac_color.LUTS.start_prebuild(mac_colorsync.prebuild_default)
+    # H.264를 네이티브로 열 수 있는 창이면 LUT를 다 만든 뒤 같은 스레드에서 디코더 미리 깨우기(mac_decoder_warmup — 모듈도 그때만 부름).
+    # after는 넘길 때만 키워드로 — 넘길 것이 없으면 예전 호출 그대로
+    if movie_pipe_source.movie_source_mode() != "cv2" and mac_native_gate.native_wanted():
+        from yesoncheck import mac_decoder_warmup
+        thread = mac_color.LUTS.start_prebuild(mac_colorsync.prebuild_default, after=mac_decoder_warmup.run_in_background)
+    else:
+        thread = mac_color.LUTS.start_prebuild(mac_colorsync.prebuild_default)
     print(f"{mac_color.LOG_PREFIX} LUT 미리 만들기 시작", flush=True)
     return thread
 

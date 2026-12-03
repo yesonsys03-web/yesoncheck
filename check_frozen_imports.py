@@ -271,6 +271,18 @@ def mac_required_missing(skipped, platform=None):
     return [line for line in skipped if line.split(" ", 1)[0] in MAC_REQUIRED]
 
 
+MAC_BUNDLE_DATA = (os.path.join("decoder_warmup", "h264_warmup.mov"),)  # Mac 앱이 꼭 가져야 하는 데이터 파일 — H.264 디코더 미리 깨우기 클립(spec)
+
+
+def bundle_data_missing(files, platform=None):
+    """frozen_contents의 파일 목록(normcase한 상대 경로)에 없는 꼭 필요한 데이터 파일 — macOS 앱만 봄 (Windows 빌드에는 넣지 않음).
+
+    지금은 H.264 미리 깨우기 클립 하나: 빠지면 깨우기가 실패 기록만 남기고 넘어가(최적화일 뿐) 빌드 앱에서 조용히 느려지므로 여기서 잡음."""
+    if (platform or sys.platform) != "darwin":
+        return []
+    return [name for name in map(os.path.normcase, MAC_BUNDLE_DATA) if name not in files]
+
+
 def exercise_app():
     """앱이 실행 중에 거치는 경로를 소스 환경에서 실행합니다."""
     sys.path.insert(0, PROJECT_ROOT)
@@ -486,6 +498,10 @@ def main():
 
     modules, files = frozen_contents(bundle)
     missing = []
+    # 데이터 파일: 검사하는 묶음이 Mac 앱(.app — frozen_contents가 Mac에서 읽는 Contents/Info.plist)일 때만
+    mac_bundle = os.path.isfile(os.path.join(bundle, "Contents", "Info.plist"))
+    missing += [f"{name} (앱에 데이터 파일 없음 — tools/make_h264_warmup_clip.py·spec)"
+                for name in bundle_data_missing(files, platform="darwin" if mac_bundle else "other")]
     aliases = []  # (이름, 앱에 있는 실제 이름) — 별칭으로 통과시킨 모듈은 모두 출력함
     for name, mod in sorted(used.items()):
         # 별칭 등록(requests.packages.urllib3 → urllib3 등)은 같은 객체가 실제 이름으로 검사되므로 건너뜀

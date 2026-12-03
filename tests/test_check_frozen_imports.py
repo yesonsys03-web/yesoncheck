@@ -402,3 +402,25 @@ def test_native_decode_exercise_really_decodes():
     pytest.importorskip("AVFoundation", reason="PyObjC 없음 — 진짜 네이티브 디코드는 Mac lock을 설치한 환경(두 Mac CI job)에서")
     result = cfi.exercise_native_decode()
     assert re.fullmatch(rf"네이티브 디코드: VideoToolbox 3장 {NATIVE_WIDTH}×{NATIVE_HEIGHT} 32BGRA \(hw=(yes|no|\?)\)", result), result
+
+
+WARMUP_CLIP = os.path.normcase(os.path.join("decoder_warmup", "h264_warmup.mov"))
+
+
+def test_bundle_data_missing_on_mac_and_not_elsewhere():
+    """Mac 앱은 H.264 미리 깨우기 클립(spec의 decoder_warmup)이 있어야 함 — 빠지면 그 이름. Windows 빌드에는 넣지 않으므로 보지 않음."""
+    assert cfi.bundle_data_missing(set(), platform="darwin") == [WARMUP_CLIP]
+    assert cfi.bundle_data_missing({WARMUP_CLIP}, platform="darwin") == []
+    assert cfi.bundle_data_missing(set(), platform="win32") == []
+
+
+def test_main_fails_when_the_warmup_clip_is_missing(monkeypatch, capsys, tmp_path):
+    """main()은 Mac 앱(.app — Contents/Info.plist)에서 클립이 빠지면 누락으로 실패(종료 코드 1)하고 그 이름을 출력."""
+    bundle = tmp_path / "YesonCheck_Autocut_Intel.app"
+    (bundle / "Contents").mkdir(parents=True)
+    (bundle / "Contents" / "Info.plist").write_bytes(b"")
+    monkeypatch.setattr(sys, "argv", ["check_frozen_imports.py", str(bundle)])
+    monkeypatch.setattr(cfi, "exercise_app", lambda: (["Seq 02A"], [0, 30, 60], [], ["tga", "exr"], cfi.NATIVE_SKIPPED))
+    monkeypatch.setattr(cfi, "frozen_contents", lambda bundle: (set(), set()))
+    assert cfi.main() == 1
+    assert WARMUP_CLIP in capsys.readouterr().out

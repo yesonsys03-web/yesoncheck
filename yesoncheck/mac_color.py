@@ -63,6 +63,7 @@ TRANSFER_KEY = "CVImageBufferTransferFunction"
 VALUE_709 = "ITU_R_709_2"
 PREBUILD_THREAD_NAME = "color-lut-prebuild"
 PREBUILD_FAILED_LOG = f"{LOG_PREFIX} LUT 미리 만들기 실패"
+PREBUILD_AFTER_FAILED_LOG = f"{LOG_PREFIX} LUT 미리 만들기 뒤 일 실패"
 
 _preferred = (False, SOURCE_DEFAULT)  # 프로세스 캐시 (켬/끔, 출처) — app이 시작 때 정하고 Settings 메뉴가 바꿈
 _failed = None  # 이 창이 색 변환에 실패한 사유 (없으면 None) — 설정 파일은 건드리지 않음
@@ -256,8 +257,10 @@ class LutCache:
         self.put(key, lut)
         return lut, ms
 
-    def start_prebuild(self, job: Callable[["LutCache"], None]) -> threading.Thread:
-        """job(self)을 데몬 스레드에서 부름. 스레드를 띄우기 전에 '도는 중'으로 표시해 그 사이의 get이 기다리게 한다. 이미 돌고 있으면 RuntimeError."""
+    def start_prebuild(self, job: Callable[["LutCache"], None], after: Callable[[], None] | None = None) -> threading.Thread:
+        """job(self)을 데몬 스레드에서 부름. 스레드를 띄우기 전에 '도는 중'으로 표시해 그 사이의 get이 기다리게 한다. 이미 돌고 있으면 RuntimeError.
+        after(있으면)는 '끝남'을 알린 **뒤** 같은 스레드에서 부름(get이 기다리지 않음 — 디코더 미리 깨우기), job이 실패해도 부름. after의 예외는
+        PREBUILD_AFTER_FAILED_LOG + 트레이스백(stderr)으로 남기고 스레드 밖으로 내보내지 않음(prebuild_error는 job의 것 그대로)."""
         with self._lock:
             if not self._done.is_set():
                 raise RuntimeError("LUT 미리 만들기가 이미 돌고 있습니다")
@@ -266,7 +269,7 @@ class LutCache:
             self._error_pending = False
             generation, done = self._generation, self._done
             thread = self._thread = threading.Thread(
-                target=self._run_prebuild, args=(job, generation, done), name=PREBUILD_THREAD_NAME, daemon=True)
+                target=self._run_prebuild, args=(job, generation, done, after), name=PREBUILD_THREAD_NAME, daemon=True)
         try:
             thread.start()
         except BaseException:
@@ -274,7 +277,8 @@ class LutCache:
             raise
         return thread
 
-    def _run_prebuild(self, job: Callable[["LutCache"], None], generation: int, done: threading.Event) -> None:
+    def _run_prebuild(self, job: Callable[["LutCache"], None], generation: int, done: threading.Event,
+                      after: Callable[[], None] | None = None) -> None:
         try:
             job(self)
         except BaseException as error:  # 스레드 밖으로 내보내지 않음 — 기록하고 다음 get이 올린다
@@ -286,6 +290,12 @@ class LutCache:
             with self._lock:
                 self._detached.discard(threading.current_thread())
             done.set()  # 어떻게 끝나든 기다리는 쪽을 푼다
+        if after is None:
+            return
+        try:
+            after()  # done 뒤 — get은 이것을 기다리지 않음
+        except BaseException as error:  # 스레드 밖으로 내보내지 않음 — 크게 기록만
+            sys.stderr.write(PREBUILD_AFTER_FAILED_LOG + "\n" + "".join(traceback.format_exception(error)))
 
     def clear(self) -> None:
         """사전·실패 기록을 비움. 도는 미리 만들기가 있으면 기다리지 않고 떼어 냄 — 그 스레드는 끝나도 이 캐시를 바꾸지 않고, 기다리던 get은 풀린다."""

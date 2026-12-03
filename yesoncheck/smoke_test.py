@@ -133,6 +133,15 @@ def manual_written(folder):
     return {"path": path, "bytes": size, "images": len(manual_html.image_names()) * len(manual_html.IMAGE_LANGUAGES)}
 
 
+def decoder_warmup():
+    """(Mac) H.264 디코더 미리 깨우기를 실제로 — 빌드한 앱에 클립(spec의 decoder_warmup)이 있고 VideoToolbox가 한 장 디코드하는지 → 기록할 내용.
+    앱 안에서는 실패가 기록 한 줄뿐(최적화)이라 여기서 크게 드러나게: 클립이 없거나 못 열면 그 예외 그대로."""
+    from yesoncheck import mac_decoder_warmup
+
+    path = mac_decoder_warmup.clip_path()
+    return {"clip": path, "ms": round(mac_decoder_warmup.warm_up(), 1)}
+
+
 def prores_pipe_open(workdir):
     """ProRes 영상을 open_any_capture로 열면 ffmpeg 파이프 캡처(FFmpegPipeCapture)가 오고 읽기·탐색·닫기가 되는지 → 기록할 내용.
 
@@ -657,6 +666,8 @@ def run(workdir):
         check("병합", merge)
         check("주석 내보내기", annotation_export)
     check("ProRes 파이프 열기", lambda: prores_pipe_open(workdir))
+    if sys.platform == "darwin":
+        check("H.264 디코더 미리 깨우기", decoder_warmup)
     check("사용법 매뉴얼", lambda: manual_written(os.path.join(out_dir, "manual")))
     check("OCR", ocr)
     check("애니매틱2 (TransNetV2)", animatic2)

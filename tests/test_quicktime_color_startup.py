@@ -175,3 +175,39 @@ def test_launch_rejects_bad_toggle(monkeypatch, qapp):
     monkeypatch.setenv("YESONCHECK_MAC_COLOR", "maybe")
     with pytest.raises(ValueError, match="YESONCHECK_MAC_COLOR"):
         app.launch(["yc"])
+
+
+@pytest.mark.parametrize("native_env, source_env, warm", [(None, None, True), ("off", None, False), (None, "cv2", False)])
+def test_prebuild_passes_warmup_only_when_native_wanted(monkeypatch, auto, native_env, source_env, warm):
+    """색이 켜져 있고 H.264를 네이티브로 열 수 있는 창(native_wanted·파이프 모드가 cv2 아님)만 LUT 미리 만들기 뒤에 디코더 미리 깨우기를 넘김."""
+    for name, value in (("YESONCHECK_MAC_NATIVE", native_env), ("YESONCHECK_MOVIE_SOURCE", source_env)):
+        if value is None:
+            monkeypatch.delenv(name, raising=False)
+        else:
+            monkeypatch.setenv(name, value)
+    started = []
+    def fake(job, after=None):
+        started.append((job, after))
+        return threading.Thread()
+    monkeypatch.setattr(mac_color.LUTS, "start_prebuild", fake)
+    monkeypatch.setattr(sys, "platform", "darwin")
+    mac_color.set_preferred(True, mac_color.SOURCE_PREFS)
+    from yesoncheck import mac_colorsync
+    assert app.start_color_prebuild() is not None
+    [(job, after)] = started
+    assert job is mac_colorsync.prebuild_default
+    if warm:
+        from yesoncheck import mac_decoder_warmup
+        assert after is mac_decoder_warmup.run_in_background
+    else:
+        assert after is None
+
+
+def test_prebuild_off_does_not_import_the_warmup_module():
+    """끄면 깨우기 모듈도 불러지지 않음 (새 프로세스 — 이 프로세스의 다른 시험이 이미 불렀을 수 있음)."""
+    code = ("import sys; from yesoncheck import app; t = app.start_color_prebuild(); "
+            "print('RESULT', t is None, 'yesoncheck.mac_decoder_warmup' in sys.modules)")
+    env = dict(os.environ, YESONCHECK_MAC_COLOR="off")
+    env.pop("YESONCHECK_MAC_NATIVE", None)
+    result = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, env=env, check=True)
+    assert [line for line in result.stdout.splitlines() if line.startswith("RESULT")][-1] == "RESULT True False"

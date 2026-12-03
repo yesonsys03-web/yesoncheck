@@ -104,6 +104,7 @@ def test_module_imports_without_qt_or_pyobjc():
 
 # ---- 색 기준 고르기·LUT 캐시 (Task 2) ----
 import threading
+import time
 import numpy as np
 from yesoncheck.mac_color import LutCache, LutKey, ColorConversionError
 
@@ -274,3 +275,33 @@ def test_hdr_video_display(builtin, vendor, edr, hdr):
 ])
 def test_screen_basis_key(key, hdr, expected):
     assert mac_color.screen_basis_key(key, hdr) == expected
+
+
+def test_get_does_not_wait_for_after_hook():
+    """after(디코더 미리 깨우기)는 done.set() 뒤에 돎 — 미리 만든 열쇠의 get은 after가 끝나기를 기다리지 않고, prebuilding()도 거짓."""
+    cache, gate, key = LutCache(), threading.Event(), LutKey("K", 1)
+    entered = threading.Event()
+    def after():
+        entered.set(); gate.wait(5)
+    thread = cache.start_prebuild(lambda c: c.put(key, lut(6)), after=after)
+    try:
+        assert entered.wait(5)
+        started = time.monotonic()
+        got, ms = cache.get(key, lambda: pytest.fail("미리 만든 LUT를 다시 만듦"), wait_s=5)
+        assert time.monotonic() - started < 1.0
+        assert ms is None and int(got[0, 0, 0, 0]) == 6 and not cache.prebuilding()
+    finally:
+        gate.set(); thread.join(5)
+
+
+def test_after_hook_failure_is_contained(capsys):
+    """job이 실패해도 after는 불림. after의 예외는 스레드 밖으로 나가지 않고 기록 + 트레이스백, prebuild_error는 job의 것 그대로."""
+    cache, called = LutCache(), []
+    def after():
+        called.append(True); 1 / 0
+    cache.start_prebuild(lambda c: 1 / 0, after=after).join(5)
+    err = capsys.readouterr().err
+    assert called == [True]
+    assert "[색] LUT 미리 만들기 실패" in err and "[색] LUT 미리 만들기 뒤 일 실패" in err and err.count("ZeroDivisionError") == 2
+    assert isinstance(cache.prebuild_error, ZeroDivisionError) and not cache.prebuilding()
+    assert mac_color.PREBUILD_AFTER_FAILED_LOG == "[색] LUT 미리 만들기 뒤 일 실패"
