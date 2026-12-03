@@ -66,7 +66,9 @@ class PlayerColorMixin:
         self._color_screen_handle = None  # screenChanged를 이은 창 핸들 (창을 보인 뒤에야 생김 — 필터가 처음 볼 때 한 번 잇음)
         self._color_surface_display = None  # 창 표면이 맞다고 아는 모니터 — 그린 모니터(아이템)와 따로 기억 (처음 판정 때 지금 모니터로)
         self._color_last_display = None  # 앞 판정의 모니터 — 바로 다시 그리기를 넘을 때만 (변환 안 하는 그림이면 Move마다 4K를 다시 그리지 않게)
-        self._color_surface_forced = False  # 다음 타이머는 모니터가 같아도 새로 만듦 (메뉴로 켠 때)
+        # 마지막 새로 만들기 뒤 모니터가 한 번이라도 바뀌었음(넘었다 되돌아온 것 포함)·메뉴로 켰음 — 다음 타이머가 어디서 멎든 한 번 새로 만듦.
+        # 멎은 때의 조건(최소화·숨김·전체화면·끔)으로 건너뛰면 그대로 남아 다음 판정(창 상태가 돌아옴 등)이 타이머를 다시 검
+        self._color_surface_dirty = False
         if sys.platform == "darwin" and self.videoWidget.video_item_stream:
             self._color_move_filter = _ColorMoveFilter(self)  # 창이 parent — 창과 함께 지워지고 참조도 쥠
             self.installEventFilter(self._color_move_filter)
@@ -152,16 +154,17 @@ class PlayerColorMixin:
                 return
             self._color_surface_display = self._color_lookup_display()
             self._color_last_display = self._color_surface_display
-            self._color_surface_forced = True
+            self._color_surface_dirty = True
             timer.start(SURFACE_REFRESH_DELAY_MS)
         except BaseException:  # 메뉴 슬롯 안 — 내보내지 않음
             error_window.report_from_handler(LOG_PREFIX, "켠 뒤 창 표면 새로 만들기를 예약하다 오류가 났습니다")
 
-    def _color_check_display(self) -> None:
+    def _color_check_display(self, screen_changed: bool = False) -> None:
         """(창이 움직임·창 핸들의 screenChanged — 색이 켜져 있을 때만) 지금 모니터를 한 번 조회(창이 속한 화면, 없으면 뷰포트 가운데)해 두 가지를 따로 가름:
         ① 아이템이 마지막으로 그린 모니터(painted_display)와 다르고 앞 판정과도 다르면 바로 다시 그림(LUT를 곧 바꿈 — 넘을 때 한 번)
-        ② '표면이 맞다고 아는 모니터'(_color_surface_display — 그린 것과 따로 기억)와 다르면 표면 새로 만들기 타이머를 (다시) 검, 타이머가 걸려 있으면
-        (옮기는 중) 같은 모니터여도 다시 걸어 멎은 뒤 한 번. 처음 판정(기억 없음)은 지금 모니터를 기억만.
+        ② 앞 판정과 모니터가 다르면(넘기 — 넘었다 되돌아오는 것도) '새로 만들 것 있음'(_color_surface_dirty)을 세우고, 그것이 서 있거나 '표면이 맞다고 아는
+        모니터'(_color_surface_display — 그린 것과 따로 기억)와 다르거나 타이머가 걸려 있으면(옮기는 중) 표면 새로 만들기 타이머를 (다시) 검 — 멎은 뒤 한 번.
+        처음 판정(기억 없음)은 Move·창 상태에서 오면 지금 모니터를 기억만(새 창의 표면은 맞음), screenChanged(screen_changed=True)에서 오면 넘기로 침.
         ②를 그린 모니터로 가르면 안 됨: 창이 넘을 때 Qt가 배율 변화로 먼저 그려 이미 새 모니터라 판정을 놓쳤음(2026-12-03 실측 — 도착 220번에 새로 만들기 85번)."""
         display = self._color_lookup_display()
         if display is None:  # 어느 모니터 위도 아님 — 그리기도 앞 모니터를 그대로 씀
@@ -170,12 +173,17 @@ class PlayerColorMixin:
         painted = item.painted_display
         if painted is not None and display != painted and display != self._color_last_display:
             item.update()  # 그린 모니터와 다름 — LUT를 곧 바꿈 (넘을 때 한 번 — 변환 안 하는 그림이면 그린 모니터가 옛 것에 머물러 Move마다가 되지 않게)
+        crossed = self._color_last_display is not None and display != self._color_last_display
         self._color_last_display = display
-        if self._color_surface_display is None:  # 처음 판정 — 새 창의 표면은 맞음: 기억만
+        if self._color_surface_display is None:
             self._color_surface_display = display
-            return
+            if not screen_changed:  # 처음 판정 — 새 창의 표면은 맞음: 기억만
+                return
+            crossed = True  # screenChanged는 정의상 넘기 — 기억한 모니터가 이미 넘어온 곳일 수 있음
+        if crossed:
+            self._color_surface_dirty = True
         timer = self._color_surface_timer
-        if timer is not None and (display != self._color_surface_display or timer.isActive()):
+        if timer is not None and (self._color_surface_dirty or display != self._color_surface_display or timer.isActive()):
             timer.start(SURFACE_REFRESH_DELAY_MS)  # 옮기는 동안 Move마다 다시 걺 — 멎은 뒤 한 번
 
     def _color_lookup_display(self):
@@ -200,7 +208,7 @@ class PlayerColorMixin:
         """(슬롯 — 창 핸들의 screenChanged) 색이 켜져 있을 때만 창 Move와 같은 판정(_color_check_display). 예외는 슬롯 밖으로 내보내지 않음."""
         try:
             if mac_color.active():
-                self._color_check_display()
+                self._color_check_display(screen_changed=True)
         except BaseException:
             error_window.report_from_handler(LOG_PREFIX, "창의 화면이 바뀐 뒤 모니터를 다시 보다 오류가 났습니다")
 
@@ -211,20 +219,21 @@ class PlayerColorMixin:
         약 3~8%). 1픽셀 바꿨다 되돌리면 표면을 다시 만들어 풀림. NSWindow.setColorSpace_는 쓰지 않음(그 값이 고정돼 모니터를 따라가지 않게 됨) — Qt만.
         색이 꺼졌거나 창이 안 보이거나 전체화면(크기 변화가 듣지 않음)·최소화면 아무것도 안 함. 예외는 타이머 슬롯 밖으로 내보내지 않음."""
         try:
-            forced, self._color_surface_forced = self._color_surface_forced, False
-            # 전체화면·최소화는 창 상태로 봄 — 이 창은 isFullScreen이라는 이름의 bool 속성(player_base)이 QWidget 메서드를 가림
+            # 전체화면·최소화는 창 상태로 봄 — 이 창은 isFullScreen이라는 이름의 bool 속성(player_base)이 QWidget 메서드를 가림.
+            # 건너뛰면 '새로 만들 것 있음'은 그대로 — 다음 판정(창 상태가 돌아옴·Move)이 타이머를 다시 검
             if not mac_color.active() or not self.isVisible() or self.windowState() & (Qt.WindowFullScreen | Qt.WindowMinimized):
                 return
             display = self._color_lookup_display()
-            if display is None or (not forced and display == self._color_surface_display):
-                return  # 되돌아왔음(넘었다 다시 옴) — 표면은 그대로 맞음
+            if display is None or (not self._color_surface_dirty and display == self._color_surface_display):
+                return  # 마지막 새로 만들기 뒤 넘기가 없었음 — 표면은 그대로 맞음
             size = self.size()
             width = size.width() - 1 if size.width() > self.minimumWidth() else size.width() + 1  # 최소 폭에서는 늘림(줄이면 Qt가 막아 그대로)
             self._color_surface_resizing = True  # 되돌린 뒤 내림 — 그사이 resizeEvent가 V 모드 컨트롤러를 옮기지 않게
+            QTimer.singleShot(0, lambda: self._color_restore_size(size))  # 바꾸기보다 먼저 — 그 뒤 무엇이 실패해도 정확히 원래 크기로 돌아옴
             self.resize(width, size.height())
             self._color_surface_display = display
+            self._color_surface_dirty = False
             print(SURFACE_REFRESH_LOG, flush=True)
-            QTimer.singleShot(0, lambda: self._color_restore_size(size))
         except BaseException:
             self._color_surface_resizing = False
             error_window.report_from_handler(LOG_PREFIX, "모니터가 바뀐 뒤 창 표면을 새로 만들다 오류가 났습니다")
@@ -301,7 +310,7 @@ class _ColorMoveFilter(QObject):
             kind = event.type()
             if kind in (QEvent.Show, QEvent.WinIdChange):  # 창 핸들이 생기거나 바뀜 — screenChanged를 이음(신호만 이음; 슬롯이 켜짐을 봄)
                 self._player._color_hook_screen_changed()
-            elif kind == QEvent.Move and mac_color.active():
+            elif kind in (QEvent.Move, QEvent.WindowStateChange) and mac_color.active():  # 창 상태가 돌아오면 Move 없이도 — 건너뛴 새로 만들기를 다시 검
                 self._player._color_check_display()
         except BaseException:
             if not self._reported:

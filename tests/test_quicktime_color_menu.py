@@ -534,8 +534,8 @@ def test_surface_refresh_error_does_not_escape(shown, monkeypatch, dialogs):
     move_window(player)
     monkeypatch.setattr(player, "resize", lambda *a: (_ for _ in ()).throw(RuntimeError("크기 바꾸기 깨짐")))
     fire_surface_timer(player)  # 타이머 슬롯 밖으로 나가면 PyQt5가 프로세스를 끝냄
-    wait_until(lambda: dialogs.criticals)
-    assert "크기 바꾸기 깨짐" in dialogs.criticals[0]
+    wait_until(lambda: len(dialogs.criticals) >= 2)  # 바꾸기·(먼저 예약한) 되돌리기 둘 다 — 이 시험 안에서 비움
+    assert all("크기 바꾸기 깨짐" in text for text in dialogs.criticals)
 
 
 @mac_only
@@ -579,7 +579,9 @@ def test_refresh_happens_even_when_the_item_already_painted_on_the_new_display(s
 
 
 @mac_only
-def test_cross_and_come_back_within_the_debounce_does_not_refresh(shown, capsys):
+def test_cross_and_come_back_within_the_debounce_refreshes_once(shown, capsys):
+    """끌다가 다른 모니터로 넘었다 타이머 전에 되돌아와도 한 번 새로 만듦 — 되돌아오는 것도 넘기(배율 변화·표면 다시 만듦)라 표면이 그 모니터의 표지로 남을
+    수 있음(끝 검토 Important — 컨트롤러 결정: 마지막 새로 만들기 뒤 모니터가 한 번이라도 바뀌었으면, 어디서 멎든 한 번)."""
     player, at, display, updates = shown
     capsys.readouterr()
     display["id"] = 88
@@ -587,7 +589,81 @@ def test_cross_and_come_back_within_the_debounce_does_not_refresh(shown, capsys)
     display["id"] = 77
     move_window(player)
     wait_ms(400)
+    assert capsys.readouterr().out.count(SURFACE_LOG) == 1
+    move_window(player)
+    wait_ms(400)
+    assert SURFACE_LOG not in capsys.readouterr().out  # 그 뒤 같은 모니터 안의 Move는 없음
+
+
+@mac_only
+def test_refresh_skipped_while_minimized_runs_when_the_window_state_returns(shown, monkeypatch, capsys):
+    """멎은 때 최소화(·숨김·전체화면)라 건너뛴 새로 만들기는 남아 있다가, Move 없이 창 상태만 돌아와도(WindowStateChange) 한 번."""
+    from PyQt5.QtCore import Qt
+    from PyQt5.QtCore import QEvent
+    from PyQt5.QtWidgets import QApplication
+    player, at, display, updates = shown
+    capsys.readouterr()
+    display["id"] = 88
+    move_window(player)
+    minimized = {"on": True}
+    monkeypatch.setattr(player, "windowState", lambda: Qt.WindowMinimized if minimized["on"] else Qt.WindowNoState)
+    wait_ms(400)
     assert SURFACE_LOG not in capsys.readouterr().out
+    minimized["on"] = False  # 최소화를 풂 — Move는 오지 않음
+    QApplication.sendEvent(player, QEvent(QEvent.WindowStateChange))
+    wait_ms(400)
+    assert capsys.readouterr().out.count(SURFACE_LOG) == 1
+    QApplication.sendEvent(player, QEvent(QEvent.WindowStateChange))
+    wait_ms(400)
+    assert SURFACE_LOG not in capsys.readouterr().out  # 한 번뿐
+
+
+@mac_only
+def test_window_state_change_with_color_off_does_nothing(shown_off, capsys):
+    from PyQt5.QtCore import Qt
+    from PyQt5.QtCore import QEvent
+    from PyQt5.QtWidgets import QApplication
+    player, at, display, updates = shown_off
+    QApplication.sendEvent(player, QEvent(QEvent.WindowStateChange))
+    wait_ms(300)
+    assert at == [] and not player._color_surface_timer.isActive() and SURFACE_LOG not in capsys.readouterr().out
+
+
+def forget_surface(player, at):
+    """아직 아무 판정도 없던 상태로 (표면 기억·앞 판정 없음)."""
+    player._color_surface_display = None
+    player._color_last_display = None
+    at.clear()
+
+
+@mac_only
+def test_first_check_from_screen_changed_is_a_crossing(moving, capsys):
+    """screenChanged는 정의상 넘기 — 아직 기억이 없을 때 처음 판정이 이것이면 '기억만'이 아니라 한 번 새로 만듦."""
+    player, at, display, updates = moving
+    mac_color.set_preferred(True, mac_color.SOURCE_PREFS)
+    player.show()
+    pump()
+    forget_surface(player, at)  # 보일 때의 Move가 먼저 판정했을 수 있음 — 처음 판정이 screenChanged인 때를 만듦
+    capsys.readouterr()
+    display["id"] = 88
+    handle = player.windowHandle()
+    handle.screenChanged.emit(handle.screen())
+    wait_ms(400)
+    assert capsys.readouterr().out.count(SURFACE_LOG) == 1
+
+
+@mac_only
+def test_first_check_from_a_move_only_remembers(moving, capsys):
+    player, at, display, updates = moving
+    mac_color.set_preferred(True, mac_color.SOURCE_PREFS)
+    player.show()
+    pump()
+    forget_surface(player, at)
+    capsys.readouterr()
+    display["id"] = 88  # 처음 판정의 모니터 — Move에서 오면 기억만
+    move_window(player)
+    wait_ms(400)
+    assert len(at) == 1 and player._color_surface_display == 88 and SURFACE_LOG not in capsys.readouterr().out and not player._color_surface_timer.isActive()
 
 
 @mac_only
@@ -715,3 +791,49 @@ def test_window_at_its_layout_minimum_grows_then_restores(shown, monkeypatch):
     assert resizes == [(w + 1, h)] and player.width() == w + 1
     pump()
     assert resizes == [(w + 1, h), (w, h)] and player.width() == w
+
+
+@mac_only
+def test_failure_right_after_the_one_pixel_change_still_restores_the_exact_size(shown, monkeypatch, dialogs):
+    """1픽셀 바꾼 직후 무엇이 실패해도 창이 1픽셀 어긋난 채 남지 않음 — 되돌리기를 바꾸기보다 먼저 예약."""
+    from PyQt5.QtCore import QSize
+    from PyQt5.QtWidgets import QMainWindow
+    from tests.test_mac_app_events import wait_until
+    player, at, display, updates = shown
+    size = player.size()
+    calls = []
+
+    def resize(*args):
+        target = args[0] if len(args) == 1 else QSize(*args)
+        QMainWindow.resize(player, target)
+        calls.append(target)
+        if len(calls) == 1:
+            raise RuntimeError("바꾼 뒤 실패")
+    monkeypatch.setattr(player, "resize", resize)
+    display["id"] = 88
+    move_window(player)
+    fire_surface_timer(player)
+    wait_until(lambda: dialogs.criticals)
+    pump()
+    assert player.size() == size and len(calls) == 2 and "바꾼 뒤 실패" in dialogs.criticals[0]
+
+
+@mac_only
+def test_skipped_refresh_after_cross_and_return_stays_pending(shown, monkeypatch, capsys):
+    """넘었다 되돌아와(지금 모니터 = 기억한 모니터) 멎은 때 최소화라 건너뛰어도 '새로 만들 것 있음'은 남음 — 창 상태가 돌아오면 한 번."""
+    from PyQt5.QtCore import QEvent, Qt
+    from PyQt5.QtWidgets import QApplication
+    player, at, display, updates = shown
+    capsys.readouterr()
+    display["id"] = 88
+    move_window(player)
+    display["id"] = 77
+    move_window(player)
+    minimized = {"on": True}
+    monkeypatch.setattr(player, "windowState", lambda: Qt.WindowMinimized if minimized["on"] else Qt.WindowNoState)
+    wait_ms(400)
+    assert SURFACE_LOG not in capsys.readouterr().out
+    minimized["on"] = False
+    QApplication.sendEvent(player, QEvent(QEvent.WindowStateChange))
+    wait_ms(400)
+    assert capsys.readouterr().out.count(SURFACE_LOG) == 1
