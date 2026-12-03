@@ -175,12 +175,15 @@ def basis_key(name: str | None, icc: bytes | None) -> str:
     raise ValueError("색 기준의 이름도 ICC 프로파일도 없습니다")
 
 
-def hdr_video_display(builtin: bool, vendor: int, edr_potential: float) -> bool:
+def hdr_video_display(builtin: bool, vendor: int, edr_potential: float, hdr_mode: bool | None = None) -> bool:
     """이 모니터에서 기본 기준 영상을 HDR 규칙(ITUR_709)으로 그릴지 — 외부(내장 아님)이고 Apple 제조가 아니고(vendor ≠ APPLE_VENDOR_ID)
-    HDR 모드로 켜져 있을 때(NSScreen의 maximumPotentialExtendedDynamicRangeColorComponentValue > 1.0)만 True.
+    HDR 모드로 켜져 있을 때만 True. 'HDR 모드'는 둘 중 하나: NSScreen의 maximumPotentialExtendedDynamicRangeColorComponentValue > 1.0,
+    또는 hdr_mode is True(비공개 CoreDisplay가 'HDR 지원이고 켜짐'이라고 함 — mac_colorsync.display_hdr_mode; False·None(알 수 없음)이면 EDR 값만).
     근거(2026-12-03, 이 Intel Mac·macOS 26.2, Digital Color Meter 'Display native values'): HDR 모드 LG(값 5.0)에서 QuickTime Player 값은
-    ITUR_709 → 모니터 프로파일과 ±1, SDR DELL(1.0)·가상 모니터는 CoreMedia709와 0~1. Apple 화면·HDR을 끈 LG는 재지 못함."""
-    return not builtin and vendor != APPLE_VENDOR_ID and edr_potential > 1.0
+    ITUR_709 → 모니터 프로파일과 ±1, SDR DELL(1.0)·가상 모니터는 CoreMedia709와 0~1. EDR 값은 같은 모니터·같은 HDR 설정에서 1.0과 5.0을
+    오감(2026-12-04 실측 — 1.0일 때 LG ProRes가 QuickTime보다 18~20 밝았음; QuickTime은 두 경우 모두 ITUR_709)이라 CoreDisplay를 더함.
+    Apple 화면·HDR을 끈 LG는 재지 못함."""
+    return not builtin and vendor != APPLE_VENDOR_ID and (edr_potential > 1.0 or hdr_mode is True)
 
 
 def screen_basis_key(key: str, hdr: bool) -> str:

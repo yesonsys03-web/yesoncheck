@@ -265,6 +265,20 @@ def test_hdr_video_display(builtin, vendor, edr, hdr):
     assert mac_color.hdr_video_display(builtin, vendor, edr) is hdr
 
 
+@pytest.mark.parametrize("builtin, vendor, edr, hdr_mode, hdr", [
+    (False, 0x1E6D, 1.0, True, True),    # EDR 값이 1.0으로 흔들려도 CoreDisplay가 'HDR 지원·켜짐'이면 HDR (과제 8 — 실측 결함)
+    (False, 0x1E6D, 1.0, False, False),  # CoreDisplay가 아니라고 함
+    (False, 0x1E6D, 1.0, None, False),   # CoreDisplay를 쓸 수 없음 — EDR 값만으로
+    (True, 0x1E6D, 1.0, True, False),    # 내장 화면은 hdr_mode True여도
+    (False, 0x610, 1.0, True, False),    # Apple 제조도
+    (False, 0x1E6D, 5.0, False, True),   # 둘 중 하나면 (EDR 5.0)
+    (False, 0x1E6D, 5.0, None, True),
+])
+def test_hdr_video_display_with_coredisplay_hdr_mode(builtin, vendor, edr, hdr_mode, hdr):
+    """깨지는 변경: hdr_mode True를 무시함(같은 설정에서 EDR 값이 1.0과 5.0을 오가 LG ProRes가 QuickTime보다 18~20 밝음) · 내장·Apple 제조에도 씀."""
+    assert mac_color.hdr_video_display(builtin, vendor, edr, hdr_mode=hdr_mode) is hdr
+
+
 @pytest.mark.parametrize("key, hdr, expected", [
     (mac_color.DEFAULT_BASIS_KEY, True, mac_color.HDR_BASIS_KEY),
     (mac_color.DEFAULT_BASIS_KEY, False, mac_color.DEFAULT_BASIS_KEY),

@@ -15,6 +15,9 @@ HDR 모드로 켜진 외부 모니터(LG HDR 5K)에서는 ITUR_709 → 모니터
 HDR 여부(display_hdr — 규칙은 mac_color.hdr_video_display·screen_basis_key)에 따라 default_basis 또는 hdr_basis.
 """
 
+import ctypes
+import sys
+import threading
 import time
 
 import numpy as np
@@ -28,6 +31,11 @@ DEFAULT_LABEL = "CoreMedia709"
 HDR_LABEL = "ITUR_709"
 NAME_PREFIX = "kCGColorSpace"  # 이름표에서 떼는 머리 (kCGColorSpaceSRGB → SRGB)
 MAX_DISPLAYS = 32  # CGGetOnlineDisplayList에 줄 칸 수
+COREDISPLAY_FRAMEWORK = "/System/Library/Frameworks/CoreDisplay.framework/CoreDisplay"  # 비공개 HDR 모드 조회를 ctypes로 (display_hdr_mode)
+HDR_MODE_UNAVAILABLE_LOG = f"{LOG_PREFIX} CoreDisplay의 HDR 조회를 쓸 수 없어 EDR 값만으로 판정합니다"
+_HDR_MODE_LOCK = threading.Lock()
+_HDR_MODE_FUNCTIONS = None  # (SupportsHDRMode, IsHDRModeEnabled) — _hdr_mode_functions가 처음 부를 때 묶음
+_HDR_MODE_FAILURE = None  # 묶지 못한 사유 — 기록에 한 번 찍은 뒤 다시 열어 보지 않음
 
 
 def _pyobjc():
@@ -111,9 +119,46 @@ def online_displays() -> list[int]:
     return [main] + [d for d in displays if d != main] if main in displays else displays
 
 
+def _hdr_mode_functions():
+    """CoreDisplay.framework의 CoreDisplay_Display_SupportsHDRMode·CoreDisplay_Display_IsHDRModeEnabled(uint32 → bool)를 ctypes로 묶은 짝 —
+    처음 부를 때만 잠금 아래 한 번 묶고(GUI 그리기 길과 LUT 미리 만들기 스레드 양쪽에서 불림), 그 뒤는 잠금 없이 묶은 값을 읽음.
+    프레임워크를 열지 못하거나(OSError) 기호가 없으면(AttributeError) None — 사유를 stderr에 한 줄로 프로세스에 한 번 찍고 다시 열어 보지
+    않음(조용하지 않게, 1초마다 쌓이지 않게). 그 밖의 예외는 그대로 올림. ctypes라 mac_pyobjc 묶음과 무관(PyObjC 이름 찾기 없음)."""
+    global _HDR_MODE_FUNCTIONS, _HDR_MODE_FAILURE
+    functions = _HDR_MODE_FUNCTIONS
+    if functions is not None or _HDR_MODE_FAILURE is not None:
+        return functions
+    with _HDR_MODE_LOCK:
+        if _HDR_MODE_FUNCTIONS is None and _HDR_MODE_FAILURE is None:
+            try:
+                library = ctypes.CDLL(COREDISPLAY_FRAMEWORK)
+                pair = (library.CoreDisplay_Display_SupportsHDRMode, library.CoreDisplay_Display_IsHDRModeEnabled)
+            except (OSError, AttributeError) as exc:
+                _HDR_MODE_FAILURE = f"{type(exc).__name__}: {exc}"
+                print(f"{HDR_MODE_UNAVAILABLE_LOG} — {_HDR_MODE_FAILURE}", file=sys.stderr, flush=True)
+            else:
+                for function in pair:
+                    function.restype = ctypes.c_bool
+                    function.argtypes = [ctypes.c_uint32]
+                _HDR_MODE_FUNCTIONS = pair
+        return _HDR_MODE_FUNCTIONS
+
+
+def display_hdr_mode(display: int) -> bool | None:
+    """비공개 CoreDisplay가 그 모니터(CGDirectDisplayID)를 'HDR 모드 지원이고 켜짐'으로 보는지 — 둘 다면 True, 아니면 False(DELL 같은 SDR
+    모니터는 켜짐에 True를 주지만 지원이 False라 뜻 없음), 쓸 수 없으면 None(_hdr_mode_functions — 기록 한 번). EDR 잠재값이 같은
+    HDR 설정에서 1.0과 5.0을 오가서(2026-12-04 실측) display_hdr가 이 값을 함께 봄. 한계: 'HDR을 끈 HDR 모니터'에서 QuickTime이 무엇을 쓰는지는 재지 못함."""
+    functions = _hdr_mode_functions()
+    if functions is None:
+        return None
+    supports, enabled = functions
+    return bool(supports(display)) and bool(enabled(display))
+
+
 def display_hdr(display: int) -> bool | None:
     """그 모니터(CGDirectDisplayID)에서 기본 기준 영상을 HDR 규칙으로 그릴지 — 그 모니터의 NSScreen(deviceDescription의 NSScreenNumber가 같은 것)의
-    maximumPotentialExtendedDynamicRangeColorComponentValue·CGDisplayIsBuiltin·CGDisplayVendorNumber → mac_color.hdr_video_display.
+    maximumPotentialExtendedDynamicRangeColorComponentValue·CGDisplayIsBuiltin·CGDisplayVendorNumber와 display_hdr_mode(CoreDisplay — EDR 값이
+    같은 설정에서 1.0과 5.0을 오가서) → mac_color.hdr_video_display.
     그 모니터의 NSScreen이 없으면(막 뽑힘·미러) None — 값을 지어내지 않음(부른 쪽이 정함). AppKit도 Quartz와 함께 _pyobjc()로(같은
     import 잠금 아래 불러오고 이름을 미리 찾음). 뒤 스레드에서도 읽힘(이 Mac 실측 — prebuild_default)."""
     modules = _pyobjc()
@@ -122,7 +167,8 @@ def display_hdr(display: int) -> bool | None:
         number = screen.deviceDescription().get("NSScreenNumber")
         if number is not None and int(number) == display:
             return hdr_video_display(bool(Q.CGDisplayIsBuiltin(display)), int(Q.CGDisplayVendorNumber(display)),
-                                     float(screen.maximumPotentialExtendedDynamicRangeColorComponentValue()))
+                                     float(screen.maximumPotentialExtendedDynamicRangeColorComponentValue()),
+                                     hdr_mode=display_hdr_mode(display))
     return None
 
 

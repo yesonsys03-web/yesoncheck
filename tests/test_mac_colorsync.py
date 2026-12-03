@@ -8,6 +8,7 @@ import gc
 import subprocess
 import sys
 import tracemalloc
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -211,3 +212,99 @@ def test_prebuild_default_uses_the_basis_each_display_needs(monkeypatch, capsys,
     for d in displays:
         assert cache.get(mac_color.LutKey(key, d), lambda: pytest.fail("미리 만들지 않음"))[1] is None
     assert capsys.readouterr().out.count(f"[색] LUT 만듦: {label} → 모니터 ") == len(displays)
+
+
+# ── 과제 8: CoreDisplay의 'HDR 지원 + 켜짐' (EDR 잠재값이 같은 설정에서 1.0과 5.0을 오가 LG ProRes가 QuickTime보다 18~20 밝았음) ──
+
+class FakeCoreDisplayFunction:
+    """ctypes 함수 자리: restype·argtypes를 받아 두고, 부른 모니터 번호를 기록하고 answer를 돌려줌."""
+
+    def __init__(self, answer):
+        self.answer = answer
+        self.restype = None
+        self.argtypes = None
+        self.calls = []
+
+    def __call__(self, display):
+        self.calls.append(display)
+        return self.answer
+
+
+@pytest.fixture
+def fake_coredisplay(monkeypatch):
+    """ctypes.CDLL 가짜(mac_colorsync가 읽는 ctypes 모듈의 CDLL): 연 경로를 opened에. rig.error면 열 때 그 예외, rig.symbol=False면
+    기호 없는 라이브러리(AttributeError). 시험마다 묶어 둔 함수·실패 사유를 비움."""
+    import ctypes
+    monkeypatch.setattr(mac_colorsync, "_HDR_MODE_FUNCTIONS", None)
+    monkeypatch.setattr(mac_colorsync, "_HDR_MODE_FAILURE", None)
+    rig = SimpleNamespace(opened=[], error=None, symbol=True,
+                          supports=FakeCoreDisplayFunction(True), enabled=FakeCoreDisplayFunction(True))
+
+    def cdll(path):
+        rig.opened.append(path)
+        if rig.error is not None:
+            raise rig.error
+        library = SimpleNamespace(CoreDisplay_Display_IsHDRModeEnabled=rig.enabled)
+        if rig.symbol:
+            library.CoreDisplay_Display_SupportsHDRMode = rig.supports
+        return library
+
+    monkeypatch.setattr(ctypes, "CDLL", cdll)
+    return rig
+
+
+@pytest.mark.parametrize("supports, enabled, expected", [(True, True, True), (True, False, False), (False, True, False), (False, False, False)])
+def test_display_hdr_mode_needs_support_and_enabled(fake_coredisplay, capsys, supports, enabled, expected):
+    """깨지는 변경: 켜짐만 봄(DELL은 지원 False인데 켜짐 True를 줌) · 인자형·반환형이 c_uint32 → c_bool이 아님 · 부를 때마다 다시 엶."""
+    import ctypes
+    fake_coredisplay.supports.answer, fake_coredisplay.enabled.answer = supports, enabled
+    assert mac_colorsync.display_hdr_mode(459105429) is expected
+    assert mac_colorsync.display_hdr_mode(459105429) is expected
+    assert fake_coredisplay.opened == [mac_colorsync.COREDISPLAY_FRAMEWORK] == ["/System/Library/Frameworks/CoreDisplay.framework/CoreDisplay"]
+    for function in (fake_coredisplay.supports, fake_coredisplay.enabled):
+        assert (function.restype, function.argtypes) == (ctypes.c_bool, [ctypes.c_uint32])
+    assert fake_coredisplay.supports.calls == [459105429, 459105429]
+    assert capsys.readouterr().err == ""
+
+
+@pytest.mark.parametrize("case", ["symbol missing", "framework missing"])
+def test_display_hdr_mode_unavailable_is_none_and_says_why_once(fake_coredisplay, capsys, case):
+    """프레임워크를 못 열거나 기호가 없으면 None(값을 지어내지 않음) + stderr 한 줄(프로세스에 한 번 — 1초마다 쌓이지 않게), 다시 열어 보지 않음."""
+    if case == "framework missing":
+        fake_coredisplay.error = OSError("dlopen(CoreDisplay, 0x0006): image not found")
+    else:
+        fake_coredisplay.symbol = False
+    assert mac_colorsync.display_hdr_mode(1) is None
+    assert mac_colorsync.display_hdr_mode(2) is None
+    assert fake_coredisplay.opened == [mac_colorsync.COREDISPLAY_FRAMEWORK]
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    [line] = captured.err.splitlines()
+    assert line.startswith("[색] CoreDisplay의 HDR 조회를 쓸 수 없어 EDR 값만으로 판정합니다 — ")
+    assert ("OSError" if case == "framework missing" else "AttributeError") in line
+
+
+def test_display_hdr_mode_unexpected_error_is_not_swallowed(fake_coredisplay):
+    fake_coredisplay.error = RuntimeError("예상 못 한 오류")
+    with pytest.raises(RuntimeError, match="예상 못 한 오류"):
+        mac_colorsync.display_hdr_mode(1)
+
+
+def test_display_hdr_mode_of_the_real_framework_is_a_bool_or_none(capsys):
+    """이 Mac의 진짜 CoreDisplay: 켜진 모니터마다 예외 없이 bool 또는 None (값은 고정하지 않음 — 다른 Mac·CI)."""
+    for display in mac_colorsync.online_displays():
+        assert mac_colorsync.display_hdr_mode(display) in (True, False, None)
+
+
+@pytest.mark.parametrize("hdr_mode, expected", [(True, True), (False, False), (None, False)])
+def test_display_hdr_uses_coredisplay_when_edr_is_one(monkeypatch, hdr_mode, expected):
+    """깨지는 변경: display_hdr가 display_hdr_mode를 hdr_video_display에 넘기지 않음 — EDR 잠재값 1.0(같은 HDR 설정에서 흔들린 값)이면 SDR로 봄."""
+    screen = SimpleNamespace(deviceDescription=lambda: {"NSScreenNumber": 459105429},
+                             maximumPotentialExtendedDynamicRangeColorComponentValue=lambda: 1.0)
+    fake = {"AppKit": SimpleNamespace(NSScreen=SimpleNamespace(screens=lambda: [screen])),
+            "Quartz": SimpleNamespace(CGDisplayIsBuiltin=lambda d: False, CGDisplayVendorNumber=lambda d: 0x1E6D)}
+    asked = []
+    monkeypatch.setattr(mac_colorsync, "_pyobjc", lambda: fake)
+    monkeypatch.setattr(mac_colorsync, "display_hdr_mode", lambda d: asked.append(d) or hdr_mode)
+    assert mac_colorsync.display_hdr(459105429) is expected
+    assert asked == [459105429]
