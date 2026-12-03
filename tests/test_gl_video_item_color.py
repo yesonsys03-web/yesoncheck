@@ -1,0 +1,458 @@
+"""'QuickTime과 같은 색'(Mac)을 VideoFrameItem의 면 그리기에 건 것 — 가짜 GL(셰이더 호출도 기록)·가짜 ColorSync 함수로 호출 순서·상태 복원·
+실패 폴백을 본다. 끈 길은 바뀌기 전 코드의 GL 호출 목록과 글자 그대로 같고 색 함수가 하나도 불리지 않아야 한다(스펙 G4).
+진짜 GL 그리기·ColorSync는 여기서 보지 않는다(실기 확인 몫)."""
+
+import threading
+from types import SimpleNamespace
+
+import numpy as np
+import pytest
+from PyQt5.QtCore import QPoint, Qt
+from PyQt5.QtGui import QOpenGLContext, QTransform
+from PyQt5.QtWidgets import QApplication
+
+from tests.test_gl_color import ShaderGL
+from tests.test_gl_video_item import (  # noqa: F401 — 픽스처(gl_contexts·recording_gl·shown)도 이 이름으로 가져와야 pytest가 찾음
+    BEGIN, CORNERS, END, ENTRY, FINISH, UNIT, FakeCGL, FakeDevice, FakeGLPainter, Owner, gl_contexts, new_texture, normalized,
+    paint_gl, pixels, quad, recording_gl, rgb, rgb_storage, rgb_upload, scissor, setup, shown, surface_bind,
+)
+from yesoncheck import frame_handles, gl_bindings, gl_color, gl_surface, gl_video_item, mac_color, mac_colorsync
+from yesoncheck.gl_bindings import GL_TEXTURE_2D
+from yesoncheck.gl_surface import GL_TEXTURE_RECTANGLE_ARB as RECT
+from yesoncheck.gl_video_item import VideoFrameItem
+
+T3 = gl_color.GL_TEXTURE_3D
+
+
+class Slot:
+    """mac_native_source.ColorSlot 대역 — basis()가 부를 때마다 셈."""
+    def __init__(self, key):
+        self.key, self.calls = key, 0
+
+    def basis(self):
+        self.calls += 1
+        return mac_color.ColorBasis(self.key, self.key, space=("공간", self.key))
+
+
+def native_c(slot, surface=0x5000, w=4, h=2, pad=16):
+    handle = frame_handles.NativeHandle(iosurface=surface, width=w, height=h, index=0, keepalive=Owner(), color=slot)
+    return frame_handles.wrap_native(memoryview(np.zeros((h, w * 4 + pad), np.uint8)).toreadonly(), handle)
+
+
+class GlobalDevice(FakeDevice):
+    """페인트 장치 대역 + mapToGlobal(논리 점 → 전역 점) — 뷰포트 왼쪽 위가 화면의 origin."""
+    origin = QPoint(1000, 100)
+
+    def mapToGlobal(self, p):
+        return p + self.origin
+
+
+def qapp_process_events():
+    QApplication.processEvents()
+    QApplication.processEvents()
+
+
+@pytest.fixture
+def color_item(qapp, gl_contexts, shown, monkeypatch):
+    """스트림 아이템 + ShaderGL(셰이더 호출도 기록, 프로그램 40) + 색 설정 켬(darwin) + 가짜 ColorSync(모니터 77·주 모니터 1).
+    gl_contexts가 bind를 RecordingGL로 바꾸므로 그 뒤에 ShaderGL로 다시 바꾼다. _prepare(2D 텍스처 5)는 미리 — 면 텍스처는 6부터."""
+    gl = ShaderGL()
+    monkeypatch.setattr(gl_bindings, "bind", lambda ctx: gl)
+    bound = []
+    monkeypatch.setattr(gl_bindings, "bind_shader", lambda ctx, fns: bound.append(ctx))
+    monkeypatch.setattr(gl_surface, "bind_cgl", lambda: FakeCGL(gl))
+    monkeypatch.delenv("YESONCHECK_MAC_COLOR", raising=False)
+    monkeypatch.setattr("sys.platform", "darwin")
+    mac_color.set_preferred(True, mac_color.SOURCE_PREFS)
+    displays, at = {}, []
+    monkeypatch.setattr(mac_colorsync, "display_at", lambda x, y: at.append((x, y)) or displays.get((x, y), 77))
+    monkeypatch.setattr(mac_colorsync, "main_display", lambda: 1)
+    monkeypatch.setattr(mac_colorsync, "display_space", lambda d: ("모니터", d))
+    built = []
+    monkeypatch.setattr(mac_colorsync, "build_lut",
+                        lambda src, dst: built.append((src, dst)) or np.zeros((65, 65, 65, 3), np.uint16))
+    item = VideoFrameItem(stream=True)
+    item.setTransformationMode(Qt.SmoothTransformation)
+    painter = FakeGLPainter(gl, QTransform(10, 0, 0, 10, 20, 10), width=100, height=50, dpr=2.0)
+    painter.dev = GlobalDevice(100, 50, 2.0)  # FakeGLPainter.device()가 돌려주는 속성
+    item._prepare(gl_contexts.current)
+    gl.calls.clear()
+
+    def paint():
+        gl.calls.clear()
+        paint_gl(item, painter)
+        return normalized(gl.calls)
+
+    return SimpleNamespace(item=item, gl=gl, paint=paint, at=at, built=built, bound=bound, displays=displays, painter=painter,
+                           contexts=gl_contexts, shown=shown)
+
+
+def colored_quad(name, lut, coords, corners=CORNERS):
+    return [("glUseProgram", (40,)), ("glActiveTexture", (gl_color.GL_TEXTURE1,)), ("glBindTexture", (T3, lut)),
+            ("glActiveTexture", (gl_color.GL_TEXTURE0,)), ("check_error", ("색 변환 켜기",)),
+            *quad(RECT, name, coords, corners), ("glUseProgram", (0,))]
+
+
+def drawn_luts(calls):
+    """그리기 단계(glViewport 뒤)에서 유닛 1에 건 LUT 이름들 — upload_lut의 바인드(만들 때)는 뺌."""
+    start = next(i for i, (n, _) in enumerate(calls) if n == "glViewport")
+    return [args[1] for n, args in calls[start:] if n == "glBindTexture" and args[0] == T3 and args[1]]
+
+
+def program_when_quad_drawn(calls):
+    """면 사각형(glBegin)을 그릴 때 켜져 있던 프로그램 — 그 앞의 마지막 glUseProgram 값(없으면 0)."""
+    i = calls.index(("glBegin", (gl_bindings.GL_QUADS,)))
+    used = [args[0] for n, args in calls[:i] if n == "glUseProgram"]
+    return used[-1] if used else 0
+
+
+# ---------------------------------------------------------------- 켠 길
+
+
+def test_native_surface_is_drawn_through_the_lut_and_state_is_restored(color_item, capsys):
+    frame = native_c(Slot("K709"))
+    color_item.item.set_surface(frame)
+    calls = color_item.paint()
+    assert calls[:2] == [BEGIN, ENTRY]
+    tail = [*colored_quad(6, 7, pixels(4, 2)), *gl_color.RESTORE_CALLS, *END, FINISH]
+    assert calls[-len(tail):] == tail
+    assert color_item.bound == [color_item.contexts.current] and color_item.at == [(1050, 125)]
+    assert color_item.built == [(("공간", "K709"), ("모니터", 77))]
+    assert color_item.item.color_failure_count == 0 and color_item.shown == []
+    out = capsys.readouterr().out
+    assert "[색] LUT 만듦: K709 → 모니터 77 " in out and out.rstrip().endswith("ms")
+
+
+def test_lut_is_uploaded_after_the_surface_is_bound_and_before_the_quad(color_item):
+    frame = native_c(Slot("K709"))
+    color_item.item.set_surface(frame)
+    calls = color_item.paint()
+    names = [n for n, _ in calls]
+    assert names.index("CGLTexImageIOSurface2D") < names.index("glCreateShader") < names.index("glTexImage3D") < names.index("glViewport")
+
+
+def test_second_paint_reuses_program_lut_and_display(color_item):
+    slot = Slot("K709")
+    color_item.item.set_surface(native_c(slot))
+    color_item.paint()
+    calls = color_item.paint()
+    names = [n for n, _ in calls]
+    assert "glCreateShader" not in names and "glTexImage3D" not in names and len(color_item.at) == 1 and len(color_item.built) == 1
+    assert len(color_item.bound) == 1 and drawn_luts(calls) == [7]
+
+
+def test_wipe_sides_use_their_own_basis(color_item):
+    a, b = native_c(Slot("K709"), 0x5000), native_c(Slot("ICC:abc"), 0x6000)
+    color_item.item.set_sides(a, b, "xy", (0.25, 0.5))
+    calls = color_item.paint()
+    assert drawn_luts(calls) == [8, 9, 9]  # 면 텍스처 6·7 다음 LUT 8(A)·9(B) — A 한 번, B는 상자 둘에 자기 LUT
+    assert [k for k, _ in color_item.built] == [("공간", "K709"), ("공간", "ICC:abc")]
+
+
+def test_rgb_side_stays_unconverted_in_pr1(color_item):
+    color_item.item.set_sides(native_c(Slot("K709")), rgb(2, 4), "x", 0.25)
+    calls = color_item.paint()
+    i = calls.index(("glBindTexture", (GL_TEXTURE_2D, 7)), len(calls) // 2)  # B의 2D 면 텍스처(7)로 그리는 사각형 — LUT는 8
+    assert calls[i - 2:i] == scissor((30, 0, 170, 100))
+    assert drawn_luts(calls) == [8]  # A만
+    assert [n for n, _ in calls[i:]].count("glUseProgram") == 1  # 남은 것은 복원의 glUseProgram(0) 하나뿐
+
+
+def test_side_color_is_the_handles_slot(qapp):
+    slot = Slot("K709")
+    assert gl_video_item._side("A", native_c(slot)).color is slot
+    assert gl_video_item._side("A", rgb(2, 4)).color is None
+
+
+# ---------------------------------------------------------------- 끈 길 = 예전 GL 호출 그대로 (스펙 G4)
+
+
+@pytest.mark.parametrize("off", ["env", "pref", "failed"])
+def test_off_draws_exactly_the_old_calls(color_item, monkeypatch, off):
+    frame = native_c(Slot("K709"))
+    if off == "env":
+        monkeypatch.setenv("YESONCHECK_MAC_COLOR", "off")
+    elif off == "pref":
+        mac_color.set_preferred(False, mac_color.SOURCE_PREFS)
+    else:
+        mac_color.fail_session("x")
+    color_item.item.set_surface(frame)
+    assert color_item.paint() == [BEGIN, ENTRY, *new_texture(RECT, 6), *surface_bind(6, frame), *setup(),
+                                  *quad(RECT, 6, pixels(4, 2)), *END, FINISH]
+    assert color_item.at == [] and color_item.built == [] and color_item.bound == []
+
+
+def test_off_wipe_draws_exactly_the_old_calls(color_item, monkeypatch):
+    """기존 test_set_sides_mixed_native_and_rgb_draws_both와 같은 목록 — 와이프에서도 색 코드가 한 줄도 끼지 않음."""
+    monkeypatch.setenv("YESONCHECK_MAC_COLOR", "off")
+    a, b = native_c(Slot("K709")), rgb(2, 4)
+    color_item.item.set_sides(a, b, "x", 0.25)
+    assert color_item.paint() == [
+        BEGIN, ENTRY,
+        *new_texture(RECT, 6), *surface_bind(6, a),
+        *new_texture(GL_TEXTURE_2D, 7), *rgb_storage(7, b), *rgb_upload(7, b),
+        *setup(), *quad(RECT, 6, pixels(4, 2)),
+        *scissor((30, 0, 170, 100)), *quad(GL_TEXTURE_2D, 7, UNIT),
+        *END, FINISH,
+    ]
+
+
+@pytest.mark.parametrize("off", ["env", "pref", "failed"])
+def test_off_calls_no_color_function_at_all(color_item, monkeypatch, off):
+    """끈 길은 셰이더·LUT·ColorSync·모니터 조회·색 기준을 하나도 부르지 않음 — 부르면 실패하는 대역으로 바꿔 증명(mapToGlobal 포함)."""
+    called = []
+
+    def trap(name):
+        def f(*args, **kwargs):
+            called.append(name)
+            raise AssertionError(f"끈 길에서 {name}을 부름")
+        return f
+
+    for module, names in ((gl_color, ("build_program", "upload_lut", "begin", "end", "restore")),
+                          (gl_bindings, ("bind_shader",)),
+                          (mac_colorsync, ("display_at", "main_display", "display_space", "build_lut"))):
+        for name in names:
+            monkeypatch.setattr(module, name, trap(f"{module.__name__}.{name}"))
+    monkeypatch.setattr(mac_color.LUTS, "get", trap("LUTS.get"))
+    monkeypatch.setattr(GlobalDevice, "mapToGlobal", trap("mapToGlobal"))
+    monkeypatch.setattr(Slot, "basis", trap("Slot.basis"))
+    if off == "env":
+        monkeypatch.setenv("YESONCHECK_MAC_COLOR", "off")
+    elif off == "pref":
+        mac_color.set_preferred(False, mac_color.SOURCE_PREFS)
+    else:
+        mac_color.fail_session("x")
+    color_item.item.set_sides(native_c(Slot("K709")), native_c(Slot("K709"), 0x6000), "xy", (0.25, 0.5))
+    calls = color_item.paint()
+    assert called == [] and calls[-1] == FINISH and color_item.item.failure_count == 0
+    assert color_item.item.color_failure_count == 0
+
+
+def test_set_frame_path_is_never_converted(color_item):
+    """set_frame(RGB 길 — _draw_native)은 PR 1에서 변환 없음: 켜져 있어도 모니터 조회도 하지 않음."""
+    color_item.item.set_frame(rgb(2, 4))
+    calls = color_item.paint()
+    assert color_item.at == [] and color_item.bound == [] and "glUseProgram" not in [n for n, _ in calls]
+
+
+def test_off_after_on_draws_exactly_the_old_calls(color_item):
+    frame = native_c(Slot("K709"))
+    color_item.item.set_surface(frame)
+    color_item.paint()
+    mac_color.set_preferred(False, mac_color.SOURCE_PREFS)
+    # 같은 손잡이 — _load_side의 바인드만(다시 묶지 않음, 기존 test_rebind_only_when_handle_changes와 같은 모양)
+    assert color_item.paint() == [BEGIN, ENTRY, ("glBindTexture", (RECT, 6)), *setup(), *quad(RECT, 6, pixels(4, 2)), *END, FINISH]
+
+
+# ---------------------------------------------------------------- 모니터
+
+
+def test_moving_to_another_display_binds_that_displays_lut(color_item):
+    color_item.item.set_surface(native_c(Slot("K709")))
+    color_item.paint()
+    GlobalDevice.origin, color_item.displays[(3050, 125)] = QPoint(3000, 100), 88
+    try:
+        calls = color_item.paint()
+    finally:
+        GlobalDevice.origin = QPoint(1000, 100)
+    assert color_item.built[-1] == (("공간", "K709"), ("모니터", 88))
+    assert drawn_luts(calls) == [8]
+
+
+def test_center_outside_every_display_keeps_previous_display(color_item, capsys):
+    color_item.item.set_surface(native_c(Slot("K709")))
+    color_item.paint()
+    color_item.displays[(1050, 125)] = None
+    GlobalDevice.origin = QPoint(1001, 100)
+    try:
+        color_item.displays[(1051, 125)] = None
+        color_item.paint()
+        color_item.paint()
+    finally:
+        GlobalDevice.origin = QPoint(1000, 100)
+    assert len(color_item.built) == 1 and color_item.item.color_failure_count == 0
+    assert capsys.readouterr().out.count("뷰포트 가운데에 모니터가 없어 모니터 77의 색으로 그림") == 1
+
+
+def test_center_outside_every_display_at_first_uses_main_display(color_item, capsys):
+    color_item.displays[(1050, 125)] = None
+    color_item.item.set_surface(native_c(Slot("K709")))
+    color_item.paint()
+    assert color_item.built == [(("공간", "K709"), ("모니터", 1))]
+    assert capsys.readouterr().out.count("뷰포트 가운데에 모니터가 없어 모니터 1의 색으로 그림") == 1
+
+
+def test_lut_textures_beyond_the_cache_size_are_deleted(color_item, monkeypatch):
+    """이 컨텍스트의 LUT 텍스처는 LUT_CACHE_SIZE까지 — 넘으면 가장 오래 안 쓴 이름을 glDeleteTextures(native painting 안)."""
+    monkeypatch.setattr(mac_color, "LUT_CACHE_SIZE", 1)
+    color_item.item.set_surface(native_c(Slot("K709")))
+    color_item.paint()
+    GlobalDevice.origin, color_item.displays[(3050, 125)] = QPoint(3000, 100), 88
+    try:
+        calls = color_item.paint()
+    finally:
+        GlobalDevice.origin = QPoint(1000, 100)
+    deletes = [args for n, args in color_item.gl.calls if n == "glDeleteTextures"]
+    assert len(deletes) == 1 and deletes[0][0] == 1 and deletes[0][1][0] == 7
+    names = [n for n, _ in calls]
+    assert BEGIN[0] in names and names.index("glDeleteTextures") < names.index(FINISH[0])
+
+
+# ---------------------------------------------------------------- 컨텍스트
+
+
+def test_context_loss_rebuilds_program_and_luts(color_item):
+    color_item.item.set_surface(native_c(Slot("K709")))
+    color_item.paint()
+    color_item.contexts.current.aboutToBeDestroyed.emit()  # 컨텍스트가 죽음 (gl_contexts 대역 — 진짜 QOpenGLContext의 신호)
+    color_item.contexts.current = QOpenGLContext()  # 다음 paint는 새 컨텍스트에서
+    names = [n for n, _ in color_item.paint()]
+    assert names.count("glCreateShader") == 1 and names.count("glTexImage3D") == 1
+    assert len(color_item.built) == 1  # LUT 배열은 프로세스 캐시에서 — 다시 만들지 않음
+    assert len(color_item.bound) == 2 and color_item.bound[1] is color_item.contexts.current  # 새 컨텍스트에서 셰이더 함수를 다시 묶음
+
+
+def test_context_switch_rebuilds_program_and_luts(color_item):
+    color_item.item.set_surface(native_c(Slot("K709")))
+    color_item.paint()
+    color_item.contexts.current = QOpenGLContext()  # 죽지 않은 다른 컨텍스트로 (_prepare가 넘어감)
+    names = [n for n, _ in color_item.paint()]
+    assert names.count("glCreateShader") == 1 and names.count("glTexImage3D") == 1 and len(color_item.bound) == 2
+
+
+# ---------------------------------------------------------------- 실패 — 영상은 그리고 한 번 크게 (영상 걸쇠와 별개)
+
+
+@pytest.mark.parametrize("where", ["shader", "lut", "basis", "display", "begin", "center"])
+def test_lut_failure_draws_unconverted_and_reports_once(color_item, monkeypatch, capsys, where):
+    def raise_(exc):
+        raise exc
+
+    def fail_begin():
+        record = color_item.gl.check_error
+
+        def check_error(where_):
+            record(where_)
+            if where_ == "색 변환 켜기":
+                raise gl_bindings.GLBindingError("가짜 GL 오류 @ 색 변환 켜기")
+        color_item.gl.check_error = check_error
+
+    errors = {
+        "shader": lambda: setattr(color_item.gl, "compile_ok", 0),
+        "lut": lambda: monkeypatch.setattr(mac_colorsync, "build_lut", lambda s, d: raise_(RuntimeError("ColorSync"))),
+        "basis": lambda: monkeypatch.setattr(Slot, "basis", lambda self: raise_(mac_color.ColorConversionError("확장"))),
+        "display": lambda: monkeypatch.setattr(mac_colorsync, "display_at",
+                                               lambda x, y: raise_(mac_color.ColorConversionError("모니터"))),
+        "begin": fail_begin,
+        "center": lambda: monkeypatch.setattr(GlobalDevice, "mapToGlobal", lambda self, p: raise_(RuntimeError("mapToGlobal"))),
+    }
+    errors[where]()
+    reasons = []
+    color_item.item.set_color_failure_callback(reasons.append)
+    frame = native_c(Slot("K709"))
+    color_item.item.set_surface(frame)
+    calls = color_item.paint()
+    second = color_item.paint()
+    qapp_process_events()
+    assert ("glEnd", ()) in calls and calls[-1] == FINISH  # 영상은 그려짐
+    assert program_when_quad_drawn(calls) == 0  # 변환 없이(프로그램 0으로) 그린 사각형
+    assert "glUseProgram" not in [n for n, _ in second]  # 걸쇠 — 다음 paint는 색 코드를 타지 않음
+    assert color_item.item.color_failure_count == 1 and color_item.item.color_failed
+    assert not color_item.item.latched and color_item.item.failure_count == 0
+    assert len(color_item.shown) == 1 and color_item.shown[0].startswith(mac_color.FAILURE_LINE) and len(reasons) == 1
+    assert reasons[0] in color_item.shown[0]
+    err = capsys.readouterr().err
+    assert err.count("[색] 색 변환 실패 — 이 창은 변환 없이 그립니다") == 1 and "Traceback" in err
+
+
+def test_begin_failure_turns_program_off_before_the_unconverted_quad(color_item):
+    record = color_item.gl.check_error
+
+    def check_error(where):
+        record(where)
+        if where == "색 변환 켜기":
+            raise gl_bindings.GLBindingError("가짜")
+    color_item.gl.check_error = check_error
+    color_item.item.set_surface(native_c(Slot("K709")))
+    calls = color_item.paint()
+    i = calls.index(("check_error", ("색 변환 켜기",)))
+    assert calls[i + 1:i + 1 + len(gl_color.RESTORE_CALLS)] == gl_color.RESTORE_CALLS
+    assert calls[i + 1 + len(gl_color.RESTORE_CALLS):][:len(quad(RECT, 6, pixels(4, 2)))] == quad(RECT, 6, pixels(4, 2))
+
+
+def test_wipe_failure_on_b_converts_neither_side(color_item, monkeypatch):
+    """B의 기준을 못 정하면 그 그림은 통째로 변환 없이 — A만 QuickTime 색이고 B는 아닌 반쪽 그림을 보이지 않음."""
+    class BadSlot(Slot):
+        def basis(self):
+            raise mac_color.ColorConversionError("B 확장")
+    color_item.item.set_sides(native_c(Slot("K709")), native_c(BadSlot("x"), 0x6000), "x", 0.5)
+    calls = color_item.paint()
+    assert drawn_luts(calls) == [] and ("check_error", ("색 변환 켜기",)) not in calls  # 어느 면에도 변환을 켜지 않음
+    assert color_item.item.color_failure_count == 1 and not color_item.item.latched
+
+
+def test_native_side_without_color_slot_is_a_color_failure(color_item):
+    color_item.item.set_surface(native_c(None))
+    calls = color_item.paint()
+    assert calls[-1] == FINISH and ("glEnd", ()) in calls
+    assert color_item.item.color_failure_count == 1 and not color_item.item.latched
+
+
+def test_restore_failure_is_a_color_failure_and_old_restore_still_runs(color_item, monkeypatch):
+    def broken(gl):
+        raise RuntimeError("복원 실패")
+    monkeypatch.setattr(gl_color, "restore", broken)
+    color_item.item.set_surface(native_c(Slot("K709")))
+    calls = color_item.paint()
+    assert calls[-(len(END) + 1):] == [*END, FINISH]
+    assert color_item.item.color_failure_count == 1 and not color_item.item.latched
+
+
+def test_bad_toggle_value_is_a_color_failure_not_a_blank_video(color_item, monkeypatch):
+    """app.launch가 시작 때 막지만 — paint 안에서 토글이 나빠도 영상은 그리고 색 실패로 한 번 알림."""
+    monkeypatch.setenv("YESONCHECK_MAC_COLOR", "maybe")
+    color_item.item.set_surface(native_c(Slot("K709")))
+    calls = color_item.paint()
+    assert ("glEnd", ()) in calls and color_item.item.color_failure_count == 1 and not color_item.item.latched
+
+
+def test_reset_color_failure_tries_again(color_item, monkeypatch):
+    repaints = []
+    monkeypatch.setattr(color_item.item, "update", lambda *a: repaints.append(a))
+    color_item.gl.compile_ok = 0
+    color_item.item.set_surface(native_c(Slot("K709")))
+    color_item.paint()
+    color_item.gl.compile_ok = 1
+    repaints.clear()
+    color_item.item.reset_color_failure()
+    assert not color_item.item.color_failed and repaints == [()]
+    assert ("glUseProgram", (40,)) in color_item.paint()
+    assert color_item.item.color_failure_count == 1
+
+
+def test_color_failure_callback_must_be_callable(qapp):
+    item = VideoFrameItem(stream=True)
+    with pytest.raises(TypeError):
+        item.set_color_failure_callback(42)
+    item.set_color_failure_callback(None)
+
+
+def test_color_failure_callback_error_does_not_escape(color_item, capfd):
+    def bad(reason):
+        raise RuntimeError("콜백 실패")
+    color_item.gl.compile_ok = 0
+    color_item.item.set_color_failure_callback(bad)
+    color_item.item.set_surface(native_c(Slot("K709")))
+    color_item.paint()
+    qapp_process_events()
+    assert color_item.item.color_failure_count == 1 and "색 변환 실패 콜백이 실패했습니다" in capfd.readouterr().err  # _last_resort — 원래 stderr
+
+
+def test_waits_for_prebuild_instead_of_drawing_unconverted(color_item):
+    gate = threading.Event()
+    mac_color.LUTS.start_prebuild(
+        lambda c: (gate.wait(5), c.put(mac_color.LutKey("K709", 77), np.ones((65, 65, 65, 3), np.uint16))))
+    threading.Timer(0.05, gate.set).start()
+    color_item.item.set_surface(native_c(Slot("K709")))
+    calls = color_item.paint()
+    assert color_item.built == [] and ("glUseProgram", (40,)) in calls

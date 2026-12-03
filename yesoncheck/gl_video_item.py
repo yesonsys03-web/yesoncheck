@@ -46,20 +46,34 @@ GL 준비(함수 묶기·텍스처)는 생성 때가 아니라 첫 paint()에서
 QGraphicsView는 paint를 부르지만 painter에 엔진이 없다(QPainter::begin 실패 — paintEngine()이 None, Qt가 경고를 남김; offscreen 실측). Qt 자신도
 그 장치에는 아무것도 못 그리므로 준비도 그리기도 없이 기록 한 줄만 남기고 돌아간다 — 아이템마다 한 번, 오류 창 없음, 실패로 치지 않음(뒤에 진짜
 엔진이 오면 그대로 그림). 실패 창(모달)을 띄우면 offscreen 시험이 멈춘다(test_gl_viewport의 gl_widget).
+
+색 변환(2026-12 — Mac, 설정 `QuickTime과 같은 색 (Mac)`): 면 그리기(set_sides·set_surface)에서 mac_color.active()(macOS·설정 켬·토글이 덮지
+않음·이 창이 실패하지 않음)이고 이 아이템의 색 걸쇠가 풀려 있을 때만, 네이티브 면(RECT)을 GLSL 셰이더 + 3D LUT(gl_color)로 그린다 — 파일의 색 기준 →
+뷰포트 가운데가 놓인 모니터(mac_colorsync.display_at, 앞 점과 같으면 조회 없음). 기준은 면마다 자기 파일의 것(_Side.color = 손잡이의 ColorSlot —
+와이프면 A·B가 따로). RGB 면·set_frame 길(_draw_native)은 PR 1에서 변환 없음. 셰이더 함수 묶기·프로그램·LUT 텍스처는 이 컨텍스트의 것이라
+컨텍스트가 바뀌거나 죽으면 버리고(GL 이름은 컨텍스트와 함께 해제) 다음 그림에서 다시 만든다; LUT 배열은 프로세스 캐시(mac_color.LUTS — 미리 만들기가
+도는 중이면 끝나기를 기다림). 그린 뒤 _draw_sides의 finally 맨 앞에서 GL 상태를 되돌린다(gl_color.restore — 프로그램 0·유닛 1 바인딩 해제·활성
+유닛 0). 끄면 이 코드는 한 줄도 타지 않고 GL 호출 목록은 예전 그대로다.
+색 실패(셰이더 컴파일·링크, LUT 만들기, 색 기준·모니터를 알아내지 못함, 켜기)는 영상 걸쇠(_failed)와 **별개**인 색 걸쇠(_color_failed)를 걸고
+한 번만 크게 알린다(_color_fail — 기록 + 트레이스백, 오류 창 mac_color.FAILURE_LINE, 색 실패 콜백): 그 그림부터 변환 없이 계속 그리고
+디코더 폴백도 부르지 않는다. 걸쇠는 reset_color_failure로 푼다.
 """
 
 import ctypes
 import sys
 import traceback
+from collections import OrderedDict
 from collections.abc import Mapping
 from typing import NamedTuple
 
 import numpy as np
-from PyQt5.QtCore import QPointF, Qt, QTimer
+from PyQt5.QtCore import QPoint, QPointF, Qt, QTimer
 from PyQt5.QtGui import QImage, QOpenGLContext, QPaintEngine, QPixmap
 from PyQt5.QtWidgets import QGraphicsPixmapItem
 
-from yesoncheck import downscale_filter, error_window, gl_bindings, gl_surface, ui_text, windows_display
+from yesoncheck import (
+    downscale_filter, error_window, gl_bindings, gl_color, gl_surface, mac_color, mac_colorsync, ui_text, windows_display,
+)
 from yesoncheck.frame_handles import native_surface_of, whole_surface_handle
 from yesoncheck.gl_bindings import (
     GL_BLEND,
@@ -170,6 +184,11 @@ class _Side(NamedTuple):
         """(너비, 높이) — 네이티브면 손잡이 크기와 같음(whole_surface_handle이 확인)."""
         return self.frame.shape[1], self.frame.shape[0]
 
+    @property
+    def color(self):
+        """이 면의 색 기준 칸 — 네이티브면 손잡이의 color(그 파일의 ColorSlot — basis()로 기준), RGB면 None(PR 2가 RGB 면의 기준을 여기로)."""
+        return self.handle.color if self.handle is not None else None
+
 
 class _Sides(NamedTuple):
     """다음 그림(set_sides) — a: _Side, b: _Side 또는 None(와이프면 검정), wipes: B를 그릴 scissor 상자마다 (축 "x"·"y", 나눔 자리) — 와이프 없음은 (),
@@ -238,7 +257,8 @@ def _side(label, frame):
 class VideoFrameItem(QGraphicsPixmapItem):
     """픽스맵 아이템 자리에 들어가는 영상 프레임 아이템 (모듈 설명). stream: 스트림(GL 텍스처) 모드인지 — 만든 뒤 바꾸지 않음.
 
-    시험 훅: failure_count(_fail이 실패를 알린 수 — 걸쇠가 걸린 동안은 첫 실패만 알리므로 reset_failure 사이마다 많아야 1씩 늚 — 실패 콜백도 그만큼)."""
+    시험 훅: failure_count(_fail이 실패를 알린 수 — 걸쇠가 걸린 동안은 첫 실패만 알리므로 reset_failure 사이마다 많아야 1씩 늚 — 실패 콜백도 그만큼),
+    color_failure_count(_color_fail이 색 실패를 알린 수 — 같은 규칙, reset_color_failure 사이마다 많아야 1)."""
 
     def __init__(self, stream: bool):
         super().__init__()
@@ -257,6 +277,17 @@ class VideoFrameItem(QGraphicsPixmapItem):
         self._side_textures = {}  # (면, 대상) → _SideTexture — 이 컨텍스트의 면 텍스처
         self._cgl = None  # gl_surface.CGLFunctions — 처음 IOSurface를 묶을 때 (프로세스에 하나인 C API라 컨텍스트와 무관)
         self._failure_callback = None  # 실패 콜백 (native: bool) -> None — set_failure_callback, _fail이 Qt 루프로 미뤄 부름
+        # 색 변환 (모듈 설명의 '색 변환') — 아래 넷은 이 컨텍스트의 것(_prepare·_release_texture가 버림), 그 밖은 아이템의 것
+        self.color_failure_count = 0
+        self._color_failed = False  # 색 걸쇠 — 첫 색 실패를 알린 뒤 변환하지 않음 (영상 걸쇠 _failed와 별개)
+        self._color_failure_callback = None  # 색 실패 콜백 (사유: str) -> None — set_color_failure_callback
+        self._color_used = False  # 이번 그림이 색 코드를 탔음 — _draw_sides의 finally가 GL 상태를 되돌림
+        self._shader_bound = False  # 이 컨텍스트의 _gl에 셰이더 함수를 묶었음 (gl_bindings.bind_shader)
+        self._color_program = None  # 이 컨텍스트의 RECT 색 변환 프로그램 이름
+        self._lut_textures = OrderedDict()  # LutKey → 이 컨텍스트의 LUT 3D 텍스처 이름 (가장 최근이 끝 — LUT_CACHE_SIZE까지)
+        self._color_point = None  # 마지막으로 모니터를 찾은 뷰포트 가운데 (전역 점) — 컨텍스트와 상관없이 둠
+        self._color_display = None  # 그 점에서 쓴 모니터 (CGDirectDisplayID)
+        self._display_missing = False  # 가운데가 어느 모니터 위도 아님을 기록했음 — 모니터 위로 돌아오면 풂
 
     # ------------------------------------------------------------ 프레임
 
@@ -357,6 +388,24 @@ class VideoFrameItem(QGraphicsPixmapItem):
             raise TypeError(f"GL 그리기 실패 콜백은 호출할 수 있어야 합니다(끄려면 None): {callback!r}")
         self._failure_callback = callback
 
+    @property
+    def color_failed(self) -> bool:
+        """색 걸쇠가 걸려 있는가 — _color_fail 뒤 reset_color_failure 전(그동안 면은 변환 없이 그림)."""
+        return self._color_failed
+
+    def set_color_failure_callback(self, callback) -> None:
+        """색 실패 콜백 callback(사유: str) 등록 — None이면 끔. _color_fail이 색 실패를 알릴 때마다(걸쇠 사이마다 첫 실패) 오류 창 예약 바로 뒤에
+        Qt 루프로 미뤄 부른다. 사유는 "<예외 종류>: <글>". 콜백이 예외를 내면 _last_resort. 부를 수 없는 값은 TypeError."""
+        if callback is not None and not callable(callback):
+            raise TypeError(f"색 변환 실패 콜백은 호출할 수 있어야 합니다(끄려면 None): {callback!r}")
+        self._color_failure_callback = callback
+
+    def reset_color_failure(self) -> None:
+        """색 걸쇠(_color_failed)만 풀고 다시 그리기를 예약 — 다음 paint가 색 변환을 다시 해 본다(다시 실패하면 다시 기록 + 창 1회).
+        color_failure_count와 GL 상태는 그대로(프로그램·LUT 텍스처는 만든 뒤에만 기록하므로 실패한 단계부터 다시)."""
+        self._color_failed = False
+        self.update()
+
     def setPixmap(self, pixmap):
         """stream=False면 부모 그대로. 스트림 모드: 빈 픽스맵은 배열까지 비우고, 비지 않은 픽스맵은 RGB 배열로 복사해 set_frame
         (느려도 됨 — 시험·레거시 경로뿐; 재생은 set_frame)."""
@@ -422,12 +471,13 @@ class VideoFrameItem(QGraphicsPixmapItem):
         pw, ph = int(device.width() * dpr + 0.5), int(device.height() * dpr + 0.5)
         transform = painter.combinedTransform()  # 아이템 좌표 → 물리 픽셀
         corners = [transform.map(QPointF(x, y)) for x, y in ((0, 0), (w, 0), (w, h), (0, h))]
+        color_point = self._color_center(device) if self._sides is not None and not self._color_failed else None
         painter.beginNativePainting()
         try:
             if context is not self._context:
                 self._prepare(context)
             if self._sides is not None:  # 면 그리기(set_sides·set_surface)
-                self._draw_sides(pw, ph, [(p.x(), p.y()) for p in corners])
+                self._draw_sides(pw, ph, [(p.x(), p.y()) for p in corners], color_point)
             else:
                 self._draw_native(pw, ph, [(p.x(), p.y()) for p in corners])
         finally:
@@ -502,6 +552,7 @@ class VideoFrameItem(QGraphicsPixmapItem):
         self._texture = self._new_texture(GL_TEXTURE_2D, filt, "prepare")
         self._storage = None
         self._side_textures = {}  # 옛 컨텍스트의 면 텍스처 — 처음 그릴 때 이 컨텍스트에서 다시 만들고 다시 묶음
+        self._drop_color_gl()  # 옛 컨텍스트의 셰이더 묶음·프로그램·LUT 텍스처 — 색 변환을 쓸 때 이 컨텍스트에서 다시
         self._filter = filt
         self._context = context
         context.aboutToBeDestroyed.connect(self._release_texture)
@@ -572,19 +623,30 @@ class VideoFrameItem(QGraphicsPixmapItem):
         self._storage = None
         self._filter = None
         self._side_textures = {}
+        self._drop_color_gl()
+
+    def _drop_color_gl(self):
+        """이 컨텍스트의 색 변환 GL 상태를 버린다 — 셰이더 묶음 표시·프로그램·LUT 텍스처 이름(GL 이름은 지우지 않음 — 컨텍스트와 함께 해제,
+        _release_texture와 같은 이유). 모니터 점 캐시는 그대로(컨텍스트와 상관없음)."""
+        self._shader_bound = False
+        self._color_program = None
+        self._lut_textures = OrderedDict()
 
     # ------------------------------------------------------------ 면 그리기 (set_sides·set_surface)
 
-    def _draw_sides(self, pw, ph, corners):
-        """(native painting 안에서) 들어온 GL 오류 확인 → 면마다 내용을 그 면의 텍스처에(_load_side — 바뀌었을 때만) → 뷰포트·투영(_draw_native와
-        같음), blend 끔 → A를 corners 전체에 → 와이프면 상자마다(wipes — "xy"면 둘) B를 glScissor(wipe_scissor) 안에(B가 없으면 검정) → (실패해도) scissor·RECT·2D를 끄고
-        바인딩 0 → 오류 확인. corners: 물리 픽셀 (x, y) 네 개 — 아이템의 (0,0)(w,0)(w,h)(0,h)를 매핑한 값 그대로."""
+    def _draw_sides(self, pw, ph, corners, color_point=None):
+        """(native painting 안에서) 들어온 GL 오류 확인 → 면마다 내용을 그 면의 텍스처에(_load_side — 바뀌었을 때만) → (색 변환이면) 면마다 LUT
+        (_color_luts) → 뷰포트·투영(_draw_native와 같음), blend 끔 → A를 corners 전체에 → 와이프면 상자마다(wipes — "xy"면 둘) B를 glScissor(wipe_scissor)
+        안에(B가 없으면 검정) → (실패해도) 색 변환을 탔으면 그 GL 상태를 먼저 되돌리고 scissor·RECT·2D를 끄고 바인딩 0 → 오류 확인.
+        corners: 물리 픽셀 (x, y) 네 개 — 아이템의 (0,0)(w,0)(w,h)(0,h)를 매핑한 값 그대로. color_point: 뷰포트 가운데의 전역 점 (x, y) — None이면
+        색 변환 없음(그때 GL 호출은 예전 그대로)."""
         gl = self._gl
         sides = self._sides
         gl.check_error("native 진입 — 이전 GL 호출이 남긴 오류")
         try:
             drawn_a = self._load_side(0, sides.a)
             drawn_b = self._load_side(1, sides.b) if sides.wipes and sides.b is not None else None
+            luts = self._color_luts(sides, color_point) if color_point is not None else {}
             gl.glViewport(0, 0, pw, ph)
             gl.glMatrixMode(GL_PROJECTION)
             gl.glLoadIdentity()
@@ -593,7 +655,7 @@ class VideoFrameItem(QGraphicsPixmapItem):
             gl.glLoadIdentity()
             gl.glDisable(GL_BLEND)  # 텍스처의 넷째 채널(BGRX의 X — 알파 아님)이 섞이지 않게
             gl.glColor4f(1, 1, 1, 1)
-            self._draw_textured(*drawn_a, corners)
+            self._draw_textured(*drawn_a, corners, lut=luts.get(0))
             if sides.wipes:
                 gl.glEnable(GL_SCISSOR_TEST)
                 for axis, ratio in sides.wipes:  # "xy"면 상자 둘 — 겹친 곳은 같은 B를 두 번(blend 꺼짐 — 그림 같음)
@@ -601,13 +663,21 @@ class VideoFrameItem(QGraphicsPixmapItem):
                     if drawn_b is None:
                         self._draw_black(corners)
                     else:
-                        self._draw_textured(*drawn_b, corners)
-        finally:  # 실패해도 scissor·텍스처를 켠 채 Qt 엔진으로 돌아가지 않음
-            gl.glDisable(GL_SCISSOR_TEST)
-            gl.glDisable(GL_TEXTURE_RECTANGLE_ARB)
-            gl.glDisable(GL_TEXTURE_2D)
-            gl.glBindTexture(GL_TEXTURE_RECTANGLE_ARB, 0)
-            gl.glBindTexture(GL_TEXTURE_2D, 0)
+                        self._draw_textured(*drawn_b, corners, lut=luts.get(1))
+        finally:  # 실패해도 셰이더·scissor·텍스처를 켠 채 Qt 엔진으로 돌아가지 않음
+            try:
+                if self._color_used:  # 색 변환 상태를 먼저 — 프로그램 0·유닛 1 바인딩 해제·활성 유닛 0 (끈 길은 이 줄을 타지 않음)
+                    self._color_used = False
+                    try:
+                        gl_color.restore(gl)
+                    except Exception as exc:  # 되돌리기 실패도 색 실패 — 영상 걸쇠로 보내지 않고 아래 예전 복원은 그대로
+                        self._color_fail(exc)
+            finally:
+                gl.glDisable(GL_SCISSOR_TEST)
+                gl.glDisable(GL_TEXTURE_RECTANGLE_ARB)
+                gl.glDisable(GL_TEXTURE_2D)
+                gl.glBindTexture(GL_TEXTURE_RECTANGLE_ARB, 0)
+                gl.glBindTexture(GL_TEXTURE_2D, 0)
         gl.check_error("draw sides")
 
     def _load_side(self, slot, side):
@@ -666,9 +736,19 @@ class VideoFrameItem(QGraphicsPixmapItem):
                                          GL_UNSIGNED_INT_8_8_8_8_REV, handle.iosurface, 0)
         self._gl.check_error("CGLTexImageIOSurface2D")
 
-    def _draw_textured(self, texture, coords, corners):
-        """texture를 바인드해 켜고 corners에 텍스처 사각형(coords) → 끔."""
+    def _draw_textured(self, texture, coords, corners, lut=None):
+        """texture를 바인드해 켜고 corners에 텍스처 사각형(coords) → 끔. lut(LUT 3D 텍스처 이름)이 있으면 사각형 앞에 색 변환을 켜고(gl_color.begin)
+        뒤에 끈다(end) — 켜다 실패하면 색 실패(_color_fail)로 알리고 상태를 되돌린 뒤(restore) 변환 없이 그린다. 이 그림에서 이미 색 실패가 났으면
+        (와이프의 A에서 실패한 뒤의 B) 켜지 않음."""
         gl = self._gl
+        converted = False
+        if lut is not None and not self._color_failed:
+            try:
+                gl_color.begin(gl, self._color_program, lut)
+                converted = True
+            except Exception as exc:
+                self._color_fail(exc)
+                gl_color.restore(gl)
         gl.glBindTexture(texture.target, texture.name)
         gl.glEnable(texture.target)
         gl.glBegin(GL_QUADS)
@@ -677,6 +757,113 @@ class VideoFrameItem(QGraphicsPixmapItem):
             gl.glVertex2f(x, y)
         gl.glEnd()
         gl.glDisable(texture.target)
+        if converted:
+            gl_color.end(gl)
+
+    # ------------------------------------------------------------ 색 변환 (모듈 설명의 '색 변환')
+
+    def _color_center(self, device):
+        """(paint 안, native painting 전) 색 변환을 걸 그림이면 뷰포트 가운데의 전역 점 (x, y), 아니면 None — mac_color.active()가 거짓이면
+        여기서 끝(그 뒤 색 코드는 한 줄도 안 탐). 토글을 읽지 못하거나 점을 구하지 못하면 색 실패(_color_fail)로 알리고 None — 영상은 그대로 그림."""
+        try:
+            if not mac_color.active():
+                return None
+            center = device.mapToGlobal(QPoint(device.width() // 2, device.height() // 2))
+            return center.x(), center.y()
+        except Exception as exc:
+            self._color_fail(exc)
+            return None
+
+    def _color_luts(self, sides, point):
+        """(native 안, 면 내용을 올린 뒤) 그릴 면마다 LUT 텍스처 이름 {면: 이름} — 손잡이(네이티브)가 있는 면만(A, 와이프이고 B가 있으면 B).
+        이 컨텍스트에서 처음이면 셰이더 함수를 묶고 RECT 프로그램을 만든다. 어느 단계든 실패하면 색 실패(_color_fail)로 알리고 {} — 그 그림은 통째로
+        변환 없이(한 면만 변환한 반쪽 그림을 보이지 않음). 들어오자마자 _color_used를 세워 _draw_sides가 GL 상태를 되돌리게 한다."""
+        self._color_used = True
+        try:
+            gl = self._gl
+            if not self._shader_bound:
+                gl_bindings.bind_shader(self._context, gl)
+                self._shader_bound = True
+            if self._color_program is None:
+                self._color_program = gl_color.build_program(gl, GL_TEXTURE_RECTANGLE_ARB)
+            display = self._display_for(point)
+            luts = {}
+            for slot, side in ((0, sides.a), (1, sides.b if sides.wipes else None)):
+                if side is None or side.handle is None:
+                    continue
+                if side.color is None:
+                    raise mac_color.ColorConversionError("색 기준이 없는 네이티브 면입니다")
+                basis = side.color.basis()
+                luts[slot] = self._lut_texture(mac_color.LutKey(basis.key, display), basis, display)
+            return luts
+        except Exception as exc:
+            self._color_fail(exc)
+            return {}
+
+    def _lut_texture(self, key, basis, display):
+        """(native 안) key(LutKey)의 LUT 3D 텍스처 이름 — 이 컨텍스트에 있으면 그것(가장 최근으로), 없으면 프로세스 캐시(mac_color.LUTS — 없으면
+        ColorSync로 만듦, 미리 만들기가 도는 중이면 기다림)의 배열을 올림. 지금 만들었으면 기록 한 줄. 이 컨텍스트의 텍스처가 LUT_CACHE_SIZE를 넘으면
+        가장 오래 안 쓴 이름을 지움(native painting 안 — 컨텍스트가 current)."""
+        textures = self._lut_textures
+        if key in textures:
+            textures.move_to_end(key)
+            return textures[key]
+        lut, ms = mac_color.LUTS.get(key, lambda: mac_colorsync.build_lut(basis.space, mac_colorsync.display_space(display)))
+        if ms is not None:
+            print(f"{mac_color.LOG_PREFIX} LUT 만듦: {basis.label} → 모니터 {display} {ms:.0f}ms", flush=True)
+        name = gl_color.upload_lut(self._gl, lut)
+        textures[key] = name
+        while len(textures) > mac_color.LUT_CACHE_SIZE:
+            _old_key, old = textures.popitem(last=False)
+            names = (ctypes.c_uint * 1)(old)
+            self._gl.glDeleteTextures(1, names)
+        return name
+
+    def _display_for(self, point):
+        """뷰포트 가운데 point(전역 점)가 놓인 모니터 — 앞 점과 같으면 앞 모니터(조회 없음). 어느 모니터 위도 아니면 앞 모니터, 그것도 없으면 주 모니터
+        — 그때 기록 한 줄(가운데가 모니터 밖으로 나간 때 한 번 — 점이 바뀔 때마다가 아님)."""
+        if point == self._color_point and self._color_display is not None:
+            return self._color_display
+        display = mac_colorsync.display_at(*point)
+        if display is None:
+            display = self._color_display if self._color_display is not None else mac_colorsync.main_display()
+            if not self._display_missing:
+                self._display_missing = True
+                print(f"{mac_color.LOG_PREFIX} 뷰포트 가운데에 모니터가 없어 모니터 {display}의 색으로 그림", flush=True)
+        else:
+            self._display_missing = False
+        self._color_point, self._color_display = point, display
+        return display
+
+    def _color_fail(self, exc):
+        """첫 색 실패만: 기록(트레이스백 전문)·오류 창(Qt 루프에서 — 첫 줄 mac_color.FAILURE_LINE)·색 실패 콜백(Qt 루프에서)으로 알리고 색 걸쇠를 건다.
+        걸쇠가 이미면 아무것도 하지 않음. 영상 걸쇠(_failed)·실패 콜백(디코더 폴백)과 별개 — 영상은 변환 없이 계속 그린다. paint 안에서 불리므로
+        예외를 내보내지 않는다(_fail과 같은 모양 — 기록·창·콜백을 따로 감싸고 알리다 또 실패하면 _last_resort)."""
+        if self._color_failed:
+            return
+        self._color_failed = True
+        self.color_failure_count += 1
+        try:
+            details = "".join(traceback.format_exception(type(exc), exc, exc.__traceback__))
+            print(f"{mac_color.LOG_PREFIX} 색 변환 실패 — 이 창은 변환 없이 그립니다\n{details}", file=sys.stderr, flush=True)
+        except BaseException:  # 기록 파일이 닫힘·꽉 참 등
+            _last_resort("색 변환 실패를 기록하지 못했습니다")
+        reason = None
+        try:
+            reason = f"{type(exc).__name__}: {exc}"
+            text = f"{mac_color.FAILURE_LINE}\n\n{reason}"
+            QTimer.singleShot(0, lambda: _show_failure_window(text))
+        except BaseException:  # str(exc)가 실패하는 예외 등
+            _last_resort("색 변환 실패 창을 띄우지 못했습니다")
+        callback = self._color_failure_callback
+        if callback is None:
+            return
+        try:
+            if reason is None:
+                reason = type(exc).__name__
+            QTimer.singleShot(0, lambda: _run_color_failure_callback(callback, reason))
+        except BaseException:
+            _last_resort("색 변환 실패 콜백을 예약하지 못했습니다")
 
     def _draw_black(self, corners):
         """와이프인데 B가 없음(또는 크기가 다름) — B 자리(scissor 안)를 검정 사각형으로 (기존 numpy 합성의 np.zeros_like와 같은 그림)."""
@@ -765,6 +952,14 @@ def _run_failure_callback(callback, native):
         callback(native)
     except BaseException:
         _last_resort(f"GL 그리기 실패 콜백이 실패했습니다 (native={native}) — 플레이어에 넘기지 못함")
+
+
+def _run_color_failure_callback(callback, reason):
+    """(Qt 루프에서) 색 실패 콜백 callback(reason) — 예외를 Qt 루프로 내보내지 않음(_last_resort)."""
+    try:
+        callback(reason)
+    except BaseException:
+        _last_resort(f"색 변환 실패 콜백이 실패했습니다 ({reason})")
 
 
 def _last_resort(message):
