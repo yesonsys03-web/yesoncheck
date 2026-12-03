@@ -2,7 +2,8 @@
 """Mac 'QuickTime과 같은 색'의 PyObjC 쪽 — 영상의 색 기준(형식 설명 → 색공간), 모니터 조회, ColorSync 3D LUT 만들기, 앱 시작 때 미리 만들기.
 
 규칙(어느 기준을 고를지·캐시 열쇠·LRU)은 mac_color(순수)에 있고 이 모듈은 그 규칙을 진짜 프레임워크에 잇는다. PyObjC(Quartz·CoreMedia)는
-함수 안에서 mac_native_source.frameworks()로만 얻는다 — 네이티브 캡처와 같은 import 잠금(두 스레드의 첫 동시 import가 멈춘 일이 있음)을 쓰고,
+함수 안에서 mac_native_source.prefetch("mac_colorsync")로만 얻는다(_pyobjc) — 네이티브 캡처와 같은 import 잠금(두 스레드의 첫 동시 import가 멈춘
+일이 있음, 첫 이름 찾기도 스레드 안전하지 않아 이 모듈이 쓰는 이름을 그 잠금 아래 미리 찾음 — mac_native_source.PYOBJC_NAMES)을 쓰고,
 이 모듈 자체는 PyObjC 없는 Windows에서도 import된다(모듈 수준에서는 mac_native_source도 부르지 않음 — 순환과 cv2 import를 피함).
 
 실측(2026-12-03, 이 Intel Mac·macOS 26.2·PyObjC 12.2.2): 공장 클립의 태그 없음·709 태그는 CoreMedia709, ICC sRGB 확장은 이름 있는
@@ -29,10 +30,16 @@ NAME_PREFIX = "kCGColorSpace"  # 이름표에서 떼는 머리 (kCGColorSpaceSRG
 MAX_DISPLAYS = 32  # CGGetOnlineDisplayList에 줄 칸 수
 
 
-def _quartz():
+def _pyobjc():
+    """{모듈 이름: 모듈}(Quartz·CoreMedia·AppKit) — mac_native_source.prefetch("mac_colorsync"): 처음에만 네이티브 캡처와 같은 import 잠금
+    아래에서 불러오고 이 모듈이 쓰는 이름을 미리 찾음(PyObjC의 첫 이름 찾기는 스레드 안전하지 않음 — 모듈 설명), 그 뒤는 잠금 없이."""
     from yesoncheck import mac_native_source  # 늦게 — 모듈 설명
 
-    return mac_native_source.frameworks().Quartz
+    return mac_native_source.prefetch("mac_colorsync")
+
+
+def _quartz():
+    return _pyobjc()["Quartz"]
 
 
 def default_basis() -> ColorBasis:
@@ -58,11 +65,9 @@ def basis_from_format_description(fd) -> ColorBasis:
     """형식 설명(CMFormatDescription)의 확장 → 색 기준 (스펙 §5.3 — 프레임 첨부가 아니라 형식 확장). 규칙은 mac_color.basis_choice:
     "default"면 기본, 아니면 CVImageBufferCreateColorSpaceFromAttachments — ICC인데 공간이 안 나오면 ColorConversionError(기본으로 삼키지 않음),
     그 밖의 태그인데 안 나오면 기본(QuickTime도 macOS 추정 CoreMedia709)."""
-    from yesoncheck import mac_native_source
-
-    fw = mac_native_source.frameworks()
-    Q = fw.Quartz  # noqa: N806
-    extensions = fw.CoreMedia.CMFormatDescriptionGetExtensions(fd) or {}
+    modules = _pyobjc()
+    Q, CM = modules["Quartz"], modules["CoreMedia"]  # noqa: N806
+    extensions = CM.CMFormatDescriptionGetExtensions(fd) or {}
     choice = basis_choice(extensions)
     if choice == "default":
         return default_basis()
@@ -109,12 +114,10 @@ def online_displays() -> list[int]:
 def display_hdr(display: int) -> bool | None:
     """그 모니터(CGDirectDisplayID)에서 기본 기준 영상을 HDR 규칙으로 그릴지 — 그 모니터의 NSScreen(deviceDescription의 NSScreenNumber가 같은 것)의
     maximumPotentialExtendedDynamicRangeColorComponentValue·CGDisplayIsBuiltin·CGDisplayVendorNumber → mac_color.hdr_video_display.
-    그 모니터의 NSScreen이 없으면(막 뽑힘·미러) None — 값을 지어내지 않음(부른 쪽이 정함). AppKit은 frameworks()와 같은 import 잠금
-    아래에서 불러오고 이름을 미리 찾음(mac_native_source.import_prefetched). 뒤 스레드에서도 읽힘(이 Mac 실측 — prebuild_default)."""
-    Q = _quartz()  # noqa: N806
-    from yesoncheck import mac_native_source  # 늦게 — 모듈 설명
-
-    AppKit = mac_native_source.import_prefetched("AppKit", "NSScreen")  # noqa: N806 — 같은 잠금 아래 import·이름 미리 찾기 (두 스레드의 첫 찾기 다툼)
+    그 모니터의 NSScreen이 없으면(막 뽑힘·미러) None — 값을 지어내지 않음(부른 쪽이 정함). AppKit도 Quartz와 함께 _pyobjc()로(같은
+    import 잠금 아래 불러오고 이름을 미리 찾음). 뒤 스레드에서도 읽힘(이 Mac 실측 — prebuild_default)."""
+    modules = _pyobjc()
+    Q, AppKit = modules["Quartz"], modules["AppKit"]  # noqa: N806
     for screen in AppKit.NSScreen.screens() or ():
         number = screen.deviceDescription().get("NSScreenNumber")
         if number is not None and int(number) == display:

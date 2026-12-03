@@ -123,43 +123,64 @@ _STOPPED = "stopped"  # 세션을 멈춤 (release·죽음·재시작)
 _IMPORT_LOCK = threading.Lock()
 _FRAMEWORKS = None  # _pyobjc()가 처음 부를 때 채움
 
-# 이 앱이 PyObjC lazy 모듈에서 쓰는 이름 전부 (모듈 → 이름) — _pyobjc()·import_prefetched가 _IMPORT_LOCK 아래 한 번 getattr해 둔다.
+# 이 앱이 PyObjC lazy 모듈에서 쓰는 이름 — 쓰는 곳(제품 모듈)별 묶음 → {PyObjC 모듈: 이름}. 묶음마다 그 모듈이 처음 PyObjC를 쓸 때
+# _IMPORT_LOCK 아래 한 번 getattr해 둔다(prefetch — 이 모듈의 묶음은 _pyobjc()가). 불변식: 어느 스레드가 어떤 이름을 처음 쓰든 그 처음 찾기는
+# 늘 잠금 아래(같은 이름이 두 묶음에 있어도 됨 — 먼저 온 쪽이 잠금 아래에서 찾음).
 # 왜: lazy 모듈은 처음 쓰는 이름을 그때 찾아 내부 사전에서 빼는데(objc/_lazyimport.py의 funcmap.pop) 스레드 안전하지 않아, 두 스레드가 같은
 # 이름을 처음으로 동시에 찾으면 한쪽이 KeyError('CMSampleBufferGetImageBuffer' 등) — 색을 켠 채 H.264 파일과 함께 켠 앱에서 깨우기(LUT
 # 스레드)와 첫 파일 열기(읽기 스레드)가 그렇게 다퉈 파일 열기가 실패했음. 미리 찾은 이름은 모듈 vars()에 들어가 그 뒤로는 늦은 찾기가 없음.
-# 지금 코드가 실제로 쓰는 이름만 (없는 이름은 찾다 실패해 그대로 올림 — 조용히 넘기지 않음). 소스가 쓰는 이름 ⊆ 이 목록은
-# tests/test_pyobjc_prefetch.py가 소스를 훑어 지킴 — PyObjC 이름을 새로 쓰면 여기에 더할 것.
+# 쓰는 곳별로 나눈 까닭: 이름 하나에 0.3~1ms라 한꺼번에 찾으면 첫 frameworks()에 약 40ms — 색이 꺼진 창의 첫 ProRes 열기(GUI)가 쓰지도
+# 않는 색·배율·소리 이름 값을 치르지 않게. 지금 코드가 실제로 쓰는 이름만 (없는 이름은 찾다 실패해 그대로 올림 — 조용히 넘기지 않음).
+# 소스가 쓰는 이름 = 그 모듈의 묶음은 tests/test_pyobjc_prefetch.py가 소스를 훑어 지킴 — PyObjC 이름을 새로 쓰면 그 모듈의 묶음에 더할 것.
 PYOBJC_NAMES = {
-    "AVFoundation": (
-        "AVAssetReader", "AVAssetReaderStatusCompleted", "AVAssetReaderStatusReading", "AVAssetReaderTrackOutput", "AVMediaTypeAudio",
-        "AVMediaTypeVideo", "AVPlayer", "AVPlayerActionAtItemEndPause", "AVPlayerItem", "AVPlayerItemDidPlayToEndTimeNotification",
-        "AVPlayerItemStatusFailed", "AVPlayerItemStatusReadyToPlay", "AVPlayerStatusFailed", "AVURLAsset",
-        "AVURLAssetPreferPreciseDurationAndTimingKey",
-    ),
-    "CoreMedia": (
-        "CMFormatDescriptionGetExtensions", "CMFormatDescriptionGetMediaSubType", "CMSampleBufferGetImageBuffer",
-        "CMSampleBufferGetPresentationTimeStamp", "CMTimeAdd", "CMTimeGetSeconds", "CMTimeMake", "CMTimeRangeMake",
-        "kCMTimeFlags_Indefinite", "kCMTimeFlags_NegativeInfinity", "kCMTimeFlags_PositiveInfinity", "kCMTimeFlags_Valid",
-        "kCMTimePositiveInfinity", "kCMTimeZero",
-    ),
-    "Foundation": ("NSNotificationCenter", "NSOperationQueue", "NSURL"),
-    "Quartz": (
-        "CFDataCreate", "CGBitmapContextCreate", "CGBitmapContextCreateImage", "CGColorSpaceCopyICCData", "CGColorSpaceCopyName",
-        "CGColorSpaceCreateWithName", "CGContextDrawImage", "CGContextSetBlendMode", "CGContextSetInterpolationQuality",
-        "CGDataProviderCopyData", "CGDataProviderCreateWithCFData", "CGDisplayCopyColorSpace", "CGDisplayIsBuiltin",
-        "CGDisplayVendorNumber", "CGGetDisplaysWithPoint", "CGGetOnlineDisplayList", "CGImageCreate", "CGImageGetBytesPerRow",
-        "CGImageGetDataProvider", "CGMainDisplayID", "CVImageBufferCreateColorSpaceFromAttachments", "CVPixelBufferGetBaseAddress",
-        "CVPixelBufferGetBaseAddressOfPlane", "CVPixelBufferGetBytesPerRow", "CVPixelBufferGetBytesPerRowOfPlane",
-        "CVPixelBufferGetHeight", "CVPixelBufferGetHeightOfPlane", "CVPixelBufferGetIOSurface", "CVPixelBufferGetPixelFormatType",
-        "CVPixelBufferGetPlaneCount", "CVPixelBufferGetWidth", "CVPixelBufferGetWidthOfPlane", "CVPixelBufferIsPlanar",
-        "CVPixelBufferLockBaseAddress", "CVPixelBufferUnlockBaseAddress", "kCGBitmapByteOrder16Little", "kCGBlendModeCopy",
-        "kCGColorSpaceCoreMedia709", "kCGColorSpaceITUR_709", "kCGImageAlphaNoneSkipLast", "kCGInterpolationNone",
-        "kCGRenderingIntentDefault", "kCVPixelBufferIOSurfacePropertiesKey", "kCVPixelBufferLock_ReadOnly",
-        "kCVPixelBufferPixelFormatTypeKey", "kCVPixelFormatType_32BGRA",
-    ),
-    "VideoToolbox": ("VTIsHardwareDecodeSupported",),  # 래퍼가 있을 때만 (_pyobjc — 선택 모듈)
-    "AppKit": ("NSModalResponseOK", "NSOpenPanel", "NSScreen"),  # frameworks() 밖 — import_prefetched("AppKit")로만
+    "mac_native_source": {  # 열기·읽기·hw 조회 — _pyobjc()가 (색이 꺼진 첫 ProRes 열기에도 얹힘)
+        "AVFoundation": ("AVAssetReader", "AVAssetReaderStatusCompleted", "AVAssetReaderStatusReading", "AVAssetReaderTrackOutput",
+                         "AVMediaTypeVideo", "AVURLAsset", "AVURLAssetPreferPreciseDurationAndTimingKey"),
+        "CoreMedia": ("CMFormatDescriptionGetMediaSubType", "CMSampleBufferGetImageBuffer", "CMSampleBufferGetPresentationTimeStamp",
+                      "CMTimeAdd", "CMTimeMake", "CMTimeRangeMake", "kCMTimeFlags_Indefinite", "kCMTimeFlags_NegativeInfinity",
+                      "kCMTimeFlags_PositiveInfinity", "kCMTimeFlags_Valid", "kCMTimePositiveInfinity"),
+        "Foundation": ("NSURL",),
+        "Quartz": ("CVPixelBufferGetBaseAddress", "CVPixelBufferGetBytesPerRow", "CVPixelBufferGetHeight", "CVPixelBufferGetIOSurface",
+                   "CVPixelBufferGetPixelFormatType", "CVPixelBufferGetWidth", "CVPixelBufferLockBaseAddress",
+                   "CVPixelBufferUnlockBaseAddress", "kCVPixelBufferIOSurfacePropertiesKey", "kCVPixelBufferLock_ReadOnly",
+                   "kCVPixelBufferPixelFormatTypeKey", "kCVPixelFormatType_32BGRA"),
+        "VideoToolbox": ("VTIsHardwareDecodeSupported",),  # 래퍼가 있을 때만 (선택 모듈)
+    },
+    "mac_colorsync": {  # 색 기준·모니터·ColorSync LUT
+        "AppKit": ("NSScreen",),
+        "CoreMedia": ("CMFormatDescriptionGetExtensions",),
+        "Quartz": ("CFDataCreate", "CGBitmapContextCreate", "CGBitmapContextCreateImage", "CGColorSpaceCopyICCData",
+                   "CGColorSpaceCopyName", "CGColorSpaceCreateWithName", "CGContextDrawImage", "CGContextSetBlendMode",
+                   "CGContextSetInterpolationQuality", "CGDataProviderCopyData", "CGDataProviderCreateWithCFData",
+                   "CGDisplayCopyColorSpace", "CGDisplayIsBuiltin", "CGDisplayVendorNumber", "CGGetDisplaysWithPoint",
+                   "CGGetOnlineDisplayList", "CGImageCreate", "CGImageGetBytesPerRow", "CGImageGetDataProvider", "CGMainDisplayID",
+                   "CVImageBufferCreateColorSpaceFromAttachments", "kCGBitmapByteOrder16Little", "kCGBlendModeCopy",
+                   "kCGColorSpaceCoreMedia709", "kCGColorSpaceITUR_709", "kCGImageAlphaNoneSkipLast", "kCGInterpolationNone",
+                   "kCGRenderingIntentDefault"),
+    },
+    "mac_h264_gain": {  # H.264 배율 재기 (깨우기 클립 420v·32BGRA)
+        "AVFoundation": ("AVAssetReader", "AVAssetReaderTrackOutput", "AVMediaTypeVideo", "AVURLAsset"),
+        "CoreMedia": ("CMSampleBufferGetImageBuffer",),
+        "Foundation": ("NSURL",),
+        "Quartz": ("CVPixelBufferGetBaseAddress", "CVPixelBufferGetBaseAddressOfPlane", "CVPixelBufferGetBytesPerRow",
+                   "CVPixelBufferGetBytesPerRowOfPlane", "CVPixelBufferGetHeight", "CVPixelBufferGetHeightOfPlane",
+                   "CVPixelBufferGetPixelFormatType", "CVPixelBufferGetPlaneCount", "CVPixelBufferGetWidth",
+                   "CVPixelBufferGetWidthOfPlane", "CVPixelBufferIsPlanar", "CVPixelBufferLockBaseAddress",
+                   "CVPixelBufferUnlockBaseAddress", "kCVPixelBufferIOSurfacePropertiesKey", "kCVPixelBufferLock_ReadOnly",
+                   "kCVPixelBufferPixelFormatTypeKey"),
+    },
+    "mac_sound_player": {  # AVPlayer 소리 재생기
+        "AVFoundation": ("AVMediaTypeAudio", "AVMediaTypeVideo", "AVPlayer", "AVPlayerActionAtItemEndPause", "AVPlayerItem",
+                         "AVPlayerItemDidPlayToEndTimeNotification", "AVPlayerItemStatusFailed", "AVPlayerItemStatusReadyToPlay",
+                         "AVPlayerStatusFailed"),
+        "CoreMedia": ("CMTimeGetSeconds", "CMTimeMake", "kCMTimeZero"),
+        "Foundation": ("NSNotificationCenter", "NSOperationQueue", "NSURL"),
+    },
+    "mac_open_panel": {  # 폴더·파일 열기 창
+        "AppKit": ("NSModalResponseOK", "NSOpenPanel"),
+    },
 }
+_PREFETCHED = set()  # 미리 찾기를 끝낸 묶음 — 잠금 아래에서 다 찾은 뒤에만 넣으므로 잠금 없이 읽어도 됨(그리기 길에서 매번 불려도 비용 없음)
 
 VIDEOTOOLBOX_FRAMEWORK = "/System/Library/Frameworks/VideoToolbox.framework/VideoToolbox"  # VTIsHardwareDecodeSupported를 ctypes로 (Ruling 15)
 _HW_PROBE_LOCK = threading.Lock()
@@ -190,31 +211,30 @@ class _Frameworks:
         self.VideoToolbox = VideoToolbox
 
 
-def _prefetch(module, module_name, names=None):
-    """(_IMPORT_LOCK 안) 이름들(없으면 PYOBJC_NAMES[module_name] 전부)을 module에서 getattr — 늦은 찾기를 잠금 아래에서 끝냄. 없는 이름은
-    AttributeError 그대로. 목록에 없는 이름을 달라면 ValueError(목록이 한 곳이게 — 소스를 훑는 시험이 목록만 봄)."""
-    listed = PYOBJC_NAMES[module_name]
-    unlisted = [name for name in names or () if name not in listed]
-    if unlisted:
-        raise ValueError(f"PYOBJC_NAMES[{module_name!r}]에 없는 이름: {unlisted}")
-    for name in names or listed:
+def _prefetch_names(module, names):
+    """(_IMPORT_LOCK 안) names를 module에서 getattr — 늦은 찾기를 잠금 아래에서 끝냄. 없는 이름은 AttributeError 그대로."""
+    for name in names:
         getattr(module, name)
 
 
-def import_prefetched(module_name, *names):
-    """frameworks() 묶음 밖에서 PyObjC 모듈을 쓰는 곳(AppKit — mac_colorsync·mac_open_panel, 소리 재생기의 AVFoundation·CoreMedia·Foundation)의
-    길: 같은 잠금 아래 import하고 쓸 이름(names — 없으면 그 모듈의 목록 전부)을 미리 찾아 모듈을 돌려줌(PYOBJC_NAMES 설명). 부른 곳은 미리
-    찾은 이름만 쓸 것. 부를 때마다 다시 getattr하지만 찾은 뒤라 사전 읽기뿐. PyObjC가 없으면 ModuleNotFoundError 그대로."""
-    with _IMPORT_LOCK:
-        module = importlib.import_module(module_name)
-        _prefetch(module, module_name, names)
-        return module
+def prefetch(user):
+    """쓰는 곳 user(제품 모듈 이름 — PYOBJC_NAMES의 열쇠)의 PyObjC 모듈을 불러와 그 묶음의 이름을 미리 찾음 → {모듈 이름: 모듈}. 처음에만
+    _IMPORT_LOCK 아래에서 import·getattr(PYOBJC_NAMES 설명), 그 뒤는 잠금 없이 모듈만 돌려줌. 그 모듈이 PyObjC를 처음 쓰기 전에 부를 것.
+    PyObjC가 없으면 ModuleNotFoundError, 이름이 없으면 AttributeError 그대로(그 묶음은 끝난 것으로 치지 않음 — 다음에 다시 시도·실패)."""
+    groups = PYOBJC_NAMES[user]
+    if user not in _PREFETCHED:
+        with _IMPORT_LOCK:
+            if user not in _PREFETCHED:
+                for module_name, names in groups.items():
+                    _prefetch_names(importlib.import_module(module_name), names)
+                _PREFETCHED.add(user)
+    return {module_name: importlib.import_module(module_name) for module_name in groups}
 
 
 def _pyobjc():
     """PyObjC 모듈 묶음 — 처음 부를 때 잠금 아래에서 불러오고, 첫 리더보다 먼저 copyNextSampleBuffer의 소유 규칙(+1, Copy 규칙)을
-    PyObjC에 알린다 (모듈 설명의 '샘플 버퍼 누수' — 한 번, 이 자리에서만). 같은 잠금 아래 앱이 쓰는 이름을 모두 미리 찾음(PYOBJC_NAMES —
-    두 스레드의 첫 동시 찾기가 KeyError). PyObjC가 없거나 이름이 없으면 그 예외 그대로 (생성자가 NativeCaptureError로 감쌈)."""
+    PyObjC에 알린다 (모듈 설명의 '샘플 버퍼 누수' — 한 번, 이 자리에서만). 같은 잠금 아래 이 모듈이 쓰는 이름을 미리 찾음(PYOBJC_NAMES["mac_native_source"]
+    — 두 스레드의 첫 동시 찾기가 KeyError; 다른 모듈의 묶음은 그 모듈이 prefetch로). PyObjC가 없거나 이름이 없으면 그 예외 그대로 (생성자가 NativeCaptureError로 감쌈)."""
     global _FRAMEWORKS
     with _IMPORT_LOCK:
         if _FRAMEWORKS is None:
@@ -234,9 +254,9 @@ def _pyobjc():
                 VideoToolbox = None
             modules = {"AVFoundation": AVFoundation, "CoreMedia": CoreMedia, "Foundation": Foundation, "Quartz": Quartz,
                        "VideoToolbox": VideoToolbox}
-            for module_name, module in modules.items():
-                if module is not None:
-                    _prefetch(module, module_name)
+            for module_name, names in PYOBJC_NAMES["mac_native_source"].items():
+                if modules[module_name] is not None:  # VideoToolbox 래퍼가 없으면 건너뜀 (선택 모듈)
+                    _prefetch_names(modules[module_name], names)
             _FRAMEWORKS = _Frameworks(objc, AVFoundation, CoreMedia, Foundation, Quartz, VideoToolbox)
         return _FRAMEWORKS
 

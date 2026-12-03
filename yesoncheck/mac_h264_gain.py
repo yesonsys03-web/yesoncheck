@@ -13,7 +13,7 @@
 (stderr) 뒤 그 프로세스 동안 DEFAULT_GAIN(218/219), 저장하지 않음(다음에 켤 때 다시 잼). 깨진 캐시 값은 쓰지 않고 크게 알린 뒤 다시 재
 그 키만 고침, 깨진 prefs.json(UserFileError)은 덮지 않음(잰 값은 이 프로세스에만), 저장 실패는 기록만. 오류 창은 없음(색은 계속 그림).
 
-PyObjC는 함수 안에서 mac_native_source.frameworks()로 — 이 모듈은 어디서나 import됨.
+PyObjC는 함수 안에서 mac_native_source.frameworks()로, 쓰는 이름은 prefetch("mac_h264_gain")가 같은 잠금 아래 미리 찾음 — 이 모듈은 어디서나 import됨.
 """
 import platform
 import sys
@@ -100,9 +100,10 @@ def _first_frame_planes(fw, path, name):
 def decode_clip_patches():
     """넣어 둔 클립의 첫 프레임을 이 스레드에서 420v·32BGRA로 한 번씩 풀어 면 가운데 → (ycc (N, 3), rgb (N, 3), uniform (N,)) — 8비트 눈금,
     uniform은 두 디코드 모두 면 가운데가 한 값인 면. PyObjC는 mac_native_source.frameworks()(같은 import 잠금·샘플 버퍼 소유 규칙)."""
-    from yesoncheck.mac_native_source import frameworks
+    from yesoncheck.mac_native_source import frameworks, prefetch
 
     fw = frameworks()
+    prefetch("mac_h264_gain")  # 이 모듈이 쓰는 PyObjC 이름을 같은 잠금 아래 미리 찾음 (첫 이름 찾기는 스레드 안전하지 않음 — PYOBJC_NAMES)
     path = mac_decoder_warmup.clip_path()
     grid, size = mac_decoder_warmup.PATCH_GRID, mac_decoder_warmup.PATCH_SIZE
     (luma, luma_width), (chroma, chroma_width) = _first_frame_planes(fw, path, "420v")
