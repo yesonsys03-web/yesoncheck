@@ -100,3 +100,146 @@ def test_module_imports_without_qt_or_pyobjc():
     code = "import sys, yesoncheck.mac_color; print(sorted(m for m in ('PyQt5', 'Quartz', 'objc', 'CoreMedia') if m in sys.modules))"
     out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=True).stdout.strip()
     assert out == "[]"
+
+
+# ---- 색 기준 고르기·LUT 캐시 (Task 2) ----
+import threading
+import numpy as np
+from yesoncheck.mac_color import LutCache, LutKey, ColorConversionError
+
+
+@pytest.mark.parametrize("ext, choice", [
+    ({}, "default"),
+    ({"CVImageBufferYCbCrMatrix": "ITU_R_709_2"}, "default"),                      # 행렬만
+    ({"CVImageBufferColorPrimaries": "ITU_R_709_2", "CVImageBufferTransferFunction": "ITU_R_709_2"}, "default"),
+    ({"CVImageBufferICCProfile": b"icc", "CVImageBufferColorPrimaries": "ITU_R_709_2"}, "icc"),  # 확장의 ICC가 먼저
+    ({"CVImageBufferColorPrimaries": "SMPTE_C", "CVImageBufferTransferFunction": "ITU_R_709_2"}, "attachments"),
+    ({"CVImageBufferColorPrimaries": "ITU_R_709_2", "CVImageBufferTransferFunction": "SMPTE_ST_428_1"}, "attachments"),
+])
+def test_basis_choice(ext, choice):
+    assert mac_color.basis_choice(ext) == choice
+
+
+def test_basis_key():
+    assert mac_color.basis_key("kCGColorSpaceSRGB", b"x") == "kCGColorSpaceSRGB"
+    assert mac_color.basis_key(None, b"abc") == "ICC:ba7816bf8f01cfea"
+    with pytest.raises(ValueError):
+        mac_color.basis_key(None, None)
+
+
+def lut(v):
+    return np.full((2, 2, 2, 3), v, np.uint16)
+
+
+def test_get_builds_once_and_reports_ms():
+    cache, calls = LutCache(capacity=2), []
+    key = LutKey("K", 1)
+    first, ms = cache.get(key, lambda: calls.append(1) or lut(1))
+    again, ms2 = cache.get(key, lambda: calls.append(2) or lut(2))
+    assert calls == [1] and first is again and isinstance(ms, float) and ms2 is None
+
+
+def test_lru_drops_least_recently_used():
+    cache = LutCache(capacity=2)
+    a, b, c = LutKey("A", 1), LutKey("B", 1), LutKey("C", 1)
+    cache.get(a, lambda: lut(1)); cache.get(b, lambda: lut(2)); cache.get(a, lambda: lut(9))   # a를 다시 씀
+    cache.get(c, lambda: lut(3))                                                             # b가 나감
+    built = []
+    cache.get(b, lambda: built.append("b") or lut(2)); cache.get(c, lambda: built.append("c") or lut(3))
+    assert built == ["b"]
+
+
+def test_get_waits_for_running_prebuild():
+    cache, gate, key = LutCache(), threading.Event(), LutKey("K", 7)
+    def job(c):
+        gate.wait(5); c.put(key, lut(5))
+    cache.start_prebuild(job)
+    assert cache.prebuilding()
+    threading.Timer(0.05, gate.set).start()
+    got, ms = cache.get(key, lambda: pytest.fail("미리 만들기를 기다리지 않고 다시 만듦"), wait_s=5)
+    assert ms is None and int(got[0, 0, 0, 0]) == 5 and not cache.prebuilding()
+
+
+def test_get_times_out_loudly():
+    cache, gate = LutCache(), threading.Event()
+    cache.start_prebuild(lambda c: gate.wait(5))
+    try:
+        with pytest.raises(ColorConversionError, match="끝나지 않았습니다"):
+            cache.get(LutKey("K", 1), lambda: lut(1), wait_s=0.05)
+    finally:
+        gate.set()
+
+
+def test_get_raises_prebuild_error_once_then_builds(capsys):
+    cache = LutCache()
+    t = cache.start_prebuild(lambda c: (_ for _ in ()).throw(RuntimeError("ColorSync 실패")))
+    t.join(5)
+    assert "[색] LUT 미리 만들기 실패" in capsys.readouterr().err and isinstance(cache.prebuild_error, RuntimeError)
+    with pytest.raises(ColorConversionError) as error:
+        cache.get(LutKey("K", 1), lambda: lut(1))
+    assert isinstance(error.value.__cause__, RuntimeError)
+    assert int(cache.get(LutKey("K", 1), lambda: lut(4))[0][0, 0, 0, 0]) == 4
+
+
+def test_build_failure_propagates_and_caches_nothing():
+    cache = LutCache()
+    with pytest.raises(OSError):
+        cache.get(LutKey("K", 1), lambda: (_ for _ in ()).throw(OSError("x")))
+    assert int(cache.get(LutKey("K", 1), lambda: lut(3))[0][0, 0, 0, 0]) == 3
+
+
+def test_constants_follow_the_spec():
+    assert (mac_color.LUT_SIZE, mac_color.DEFAULT_BASIS_NAME) == (65, "kCGColorSpaceCoreMedia709")
+
+
+def test_prebuild_base_exception_is_surfaced_and_waiter_released(capsys):
+    cache = LutCache()
+    def job(c):
+        raise KeyboardInterrupt("끊김")
+    cache.start_prebuild(job).join(5)
+    assert not cache.prebuilding() and isinstance(cache.prebuild_error, KeyboardInterrupt)
+    assert "[색] LUT 미리 만들기 실패" in capsys.readouterr().err
+    with pytest.raises(ColorConversionError):
+        cache.get(LutKey("K", 1), lambda: lut(1))
+
+
+def test_prebuild_thread_is_marked_running_before_it_starts_and_is_a_named_daemon():
+    cache, gate = LutCache(), threading.Event()
+    seen = {}
+    def job(c):
+        seen["prebuilding"] = c.prebuilding(); gate.wait(5)
+    thread = cache.start_prebuild(job)
+    try:
+        assert thread.daemon and thread.name == "color-lut-prebuild" and cache.prebuilding()
+    finally:
+        gate.set(); thread.join(5)
+    assert seen == {"prebuilding": True}
+
+
+def test_second_prebuild_while_running_is_an_error():
+    cache, gate = LutCache(), threading.Event()
+    thread = cache.start_prebuild(lambda c: gate.wait(5))
+    try:
+        with pytest.raises(RuntimeError, match="미리 만들기"):
+            cache.start_prebuild(lambda c: None)
+    finally:
+        gate.set(); thread.join(5)
+
+
+def test_clear_detaches_a_running_prebuild_without_blocking_or_leaking():
+    cache, gate, key = LutCache(), threading.Event(), LutKey("K", 1)
+    def job(c):
+        gate.wait(5); c.put(key, lut(5))
+    thread = cache.start_prebuild(job)
+    cache.clear()                                    # 도는 중이어도 막히지 않음
+    assert not cache.prebuilding()
+    gate.set(); thread.join(5)
+    assert not cache.prebuilding() and cache.prebuild_error is None
+    assert int(cache.get(key, lambda: lut(8))[0][0, 0, 0, 0]) == 8   # 지난 일의 put이 새 캐시에 들어오지 않음
+    cache.start_prebuild(lambda c: None).join(5)     # 지운 뒤 새로 시작할 수 있음
+
+
+def test_reset_for_tests_clears_the_global_cache():
+    mac_color.LUTS.put(LutKey("K", 1), lut(1))
+    mac_color.reset_for_tests()
+    assert mac_color.LUTS.get(LutKey("K", 1), lambda: lut(2))[1] is not None

@@ -10,11 +10,21 @@
 (빈 값으로 치지 않아 다음 저장이 덮지 않음), 불리언이 아닌 값은 ValueError(값을 지어내지 않음). playback_decoder에는 손대지 않는다.
 """
 
+import hashlib
 import os
 import sys
-from collections.abc import Mapping
+import threading
+import time
+import traceback
+from collections import OrderedDict
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass, field
+from typing import TYPE_CHECKING, NamedTuple
 
 from yesoncheck import mac_prefs
+
+if TYPE_CHECKING:  # numpy는 형식 표시에만 — 이 모듈의 import를 가볍게 둔다
+    import numpy as np
 
 PREF_KEY = "quicktime_color"
 COLOR_MODE_ENV = "YESONCHECK_MAC_COLOR"
@@ -32,6 +42,18 @@ SOURCE_PREFS = "prefs.json"
 SOURCE_DEFAULT = "기본값"
 SOURCE_READ_FAILED = "prefs.json 읽기 실패 — 이 세션은 끔"
 ENV_SOURCE_PREFIX = "환경 변수"
+
+LUT_SIZE = 65  # 3D LUT 한 변의 격자 수 (65³, 16비트)
+LUT_CACHE_SIZE = 8  # (색 기준, 모니터)마다 하나 — 프로세스 안 작은 LRU
+LUT_WAIT_S = 10.0  # 미리 만들기가 도는 중일 때 get이 기다리는 최대 시간
+DEFAULT_BASIS_NAME = "kCGColorSpaceCoreMedia709"  # 태그가 없거나 709인 영상의 색 기준 (색공간 이름)
+DEFAULT_BASIS_KEY = "kCGColorSpaceCoreMedia709"  # 그 색 기준의 캐시 열쇠
+ICC_KEY = "CVImageBufferICCProfile"  # 형식 설명 확장의 열쇠들
+PRIMARIES_KEY = "CVImageBufferColorPrimaries"
+TRANSFER_KEY = "CVImageBufferTransferFunction"
+VALUE_709 = "ITU_R_709_2"
+PREBUILD_THREAD_NAME = "color-lut-prebuild"
+PREBUILD_FAILED_LOG = f"{LOG_PREFIX} LUT 미리 만들기 실패"
 
 _preferred = (False, SOURCE_DEFAULT)  # 프로세스 캐시 (켬/끔, 출처) — app이 시작 때 정하고 Settings 메뉴가 바꿈
 _failed = None  # 이 창이 색 변환에 실패한 사유 (없으면 None) — 설정 파일은 건드리지 않음
@@ -107,8 +129,158 @@ def active() -> bool:
     return sys.platform == "darwin" and effective()[0] and failed_reason() is None
 
 
+class ColorConversionError(RuntimeError):
+    """색 변환을 준비하지 못함 (LUT 미리 만들기 실패·시간 초과 등) — 호출자가 기록·오류 창으로 드러낸다."""
+
+
+@dataclass(frozen=True)
+class ColorBasis:
+    """영상의 색 기준 — key(캐시 열쇠)·label(기록용)이 같으면 같은 기준. space는 ColorSync 색공간 객체(비교·표시에서 뺌)."""
+
+    key: str
+    label: str
+    space: object = field(compare=False, repr=False)
+
+
+def basis_choice(extensions: Mapping) -> str:
+    """형식 설명 확장으로 색 기준을 어떻게 고를지 — "icc"(ICC 열쇠가 있음) | "default"(원색·전달이 없거나 둘 다 709)
+    | "attachments"(그 밖의 태그 — 첨부로 색공간이 만들어지면 그것, 없으면 기본). 행렬(YCbCr)만 있는 것은 태그가 아님."""
+    if ICC_KEY in extensions:
+        return "icc"
+    tagged = [extensions[key] for key in (PRIMARIES_KEY, TRANSFER_KEY) if key in extensions]
+    if all(value == VALUE_709 for value in tagged):
+        return "default"
+    return "attachments"
+
+
+def basis_key(name: str | None, icc: bytes | None) -> str:
+    """색 기준의 캐시 열쇠 — 색공간 이름이 있으면 이름, 없으면 ICC 바이트의 해시. 둘 다 없으면 ValueError."""
+    if name:
+        return name
+    if icc:
+        return "ICC:" + hashlib.sha256(icc).hexdigest()[:16]
+    raise ValueError("색 기준의 이름도 ICC 프로파일도 없습니다")
+
+
+class LutKey(NamedTuple):
+    basis: str  # 색 기준의 열쇠 (basis_key·DEFAULT_BASIS_KEY)
+    display: int  # 목적지 모니터 (CGDirectDisplayID)
+
+
+class LutCache:
+    """(색 기준, 모니터) → 3D LUT의 작은 LRU와 '앱 시작 때 미리 만들기' 한 번.
+
+    잠금 하나가 사전·미리 만들기 표시를 지키고, 오래 걸리는 build()는 잠금 밖에서 돈다. 미리 만들기 스레드의 예외는 스레드 밖으로
+    나가지 않고 prebuild_error에 두며 stderr에 기록하고, 다음 get이 ColorConversionError로 한 번 올린다. 스레드가 어떻게 끝나든
+    (BaseException 포함) '끝남'이 알려져 기다리는 쪽이 영원히 막히지 않는다.
+    """
+
+    def __init__(self, capacity: int | None = None) -> None:
+        self._capacity = capacity  # None이면 부를 때마다 LUT_CACHE_SIZE
+        self._lock = threading.Lock()
+        self._luts: OrderedDict = OrderedDict()
+        self._done = threading.Event()  # 켜져 있으면 미리 만들기가 돌고 있지 않음
+        self._done.set()
+        self._generation = 0  # clear()가 올림 — 지워진 뒤 끝나는 옛 미리 만들기가 새 상태를 건드리지 않게
+        self._thread: threading.Thread | None = None  # 지금(또는 마지막) 미리 만들기 스레드
+        self._detached: set = set()  # clear()가 떼어 낸 채 아직 도는 스레드 — 이들의 put은 새 캐시에 넣지 않음
+        self._error: BaseException | None = None
+        self._error_pending = False  # 실패를 아직 get이 내보내지 않음
+
+    @property
+    def prebuild_error(self) -> BaseException | None:
+        return self._error
+
+    def prebuilding(self) -> bool:
+        return not self._done.is_set()
+
+    def put(self, key: LutKey, lut: "np.ndarray") -> None:
+        """넣고 가장 최근으로. 넘치면 가장 오래 안 쓴 것부터 버림. clear()가 떼어 낸 옛 미리 만들기 스레드의 put은 무시(지난 캐시의 일)."""
+        with self._lock:
+            if threading.current_thread() in self._detached:
+                return
+            self._luts[key] = lut
+            self._luts.move_to_end(key)
+            limit = LUT_CACHE_SIZE if self._capacity is None else self._capacity
+            while len(self._luts) > limit:
+                self._luts.popitem(last=False)
+
+    def get(self, key: LutKey, build: Callable[[], "np.ndarray"], wait_s: float | None = None) -> tuple["np.ndarray", float | None]:
+        """(LUT, 지금 만든 ms) — 캐시에 있었으면 ms는 None. 미리 만들기가 도는 중이면 끝나기를 wait_s(None이면 LUT_WAIT_S)까지 기다리고
+        넘으면 ColorConversionError. 미리 만들기가 실패했고 아직 안 내보냈으면 그 실패를 ColorConversionError로 한 번 올림. 그 밖엔 build()."""
+        wait = LUT_WAIT_S if wait_s is None else wait_s
+        deadline = time.monotonic() + wait
+        while True:
+            with self._lock:
+                if key in self._luts:
+                    self._luts.move_to_end(key)
+                    return self._luts[key], None
+                running = not self._done.is_set()
+                done = self._done
+                if not running and self._error_pending:
+                    self._error_pending = False
+                    error = self._error
+                    raise ColorConversionError(f"LUT 미리 만들기가 실패했습니다: {error!r}") from error
+            if not running:
+                break
+            if not done.wait(max(0.0, deadline - time.monotonic())):
+                raise ColorConversionError(f"LUT 미리 만들기가 {wait}초 안에 끝나지 않았습니다")
+        started = time.perf_counter()
+        lut = build()
+        ms = (time.perf_counter() - started) * 1000.0
+        self.put(key, lut)
+        return lut, ms
+
+    def start_prebuild(self, job: Callable[["LutCache"], None]) -> threading.Thread:
+        """job(self)을 데몬 스레드에서 부름. 스레드를 띄우기 전에 '도는 중'으로 표시해 그 사이의 get이 기다리게 한다. 이미 돌고 있으면 RuntimeError."""
+        with self._lock:
+            if not self._done.is_set():
+                raise RuntimeError("LUT 미리 만들기가 이미 돌고 있습니다")
+            self._done.clear()
+            self._error = None
+            self._error_pending = False
+            generation, done = self._generation, self._done
+            thread = self._thread = threading.Thread(
+                target=self._run_prebuild, args=(job, generation, done), name=PREBUILD_THREAD_NAME, daemon=True)
+        try:
+            thread.start()
+        except BaseException:
+            done.set()  # 못 띄웠으면 기다리는 쪽을 풀고 그대로 올림
+            raise
+        return thread
+
+    def _run_prebuild(self, job: Callable[["LutCache"], None], generation: int, done: threading.Event) -> None:
+        try:
+            job(self)
+        except BaseException as error:  # 스레드 밖으로 내보내지 않음 — 기록하고 다음 get이 올린다
+            with self._lock:
+                if generation == self._generation:
+                    self._error, self._error_pending = error, True
+            sys.stderr.write(PREBUILD_FAILED_LOG + "\n" + "".join(traceback.format_exception(error)))
+        finally:
+            with self._lock:
+                self._detached.discard(threading.current_thread())
+            done.set()  # 어떻게 끝나든 기다리는 쪽을 푼다
+
+    def clear(self) -> None:
+        """사전·실패 기록을 비움. 도는 미리 만들기가 있으면 기다리지 않고 떼어 냄 — 그 스레드는 끝나도 이 캐시를 바꾸지 않고, 기다리던 get은 풀린다."""
+        with self._lock:
+            self._luts.clear()
+            self._error, self._error_pending = None, False
+            self._generation += 1
+            if not self._done.is_set():
+                self._detached.add(self._thread)
+                self._done.set()  # 기다리던 get을 풀고, 떼어 낸 스레드가 나중에 켜는 것은 이 옛 Event뿐
+                self._done = threading.Event()
+                self._done.set()
+
+
+LUTS = LutCache()  # 프로세스에 하나 — reset_for_tests가 clear()
+
+
 def reset_for_tests() -> None:
-    """시험 앞뒤로 프로세스 상태를 처음으로 — 캐시 (False, 기본값), 실패 없음."""
+    """시험 앞뒤로 프로세스 상태를 처음으로 — 캐시 (False, 기본값), 실패 없음, LUT 캐시 비움(도는 미리 만들기는 기다리지 않고 떼어 냄)."""
     global _preferred, _failed
     _preferred = (False, SOURCE_DEFAULT)
     _failed = None
+    LUTS.clear()
