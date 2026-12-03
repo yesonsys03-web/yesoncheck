@@ -94,14 +94,32 @@ def test_prebuild_starts_only_when_active(monkeypatch, auto):
     assert app.start_color_prebuild() is not None and started == [mac_colorsync.prebuild_default]
 
 
+PYOBJC_PROBE = ("import sys, threading; from yesoncheck import app, mac_color; "
+                "names = ('objc', 'Quartz', 'CoreMedia', 'AVFoundation'); "
+                "loaded = lambda: sorted(n for n in names if n in sys.modules); "
+                "before = loaded(); t = app.start_color_prebuild(); "
+                "t is not None and t.join(60); "  # 미리 만들기가 실패해도 PyObjC는 그 앞에서 불러옴 — 실패는 스레드 안에서 기록될 뿐
+                "print('RESULT', before, t is not None, "
+                "[x.name for x in threading.enumerate()].count(mac_color.PREBUILD_THREAD_NAME), loaded())")
+
+
+def run_probe(toggle):
+    env = dict(os.environ, YESONCHECK_MAC_COLOR=toggle)
+    result = subprocess.run([sys.executable, "-c", PYOBJC_PROBE], capture_output=True, text=True, env=env, check=True)
+    return [line for line in result.stdout.splitlines() if line.startswith("RESULT")][-1]
+
+
 def test_prebuild_off_starts_nothing_and_loads_no_pyobjc():
-    """끄면 미리 만들기 스레드도 PyObjC(Quartz·ColorSync)도 없음. (gl_video_item이 mac_colorsync 모듈을 import하지만 PyObjC는 함수 안에서 늦게 — 모듈 import 자체는 무해.)"""
-    code = ("import sys, threading; from yesoncheck import app, mac_color; t = app.start_color_prebuild(); "
-            "print(t, [x.name for x in threading.enumerate()].count(mac_color.PREBUILD_THREAD_NAME), "
-            "any(m in sys.modules for m in ('Quartz', 'CoreMedia', 'ColorSync', 'objc')))")
-    env = dict(os.environ, YESONCHECK_MAC_COLOR="off")
-    result = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, env=env, check=True)
-    assert result.stdout.strip().splitlines()[-1] == "None 0 False"
+    """끄면 미리 만들기 스레드도 PyObjC가 불러지는 일도 없음 — 부르기 전(app을 import한 것만으로는 안 불러짐)·뒤 모두. (gl_video_item이 mac_colorsync 모듈은
+    import하지만 PyObjC는 함수 안에서 늦게.) 이 탐침이 민감하다는 증거는 아래 on 시험."""
+    assert run_probe("off") == "RESULT [] False 0 []"
+
+
+@mac_only
+def test_prebuild_on_loads_pyobjc_so_the_probe_is_sensitive():
+    """같은 탐침이 켠 Mac에서는 스레드를 돌려받고 PyObjC가 불러진 것을 봄 (join으로 기다림 — LUT가 성공하는지에는 기대지 않음)."""
+    line = run_probe("on")
+    assert line.startswith("RESULT [] True ") and "'objc'" in line.split("True")[1] and "'Quartz'" in line.split("True")[1]
 
 
 def test_launch_validates_toggle_and_orders_steps(monkeypatch, qapp):

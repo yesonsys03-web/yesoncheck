@@ -313,10 +313,10 @@ def load_quicktime_color():
 
 def start_color_prebuild():
     """(Mac) 색 변환이 켜져 있으면 기본 기준의 LUT를 뒤 스레드에서 미리 만들기 시작 — 창을 만드는 동안 돎(첫 그리기는 끝나기를 기다림). 시작한 스레드를 돌려주고,
-    꺼져 있거나 macOS가 아니면 None (그때는 mac_colorsync를 import조차 하지 않음). 나쁜 토글 값은 launch가 이미 걸러 둠."""
+    꺼져 있거나 macOS가 아니면 None (그때는 스레드도 없고 PyObjC 프레임워크도 불러지지 않음 — mac_colorsync 모듈 자체는 gl_video_item이 import하지만 PyObjC는 함수 안에서 늦게). 나쁜 토글 값은 launch가 이미 걸러 둠."""
     if sys.platform != "darwin" or not mac_color.active():
         return None
-    from yesoncheck import mac_colorsync  # PyObjC가 든 모듈 — 켜져 있을 때만 (Windows·끈 Mac은 import 안 함)
+    from yesoncheck import mac_colorsync  # 켜져 있을 때만 부름 — 끄면(Windows 포함) 스레드도 PyObjC 로드도 없음
     thread = mac_color.LUTS.start_prebuild(mac_colorsync.prebuild_default)
     print(f"{mac_color.LOG_PREFIX} LUT 미리 만들기 시작", flush=True)
     return thread
