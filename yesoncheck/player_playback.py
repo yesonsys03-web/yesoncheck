@@ -38,7 +38,7 @@ from yesoncheck.overlay_text_layout import (  # noqa: F401 (overlay_metrics: 옛
 from yesoncheck.sequence_scan import is_sequence_path
 from yesoncheck.sequence_source import ImageSequenceCapture, open_any_capture, resolve_frame_path
 from yesoncheck.workers import FFmpegWorker
-from yesoncheck import external_tools, file_names, media_info, paths, thumbnails, video_list
+from yesoncheck import external_tools, file_names, media_info, native_drag_cache, paths, thumbnails, video_list
 from yesoncheck.player_sidebar import ThumbnailContext
 
 NATIVE_THEN_PIPE = "ffmpeg 파이프로"  # 네이티브로 못 열었을 때 이어 가는 길 — 파이프 게이트 양성 (_native_or_pipe_capture의 기록·창 글)
@@ -317,6 +317,7 @@ class PlayerPlaybackMixin:
                 self.cap_a.release()
                 self.cap_a = None
                 self._hover_thumbs_close()
+                self.clear_cache()  # 놓은 A의 프레임(색 켬 H.264면 표면 손잡이)을 쥐고 있지 않게
             if self.cap_b:
                 self.cap_b.release()
                 self.cap_b = None
@@ -602,6 +603,7 @@ class PlayerPlaybackMixin:
             self.frame_a = None
             self._drop_audio_media()
             self._hover_thumbs_close()
+            self.clear_cache()  # 드래그 미리보기 캐시가 놓은 캡처의 프레임(색 켬 H.264면 표면 손잡이)을 쥐고 있지 않게
         else:
             cap, self.cap_b = self.cap_b, None
             self.filename_b = ""
@@ -2748,13 +2750,20 @@ class PlayerPlaybackMixin:
         """캐시에서 프레임 가져오기"""
         if frame_idx in self.frame_cache:
             self.cache_hits += 1
-            return self.frame_cache[frame_idx]
+            frame = self.frame_cache[frame_idx]
+            if native_surface_of(frame) is not None:
+                native_drag_cache.touch(self.frame_cache, frame_idx)  # 네이티브는 가장 오래 전에 쓴 것부터 놓음 (cv2는 예전 규칙 그대로)
+            return frame
         self.cache_misses += 1
         return None
 
     def cache_frame(self, frame_idx, frame):
-        """프레임을 캐시에 저장 — 네이티브 프레임은 넣지 않음(copy()가 4K 33MB이고, 네이티브 캡처의 탐색은 싸서 캐시 이득이 없음)."""
-        if native_surface_of(frame) is not None:
+        """프레임을 캐시에 저장. 네이티브 프레임(색을 켠 H.264·ProRes — 코덱 무관)은 copy()하지 않고 같은 객체를 손잡이째(픽셀 접근 없이) —
+        한도(장수·표면 바이트)와 놓는 차례는 native_drag_cache (과제 9 — 2026-12-04; 예전에는 넣지 않아 지나간 구간도 다시 디코드했음).
+        RGB(cv2) 프레임은 예전 그대로 복사본, 장수 한도에서 가장 작은 번호부터."""
+        handle = native_surface_of(frame)
+        if handle is not None:
+            native_drag_cache.put(self.frame_cache, frame_idx, frame, handle, self.cache_size)
             return
         if len(self.frame_cache) >= self.cache_size:
             # LRU 캐시: 가장 오래된 항목 제거

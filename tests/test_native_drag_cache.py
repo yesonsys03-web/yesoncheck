@@ -1,0 +1,207 @@
+"""네이티브 캡처(색을 켠 H.264·ProRes)의 드래그 미리보기 캐시 (과제 9 — 2026-12-04, 사용자 보고 '드래그 퍼포먼스가 떨어졌네 · 2.2.1이 훨씬 부드러워').
+
+색 설정을 켜면 H.264도 NativeVTCapture로 열리는데, 그 프레임은 frame_cache에 들어가지 않아(4K ProRes용 설계 — copy() 33MB를 피하려고)
+long-GOP H.264에서는 슬라이더를 뒤로 끌 때마다 리더 재시작(키프레임부터 디코드)이었음 — 칸마다 0.23~0.35초, cv2 길(2.2.1)은 캐시에서 약 0.01초.
+그래서 캡처의 코덱이 h264인 네이티브 프레임은 frame_cache에 **같은 객체(손잡이째, 복사 없이)**로 넣는다 — 한도는 장수(cache_size)와 함께
+바이트(NATIVE_DRAG_CACHE_BYTES — 표면 크기로 셈). ProRes 네이티브 프레임은 예전처럼 넣지 않음(test_native_player_paths.test_frame_cache_skips_native).
+
+가짜 네이티브 캡처(tests/native_fakes)를 꽂은 진짜 VideoPlayer(offscreen)로 보고, 손잡이를 쥔 동안 표면이 다시 쓰이지 않는지는 진짜 AVFoundation
+(번호 H.264 클립)으로 본다(PyObjC가 없으면 그 시험만 건너뜀).
+"""
+
+import cv2
+import pytest
+
+from tests import prores_clips
+from tests.native_fakes import (  # noqa: F401 (픽스처 — new_player는 native_fakes의 픽스처가 요청함)
+    FAKE_FRAME_COUNT,
+    FAKE_HEIGHT,
+    FAKE_WIDTH,
+    fake_native_player,
+    new_player,
+    player_with_fake_native,
+)
+from tests.test_native_player_paths import assert_untouched
+from yesoncheck import native_drag_cache
+from yesoncheck.frame_handles import BYTES_PER_PIXEL, native_surface_of
+
+TOTAL = FAKE_FRAME_COUNT
+POS = cv2.CAP_PROP_POS_FRAMES
+FRAME_BYTES = FAKE_WIDTH * FAKE_HEIGHT * BYTES_PER_PIXEL
+
+
+def as_h264(rig, monkeypatch):
+    """가짜 캡처를 색을 켠 H.264 네이티브 캡처처럼 — NativeVTCapture.codec(probe의 코덱 이름)만 다름."""
+    monkeypatch.setattr(rig.cap_a, "codec", "h264", raising=False)
+    return rig
+
+
+def drag(player, targets):
+    player.is_dragging = True
+    for target in targets:
+        player._quick_preview_seek(target, TOTAL)
+    player.is_dragging = False
+
+
+def test_h264_native_frames_are_cached_as_the_same_object(player_with_fake_native, monkeypatch):
+    """색 켬 H.264: 드래그 미리보기가 읽은 네이티브 프레임을 손잡이째(같은 객체 — 복사 없음) 캐시에 넣고, 되돌아가면 캡처를 읽지 않고 캐시에서.
+    파이썬 픽셀 접근 0·cvtColor 0 그대로.
+
+    깨지는 변경: cache_frame의 네이티브 가드가 코덱을 보지 않음(넣지 않음 → 캐시 0, 되돌아갈 때 restart) / frame.copy()로 넣음(다른 객체, reads의 copy)."""
+    rig = as_h264(player_with_fake_native, monkeypatch)
+    player, cap = rig.player, rig.cap_a
+
+    drag(player, [10, 20, 30, 40])
+    assert sorted(player.frame_cache) == [10, 20, 30, 40]
+    assert all(player.frame_cache[n] is cap.frames[n] for n in (10, 20, 30, 40))
+
+    restarts, position = cap.restart_count, cap.get(POS)
+    drag(player, [30, 20, 10])  # 뒤로 — 모두 캐시 적중
+    assert player.frame_a is cap.frames[10]
+    assert (cap.restart_count, cap.get(POS)) == (restarts, position), "캐시 적중인데 캡처를 다시 읽음"
+    assert rig.sides[-1].a is cap.frames[10]  # 캐시의 네이티브 프레임이 그대로 set_sides로
+    assert_untouched(rig)
+
+
+@pytest.mark.parametrize("codec", ["prores", None], ids=["prores", "codec_missing"])
+def test_prores_and_unknown_native_frames_are_cached_too(player_with_fake_native, monkeypatch, codec):
+    """ProRes 네이티브(그리고 코덱을 모르는 네이티브 캡처)도 같은 규칙 — 사용자 결정 2026-12-04 'ProRes 도 같이 수정해야지': 지나간 구간을
+    다시 끌 때 재디코드 없이. 넣는 것은 같은 객체(복사 0), 파이썬 픽셀 접근 0.
+
+    깨지는 변경: 캐시를 H.264 전용으로 굳힘(코덱을 봄)."""
+    rig = player_with_fake_native
+    if codec is not None:
+        monkeypatch.setattr(rig.cap_a, "codec", codec, raising=False)
+    player, cap = rig.player, rig.cap_a
+    drag(player, [10, 20, 30])
+    assert sorted(player.frame_cache) == [10, 20, 30] and all(player.frame_cache[n] is cap.frames[n] for n in (10, 20, 30))
+    restarts, position = cap.restart_count, cap.get(POS)
+    drag(player, [20, 10])
+    assert player.frame_a is cap.frames[10] and (cap.restart_count, cap.get(POS)) == (restarts, position)
+    assert_untouched(rig)
+
+
+def test_native_cache_is_bounded_by_bytes(player_with_fake_native, monkeypatch):
+    """한도는 장수(cache_size)와 함께 표면 바이트 — 넘으면 가장 오래 전에 쓴 것부터 빼서 넣은 표면의 합이 한도 안.
+
+    깨지는 변경: 바이트 한도 없음(장수 50까지 — 4K면 1.66GB의 표면을 붙듦)."""
+    rig = as_h264(player_with_fake_native, monkeypatch)
+    player = rig.player
+    monkeypatch.setattr(native_drag_cache, "NATIVE_DRAG_CACHE_BYTES", FRAME_BYTES * 3)
+
+    drag(player, [10, 20, 30, 40, 50])
+
+    assert sorted(player.frame_cache) == [30, 40, 50]
+    assert sum(native_surface_of(f).width * native_surface_of(f).height * BYTES_PER_PIXEL for f in player.frame_cache.values()) <= FRAME_BYTES * 3
+    assert_untouched(rig)
+
+
+def test_count_limit_still_applies(player_with_fake_native, monkeypatch):
+    """바이트가 넉넉해도 장수 한도(cache_size)는 그대로."""
+    rig = as_h264(player_with_fake_native, monkeypatch)
+    rig.player.cache_size = 2
+    drag(rig.player, [10, 20, 30])
+    assert sorted(rig.player.frame_cache) == [20, 30]
+
+
+def test_byte_budget_value():
+    """한도 = 50장(cache_size)과 1GiB 중 작은 쪽 (덧붙임의 판단): 1080p BGRX(8.3MB/장)는 장수 50장(415MB)이 먼저, 4K(33.2MB/장)는 바이트로 32장."""
+    hd, uhd = 1920 * 1080 * 4, 3840 * 2160 * 4
+    assert native_drag_cache.NATIVE_DRAG_CACHE_BYTES == 1 << 30
+    assert native_drag_cache.NATIVE_DRAG_CACHE_BYTES // hd > 50
+    assert native_drag_cache.NATIVE_DRAG_CACHE_BYTES // uhd == 32
+
+
+def test_native_cache_drops_least_recently_used(player_with_fake_native, monkeypatch):
+    """네이티브 프레임은 가장 오래 전에 쓴(넣었거나 캐시에서 꺼낸) 것부터 놓음 — 되돌아가 본 프레임은 남음. (cv2 프레임은 예전대로 가장 작은 번호부터.)
+
+    깨지는 변경: 꺼낼 때 순서를 갱신하지 않음(10이 빠짐) / 가장 작은 번호부터(10이 빠짐)."""
+    rig = player_with_fake_native
+    monkeypatch.setattr(native_drag_cache, "NATIVE_DRAG_CACHE_BYTES", FRAME_BYTES * 3)
+    drag(rig.player, [10, 20, 30])
+    drag(rig.player, [10])  # 캐시 적중 — 최근에 씀
+    drag(rig.player, [40])
+    assert sorted(rig.player.frame_cache) == [10, 30, 40]
+
+
+def test_cv2_frames_keep_the_old_rule(new_player, tmp_path):  # noqa: F811 (new_player: 픽스처)
+    """RGB(cv2) 프레임: 예전 그대로 copy()로, 장수 한도에서 가장 작은 번호부터 — 꺼내도 순서를 바꾸지 않음."""
+    import numpy as np
+
+    from tests.test_work_paths_ui import make_config
+
+    player = new_player(make_config(str(tmp_path), {}))
+    player.cache_size = 3
+    frames = {n: np.full((4, 4, 3), n, np.uint8) for n in (10, 20, 30, 5)}
+    for n in (10, 20, 30):
+        player.cache_frame(n, frames[n])
+    assert player.frame_cache[10] is not frames[10] and (player.frame_cache[10] == frames[10]).all()
+    assert player.get_cached_frame(10) is not None
+    player.cache_frame(5, frames[5])
+    assert sorted(player.frame_cache) == [5, 20, 30]
+
+
+def test_closing_the_window_empties_the_cache(player_with_fake_native):
+    """창을 닫으면(_release_resources_on_close) 캐시도 비움."""
+    rig = player_with_fake_native
+    drag(rig.player, [10, 20])
+    rig.player.close()
+    assert rig.player.frame_cache == {}
+
+
+def test_swapping_captures_empties_the_cache(player_with_fake_native):
+    """색 켬/끔·디코더 전환의 바꿔 끼우기(_swap_movie_captures) 뒤 캐시에 옛 캡처의 프레임이 남지 않음."""
+    rig = player_with_fake_native
+    player = rig.player
+    drag(player, [10, 20])
+    old = player.cap_a
+    ok, swapped = player._swap_movie_captures(["A"], "색 전환")
+    assert ok and swapped == ["A"] and player.cap_a is not old
+    assert all(frame not in old.frames for frame in player.frame_cache.values())
+
+
+def test_releasing_a_empties_the_cache(player_with_fake_native, monkeypatch):
+    """A를 놓으면(_release_side) 캐시도 비움 — 놓은 캡처의 표면을 손잡이로 붙들고 있지 않게.
+
+    깨지는 변경: _release_side가 캐시를 그대로 둠(파일을 닫아도 표면 수백 MB가 남음)."""
+    rig = as_h264(player_with_fake_native, monkeypatch)
+    drag(rig.player, [10, 20])
+    assert rig.player.frame_cache
+    rig.player._release_side("A")
+    assert rig.player.frame_cache == {}
+
+
+def test_reading_on_while_holding_many_frames_keeps_numbers():
+    """진짜 AVFoundation(번호 H.264, GOP 48): 캐시처럼 손잡이 60장(링·선읽기보다 많이)을 쥔 채 앞·뒤로 읽어도 — 쥔 프레임의 그림 번호가 그대로이고
+    (표면이 풀로 돌아가 덮이지 않음) 새로 읽은 번호도 맞음(리더가 멈추지 않음).
+
+    깨지는 변경: 손잡이가 표면을 붙들지 못함(쥔 프레임의 그림이 다른 번호로 바뀜) / 풀이 모자라 리더가 멈춤(NATIVE_READ_TIMEOUT_S 뒤 죽음)."""
+    pytest.importorskip("AVFoundation", reason="PyObjC 없음 — 진짜 네이티브 캡처 시험은 Mac lock을 설치한 환경에서")
+    import tempfile
+
+    from yesoncheck.mac_native_source import NativeVTCapture
+    from yesoncheck.movie_pipe_source import probe_movie
+
+    with tempfile.TemporaryDirectory() as folder:
+        path = f"{folder}/h264_200_48.mp4"
+        prores_clips.make_numbered_h264(path, count=200, gop=48)
+        cap = NativeVTCapture(path, probe_movie(path))
+        try:
+            assert cap.codec == "h264"
+            held = {}
+            for n in range(0, 180, 3):  # 60장을 쥠 (드래그처럼 띄엄띄엄 — 앞으로 버리기·재시작이 섞임)
+                assert cap.set(POS, n)
+                ok, frame = cap.read()
+                assert ok, n
+                held[n] = frame
+            for n in (170, 120, 60, 10):  # 뒤로 — 재시작
+                assert cap.set(POS, n)
+                ok, frame = cap.read()
+                assert ok and native_surface_of(frame).index == n
+                assert prores_clips.frame_number(frame[..., :3]) == n
+            for n, frame in held.items():
+                assert native_surface_of(frame).index == n
+                assert prores_clips.frame_number(frame[..., :3]) == n, f"쥔 {n}번 프레임의 표면이 다른 그림으로 덮임"
+        finally:
+            held = None
+            cap.release()

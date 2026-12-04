@@ -2,7 +2,7 @@
 
 네이티브 프레임(IOSurface 위 BGRX 뷰 — frame_handles.NativeFrameArray)은 재생 틱·탐색에서 CPU가 픽셀을 만지지 않는다: process_frame·
 optimize_for_4k·드래그 미리보기의 색 변환을 건너뛰고(cv2.cvtColor는 4채널 strided 배열도 받아 3채널 복사본을 만들어 손잡이를 조용히 잃음),
-frame_cache에 넣지 않고(copy() 4K 33MB), videoWidget.updateFrame이 numpy 합성 없이 VideoFrameItem.set_sides로 넘긴다(와이프는 axis·ratio —
+frame_cache에는 복사 없이 같은 객체로 넣고(2026-12-04 과제 9 — 그 전에는 넣지 않음), videoWidget.updateFrame이 numpy 합성 없이 VideoFrameItem.set_sides로 넘긴다(와이프는 axis·ratio —
 X·Y가 함께면 "xy"와 (rx, ry)). 픽스맵 아이템(킬 스위치·raster)은 A만 Format_RGB32로 표면 메모리를 가리키고 그 배열을 _pixmap_backing에 쥔다.
 재생이 마지막 프레임에 닿으면 [측정] 줄 하나(Play마다 — 모든 캡처).
 
@@ -274,10 +274,12 @@ def test_drag_preview_keeps_a_large_native_b_without_reading_it(fake_native_play
     assert_untouched(rig)
 
 
-def test_frame_cache_skips_native(player_with_fake_native):
-    """드래그 미리보기가 frame_cache에 넣는 자리(_quick_preview_seek → cache_frame)와 cache_frame 직접 호출 모두 네이티브 프레임은 넣지 않음.
+def test_frame_cache_keeps_native_handles(player_with_fake_native):
+    """드래그 미리보기가 frame_cache에 넣는 자리(_quick_preview_seek → cache_frame)와 cache_frame 직접 호출 모두 네이티브 프레임은 복사하지 않고
+    같은 객체(손잡이째)로 넣음 — 사용자 결정 2026-12-04(과제 9, 'ProRes 도 같이 수정해야지': 지나간 구간을 다시 끌 때 재디코드 없이). 예전 이름
+    test_frame_cache_skips_native(넣지 않음)를 이 결정으로 뒤집음. 한도·코덱별 규칙은 tests/test_native_drag_cache.py.
 
-    깨지는 변경: cache_frame 첫 줄의 네이티브 가드를 빼면 frame.copy()(4K 33MB)가 캐시에 들어감(frame_cache·reads의 copy)."""
+    깨지는 변경: cache_frame이 네이티브 프레임을 frame.copy()로 넣음(4K 33MB — 다른 객체, reads의 copy) / 넣지 않음."""
     rig = player_with_fake_native
     player = rig.player
     player.is_dragging = True
@@ -286,8 +288,8 @@ def test_frame_cache_skips_native(player_with_fake_native):
     player.cache_frame(7, rig.cap_a.frames[7])
 
     assert player.frame_a is rig.cap_a.frames[40]  # 탐색은 일어났음 (캐시에 넣는 줄까지 감)
-    assert len(player.frame_cache) == 0
-    assert player.get_cached_frame(40) is None
+    assert sorted(player.frame_cache) == [7, 40]
+    assert player.get_cached_frame(40) is rig.cap_a.frames[40] and player.frame_cache[7] is rig.cap_a.frames[7]
     assert_untouched(rig)
 
 

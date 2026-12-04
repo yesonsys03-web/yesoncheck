@@ -1590,6 +1590,7 @@ class VideoPlayerBase(PlayerHoverThumbsMixin, PlayerColorMixin, PlayerTransportM
             self._stop_seq_thumbnail_work()
 
             # 비디오 캡처 객체 정리
+            self.clear_cache()  # 드래그 미리보기 캐시 — 네이티브면 표면 손잡이를 쥐고 있으므로 캡처와 함께 놓음
             if hasattr(self, 'cap_a') and self.cap_a:
                 self.cap_a.release()
             if hasattr(self, 'cap_b') and self.cap_b:
