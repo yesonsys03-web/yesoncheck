@@ -26,7 +26,7 @@ CMTime의 value/timescale을 Fraction으로 그대로(_frame_index — 프레임
 같은 순서): ① n == 스트림 위치(리더가 다음에 줄 번호) → 리더에서 꺼내 내줌 ② 링(최근 리더에서 꺼낸 keep_behind장 — keep_behind_for)에 있음 → 그
 프레임 ③ 스트림 위치 < n ≤ 스트림 위치 + NATIVE_SEEK_FORWARD_MAX → 큐·리더에서 꺼내 버린 뒤 ①(버린 것도 링에) ④ 그 밖 → 리더 재시작:
 그 프레임 시각부터 timeRange로 새 AVAssetReader. 재시작 시작 번호 = n − K — 앞으로(n > 스트림 위치)는 K = 0(목표에서 바로 — 앞으로
-끄는 슬라이더가 느려지지 않게), 뒤로(n < 스트림 위치)는 K = min(keep_behind, n)(파이프의 '뒤로 재시작 미리 채우기'와 같은 규칙,
+끄는 슬라이더가 느려지지 않게), 뒤로(n < 스트림 위치)는 K = min(keep_behind, n) — 드래그 미리보기의 set_preview_target이면 ProRes는 K = 0 — (파이프의 '뒤로 재시작 미리 채우기'와 같은 규칙,
 Ruling 11 ①): 목표 8장 앞에서 띄워 그 장들을 꺼내 버리며 링에 보관하므로 이어지는 ←가 링에서 나온다 — 링은 8장 FIFO라 착지 뒤 링은
 n − 7..n이고 ←는 8번에 한 번만 재시작(스파이크는 ←마다 재시작이었음, M1 4K 43~75ms). 재시작은 링을 비운다(링은 늘 리더에서 최근 꺼낸
 연속 구간). set(count)처럼 끝 자리로의 먼 탐색은 리더를 띄우지 않고 곧바로 끝(False, None)이다. 재시작 비용(Ruling 8): 이 Mac·M1 정상
@@ -546,6 +546,8 @@ class NativeVTCapture:
         self._stream_pos = 0  # 스트림 위치: 리더가 다음에 줄 번호 (재시작에서 시작 번호, 꺼낼 때마다 +1)
         self._ring = collections.OrderedDict()  # 번호 → 프레임: 리더에서 최근 꺼낸 keep_behind장 (연속 구간, 재시작에서 비움)
         self._target = None  # set()이 기록한 탐색 목표 (다음 read()가 실행)
+        self._target_prefill = True  # 그 목표가 뒤로 재시작이면 keep_behind장 앞부터 미리 채울지 (set_preview_target만 거짓으로 — ProRes)
+        self._preview_prefill = probe.codec == "h264"  # 드래그 미리보기의 뒤로 재시작도 미리 채움: long-GOP만 (set_preview_target)
         self.restart_count = 0
         self.is_dead = False
         try:
@@ -589,6 +591,7 @@ class NativeVTCapture:
     def read(self):
         with self._lock:
             session, target = self._session, self._target
+            prefill = self._target_prefill if target is not None else True
             if session is None:
                 return False, None
             n = self._pos if target is None else target  # 이번에 내줄 번호 (지연 탐색의 목표가 있으면 그것)
@@ -604,7 +607,7 @@ class NativeVTCapture:
                 self._arrive(n, target)
                 return False, None
         if ahead:  # ③ 앞으로 버리기 / ④ 재시작(ahead < 0이면 뒤로 — 미리 채움) — 끝나면 스트림 위치 == n (①)
-            session = self._seek(session, n, target, restart, backward=ahead < 0)
+            session = self._seek(session, n, target, restart, backward=ahead < 0 and prefill)
             if session is None:
                 return False, None
         return self._pull(session, deliver=True)
@@ -626,12 +629,24 @@ class NativeVTCapture:
     def set(self, prop, value):
         """CAP_PROP_POS_FRAMES의 목표를 기록하고 True — cv2·파이프처럼 0~count로 자르고 소수는 버림(NaN·무한은 0). get(POS_FRAMES)는
         곧바로 그 값, 실제 이동은 다음 read()가 한다 (지연). 닫힌·죽은 캡처, 다른 속성은 False. 숫자가 아니면 TypeError(부른 쪽 버그)."""
+        return self._set_target(prop, value, True)
+
+    def set_preview_target(self, n):
+        """드래그 미리보기(player_playback._quick_preview_seek)의 탐색 — set(CAP_PROP_POS_FRAMES, n)과 같되, 그 목표가 뒤로 재시작이면 ProRes는
+        미리 채우지 않고 목표에서 바로 띄움(all-intra라 재시작이 싸서 ≈24ms — 처음 가는 구간을 뒤로 끌 때 칸마다 8장을 더 디코드하지 않음; 지나간
+        구간은 플레이어의 캐시가 맡음). H.264(long-GOP)는 set과 같이 keep_behind장 앞부터(그 장들이 이어지는 뒤로 끌기의 링). 화살표·휠·
+        seek_to_frame·놓을 때의 정밀 이동은 set 그대로(←가 keep_behind번에 한 번 재시작). → set과 같은 값 (과제 9 — 2026-12-04)."""
+        return self._set_target(cv2.CAP_PROP_POS_FRAMES, n, self._preview_prefill)
+
+    def _set_target(self, prop, value, prefill):
+        """set·set_preview_target의 몸: 목표와 그 미리 채움 여부를 한 잠금 안에서 함께 기록."""
         number = float(value)
         target = min(max(int(number), 0), self._count) if math.isfinite(number) else 0
         with self._lock:
             if self._session is None or prop != cv2.CAP_PROP_POS_FRAMES:
                 return False
             self._target = target
+            self._target_prefill = prefill
             return True
 
     def release(self):
