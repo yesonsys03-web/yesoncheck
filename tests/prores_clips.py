@@ -473,6 +473,18 @@ def make_late_start_h264(path, delay_s, count=120, gop=12):
                "영상이 늦게 시작하는 번호 H.264 클립 인코드", stdin_bytes=_numbered_raw(count, "yuv420p"))
 
 
+def make_edit_list(path, trim):
+    """편집 목록으로 앞을 trim초 자른 번호 H.264 — make_numbered_h264(200장, GOP 12)를 -ss trim -c copy로 다시 담음: 패킷은 앞
+    키프레임부터 들어가고 앞은 편집 목록이 감춤(ffprobe nb_frames는 패킷 수 그대로라 실제 재생 장수와 다름 — 네이티브 게이트 ④가 빼는 파일)."""
+    base = path + ".base.mp4"
+    try:
+        make_numbered_h264(base, count=200, gop=12)
+        run_ffmpeg(["-ss", str(trim), "-i", base, "-map", "0:v:0", "-c", "copy", path], "편집 목록으로 앞을 자른 H.264 재포장")
+    finally:
+        if os.path.exists(base):
+            os.remove(base)
+
+
 def make_vfr_h264(path):
     """가변 프레임 레이트 H.264 (게이트 음성용) — 10장마다 한 프레임이 2배 길이로 머묾 (인코더 시간 단위가 1/24라 정수 프레임 간격)."""
     run_ffmpeg(["-f", "rawvideo", "-pix_fmt", "yuv420p", "-s", f"{WIDTH}x{HEIGHT}", "-framerate", "24", "-i", "pipe:0",

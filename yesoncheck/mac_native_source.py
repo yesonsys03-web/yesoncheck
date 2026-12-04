@@ -347,12 +347,20 @@ class _LockedBuffer:
 
 
 def _wrap_sample(fw, movie, sample):
-    """(읽기 스레드) 샘플 → NativeFrameArray: IOSurface·32BGRA·크기 확인, PTS → 번호, 바탕 주소 읽기 잠금(주인 _LockedBuffer가 풂),
-    (높이, bytesPerRow) 읽기 전용 memoryview를 wrap_native로 (높이, 너비, 4) 뷰에 씌움. 픽셀은 건드리지 않는다. 어긋나면 RuntimeError."""
-    CM, Q = fw.CoreMedia, fw.Quartz  # noqa: N806
+    """(읽기 스레드) 샘플 → NativeFrameArray: 영상 버퍼를 꺼내 PTS → 번호를 정한 뒤 _wrap_pixel_buffer. 어긋나면 RuntimeError."""
+    CM = fw.CoreMedia  # noqa: N806
     buffer = CM.CMSampleBufferGetImageBuffer(sample)
     if buffer is None:
         raise RuntimeError("CMSampleBufferGetImageBuffer가 None입니다 (영상 버퍼 없는 샘플)")
+    return _wrap_pixel_buffer(fw, movie, buffer, lambda: movie.index_of(CM.CMSampleBufferGetPresentationTimeStamp(sample)))
+
+
+def _wrap_pixel_buffer(fw, movie, buffer, index):
+    """CVPixelBuffer → NativeFrameArray: IOSurface·32BGRA·크기 확인, 바탕 주소 읽기 잠금(주인 _LockedBuffer가 풂), (높이, bytesPerRow)
+    읽기 전용 memoryview를 wrap_native로 (높이, 너비, 4) 뷰에 씌움 — 손잡이의 번호는 index(정수, 또는 확인 뒤에 부를 함수 — 샘플은 PTS에서),
+    색 칸은 movie.color(리더 프레임과 같은 색 기준·H.264 배율). 픽셀은 건드리지 않는다. 어긋나면 RuntimeError. 리더(_wrap_sample)와 빠른 탐색
+    부품(mac_seek_fetcher — AVPlayerItemVideoOutput의 버퍼)이 함께 씀."""
+    Q = fw.Quartz  # noqa: N806
     surface = Q.CVPixelBufferGetIOSurface(buffer)
     if surface is None:
         raise RuntimeError("CVPixelBufferGetIOSurface가 None입니다 (IOSurface가 받치지 않은 버퍼)")
@@ -362,7 +370,8 @@ def _wrap_sample(fw, movie, sample):
     width, height = Q.CVPixelBufferGetWidth(buffer), Q.CVPixelBufferGetHeight(buffer)
     if (width, height) != (movie.width, movie.height):
         raise RuntimeError(f"버퍼 크기 {width}×{height}가 트랙 {movie.width}×{movie.height}와 다릅니다")
-    index = movie.index_of(CM.CMSampleBufferGetPresentationTimeStamp(sample))
+    if callable(index):
+        index = index()
     status = Q.CVPixelBufferLockBaseAddress(buffer, Q.kCVPixelBufferLock_ReadOnly)
     if status != 0:
         raise RuntimeError(f"CVPixelBufferLockBaseAddress 실패 (CVReturn {status})")
@@ -593,6 +602,15 @@ class NativeVTCapture:
     def color_basis(self):
         """이 파일의 색 기준 (mac_color.ColorBasis) — 처음 부를 때 정함, 못 정하면 ColorConversionError (ColorSlot)."""
         return self._movie.color.basis()
+
+    def new_seek_fetcher(self):
+        """이 파일의 빠른 탐색 부품(mac_seek_fetcher.SeekFetcher — 아직 pending) — 캡처의 애셋·_Movie(번호·탐색 시각의 바탕)와 같은 손잡이
+        (_wrap_pixel_buffer — 색 칸 movie.color)로 만듦. 준비에는 메인 런 루프가 돌아야 함. 부른 쪽이 close할 것. 이 메서드는 만들기만 하고
+        read()는 부품을 쓰지 않음."""
+        from yesoncheck.mac_seek_fetcher import AVPlayerBackend, SeekFetcher  # 늦게 — 부품을 만들 때만
+
+        fw, movie = self._fw, self._movie
+        return SeekFetcher(AVPlayerBackend(fw, movie, lambda buffer, index: _wrap_pixel_buffer(fw, movie, buffer, index)))
 
     def isOpened(self):  # noqa: N802 (cv2 이름)
         return self._session is not None

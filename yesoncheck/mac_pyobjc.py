@@ -67,6 +67,12 @@ PYOBJC_NAMES = {
         "CoreMedia": ("CMTimeGetSeconds", "CMTimeMake", "kCMTimeZero"),
         "Foundation": ("NSNotificationCenter", "NSOperationQueue", "NSURL"),
     },
+    "mac_seek_fetcher": {  # 빠른 탐색 부품 (AVPlayer + AVPlayerItemVideoOutput)
+        "AVFoundation": ("AVMediaTypeAudio", "AVPlayer", "AVPlayerActionAtItemEndPause", "AVPlayerItem", "AVPlayerItemStatusFailed",
+                         "AVPlayerItemStatusReadyToPlay", "AVPlayerItemVideoOutput"),
+        "CoreMedia": ("kCMTimeZero",),
+        "Quartz": ("kCVPixelBufferIOSurfacePropertiesKey", "kCVPixelBufferPixelFormatTypeKey", "kCVPixelFormatType_32BGRA"),
+    },
     "mac_open_panel": {  # 폴더·파일 열기 창
         "AppKit": ("NSModalResponseOK", "NSOpenPanel"),
     },
