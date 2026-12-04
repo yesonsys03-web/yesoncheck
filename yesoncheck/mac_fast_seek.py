@@ -23,7 +23,9 @@ H.264는 섞기 "mixed"(아래 ⑥ — Task 7: 진짜 드래그에서 '보통 �
 '두 번째 앞으로에서 리더'가 빠르게 왕복 중앙 19.7번, 늘 리더면 14.8번; GOP 250(C)은 부품의 앞으로 이동 160~690ms 대 리더 재시작 105~324ms라
 '두 번째 앞으로'면 C 빠르게 왕복이 지금보다 낮아졌음(중앙 15.0 → 10.7번), 늘 리더면 21.3번. 캡처가 last·forward_run(그 앞까지 연달아 last보다
 앞으로 간 명시 목표 수)·두 이동 시간의 이동 평균과 고른 것(reader_choice — 여유를 둠, 프로세스 안에서 파일마다 기억)을 쥠. 미리 띄우기는
-prep_allowed(긴 GOP에서는 하지 않음).
+섞기에서도 그대로(고침 1차에서 '긴 GOP는 미리 띄우지 않음'을 재 보고 되돌림 — 미리 띄우기가 _seek_mutex를 쥐는 것은 옛 리더를 멈추고 새 리더를
+시작하는 동안뿐이고(0.25초 조용한 뒤 B 13·C 10·4K E 22ms 중앙, 최대 139ms) 키프레임부터의 디코드는 잠금 밖 읽기 스레드에서 함; 끄면 드래그 시작
+전에 리더가 먼 곳에 남아 B 빠르게 왕복 20.6 → 8.3번·C 보통 앞 47.6 → 22.0번으로 나빠졌음).
 
 설정(켬/끔 — mac_color와 같은 모양, 그 모듈을 본뜸·공통으로 묶지 않음): prefs.json의 fast_seek(mac_prefs 위치 — 없으면 DEFAULT_ENABLED 켬,
 깨진 파일은 UserFileError, 불리언이 아닌 값은 ValueError — 값을 지어내지 않음), 진단 토글 YESONCHECK_MAC_FAST_SEEK(auto|on|off — on·off가
@@ -50,8 +52,6 @@ MIXED_STEP_BACK = 1  # 섞기: 마지막으로 보인 번호에서 이만큼 뒤
 MIXED_EMA_WEIGHT = 0.3  # 섞기: 앞으로 부품 이동·리더 K = 0 재시작 시간의 이동 평균 무게 (ema)
 MIXED_READER_BELOW = 0.8  # 섞기의 앞으로 고르기(reader_choice): 재시작 < 0.8 × 부품이면 리더, > MIXED_FETCH_ABOVE × 부품이면 부품, 그 사이는 앞 결정 그대로
 MIXED_FETCH_ABOVE = 1.2
-PREP_MAX_RESTART_MS = 60.0  # 섞기: 리더 K = 0 재시작이 이보다 오래 걸리는(또는 아직 모르는) 파일은 미리 띄우지 않음 (prep_allowed — 긴 GOP에서 미리 띄우기가
-# _seek_mutex를 수백 ms 쥐어 드래그를 멈춤; H.264는 GOP 48도 ≈170ms라 사실상 미리 띄우지 않음, ProRes "fetch"는 그대로)
 MIXED_JITTER = 2  # 섞기: 부품 이동 바로 뒤 첫 앞으로가 이만큼 이하면 부품(손 떨림 — 리더를 띄우지 않음; 부품 한 장 앞 ≈21~23ms)
 # 메인 슬라이더 드래그의 (간격 ms, 건너뛰기 문턱) — 빠른 탐색이 켜진 네이티브 캡처만(PlayerFastSeekMixin._drag_limits; 그 밖은 플레이어의 30ms·5장).
 # 문턱은 '정밀 길이 도는가'를 정함: 걸린 이벤트는 valueChanged → _precise_seek로 가서 그 UI 갱신이 4K를 초당 35~40번에 묶음 — 0·1이면 미리보기 길이
@@ -189,13 +189,6 @@ def reader_choice(previous, restart_ms, fetch_ms):
     if restart_ms > MIXED_FETCH_ABOVE * fetch_ms:
         return False
     return previous
-
-
-def prep_allowed(policy, restart_ms):
-    """부품 이동 뒤 조용하면 리더를 미리 띄울지 — "fetch"(ProRes)는 늘, "mixed"는 리더 K = 0 재시작이 PREP_MAX_RESTART_MS 이하로 재진 파일만."""
-    if policy != "mixed":
-        return True
-    return restart_ms is not None and restart_ms <= PREP_MAX_RESTART_MS
 
 
 def remember_costs(path, costs):

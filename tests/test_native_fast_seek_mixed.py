@@ -200,13 +200,10 @@ def test_drag_cache_hit_counts_as_shown(h264_clip, caps, no_prep):
 
 
 def test_prep_after_fetch_puts_reader_at_next_frame(h264_clip, caps, monkeypatch):
-    """미리 띄우기는 리더 K = 0 재시작이 60ms 이하로 재진 파일에서만(이 작은 클립은 몇 ms): 재시작을 한 번 잰 뒤 부품 이동 뒤 조용하면 리더를
-    다음 장에(재시작 1) — 그 뒤 앞으로는 스트림·버리기(재시작·부품 없음)."""
+    """미리 띄우기는 섞기에서도 그대로: 부품 이동 뒤 조용하면 리더를 다음 장에(재시작 1) — 그 뒤 앞으로는 스트림·버리기(재시작·부품 없음)."""
     monkeypatch.setattr(mac_fast_seek, "PREP_QUIET_S", 0.05)
     cap, fake = mixed_cap(caps, h264_clip)
     assert plain_read(cap) == 0
-    walk(cap, [150, 140, 143, 146])  # 146에서 리더 K = 0 재시작 — 시간을 잼
-    assert cap._restart_ms is not None and cap._restart_ms <= mac_fast_seek.PREP_MAX_RESTART_MS
     walk(cap, [100])
     base = counts(cap)
     assert wait_for(lambda: cap.restart_count == base[0] + 1)
@@ -345,33 +342,15 @@ def test_release_from_another_thread_during_mixed_fetch(h264_clip, caps, no_prep
     assert fake.closed and fake.close_thread == threading.get_ident()
 
 
-def test_no_prep_while_restart_is_unknown_or_slow(h264_clip, caps, monkeypatch):
-    """(고침 1차 I-2) 섞기에서 리더 재시작 시간을 모르거나 문턱보다 길면 부품 이동 뒤 조용해도 미리 띄우지 않음 — 미리 띄우기 스레드 0·재시작 0
-    (긴 GOP에서는 그 재시작이 _seek_mutex를 수백 ms 쥐어 다음 드래그의 read를 붙잡음)."""
+def test_prep_restart_is_not_counted_as_a_reader_restart(h264_clip, caps, monkeypatch):
+    """미리 띄우기의 재시작은 '앞으로 고르기'의 재시작 시간에 넣지 않음 — 잠금 안의 멈춤·시작(수 ms)뿐이라 넣으면 리더가 싸 보임(고침 1차에서 재 봄)."""
     monkeypatch.setattr(mac_fast_seek, "PREP_QUIET_S", 0.05)
     cap, fake = mixed_cap(caps, h264_clip)
     assert plain_read(cap) == 0
     walk(cap, [100])
     base = counts(cap)
-    time.sleep(0.3)
-    assert not [t for t in threading.enumerate() if t.name.startswith("native-vt-prep")] and counts(cap) == base
-    walk(cap, [150, 140, 143, 146])  # 재시작을 잼 (몇 ms)
-    monkeypatch.setattr(mac_fast_seek, "PREP_MAX_RESTART_MS", cap._restart_ms / 2)  # '느린 파일'로
-    walk(cap, [60])
-    base = counts(cap)
-    time.sleep(0.3)
-    assert counts(cap) == base
-
-
-def test_prep_restart_time_counts(h264_clip, caps, monkeypatch):
-    """미리 띄우기의 재시작도 리더 K = 0 재시작 시간에 들어감 (고침 1차 I-2 — 예전에는 빠졌음)."""
-    monkeypatch.setattr(mac_fast_seek, "PREP_QUIET_S", 0.05)
-    cap, fake = mixed_cap(caps, h264_clip)
-    assert plain_read(cap) == 0
-    walk(cap, [150, 140, 143, 146])
-    cap._restart_ms = 1.0
-    walk(cap, [100])
-    assert wait_for(lambda: cap._restart_ms != 1.0)
+    assert wait_for(lambda: cap.restart_count == base[0] + 1)
+    assert cap._restart_ms is None
 
 
 def test_forward_choice_uses_only_forward_fetches_and_is_remembered(h264_clip, caps, no_prep):

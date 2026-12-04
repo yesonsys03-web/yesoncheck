@@ -600,7 +600,7 @@ class NativeVTCapture:
         self._set_from = None  # 마지막 set 바로 앞의 위치(get(POS_FRAMES) 값) — 그 read의 '마지막으로 보인 번호' = 이것 − 1 (섞기 정책)
         self._forward_run = 0  # 연달아 마지막으로 보인 번호보다 앞으로 간 명시 목표 수 (섞기 정책 — route의 forward_run)
         self._fetch_ms = None  # '앞으로'(마지막으로 보인 번호보다 큰 n) 부품 이동에 걸린 ms의 이동 평균 (섞기 — mac_fast_seek.ema·reader_choice)
-        self._restart_ms = None  # 리더 K = 0 재시작(앞으로·reader_k0·미리 띄우기 — 미리 채우기 없는 것)에 걸린 ms의 이동 평균
+        self._restart_ms = None  # 리더 K = 0 재시작(앞으로·reader_k0 — 미리 채우기 없는 것; 첫 장까지)에 걸린 ms의 이동 평균
         self._fwd_reader = None  # 섞기의 앞으로를 리더로 고름 (reader_choice — True·False·None)
         self.fetch_count = 0  # 부품에서 꺼낸 수 (같은 n을 다시 준 것은 세지 않음)
         self.restart_count = 0
@@ -788,7 +788,7 @@ class NativeVTCapture:
         (캡처를 weakref로만 쥠)."""
         cancel = threading.Event()
         with self._lock:
-            if self._session is None or self._fetcher is None or not mac_fast_seek.prep_allowed(self._policy, self._restart_ms):
+            if self._session is None or self._fetcher is None:
                 return
             old, self._prep_cancel = self._prep_cancel, cancel
         if old is not None:
@@ -807,9 +807,7 @@ class NativeVTCapture:
                     return
                 if self._prep_cancel is cancel:
                     self._prep_cancel = None
-            began = time.perf_counter()
-            if self._restart_stream(session, n, n) is not None:
-                self._note_cost(restart_ms=(time.perf_counter() - began) * 1000)
+            self._restart_stream(session, n, n)  # 시간은 재지 않음 — 잠금 안의 멈춤·시작뿐이고 디코드는 읽기 스레드에서 (앞으로 고르기를 흐리지 않게)
 
     # ------------------------------------------------------------ cv2 계약
 

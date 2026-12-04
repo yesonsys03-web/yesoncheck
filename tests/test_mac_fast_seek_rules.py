@@ -187,16 +187,6 @@ def test_reader_choice_has_a_dead_band(previous, restart_ms, fetch_ms, expected)
     assert mac_fast_seek.reader_choice(previous, restart_ms, fetch_ms) is expected
 
 
-@pytest.mark.parametrize("policy, restart_ms, expected", [
-    ("fetch", None, True), ("fetch", 500.0, True),  # ProRes는 그대로
-    ("mixed", None, False), ("mixed", 61.0, False), ("mixed", 60.0, True), ("mixed", 20.0, True),
-])
-def test_prep_allowed(policy, restart_ms, expected):
-    """미리 띄우기 — 섞기는 리더 K = 0 재시작이 60ms 이하로 재진 파일만 (고침 1차 I-2 — 긴 GOP에서 _seek_mutex를 수백 ms 쥐어 드래그를 멈춤)."""
-    assert mac_fast_seek.PREP_MAX_RESTART_MS == 60.0
-    assert mac_fast_seek.prep_allowed(policy, restart_ms) is expected
-
-
 def test_costs_are_remembered_per_path():
     """같은 파일을 다시 열면 앞으로 고르기를 처음부터 재지 않음 — 경로마다, 프로세스 안, clear_costs가 지움(시험용)."""
     mac_fast_seek.clear_costs()
