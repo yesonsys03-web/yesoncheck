@@ -248,13 +248,19 @@ def test_reader_thread_is_registered_and_leaves_after_release(tmp_path):
 
     path = str(tmp_path / "n.mov")
     prores_clips.make_numbered_clip(path, count=30, color="bt709")
+    before = set(mac_native_source._BACKGROUND)  # 앞 시험이 남긴 스레드는 보지 않음 — 이 캡처의 스레드만 단언
     capture = mac_native_source.NativeVTCapture(path, probe_movie(path))
     try:
-        names = mac_native_source.join_background_threads(0)
-        assert any(name.startswith(mac_native_source.NATIVE_READER_THREAD) for name in names)
+        mine = [thread for thread in mac_native_source._BACKGROUND
+                if thread not in before and thread.name.startswith(mac_native_source.NATIVE_READER_THREAD)]
+        assert mine and all(thread.is_alive() for thread in mine)
     finally:
         capture.release()
-    assert mac_native_source.join_background_threads(10) == []
+    for thread in mine:
+        thread.join(10)  # release()는 기다리지 않음 — 읽기 스레드가 스스로 끝남
+        assert not thread.is_alive()
+    left = mac_native_source.join_background_threads(0)
+    assert not any(thread.name in left for thread in mine)
 
 
 # --- app.finish_native_threads -----------------------------------------------------------------------------------------------------
@@ -271,6 +277,18 @@ def _fake_exit(calls):
     return fake
 
 
+def _isolate_globals(monkeypatch):
+    """전역 mac_color.LUTS와 mac_native_source의 등록부를 새것으로 — 같은 프로세스의 앞 시험이 남긴 스레드가 기다림·기록·개수에 섞이지 않게."""
+    import weakref
+
+    from yesoncheck import mac_native_source
+
+    cache = mac_color.LutCache()
+    monkeypatch.setattr(mac_color, "LUTS", cache)
+    monkeypatch.setattr(mac_native_source, "_BACKGROUND", weakref.WeakSet())
+    return cache
+
+
 def test_finish_native_threads_does_nothing_off_macos(monkeypatch):
     monkeypatch.setattr(sys, "platform", "win32")
     monkeypatch.delitem(sys.modules, "yesoncheck.mac_native_source", raising=False)
@@ -281,6 +299,7 @@ def test_finish_native_threads_does_nothing_off_macos(monkeypatch):
 
 @mac_only
 def test_finish_native_threads_does_not_import_native_source(monkeypatch, capsys):
+    monkeypatch.setattr(mac_color, "LUTS", mac_color.LutCache())  # 앞 시험이 남긴 미리 만들기 스레드를 기다리거나 기록하지 않게
     monkeypatch.delitem(sys.modules, "yesoncheck.mac_native_source", raising=False)
     calls = []
     monkeypatch.setattr(app_module.os, "_exit", _fake_exit(calls))
@@ -294,6 +313,7 @@ def test_finish_native_threads_does_not_import_native_source(monkeypatch, capsys
 def test_finish_native_threads_forces_exit_when_a_thread_does_not_end(monkeypatch, capsys):
     from yesoncheck import mac_native_source
 
+    _isolate_globals(monkeypatch)  # '1개가 …' 개수·이름을 정확히 봄
     release = threading.Event()
     thread = threading.Thread(target=release.wait, args=(10,), name="native-vt-reader-stuck", daemon=True)
     mac_native_source._track(thread)
@@ -314,6 +334,7 @@ def test_finish_native_threads_forces_exit_when_a_thread_does_not_end(monkeypatc
 def test_finish_native_threads_logs_a_long_wait(monkeypatch, capsys):
     from yesoncheck import mac_native_source
 
+    _isolate_globals(monkeypatch)
     thread = threading.Thread(target=time.sleep, args=(0.4,), name="native-vt-prep-slow", daemon=True)
     mac_native_source._track(thread)
     thread.start()
@@ -326,8 +347,7 @@ def test_finish_native_threads_logs_a_long_wait(monkeypatch, capsys):
 
 @mac_only
 def test_finish_native_threads_waits_for_the_prebuild_thread(monkeypatch):
-    cache = mac_color.LutCache()
-    monkeypatch.setattr(mac_color, "LUTS", cache)
+    cache = _isolate_globals(monkeypatch)  # 등록부도 새것 — 앞 시험의 네이티브 스레드가 기다림·강제 종료에 섞이지 않게
     thread = cache.start_prebuild(lambda _cache: time.sleep(0.3))
     calls = []
     monkeypatch.setattr(app_module.os, "_exit", _fake_exit(calls))
