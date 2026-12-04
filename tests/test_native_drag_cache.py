@@ -55,10 +55,11 @@ def test_h264_native_frames_are_cached_as_the_same_object(player_with_fake_nativ
     assert sorted(player.frame_cache) == [10, 20, 30, 40]
     assert all(player.frame_cache[n] is cap.frames[n] for n in (10, 20, 30, 40))
 
-    restarts, position = cap.restart_count, cap.get(POS)
+    reads, restarts = counting_reads(cap, monkeypatch), cap.restart_count
     drag(player, [30, 20, 10])  # 뒤로 — 모두 캐시 적중
     assert player.frame_a is cap.frames[10]
-    assert (cap.restart_count, cap.get(POS)) == (restarts, position), "캐시 적중인데 캡처를 다시 읽음"
+    assert reads == [] and cap.restart_count == restarts, "캐시 적중인데 캡처를 다시 읽음"
+    assert cap.get(POS) == 11  # 목표만 그려진 프레임 다음으로 (읽지 않음 — 고침 1차)
     assert rig.sides[-1].a is cap.frames[10]  # 캐시의 네이티브 프레임이 그대로 set_sides로
     assert_untouched(rig)
 
@@ -75,9 +76,9 @@ def test_prores_and_unknown_native_frames_are_cached_too(player_with_fake_native
     player, cap = rig.player, rig.cap_a
     drag(player, [10, 20, 30])
     assert sorted(player.frame_cache) == [10, 20, 30] and all(player.frame_cache[n] is cap.frames[n] for n in (10, 20, 30))
-    restarts, position = cap.restart_count, cap.get(POS)
+    reads, restarts = counting_reads(cap, monkeypatch), cap.restart_count
     drag(player, [20, 10])
-    assert player.frame_a is cap.frames[10] and (cap.restart_count, cap.get(POS)) == (restarts, position)
+    assert player.frame_a is cap.frames[10] and reads == [] and cap.restart_count == restarts and cap.get(POS) == 11
     assert_untouched(rig)
 
 
@@ -254,4 +255,108 @@ def test_h264_backward_drag_restarts_once_per_keep_behind():
             assert cap.restart_count - base == 5, f"13칸에 재시작 {cap.restart_count - base}번 (링 24장이면 139·106·73·40·7에서 5번)"
             assert not cap.is_dead
         finally:
+            cap.release()
+
+
+# ---------------------------------------------------------------- 캐시 적중 뒤의 번호 (고침 1차 — 검토 I-1)
+
+def counting_reads(cap, monkeypatch):
+    """캡처의 read 호출 수를 세는 목록(읽기는 진짜로)."""
+    reads = []
+    real_read = cap.read
+
+    def read():
+        reads.append(True)
+        return real_read()
+
+    monkeypatch.setattr(cap, "read", read)
+    return reads
+
+
+def test_cache_hit_moves_the_numbers_to_the_shown_frame(player_with_fake_native, monkeypatch):
+    """네이티브 캐시 적중 뒤 B 키 글자(overlay_label·아이템)·주석 공급자·get_current_frame_index가 그려진 프레임(10번)의 것 — 캡처는 읽지도
+    재시작하지도 않고 목표만 옮김(NativeVTCapture.set은 지연이라 디코드 없음).
+
+    깨지는 변경: 적중 길이 캡처 위치를 그대로 둠(검토 I-1 — 그림은 10번인데 'Frame: 31/64'·30번 주석)."""
+    rig = player_with_fake_native
+    player, cap = rig.player, rig.cap_a
+    player.show_overlay = True
+    shown = player.annotation_store.add(10, {"type": "rect", "norm_x1": 0.25, "norm_y1": 0.25, "norm_x2": 0.75, "norm_y2": 0.75,
+                                             "color": "#ff3333", "stroke_width": 3})
+    player.annotation_store.add(30, {"type": "rect", "norm_x1": 0.1, "norm_y1": 0.1, "norm_x2": 0.2, "norm_y2": 0.2,
+                                     "color": "#3333ff", "stroke_width": 3})
+    drag(player, [10, 20, 30])
+    reads, restarts = counting_reads(cap, monkeypatch), cap.restart_count
+
+    player.is_dragging = True
+    player._quick_preview_seek(10, TOTAL)  # 캐시 적중
+
+    assert player.frame_a is cap.frames[10] and native_surface_of(player.frame_a).index == 10
+    assert player.overlay_label().endswith(f"Frame: 11/{TOTAL}")
+    assert player.videoWidget.overlay_text_item.text().endswith(f"Frame: 11/{TOTAL}")
+    assert player.get_current_frame_index() == 10
+    assert [item["id"] for item in player._annotations_for_native()] == [shown["id"]]
+    assert reads == [] and cap.restart_count == restarts, "캐시 적중인데 캡처를 읽음"
+    assert_untouched(rig)
+
+
+def test_release_on_a_cache_hit_keeps_picture_numbers_and_play_together(player_with_fake_native, monkeypatch):
+    """캐시에 적중한 자리(마지막으로 읽은 자리에서 5장 허용 오차 안쪽)에서 놓으면 — 그림·번호·주석이 같은 프레임이고 Play가 그다음 프레임부터.
+
+    깨지는 변경: 적중 길이 캡처 위치를 그대로 둠(놓을 때 다시 이동하지 않아 그림 20·번호 25, 재생은 26부터)."""
+    rig = player_with_fake_native
+    player, cap = rig.player, rig.cap_a
+    drag(player, [20, 25])  # 둘 다 읽음(5장 = 건너뜀 문턱) — 캡처는 25 뒤(26)
+    assert player.get_current_frame_index() == 25
+    player.is_dragging = True
+    player._quick_preview_seek(20, TOTAL)  # 캐시 적중 — 마지막으로 읽은 25에서 5장(놓을 때의 허용 오차 안)
+    maximum = player.positionScroll.maximum()
+    value = next(v for v in range(maximum + 1) if round(v / maximum * (TOTAL - 1)) == 20)
+    player.positionScroll.blockSignals(True)
+    player.positionScroll.setValue(value)
+    player.positionScroll.blockSignals(False)
+    player.sync_audio_on_release()
+
+    assert player.frame_a is cap.frames[20]
+    assert player.get_current_frame_index() == 20 and player.overlay_label().endswith(f"Frame: 21/{TOTAL}")
+    player.next_frame_playback()
+    assert player.frame_a is cap.frames[21] and player.get_current_frame_index() == 21
+    assert_untouched(rig)
+
+
+@pytest.mark.parametrize("kind", ["h264", "prores"])
+def test_real_capture_continues_after_a_cache_hit(kind):
+    """진짜 AVFoundation: 플레이어의 캐시 적중이 하는 일(set(목표 + 1) — 읽지 않음)을 한 뒤 read가 그다음 프레임부터 차례로(그린 번호로) — Play의 연속.
+
+    깨지는 변경: set만 하고 읽지 않은 목표를 캡처가 무시함(캐시 적중 뒤 Play가 옛 자리에서 이어짐)."""
+    pytest.importorskip("AVFoundation", reason="PyObjC 없음 — 진짜 네이티브 캡처 시험은 Mac lock을 설치한 환경에서")
+    import tempfile
+
+    from yesoncheck.mac_native_source import NativeVTCapture
+    from yesoncheck.movie_pipe_source import probe_movie
+
+    with tempfile.TemporaryDirectory() as folder:
+        path = f"{folder}/clip.{'mp4' if kind == 'h264' else 'mov'}"
+        if kind == "h264":
+            prores_clips.make_numbered_h264(path, count=120, gop=48)
+        else:
+            prores_clips.make_numbered_clip(path, count=60, color="bt709")
+        cap = NativeVTCapture(path, probe_movie(path))
+        try:
+            held = {}
+            for n in (10, 20, 30):  # 드래그 — 캐시에 넣은 장들
+                assert cap.set(POS, n)
+                ok, held[n] = cap.read()
+                assert ok
+            assert cap.set(POS, 11)  # 캐시 적중(10번) — 목표만
+            assert cap.get(POS) == 11
+            numbers = []
+            for _ in range(5):  # Play
+                ok, frame = cap.read()
+                assert ok
+                numbers.append(prores_clips.frame_number(frame[..., :3]))
+            assert numbers == [11, 12, 13, 14, 15]
+            assert prores_clips.frame_number(held[10][..., :3]) == 10
+        finally:
+            held = None
             cap.release()

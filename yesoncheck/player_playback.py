@@ -1171,6 +1171,10 @@ class PlayerPlaybackMixin:
             cached_frame = self.get_cached_frame(target_frame_idx)
             if cached_frame is not None:
                 self.frame_a = cached_frame
+                if native_surface_of(cached_frame) is not None:
+                    # 네이티브: 캡처 위치를 그려진 프레임 다음으로(set은 목표만 적음 — 디코드 없음) — B 키 글자·주석(캡처 위치를 봄)·놓을 때의
+                    # 판단·이어지는 재생이 그림과 같은 번호(과제 9 검토 I-1). cv2·파이프·시퀀스는 그대로(cv2의 set은 실제로 탐색 — 2.2.1 동작)
+                    self.cap_a.set(cv2.CAP_PROP_POS_FRAMES, target_frame_idx + 1)
                 # 캐시 히트 시 B 키 오버레이 적용하여 UI 업데이트
                 self._ultra_fast_ui_update(target_frame_idx, total_frames)
                 return
