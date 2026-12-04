@@ -328,7 +328,9 @@ def _fake_backend_modules(calls, fail=()):
         AVPlayerActionAtItemEndPause=1)
     quartz = SimpleNamespace(kCVPixelBufferPixelFormatTypeKey="fmt", kCVPixelFormatType_32BGRA=0x42475241,
                              kCVPixelBufferIOSurfacePropertiesKey="ios")
-    return {"AVFoundation": av, "CoreMedia": SimpleNamespace(), "Quartz": quartz}
+    # cf_values(출력 속성)용 — 가짜는 사전을 그대로 돌려줌
+    foundation = SimpleNamespace(CFPropertyListCreateDeepCopy=lambda _allocator, value, _option: dict(value), kCFPropertyListImmutable=0)
+    return {"AVFoundation": av, "CoreMedia": SimpleNamespace(), "Foundation": foundation, "Quartz": quartz}
 
 
 def _fake_fw():

@@ -8,6 +8,11 @@ PyObjC의 lazy 모듈(Quartz·CoreMedia·AVFoundation·Foundation·AppKit)은 �
 작은 모듈로 따로 둔 까닭: 소리 재생기(창마다)·색·열기 창은 네이티브 재생이 꺼진 창에서도 PyObjC를 쓰는데, 잠금·묶음이 mac_native_source에
 있으면 그 모듈(cv2·네이티브 캡처)을 불러오게 됨 — 전역 제약 'native_wanted()가 거짓이면 mac_native_source는 import도 안 함'. 이 모듈은
 표준 라이브러리만 쓰고(Qt·cv2·PyObjC 없음 — PyObjC는 prefetch 안에서 늦게) Windows에서도 import된다.
+
+프레임워크에 넘기는 설정 사전은 cf_values로 순수 CF 값의 불변 사본을 만들어 넘긴다(2026-12-04): 파이썬 사전을 그대로 넘기면 PyObjC가 파이썬
+값의 대리 객체(OC_PythonDictionary·OC_BuiltinPythonNumber)로 넘기고, 프레임워크는 그 사전을 쥐고 있다가 자기 GCD 스레드에서 나중에(픽셀
+버퍼를 만들 때마다) 값을 읽는데 읽을 때마다 GIL이 필요함 — 인터프리터 정리 중이면 CPython이 그 스레드를 pthread_exit로 끝내고 dispatch 큐
+안이라 프로세스가 죽는다(CI Apple Silicon의 종료 코드; 파이썬 스레드를 기다리는 app.finish_native_threads로는 막지 못함).
 """
 import importlib
 import threading
@@ -30,7 +35,7 @@ PYOBJC_NAMES = {
         "CoreMedia": ("CMFormatDescriptionGetMediaSubType", "CMSampleBufferGetImageBuffer", "CMSampleBufferGetPresentationTimeStamp",
                       "CMTimeAdd", "CMTimeMake", "CMTimeRangeMake", "kCMTimeFlags_Indefinite", "kCMTimeFlags_NegativeInfinity",
                       "kCMTimeFlags_PositiveInfinity", "kCMTimeFlags_Valid", "kCMTimePositiveInfinity"),
-        "Foundation": ("NSURL",),
+        "Foundation": ("CFPropertyListCreateDeepCopy", "NSURL", "kCFPropertyListImmutable"),
         "Quartz": ("CVPixelBufferGetBaseAddress", "CVPixelBufferGetBytesPerRow", "CVPixelBufferGetHeight", "CVPixelBufferGetIOSurface",
                    "CVPixelBufferGetPixelFormatType", "CVPixelBufferGetWidth", "CVPixelBufferLockBaseAddress",
                    "CVPixelBufferUnlockBaseAddress", "kCVPixelBufferIOSurfacePropertiesKey", "kCVPixelBufferLock_ReadOnly",
@@ -52,7 +57,7 @@ PYOBJC_NAMES = {
     "mac_h264_gain": {  # H.264 배율 재기 (깨우기 클립 420v·32BGRA)
         "AVFoundation": ("AVAssetReader", "AVAssetReaderTrackOutput", "AVMediaTypeVideo", "AVURLAsset"),
         "CoreMedia": ("CMSampleBufferGetImageBuffer",),
-        "Foundation": ("NSURL",),
+        "Foundation": ("CFPropertyListCreateDeepCopy", "NSURL", "kCFPropertyListImmutable"),
         "Quartz": ("CVPixelBufferGetBaseAddress", "CVPixelBufferGetBaseAddressOfPlane", "CVPixelBufferGetBytesPerRow",
                    "CVPixelBufferGetBytesPerRowOfPlane", "CVPixelBufferGetHeight", "CVPixelBufferGetHeightOfPlane",
                    "CVPixelBufferGetPixelFormatType", "CVPixelBufferGetPlaneCount", "CVPixelBufferGetWidth",
@@ -71,6 +76,7 @@ PYOBJC_NAMES = {
         "AVFoundation": ("AVMediaTypeAudio", "AVPlayer", "AVPlayerActionAtItemEndPause", "AVPlayerItem", "AVPlayerItemStatusFailed",
                          "AVPlayerItemStatusReadyToPlay", "AVPlayerItemVideoOutput"),
         "CoreMedia": ("kCMTimeZero",),
+        "Foundation": ("CFPropertyListCreateDeepCopy", "kCFPropertyListImmutable"),  # cf_values
         "Quartz": ("kCVPixelBufferIOSurfacePropertiesKey", "kCVPixelBufferPixelFormatTypeKey", "kCVPixelFormatType_32BGRA"),
     },
     "mac_open_panel": {  # 폴더·파일 열기 창
@@ -84,6 +90,16 @@ def _prefetch_names(module, names):
     """(_IMPORT_LOCK 안) names를 module에서 getattr — 늦은 찾기를 잠금 아래에서 끝냄. 없는 이름은 AttributeError 그대로."""
     for name in names:
         getattr(module, name)
+
+
+def cf_values(foundation, value):
+    """value(파이썬 사전 등 plist로 옮길 수 있는 값)의 순수 CF/NS 불변 깊은 사본(CFPropertyListCreateDeepCopy) — 프레임워크가 호출 뒤에도
+    쥐는 설정 사전에 쓸 것(모듈 설명). foundation: PyObjC Foundation 모듈(부르는 쪽의 묶음에 두 이름이 미리 찾아져 있어야 함 — 소스 스캔은
+    이 함수를 부르는 모듈의 묶음으로 셈). plist로 옮기지 못하는 값이 있으면 CF가 None을 주므로 ValueError(값의 repr)로 크게 실패."""
+    copied = foundation.CFPropertyListCreateDeepCopy(None, value, foundation.kCFPropertyListImmutable)
+    if copied is None:
+        raise ValueError(f"순수 CF 값(plist)으로 옮기지 못하는 설정입니다: {value!r}")
+    return copied
 
 
 def prefetch(user):
