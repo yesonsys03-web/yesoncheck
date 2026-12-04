@@ -172,7 +172,8 @@ class AVPlayerBackend:
         try:
             with fw.objc.autorelease_pool():
                 self._item = self._av.AVPlayerItem.playerItemWithAsset_(movie.asset)
-                attributes = {Q.kCVPixelBufferPixelFormatTypeKey: Q.kCVPixelFormatType_32BGRA, Q.kCVPixelBufferIOSurfacePropertiesKey: {}}
+                attributes = mac_pyobjc.cf_values(modules["Foundation"], {  # 순수 CF 값 — 출력이 쥐고 자기 스레드에서 읽음 (mac_pyobjc.cf_values)
+                    Q.kCVPixelBufferPixelFormatTypeKey: Q.kCVPixelFormatType_32BGRA, Q.kCVPixelBufferIOSurfacePropertiesKey: {}})
                 self._output = self._av.AVPlayerItemVideoOutput.alloc().initWithPixelBufferAttributes_(attributes)
                 self._item.addOutput_(self._output)
                 self._player = self._av.AVPlayer.playerWithPlayerItem_(self._item)

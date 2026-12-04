@@ -47,9 +47,11 @@ def parse(path):
 def used_names():
     """제품 소스(yesoncheck/*.py)가 PyObjC 모듈에서 쓰는 이름 → {소스 모듈 이름: {PyObjC 모듈: {이름}}} (AST — 주석·글은 보지 않음).
     모르는 받는 쪽은 AssertionError."""
-    used, unknown = {}, []
+    used, unknown, cf_callers = {}, [], set()
     for path in sorted(PACKAGE.glob("*.py")):
         for node in ast.walk(parse(path)):
+            if isinstance(node, ast.Call) and ast.unparse(node.func).split(".")[-1] == "cf_values":
+                cf_callers.add(path.stem)
             if (isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id in ("getattr", "hasattr", "setattr")
                     and node.args and ast.unparse(node.args[0]) in PYOBJC_RECEIVERS):  # 글자 이름으로 찾으면 스캔이 이름을 모름
                 unknown.append(f"{path.name}: {ast.unparse(node)} — 글자 이름으로 찾는 꼴(스캔이 이름을 모름) — 속성으로 직접 쓸 것")
@@ -65,6 +67,10 @@ def used_names():
                 continue
             used.setdefault(path.stem, {}).setdefault(PYOBJC_RECEIVERS[receiver], set()).add(node.attr)
     assert not unknown, f"PyObjC 모듈인지 모르는 받는 쪽 — PYOBJC_RECEIVERS나 NOT_PYOBJC_RECEIVERS에 더할 것: {unknown}"
+    # mac_pyobjc.cf_values는 부르는 쪽이 넘긴 Foundation에서 이름을 찾음 — 그 이름은 cf_values를 부르는 모듈마다의 묶음에 있어야 함
+    for module, names in used.pop("mac_pyobjc", {}).items():
+        for caller in cf_callers - {"mac_pyobjc"}:
+            used.setdefault(caller, {}).setdefault(module, set()).update(names)
     return used
 
 

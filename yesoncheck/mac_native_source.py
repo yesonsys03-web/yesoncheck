@@ -114,7 +114,7 @@ from fractions import Fraction
 import cv2
 
 from yesoncheck import file_change, h264_gain, mac_fast_seek, ui_text
-from yesoncheck.mac_pyobjc import _IMPORT_LOCK, PYOBJC_NAMES, _prefetch_names  # noqa: F401 — 잠금·이름 묶음은 mac_pyobjc 한 곳(옛 이름으로도 읽힘)
+from yesoncheck.mac_pyobjc import _IMPORT_LOCK, PYOBJC_NAMES, _prefetch_names, cf_values  # noqa: F401 — 잠금·이름 묶음은 mac_pyobjc 한 곳(옛 이름으로도 읽힘)
 from yesoncheck.frame_handles import NativeHandle, wrap_native
 from yesoncheck.mac_native_gate import NATIVE_MODE_ENV
 from yesoncheck.movie_pipe_source import PLAY_LOG_PREFIX
@@ -304,7 +304,9 @@ class _Movie:
         self._CM = CM
         with fw.objc.autorelease_pool():
             url = fw.Foundation.NSURL.fileURLWithPath_(path)
-            self.asset = AVF.AVURLAsset.URLAssetWithURL_options_(url, {AVF.AVURLAssetPreferPreciseDurationAndTimingKey: True})
+            # 옵션·설정 사전은 순수 CF 값으로(cf_values — 프레임워크가 쥐었다가 자기 스레드에서 읽음, mac_pyobjc 설명)
+            options = cf_values(fw.Foundation, {AVF.AVURLAssetPreferPreciseDurationAndTimingKey: True})
+            self.asset = AVF.AVURLAsset.URLAssetWithURL_options_(url, options)
             tracks = self.asset.tracksWithMediaType_(AVF.AVMediaTypeVideo)
             if tracks is None or len(tracks) == 0:
                 raise RuntimeError("AVFoundation이 영상 트랙을 찾지 못했습니다 (깨진 파일이거나 AVFoundation이 못 읽는 형식)")
@@ -352,7 +354,8 @@ def _start_reader(fw, movie, start_index):
         reader, error = AVF.AVAssetReader.assetReaderWithAsset_error_(movie.asset, None)
         if reader is None:
             raise RuntimeError(f"AVAssetReader를 만들지 못했습니다: {error}")
-        settings = {Q.kCVPixelBufferPixelFormatTypeKey: Q.kCVPixelFormatType_32BGRA, Q.kCVPixelBufferIOSurfacePropertiesKey: {}}
+        settings = cf_values(fw.Foundation, {Q.kCVPixelBufferPixelFormatTypeKey: Q.kCVPixelFormatType_32BGRA,
+                                             Q.kCVPixelBufferIOSurfacePropertiesKey: {}})  # 순수 CF 값 (mac_pyobjc.cf_values)
         output = AVF.AVAssetReaderTrackOutput.assetReaderTrackOutputWithTrack_outputSettings_(movie.track, settings)
         output.setAlwaysCopiesSampleData_(False)
         if not reader.canAddOutput_(output):

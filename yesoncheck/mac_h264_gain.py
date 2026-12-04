@@ -26,7 +26,7 @@ import traceback
 
 import numpy as np
 
-from yesoncheck import h264_gain, mac_decoder_warmup, mac_prefs
+from yesoncheck import h264_gain, mac_decoder_warmup, mac_prefs, mac_pyobjc
 from yesoncheck.user_files import UserFileError
 
 PREF_KEY = "h264_rgb_gain"
@@ -64,7 +64,8 @@ def _first_frame_planes(fw, path, name):
         reader, error = AVF.AVAssetReader.assetReaderWithAsset_error_(asset, None)
         if reader is None:
             raise RuntimeError(f"AVAssetReader를 만들지 못했습니다 ({name}): {error}")
-        settings = {Q.kCVPixelBufferPixelFormatTypeKey: wanted, Q.kCVPixelBufferIOSurfacePropertiesKey: {}}
+        settings = mac_pyobjc.cf_values(fw.Foundation, {Q.kCVPixelBufferPixelFormatTypeKey: wanted,
+                                                        Q.kCVPixelBufferIOSurfacePropertiesKey: {}})  # 순수 CF 값 (mac_pyobjc.cf_values)
         output = AVF.AVAssetReaderTrackOutput.assetReaderTrackOutputWithTrack_outputSettings_(tracks[0], settings)
         output.setAlwaysCopiesSampleData_(False)
         reader.addOutput_(output)
