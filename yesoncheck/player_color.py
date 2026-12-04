@@ -29,7 +29,7 @@ import traceback
 from PyQt5.QtCore import QEvent, QObject, QPoint, Qt, QTimer
 from PyQt5.QtWidgets import QMessageBox
 
-from yesoncheck import error_window, mac_color, mac_colorsync, ui_text, user_files
+from yesoncheck import error_window, mac_color, mac_colorsync, mac_prefs, ui_text, user_files
 from yesoncheck.gl_video_item import window_screen_center
 from yesoncheck.mac_color import LOG_PREFIX
 from yesoncheck.mac_native_gate import COLOR_CODECS
@@ -110,7 +110,8 @@ class PlayerColorMixin:
 
     def set_quicktime_color(self, enabled: bool) -> None:
         """메뉴에서 고른 켬/끔을 prefs.json에 저장하고 이 창에 바로 적용 (이미 열린 다른 창은 다음에 켤 때부터). macOS 밖은 RuntimeError.
-        ① 저장 — 파일이 이미 그 값이면 쓰지 않음, 파일 값이 불리언이 아니면 트레이스백 뒤 고른 값으로 고침; 실패(깨진 파일·쓰기·잠금 시간 초과)면
+        ① 저장 — 파일에 이미 그 값이 적혀 있으면 쓰지 않음(키가 없으면 기본값과 같아도 적음 — 고른 값이 남게), 파일 값이 불리언이 아니면 트레이스백 뒤
+           고른 값으로 고침; 실패(깨진 파일·쓰기·잠금 시간 초과)면
            트레이스백 + 창 1회 + 메뉴를 되돌리고 끝(캐시 그대로 — 저장하지 못한 설정을 이 창에만 몰래 적용하지 않음)
         ② 캐시(출처 prefs.json), 켬이면 이 창의 실패를 지우고 아이템의 색 걸쇠를 풂(다시 시도) ③ 기록 한 줄
         ④ 열린 H.264를 그 자리에서 바꿔 끼움(swap_movie_captures_for_color — 켜면 네이티브로, 끄면 cv2로; 번호·재생·와이프 B 자리 유지). 예상 못 한
@@ -121,7 +122,7 @@ class PlayerColorMixin:
             raise RuntimeError(f"QuickTime과 같은 색 설정은 macOS 전용입니다 (이 시스템: {sys.platform})")
         try:
             try:
-                saved = mac_color.read_enabled()
+                saved = mac_color.read_enabled() if mac_color.PREF_KEY in mac_prefs.read_prefs() else None
             except ValueError:
                 traceback.print_exc()
                 saved = None

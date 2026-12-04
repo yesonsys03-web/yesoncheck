@@ -16,7 +16,7 @@ from tests.native_fakes import new_player  # noqa: F401 (픽스처)
 from tests.prores_clips import make_numbered_clip
 from tests.test_decoder_menu import make_player, settings_menu  # noqa: F401 (make_player: 픽스처)
 from tests.test_work_paths_ui import make_config
-from yesoncheck import error_window, mac_color, mac_prefs, ui_text
+from yesoncheck import app, error_window, mac_color, mac_prefs, ui_text
 
 MENU = "QuickTime과 같은 색 (Mac)"
 mac_only = pytest.mark.skipif(sys.platform != "darwin", reason="Mac 전용 메뉴")
@@ -68,6 +68,20 @@ def test_menu_follows_the_decoder_menu(gl_player):
     [action] = item(player)
     assert action is player.quicktime_color_action and action.isCheckable() and action.isEnabled() and not action.isChecked()
     assert action.toolTip() == ui_text.text(mac_color.TIP_KEY) + ui_text.text(mac_color.SCOPE_TIP_KEY)
+
+
+@mac_only
+def test_menu_first_check_is_on_by_default(gl_player, dialogs):
+    """빈 prefs로 켠 창(시작이 app.load_quicktime_color로 캐시를 정한 뒤 창을 만듦) — 메뉴의 처음 체크는 켬(기본값), 활성. 끄면 prefs에 false가 적혀
+    다음 시작에도 끔."""
+    app.load_quicktime_color()
+    player = gl_player()
+    [action] = item(player)
+    assert action.isChecked() and action.isEnabled() and mac_color.active()
+    action.trigger()
+    assert mac_prefs.read_prefs()["quicktime_color"] is False and not action.isChecked()
+    app.load_quicktime_color()
+    assert mac_color.preferred() == (False, "prefs.json")
 
 
 @pytest.mark.parametrize("platform", ["win32", "linux"])

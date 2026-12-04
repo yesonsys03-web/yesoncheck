@@ -38,7 +38,7 @@ def auto(monkeypatch):
 
 
 @mac_only
-@pytest.mark.parametrize("text, expected", [(None, (False, "기본값")), ('{"quicktime_color": true}', (True, "prefs.json")),
+@pytest.mark.parametrize("text, expected", [(None, (True, "기본값")), ('{"quicktime_color": true}', (True, "prefs.json")),  # 키 없음 → 켬 (2026-12-04 뒤집음)
                                             ('{"quicktime_color": false}', (False, "prefs.json"))])
 def test_load_reads_the_key(auto, dialogs, capsys, text, expected):
     if text is not None:
@@ -60,6 +60,14 @@ def test_bad_file_warns_once_turns_off_and_keeps_file(auto, dialogs, capsys, tex
     with open(path, encoding="utf-8") as handle:
         assert handle.read() == text
     assert "Traceback" in capsys.readouterr().err
+
+
+@mac_only
+def test_load_quicktime_color_logs_default_on(auto, dialogs, capsys):
+    """빈 prefs(키 없음)로 켠 Mac — 색이 켜짐(출처 기본값), 기록 한 줄 `[색] 설정: 켬 (기본값)`, 창 없음 (사용자 결정 2026-12-04)."""
+    app.load_quicktime_color()
+    assert mac_color.preferred() == (True, "기본값") and mac_color.active() and dialogs.messages == []
+    assert "[색] 설정: 켬 (기본값)" in capsys.readouterr().out
 
 
 @mac_only

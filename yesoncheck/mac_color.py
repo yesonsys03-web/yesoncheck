@@ -6,7 +6,8 @@
 이 창이 색 변환에 실패한 뒤의 상태(fail_session)를 가진다. 이 모듈은 Qt·PyObjC를 부르지 않는다 — Windows에서도 import되고 Qt 없이 시험한다
 (색공간·LUT·GL 코드는 다른 모듈의 몫). 글 상수(메뉴 글의 글자 표 키·기록 머리·설정 창 제목·실패 글)도 순환 없이 가져다 쓰도록 여기 한 곳에 둔다.
 
-설정 키 quicktime_color는 mac_prefs의 위치에 두며 hover_strip의 slider_thumbnails와 같은 규칙이다: 없으면 기본 끔, 깨진 파일은 UserFileError
+설정 키 quicktime_color는 mac_prefs의 위치에 두며 hover_strip의 slider_thumbnails와 같은 규칙이다: 없으면 기본 켬(DEFAULT_ENABLED — 사용자 결정
+2026-12-04, 그 전에는 끔), 깨진 파일은 UserFileError
 (빈 값으로 치지 않아 다음 저장이 덮지 않음), 불리언이 아닌 값은 ValueError(값을 지어내지 않음). playback_decoder에는 손대지 않는다.
 """
 
@@ -27,6 +28,7 @@ if TYPE_CHECKING:  # numpy는 형식 표시에만 — 이 모듈의 import를 �
     import numpy as np
 
 PREF_KEY = "quicktime_color"
+DEFAULT_ENABLED = True  # 키가 없을 때 (사용자 결정 2026-12-04 — 기본 설정의 H.264도 Mac 디코더로 열려 드래그가 QuickTime 수준·같은 색)
 COLOR_MODE_ENV = "YESONCHECK_MAC_COLOR"
 COLOR_MODES = ("auto", "on", "off")
 MENU_KEY = "settings.qt_color"  # 글자 표(ui_text)의 키들 — 화면의 글은 ui_text.text(키) (언어를 따름)
@@ -68,7 +70,7 @@ PREBUILD_THREAD_NAME = "color-lut-prebuild"
 PREBUILD_FAILED_LOG = f"{LOG_PREFIX} LUT 미리 만들기 실패"
 PREBUILD_AFTER_FAILED_LOG = f"{LOG_PREFIX} LUT 미리 만들기 뒤 일 실패"
 
-_preferred = (False, SOURCE_DEFAULT)  # 프로세스 캐시 (켬/끔, 출처) — app이 시작 때 정하고 Settings 메뉴가 바꿈
+_preferred = (DEFAULT_ENABLED, SOURCE_DEFAULT)  # 프로세스 캐시 (켬/끔, 출처) — app이 시작 때 정하고 Settings 메뉴가 바꿈
 _failed = None  # 이 창이 색 변환에 실패한 사유 (없으면 None) — 설정 파일은 건드리지 않음
 
 
@@ -86,8 +88,8 @@ def color_mode(env: Mapping) -> str:
 
 
 def read_enabled(path: str | None = None) -> bool:
-    """저장된 켬/끔 (키가 없으면 False). 불리언이 아니면 ValueError, 깨진 파일은 UserFileError 그대로 — 값을 지어내지 않음."""
-    value = mac_prefs.read_prefs(path or mac_prefs.prefs_path()).get(PREF_KEY, False)
+    """저장된 켬/끔 (키가 없으면 DEFAULT_ENABLED). 불리언이 아니면 ValueError, 깨진 파일은 UserFileError 그대로 — 값을 지어내지 않음."""
+    value = mac_prefs.read_prefs(path or mac_prefs.prefs_path()).get(PREF_KEY, DEFAULT_ENABLED)
     if not isinstance(value, bool):
         raise ValueError(f"{PREF_KEY}는 true 또는 false여야 합니다: {value!r}")
     return value
@@ -321,7 +323,9 @@ LUTS = LutCache()  # 프로세스에 하나 — reset_for_tests가 clear()
 
 
 def reset_for_tests() -> None:
-    """시험 앞뒤로 프로세스 상태를 처음으로 — 캐시 (False, 기본값), 실패 없음, LUT 캐시 비움(도는 미리 만들기는 기다리지 않고 떼어 냄)."""
+    """시험 앞뒤로 프로세스 상태를 처음으로 — 캐시 (False, 기본값), 실패 없음, LUT 캐시 비움(도는 미리 만들기는 기다리지 않고 떼어 냄).
+    캐시는 앱의 처음 값(DEFAULT_ENABLED — 켬)이 아니라 끔: conftest의 YESONCHECK_MAC_COLOR=off 고정과 같은 뜻으로 기존 시험은 색이 꺼진 옛 길에서
+    시작한다(색을 보는 시험이 켬). 앱의 기본값은 read_enabled·app.load_quicktime_color가 따름."""
     global _preferred, _failed
     _preferred = (False, SOURCE_DEFAULT)
     _failed = None

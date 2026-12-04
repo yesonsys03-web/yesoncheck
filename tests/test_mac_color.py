@@ -24,10 +24,31 @@ def write_prefs(obj_or_text):
         fh.write(obj_or_text if isinstance(obj_or_text, str) else json.dumps(obj_or_text))
     return path
 
-def test_missing_key_is_off():
+def test_missing_key_is_on():
+    """(2026-12-04 사용자 결정으로 뒤집음 — 예전 이름 test_missing_key_is_off, 단언 `is False`) 키가 없으면 켬."""
     write_prefs({"playback_decoder": "ffmpeg"})
-    assert mac_color.read_enabled() is False
+    assert mac_color.read_enabled() is True
     assert mac_color.PREF_KEY == "quicktime_color"
+
+def test_color_default_is_on_when_key_missing():
+    """키가 없으면(파일이 없는 것 포함) 켬 — 상수 하나(DEFAULT_ENABLED)를 따름 (사용자 결정 2026-12-04 '색 설정도 기본 켬').
+    새 프로세스의 캐시 처음 값도 (켬, 기본값) — 시험의 처음(conftest의 reset_for_tests)은 기존 시험의 옛 길을 위해 끔."""
+    assert mac_color.DEFAULT_ENABLED is True
+    assert not os.path.exists(mac_prefs.prefs_path())
+    assert mac_color.read_enabled() is True
+    write_prefs({"playback_decoder": "ffmpeg", "fast_seek": False})
+    assert mac_color.read_enabled() is True
+    code = "from yesoncheck import mac_color; print(mac_color.preferred())"
+    result = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=60)
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == "(True, '기본값')"
+
+
+def test_color_off_in_prefs_stays_off():
+    """메뉴에서 끄면 prefs에 false가 적히고 다음에도 끔 — 기본이 켬이어도 적힌 값이 이김."""
+    write_prefs({"quicktime_color": False})
+    assert mac_color.read_enabled() is False
+
 
 def test_non_bool_value_is_value_error():
     write_prefs({"quicktime_color": "yes"})

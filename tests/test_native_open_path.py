@@ -562,6 +562,26 @@ def test_color_off_h264_lines_unchanged(gl_window, dialogs, rig, h264_clip, caps
 
 
 @mac_only
+def test_default_settings_open_h264_native(gl_window, dialogs, h264_clip, monkeypatch, capsys):
+    """기본 설정(환경 변수 YESONCHECK_MAC_COLOR·YESONCHECK_MAC_NATIVE 없음·빈 prefs — 시작이 두 설정을 읽은 뒤 창을 만듦)으로 H.264 번호 클립을
+    열면 진짜 VideoToolbox 네이티브 캡처(색 기본 켬 — 사용자 결정 2026-12-04: 기본 설정의 H.264 드래그가 cv2라 QuickTime보다 느렸음).
+    test_color_on_opens_h264_native의 선례를 본뜨되 바꿔치기 없이 진짜 열기 길."""
+    pytest.importorskip("AVFoundation", reason="PyObjC 없음 — 진짜 네이티브 캡처는 Mac lock을 설치한 환경에서")
+    monkeypatch.delenv("YESONCHECK_MAC_NATIVE", raising=False)
+    from yesoncheck import app
+
+    app.load_playback_decoder()
+    app.load_quicktime_color()
+    assert mac_color.preferred() == (True, "기본값") and mac_native_gate.effective_decoder() == ("videotoolbox", "기본값")
+    player = gl_window()
+    capsys.readouterr()
+    assert player.open_file("A", h264_clip)
+    assert isinstance(player.cap_a, mac_native_source.NativeVTCapture) and player.cap_a.codec == "h264"
+    assert dialogs.messages == []
+    assert f"{mac_native_source.NATIVE_LOG_PREFIX} h264.mp4 (h264 " in capsys.readouterr().out
+
+
+@mac_only
 @pytest.mark.parametrize("condition", ["decoder_ffmpeg", "fail_session", "raster", "movie_source_cv2"])
 def test_each_condition_keeps_h264_on_cv2(new_player, gl_window, dialogs, rig, h264_clip, monkeypatch, tmp_path, condition):  # noqa: F811
     """조건(설계 1) 하나라도 아니면 H.264는 cv2: 재생 디코더 ffmpeg(native_wanted 거짓)·이 창의 색 실패(active 거짓)·GL이 아닌 창·

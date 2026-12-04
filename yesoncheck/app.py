@@ -286,7 +286,7 @@ def load_slider_thumbnails():
 
 def load_quicktime_color():
     """(Mac) 'QuickTime과 같은 색' 설정(prefs.json의 "quicktime_color")을 시작 때 한 번 읽어 mac_color의 캐시에 둠 — 창(Settings 메뉴 체크)·그리기가 그 캐시를 봄.
-    키가 없으면(파일이 없는 것 포함) 기본 끔(출처 "기본값"), 있으면 그 값(출처 "prefs.json"). 환경 변수 YESONCHECK_MAC_COLOR가 on·off면 파일을 읽지 않고
+    키가 없으면(파일이 없는 것 포함) 기본 켬(mac_color.DEFAULT_ENABLED — 출처 "기본값"), 있으면 그 값(출처 "prefs.json"). 환경 변수 YESONCHECK_MAC_COLOR가 on·off면 파일을 읽지 않고
     기록만(환경 변수가 덮음). 끝에 한 줄: `[색] 설정: 켬|끔 (<출처>)`.
     나쁜 환경 변수 값은 ValueError 그대로 — 파일 읽기의 try 밖에서 먼저 봐서 '설정 파일이 깨졌다'는 창으로 둔갑하지 않게 (시작이 스플래시 전에 멈춤).
     깨진 prefs.json(UserFileError)·불리언 아닌 값(ValueError)은 트레이스백·창 한 번 뒤 이 세션은 끔 — 읽지 못한 채 켜지 않음. 파일은 건드리지 않는다.
