@@ -33,7 +33,7 @@ import time
 import traceback
 
 FETCH_POLL_S = 0.0005  # 출력에 새 버퍼가 있는지 보는 간격 (스파이크: 앱 안 4K p95 8~11ms)
-FETCH_TIMEOUT_S = 2.0  # 한 번 꺼내기의 한도
+FETCH_TIMEOUT_S = 2.0  # 한 번 꺼내기의 한도 (기본 — 만들 때 fetch_timeout으로 바꿈: 캡처가 정책별 값 mac_fast_seek.FETCH_TIMEOUT_S를 넘김)
 READY_TIMEOUT_S = 5.0  # 만든 때부터 ReadyToPlay까지의 한도
 
 
@@ -57,11 +57,12 @@ class StaleFrame:
 
 class SeekFetcher:
     """파일 하나의 빠른 탐색 부품 (모듈 설명). backend: 백엔드 계약(status·error_text·on_ready·seek·take·close — AVPlayerBackend).
-    clock·sleep: 시험용 (기본 time.perf_counter·time.sleep). 시험·기록용 속성: last_index(쥔 프레임의 번호)·ready_ms(만든 때부터
+    fetch_timeout: 한 번 꺼내기의 한도(초 — 없으면 부를 때의 모듈 값 FETCH_TIMEOUT_S). clock·sleep: 시험용 (기본 time.perf_counter·time.sleep). 시험·기록용 속성: last_index(쥔 프레임의 번호)·ready_ms(만든 때부터
     ready까지)·fetch_count(백엔드에서 꺼낸 수)·reason(failed의 사유)."""
 
-    def __init__(self, backend, *, clock=time.perf_counter, sleep=time.sleep):
+    def __init__(self, backend, *, fetch_timeout=None, clock=time.perf_counter, sleep=time.sleep):
         self._backend = backend
+        self._fetch_timeout = fetch_timeout
         self._clock = clock
         self._sleep = sleep
         self._lock = threading.Lock()
@@ -138,7 +139,8 @@ class SeekFetcher:
     def _take(self, n):
         """(_lock 안) seek(n) 뒤 FETCH_POLL_S 간격으로 take(n) — 프레임이면 그것, StaleFrame이면 바로 실패, 한도를 넘으면 실패."""
         self._backend.seek(n)
-        deadline = self._clock() + FETCH_TIMEOUT_S
+        timeout = FETCH_TIMEOUT_S if self._fetch_timeout is None else self._fetch_timeout
+        deadline = self._clock() + timeout
         while True:
             got = self._backend.take(n)
             if isinstance(got, StaleFrame):
@@ -146,7 +148,7 @@ class SeekFetcher:
             if got is not None:
                 return got
             if self._clock() > deadline:
-                raise SeekFetchError(f"{n}번 프레임이 {FETCH_TIMEOUT_S:g}초 안에 오지 않았습니다")
+                raise SeekFetchError(f"{n}번 프레임이 {timeout:g}초 안에 오지 않았습니다")
             self._sleep(FETCH_POLL_S)
 
 

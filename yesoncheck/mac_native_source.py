@@ -39,7 +39,9 @@ n − 7..n이고 ←는 8번에 한 번만 재시작(스파이크는 ←마다 �
 K = 0으로 재시작(뒤로 미리 채우기 없음 — 재생은 늘 리더가 함, 부품은 재생 중 아무것도 디코드하지 않음). 부품 이동 뒤 PREP_QUIET_S(0.25초)
 동안 새 부품 이동이 없으면 짧은 스레드가 리더를 다음 장에 미리 띄움(아래 '스레드') — 그러면 Play의 첫 장이 재시작을 기다리지 않음.
 끝 자리(n ≥ 장수)는 지금처럼 캡처가 먼저 봄. 부품이 없거나 준비 전·실패·멈춤이면 길은 지금 그대로(글자 그대로 같은 코드). 정책은 코덱별
-(mac_fast_seek.FETCH_POLICY — ProRes는 부품, H.264는 부품을 만들지 않음). 실패(부품을 만들지 못함·준비 한도·표시 시각이 n이 아님·꺼내기
+(mac_fast_seek.FETCH_POLICY — ProRes는 부품 "fetch", H.264는 섞기 "mixed": 스트림보다 앞으로 24장 안은 리더가 꺼내 버리고, 마지막으로 보인
+번호에서 한 장 뒤로(←·느리게 뒤로)는 지금 길(링·미리 채우는 재시작), 부품 뒤에 연달아 두 번째 앞으로는 리더를 그 자리에 K = 0으로 다시 세우고, 그 밖
+(뒤로·먼 이동)은 부품 — 규칙은 mac_fast_seek.route ⑥, 마지막으로 보인 번호는 set이 그 앞 위치(get(POS_FRAMES))를 적어 둔 것 − 1). 실패(부품을 만들지 못함·준비 한도·표시 시각이 n이 아님·꺼내기
 한도·부품 안의 어떤 예외): 그 요청은 지금 길로 정확한 프레임을 내주고, 부품을 닫고, 기록(stderr)에 사유 전문 + 트레이스백, 오류 창은
 그 파일이 이 프로세스에서 처음일 때만(전달자 — Qt 루프), 그 파일은 이 프로세스에서 다시 시도하지 않음(mac_fast_seek.mark_failed).
 
@@ -594,6 +596,9 @@ class NativeVTCapture:
         self._fast_seek = "off"  # 부품이 없을 때의 상태: "off" | "failed"
         self._after_fetch = False  # 바로 앞의 이동이 부품이었고 스트림을 아직 다시 맞추지 않음 (이어 읽기 → 리더를 K = 0으로)
         self._prep_cancel = None  # 예약한 미리 띄우기의 취소 표지 (threading.Event)
+        self._policy = mac_fast_seek.policy_for(probe.codec)  # 부품 정책 ("fetch"·"mixed"·"reader") — route에 넘김
+        self._set_from = None  # 마지막 set 바로 앞의 위치(get(POS_FRAMES) 값) — 그 read의 '마지막으로 보인 번호' = 이것 − 1 (섞기 정책)
+        self._forward_run = 0  # 연달아 마지막으로 보인 번호보다 앞으로 간 명시 목표 수 (섞기 정책 — route의 forward_run)
         self.fetch_count = 0  # 부품에서 꺼낸 수 (같은 n을 다시 준 것은 세지 않음)
         self.restart_count = 0
         self.is_dead = False
@@ -639,13 +644,14 @@ class NativeVTCapture:
         from yesoncheck.mac_seek_fetcher import AVPlayerBackend, SeekFetcher  # 늦게 — 부품을 만들 때만
 
         fw, movie = self._fw, self._movie
-        return SeekFetcher(AVPlayerBackend(fw, movie, lambda buffer, index: _wrap_pixel_buffer(fw, movie, buffer, index)))
+        return SeekFetcher(AVPlayerBackend(fw, movie, lambda buffer, index: _wrap_pixel_buffer(fw, movie, buffer, index)),
+                           fetch_timeout=mac_fast_seek.FETCH_TIMEOUT_S.get(self._policy))
 
     # ------------------------------------------------------------ 빠른 탐색 (모듈 설명의 '빠른 탐색')
 
     def start_fast_seek(self, make_fetcher=None):
         """(GUI 스레드) 빠른 탐색 부품을 만듦 — 닫힘·죽음·이미 있음·그 파일이 이 프로세스에서 실패함이면 아무것도 안 함, 정책이 reader인
-        코덱(H.264)·부품을 쓰지 않을 사유가 있는 파일은 기록 한 줄만. make_fetcher: 부품을 만드는 함수(기본 new_seek_fetcher). 만들다
+        코덱(표에 없는 코덱)·부품을 쓰지 않을 사유가 있는 파일은 기록 한 줄만 (fetch·mixed는 부품을 만듦). make_fetcher: 부품을 만드는 함수(기본 new_seek_fetcher). 만들다
         예외면 실패(_fast_seek_failed — 기록·창 한 번). 만든 부품은 아직 준비 전(pending) — 준비되기 전의 read는 지금 길 그대로."""
         name = os.path.basename(self._path)
         with self._lock:
@@ -653,8 +659,8 @@ class NativeVTCapture:
                 return
         if mac_fast_seek.has_failed(self._path):
             return
-        if mac_fast_seek.policy_for(self.codec) != "fetch":
-            print(f"{mac_fast_seek.LOG_PREFIX} 빠른 탐색 부품을 쓰지 않음 — {self.codec}는 리더 + 링이 더 빠름(실측): {name}", flush=True)
+        if self._policy not in ("fetch", "mixed"):
+            print(f"{mac_fast_seek.LOG_PREFIX} 빠른 탐색 부품을 쓰지 않음 — {self.codec}는 정책이 {self._policy}: {name}", flush=True)
             return
         reason = mac_fast_seek.fast_seek_ineligible_reason(self._probe)
         if reason is not None:
@@ -802,6 +808,7 @@ class NativeVTCapture:
     def _read(self):
         """(read 안, _seek_mutex 아래)"""
         ready = self._fetcher is not None and self.fast_seek_state() == "ready"
+        first = True
         while True:
             with self._lock:
                 session, target = self._session, self._target
@@ -810,9 +817,14 @@ class NativeVTCapture:
                 n = self._pos if target is None else target  # 이번에 내줄 번호 (지연 탐색의 목표가 있으면 그것)
                 fetcher = self._fetcher if ready else None
                 usable = fetcher is not None and n < self._count  # 끝 자리는 지금처럼 캡처가 먼저 봄 (부품·reader_k0 없음)
+                last = self._set_from - 1 if target is not None and self._set_from is not None else None
                 way = mac_fast_seek.route(n, explicit=target is not None, stream_pos=self._stream_pos, in_ring=n in self._ring,
                                           fetcher_last=fetcher.last_index if usable else None, fetcher_ready=usable,
-                                          after_fetch=usable and self._after_fetch)
+                                          after_fetch=usable and self._after_fetch, policy=self._policy, last=last,
+                                          forward_run=self._forward_run)
+                if first and target is not None:  # 연달아 앞으로 — 한 read에 한 번 (부품 실패 뒤 다시 고를 때는 세지 않음)
+                    self._forward_run = self._forward_run + 1 if last is not None and n > last else 0
+                first = False
                 if way == "ring":  # ② 링 — 그 프레임 그대로 (읽기 전용이라 복사 없음)
                     frame = self._ring[n]
                     self._arrive(n + 1, target)
@@ -825,7 +837,12 @@ class NativeVTCapture:
                     ahead = n - self._stream_pos
                     if way == "stream":  # ① 스트림 위치 — 아래에서 꺼내 내줌
                         self._arrive(n, target)
-                    restart, backward = (True, False) if way == "reader_k0" else (not 0 < ahead <= NATIVE_SEEK_FORWARD_MAX, ahead < 0)
+                    if way == "reader_k0":
+                        restart, backward = True, False
+                    elif way == "discard":  # 섞기의 넓은 앞으로 버리기 창 (route가 0 < ahead ≤ MIXED_FORWARD_MAX를 봄)
+                        restart, backward = False, False
+                    else:
+                        restart, backward = not 0 < ahead <= NATIVE_SEEK_FORWARD_MAX, ahead < 0
                     if ahead and restart and n >= self._count:  # 끝 자리로의 먼 탐색: 리더를 띄우지 않고 끝 (cv2처럼 pos = count)
                         self._arrive(n, target)
                         return False, None
@@ -878,6 +895,7 @@ class NativeVTCapture:
         with self._lock:
             if self._session is None or prop != cv2.CAP_PROP_POS_FRAMES:
                 return False
+            self._set_from = self._pos if self._target is None else self._target
             self._target = target
             return True
 
@@ -888,6 +906,7 @@ class NativeVTCapture:
         with self._lock:
             session, self._session = self._session, None
             self._pos, self._target, self._stream_pos = 0, None, 0
+            self._set_from, self._forward_run = None, 0
             finalizer = self._finalizer
         self.stop_fast_seek()
         with self._lock:
