@@ -921,7 +921,8 @@ PAGES = (
                  "the windows you have finished with.",
              )),
              ("h", "Display color", "color"),
-             ("p", "The app draws the values in the file as they are, without converting them for the monitor. QuickTime Player "
+             ("p", "On Windows, and on a Mac with the color setting below turned off, the app draws the values in the file as they "
+                   "are, without converting them for the monitor. QuickTime Player "
                    "changes the colors according to the file's color tags and the monitor, so **the picture in the app can look "
                    "different from QuickTime.**"),
              ("p", "On a Mac the app matches QuickTime by default — Settings → {{settings.qt_color}} is **on by default**; when it is "
@@ -936,10 +937,11 @@ PAGES = (
                  "**To turn it off for one run only**, set the environment variable `YESONCHECK_MAC_COLOR=off` (the menu item turns "
                  "grey).",
                  "On an external monitor with HDR turned on in the display settings, it also matches QuickTime (this is about the "
-                 "monitor setting, not HDR video).",
+                 "monitor setting, not HDR video. MacBook screens and Apple monitors do not use this HDR-monitor rule).",
                  "**What was checked** — on the two monitors of one Intel Mac used for development (an LG external monitor in HDR "
-                 "mode and an ordinary DELL monitor), the screen values matched QuickTime Player within one step for all 32 colors, for "
-                 "both ProRes and H.264. **Not measured**: Apple Silicon Macs, MacBook screens and Apple monitors, the LG monitor with "
+                 "mode and an ordinary DELL monitor), the screen values matched QuickTime Player within one step (H.264: 32 colors on both "
+                 "monitors; ProRes: 32 colors on the DELL, 27 on the LG — the other 5 were hidden behind another window and could not "
+                 "be read). **Not measured**: Apple Silicon Macs, MacBook screens and Apple monitors, the LG monitor with "
                  "HDR off, other macOS versions.",
              )),
              ("p", "Changing the setting reopens the H.264 videos already open, on the spot — the frame you were viewing, playback "
@@ -958,11 +960,13 @@ PAGES = (
              ("list", (
                  "**Turning it on and off** — Settings → {{settings.decoder}} → {{settings.decoder.fast_seek}} (on by default, applied "
                  "to this window right away). It is not used when {{settings.decoder.ffmpeg}} is chosen.",
-                 "**Where it is used** — ProRes opened with the Mac decoder: every move that skips frames. H.264: only for dragging "
-                 "backwards and long jumps; short moves forward and one frame back ({←}) stay the earlier way, which is faster there. "
+                 "**Where it is used** — ProRes opened with the Mac decoder: every move that skips frames. H.264: for dragging "
+                 "backwards; long jumps forward go whichever way was measured faster for that file; short moves forward and one frame "
+                 "back ({←}) are left to the Mac decoder reading in order, which is faster there. "
                  "Image sequences have not changed.",
                  "It gets ready in the background after a video opens and its first picture is drawn (median 7.5–11 ms on the "
-                 "development Mac). Moves before it is ready work the earlier way.",
+                 "development Mac — the first one in the app can take longer). Moves before it is ready work as with fast seeking off. "
+                 "Opening times showed no noticeable difference with it on or off (same Mac, 3 runs each).",
                  "Frames you pass while dragging are remembered, up to 50 (within 1 GiB), so passing them again shows them at once. "
                  "This is cleared when you close or change the video.",
                  "If it cannot be used, the dialog ‘빠른 탐색을 쓰지 못해 이 파일은 예전 방식으로 탐색합니다’ (fast seeking cannot be used, "
@@ -984,8 +988,8 @@ PAGES = (
                       "is in the README under ‘빠른 탐색’ (fast seeking)."),
              ("warn", "Known limits — for H.264 with a long keyframe interval, quick back-and-forth drags gave mixed results between "
                       "measurements (either way more than 3 times QuickTime Player). Dragging 4K H.264 backwards is still slow (about 5 "
-                      "times a second). Repeating ‘drag a little, then stop’ very quickly on a heavy H.264 can stall for a few hundred "
-                      "ms at a time."),
+                      "times a second). Repeating ‘drag a little, then stop’ very quickly on a heavy H.264 can still stall for a few hundred "
+                      "ms at a time (it did not happen in the 32 runs measured, and that order was not set up on purpose to measure it)."),
              ("p", "**Fixed** — a file whose video track starts later than its sound (for example a mov whose edit list starts with an "
                    "empty entry) stopped reading at the second frame with an error dialog when opened with the Mac decoder. This is "
                    "fixed (2.2.1 and earlier had it too)."),
