@@ -197,3 +197,12 @@ def test_costs_are_remembered_per_path():
         assert mac_fast_seek.recall_costs("/a/y.mov") == (None, None, None)
     finally:
         mac_fast_seek.clear_costs()
+
+
+def test_conftest_clears_costs_a_leaves_one_behind():
+    """(고침 2차 — conftest가 시험마다 앞으로 고르기 기억을 비움) 이 시험은 기억 하나를 남기고 끝남 — 다음 시험이 빈 것을 봄 (차례대로 도는 짝)."""
+    mac_fast_seek.remember_costs("/conftest/x.mov", (300.0, 100.0, True))
+
+
+def test_conftest_clears_costs_b_starts_empty():
+    assert mac_fast_seek.recall_costs("/conftest/x.mov") == (None, None, None)

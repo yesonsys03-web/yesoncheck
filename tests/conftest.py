@@ -239,9 +239,11 @@ def _fresh_fast_seek_state():
 
     mac_fast_seek.set_preferred(mac_fast_seek.DEFAULT_ENABLED, mac_fast_seek.SOURCE_DEFAULT)
     mac_fast_seek.clear_failed()
+    mac_fast_seek.clear_costs()  # 섞기의 앞으로 고르기 기억(파일마다) — 앞 시험의 결정을 이어받지 않게 (Task 7 고침 2차)
     yield
     mac_fast_seek.set_preferred(mac_fast_seek.DEFAULT_ENABLED, mac_fast_seek.SOURCE_DEFAULT)
     mac_fast_seek.clear_failed()
+    mac_fast_seek.clear_costs()
 
 
 @pytest.fixture(autouse=True)
