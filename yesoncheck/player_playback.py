@@ -1185,12 +1185,8 @@ class PlayerPlaybackMixin:
             if abs(target_frame_idx - current_pos) < skip_threshold:
                 return
             
-            # 3. 초고속 프레임 이동 (최소한의 처리만) — 네이티브 캡처는 미리보기 길(set_preview_target: ProRes의 뒤로 재시작은 미리 채우지 않음)
-            preview_target = getattr(self.cap_a, "set_preview_target", None)
-            if preview_target is not None:
-                preview_target(target_frame_idx)
-            else:
-                self.cap_a.set(cv2.CAP_PROP_POS_FRAMES, target_frame_idx)
+            # 3. 초고속 프레임 이동 (최소한의 처리만)
+            self.cap_a.set(cv2.CAP_PROP_POS_FRAMES, target_frame_idx)
             ret_a, frame_a = self.cap_a.read()
             
             if ret_a and frame_a is not None:
