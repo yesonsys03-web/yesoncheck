@@ -16,6 +16,7 @@ import dataclasses
 import gc
 import math
 import os
+import random
 import re
 import threading
 import time
@@ -31,7 +32,7 @@ import cv2  # noqa: E402
 import numpy as np  # noqa: E402
 
 from tests import prores_clips  # noqa: E402
-from yesoncheck import error_window, file_change, mac_native_source  # noqa: E402
+from yesoncheck import error_window, file_change, mac_color, mac_colorsync, mac_native_source  # noqa: E402
 from yesoncheck.frame_handles import native_surface_of, whole_surface_handle  # noqa: E402
 from yesoncheck.mac_native_gate import native_ineligible_reason  # noqa: E402
 from yesoncheck.mac_native_source import (  # noqa: E402
@@ -42,6 +43,8 @@ from yesoncheck.movie_pipe_source import probe_movie  # noqa: E402
 
 NATIVE_ESCAPE_HINT = ("탈출구(네이티브 재생을 끄고 ffmpeg 파이프로 엶): Settings → 재생 디코더 (Mac) → ffmpeg (예전 방식) — "
                       "또는 환경 변수 YESONCHECK_MAC_NATIVE=off (그 실행만)")  # 한국어 화면의 글 — native_escape_hint()
+NATIVE_ESCAPE_HINT_H264 = ("탈출구(네이티브 재생을 끄고 예전 방식(OpenCV)으로 엶): Settings → QuickTime과 같은 색 (Mac) 끄기 또는 "
+                           "Settings → 재생 디코더 (Mac) → ffmpeg (예전 방식) — 또는 환경 변수 YESONCHECK_MAC_NATIVE=off (그 실행만)")
 
 POS = cv2.CAP_PROP_POS_FRAMES
 COLOR_TOLERANCE = 4  # 사용자 허용 폭 (스펙 — 4:4:4는 Stage 0 실측 최대 1)
@@ -711,3 +714,281 @@ def test_sample_buffers_are_released(clip200):
 def test_constants_match_the_brief():
     assert (NATIVE_READAHEAD, NATIVE_KEEP_BEHIND, NATIVE_SEEK_FORWARD_MAX, NATIVE_READ_TIMEOUT_S) == (4, 8, 24, 30.0)
     assert NATIVE_LOG_PREFIX == "[재생] 네이티브(VideoToolbox):"
+
+
+# ---------------------------------------------------------------- 색 기준 (QuickTime과 같은 색 — 열 때 형식 설명을 캡처에)
+
+def test_frames_carry_the_captures_color_slot(clip30):
+    """깨지는 변경: 손잡이에 색 칸을 싣지 않음 / 프레임마다 새 칸 / 칸이 기준을 부를 때마다 다시 정함."""
+    cap = open_capture(clip30)
+    try:
+        ok, f0 = cap.read()
+        ok2, f1 = cap.read()
+        assert ok and ok2
+        assert f0.native.color is f1.native.color is cap._movie.color
+        basis = cap.color_basis()
+        assert basis is cap.color_basis() and basis.key == mac_color.DEFAULT_BASIS_KEY
+    finally:
+        cap.release()
+
+
+def test_opening_and_reading_never_resolve_the_color_basis(clip30, monkeypatch):
+    """설정을 끈 앱의 길(스펙 G4): 열기·읽기·탐색·닫기는 색 기준을 정하지 않음 — 정하는 것은 basis()를 부를 때만."""
+    calls = []
+    monkeypatch.setattr(mac_colorsync, "basis_from_format_description", lambda fd: calls.append(fd))
+    cap = open_capture(clip30)
+    try:
+        assert len(read_until_false(cap)) == 30
+        assert seek_read(cap, 3) == 3
+    finally:
+        cap.release()
+    assert calls == []
+
+
+def test_color_slot_failure_is_kept_and_raised_each_time(monkeypatch):
+    """깨지는 변경: 실패를 쥐지 않아 부를 때마다 다시 시도 / 원인을 잇지 않음 / 실패를 기본 기준으로 삼킴."""
+    calls = []
+
+    def broken(fd):
+        calls.append(fd)
+        raise RuntimeError("확장 없음")
+
+    monkeypatch.setattr(mac_colorsync, "basis_from_format_description", broken)
+    slot = mac_native_source.ColorSlot("fd")
+    for _ in range(2):
+        with pytest.raises(mac_color.ColorConversionError) as error:
+            slot.basis()
+        assert isinstance(error.value.__cause__, RuntimeError)
+    assert calls == ["fd"]
+
+
+def test_color_slot_resolves_once_across_threads(monkeypatch):
+    """두 스레드(그리기·열기 기록)가 처음 함께 불러도 한 번만 정함 (잠금 아래)."""
+    calls = []
+    entered = threading.Event()
+    release = threading.Event()
+    basis = mac_color.ColorBasis("k", "이름표", object())
+
+    def slow(fd):
+        calls.append(fd)
+        entered.set()
+        assert release.wait(WAIT_S)
+        return basis
+
+    monkeypatch.setattr(mac_colorsync, "basis_from_format_description", slow)
+    slot = mac_native_source.ColorSlot("fd")
+    got = []
+    threads = [threading.Thread(target=lambda: got.append(slot.basis())) for _ in range(2)]
+    threads[0].start()
+    assert entered.wait(WAIT_S)
+    threads[1].start()
+    release.set()
+    for t in threads:
+        t.join(WAIT_S)
+    assert calls == ["fd"] and got == [basis, basis] and got[0] is got[1]
+
+
+def test_frameworks_is_the_shared_import():
+    assert mac_native_source.frameworks() is mac_native_source._pyobjc()
+
+
+# ---------------------------------------------------------------- H.264 (색이 걸린 창의 허용 코덱 — 2026-12-03)
+
+H264_CASES = [dict(count=200, gop=48), dict(count=120, gop=250, fps="24000/1001")]
+
+
+@pytest.fixture(scope="session")
+def h264_clips(tmp_path_factory):
+    """번호 H.264(libx264 4:2:0, B 프레임 기본) — 매개마다 하나씩 만들어 둠 (경로를 돌려주는 함수)."""
+    made = {}
+
+    def clip(count, gop, fps="24"):
+        key = (count, gop, fps)
+        if key not in made:
+            path = str(tmp_path_factory.mktemp("native_h264") / f"h264_{count}_{gop}.mp4")
+            prores_clips.make_numbered_h264(path, count=count, gop=gop, fps=fps)
+            made[key] = path
+        return made[key]
+    return clip
+
+
+@pytest.mark.parametrize("case", H264_CASES, ids=["200_gop48", "120_gop250_23976"])
+def test_h264_native_numbers_match_cv2_sequential(h264_clips, case):
+    """H.264(B 프레임·GOP 250·23.976)의 네이티브 번호열 = cv2 번호열 = range(nb_frames) — 주석 JSON의 번호를 cv2 기반 PC와 함께 씀.
+    EOF 불변식은 ProRes와 같음(끝에서 (False, None)·pos 그대로·열린 채·죽지 않음).
+
+    깨지는 변경: PTS → 번호가 B 프레임의 디코드 순서를 따르거나 트랙 시작(편집 목록)을 빼지 않으면 번호열이 어긋남."""
+    path = h264_clips(**case)
+    probe = probe_movie(path)
+    assert probe.codec == "h264" and native_ineligible_reason(probe, ("h264",)) is None, probe
+    cv2_numbers = [prores_clips.frame_number(f) for f in prores_clips.read_all_frames(path)]
+    cap = NativeVTCapture(path, probe)
+    try:
+        native_numbers = [number_of(f) for f in read_until_false(cap)]
+        for _ in range(2):
+            assert cap.read() == (False, None) and cap.get(POS) == float(probe.nb_frames)
+        assert cap.isOpened() and not cap.is_dead
+    finally:
+        cap.release()
+    assert native_numbers == cv2_numbers == list(range(probe.nb_frames)) and probe.nb_frames == case["count"]
+
+
+def test_h264_native_seek_numbers_match(h264_clips):
+    """먼 탐색(고정 시드 60곳) + 이어진 한 칸 뒤로 20번(링 8장을 넘김) + 한 칸 앞으로 20번 — 모두 그 번호의 그림.
+
+    깨지는 변경: 재시작 시각이 키프레임에 착지한 뒤 목표까지 버리지 않거나 B 프레임 PTS를 디코드 순서로 세면 번호가 어긋남."""
+    path = h264_clips(count=200, gop=48)
+    cap = open_capture(path)
+    rng = random.Random(20261203)
+    try:
+        targets = [rng.randrange(200) for _ in range(60)]
+        for n in targets:
+            assert seek_read(cap, n) == n
+        for n in range(149, 129, -1):
+            assert seek_read(cap, n) == n
+        for n in range(131, 151):
+            assert seek_read(cap, n) == n
+        assert not cap.is_dead
+    finally:
+        cap.release()
+
+
+def test_h264_failure_window_names_the_opencv_way(h264_clips, qapp, windows, capsys):
+    """H.264 네이티브가 도중에 실패하면(짧은 파일 — EOF 불변식) 창의 끝 줄은 H.264 탈출구(예전 방식(OpenCV)으로 — 색 설정·디코더 메뉴),
+    ProRes의 'ffmpeg 파이프로 엶'이 아님. 깨지는 변경: 끝 줄을 코덱과 상관없이 ProRes 글로."""
+    path = h264_clips(count=200, gop=48)
+    cap = open_capture(path, nb_frames=210)
+    try:
+        read_until_false(cap)
+        assert_dead(cap)
+        capsys.readouterr()
+        qapp.processEvents()
+        assert len(windows) == 1
+        assert windows[0].rstrip().endswith("\n" + NATIVE_ESCAPE_HINT_H264), windows[0]
+        assert NATIVE_ESCAPE_HINT not in windows[0]
+    finally:
+        cap.release()
+
+
+def test_h264_open_line_codec_and_basis(h264_clips, capsys):
+    """열기 기록 줄은 지금 네이티브 줄 모양에 코덱 자리만 h264, 캡처의 codec은 probe의 코덱, 태그 없는 H.264의 색 기준은 기본(709)."""
+    path = h264_clips(count=200, gop=48)
+    cap = open_native_capture(path, probe_movie(path))
+    try:
+        out = capsys.readouterr().out
+        assert re.search(r"^\[재생\] 네이티브\(VideoToolbox\): .+ \(h264 320×180 24fps, 프레임 200, 32BGRA, hw=(yes|no|\?)\)$", out, re.M), out
+        assert cap.codec == "h264"
+        assert cap.color_basis().key == mac_color.DEFAULT_BASIS_KEY
+    finally:
+        cap.release()
+
+
+# ---------------------------------------------------------------- H.264 RGB 배율 (ColorSlot.gain — 2026-12-03 덧붙임)
+
+def _probe_of(**fields):
+    base = dict(codec="h264", width=320, height=180, r=Fraction(24), avg=Fraction(24), nb_frames=12, duration_ts=6144,
+                time_base=Fraction(1, 12288), video_start=0.0, format_start=0.0, rotation=0, sar_ok=True, pix_fmt="yuv420p",
+                color_space="bt709", color_range="tv", color_transfer="bt709", color_primaries="bt709", codec_tag="avc1")
+    base.update(fields)
+    from yesoncheck.movie_pipe_source import MovieProbe
+    return MovieProbe(**base)
+
+
+@pytest.mark.parametrize("probe", [None, "prores", "pc", "yuv420p10le"])
+def test_color_slot_without_h264_probe_is_one_and_imports_nothing(monkeypatch, probe):
+    """probe가 없거나(옛 호출처) 대상이 아닌 면(ProRes·풀 범위·10비트)은 배율 1.0 — mac_h264_gain을 불러오지도 않음(재지 않음).
+
+    깨지는 변경: probe 없이도 mac_h264_gain.gain()을 부름 / gain_wanted를 보지 않음."""
+    import sys
+
+    import yesoncheck
+    probes = {None: None, "prores": _probe_of(codec="prores", pix_fmt="yuv422p10le"), "pc": _probe_of(color_range="pc"),
+              "yuv420p10le": _probe_of(pix_fmt="yuv420p10le")}
+    monkeypatch.delitem(sys.modules, "yesoncheck.mac_h264_gain", raising=False)
+    monkeypatch.delattr(yesoncheck, "mac_h264_gain", raising=False)
+    slot = mac_native_source.ColorSlot("fd") if probe is None else mac_native_source.ColorSlot("fd", probe=probes[probe])
+    assert slot.gain() == 1.0
+    assert "yesoncheck.mac_h264_gain" not in sys.modules
+
+
+def test_color_slot_h264_asks_the_process_gain(monkeypatch, clip30):
+    """비디오 범위 8비트 H.264 면은 프로세스의 배율(mac_h264_gain.gain()) — 칸은 값을 쥐지 않고 부를 때마다 물음(한 번 재는 것은 그 모듈).
+    캡처가 연 파일의 probe가 칸까지 감 (_Movie(…, probe=))."""
+    from yesoncheck import mac_h264_gain
+
+    monkeypatch.setattr(mac_h264_gain, "gain", lambda: 0.995)
+    slot = mac_native_source.ColorSlot("fd", probe=_probe_of())
+    assert slot.gain() == 0.995
+    monkeypatch.setattr(mac_h264_gain, "gain", lambda: 0.996)
+    assert slot.gain() == 0.996
+    # 진짜 캡처: ProRes 클립의 칸은 1.0 (probe가 칸까지 왔고 대상이 아님)
+    cap = open_capture(clip30)
+    try:
+        ok, frame = cap.read()
+        assert ok and native_surface_of(frame).color.gain() == 1.0
+        assert native_surface_of(frame).color._probe is not None
+    finally:
+        cap.release()
+
+
+# ---------------------------------------------------------------- 영상 트랙이 늦게 시작하는 파일 (빈 첫 편집 — 2026-12-04)
+
+LATE_START_S = 0.5  # 영상이 0.5초 뒤에 시작 (스파이크가 재현한 파일과 같은 늦음)
+
+
+@pytest.fixture(scope="session")
+def late_clips(tmp_path_factory):
+    """영상 트랙이 LATE_START_S초 늦게 시작하는 번호 클립 120장 — 코덱("prores"·"h264")마다 하나 (경로를 돌려주는 함수)."""
+    made = {}
+
+    def clip(codec):
+        if codec not in made:
+            path = str(tmp_path_factory.mktemp("native_late") / f"late_{codec}.mov")
+            make = prores_clips.make_late_start if codec == "prores" else prores_clips.make_late_start_h264
+            make(path, LATE_START_S)
+            made[codec] = path
+        return made[codec]
+    return clip
+
+
+@pytest.mark.parametrize("codec", ["prores", "h264"])
+def test_late_start_track_reads_every_frame_with_its_drawn_number(late_clips, codec):
+    """영상 트랙이 늦게 시작하는 파일(빈 첫 편집)을 처음부터 끝까지 — 죽지 않고 그린 번호 == 손잡이 번호 == n == cv2 번호,
+    FRAME_COUNT == 실제 장수, 끝은 (False, None). v2.2.1까지는 둘째 장에서 죽었음('PTS에서 계산한 번호 12가 기대 번호 1와 다릅니다').
+
+    깨지는 변경: 번호의 바탕을 track.timeRange().start(빈 편집의 시작 0)로 둠 / 처음부터 여는 리더가 빈 편집 자리에 내주는 장(PTS 0)을
+    받음 — 그 장의 번호가 바탕 앞(음수)이라 열기가 실패하거나 다음 장에서 번호가 어긋나 죽음."""
+    path = late_clips(codec)
+    probe = probe_movie(path)
+    assert probe.codec == codec and probe.video_start == LATE_START_S and probe.format_start == 0.0, probe
+    assert native_ineligible_reason(probe, ("h264",)) is None, "네이티브 게이트가 받는 파일이어야 이 시험이 뜻이 있음"
+    cv2_numbers = [prores_clips.frame_number(f) for f in prores_clips.read_all_frames(path)]
+    cap = NativeVTCapture(path, probe)
+    try:
+        numbers = [number_of(f) for f in read_until_false(cap)]
+        assert not cap.is_dead and cap.isOpened()
+        assert cap.read() == (False, None) and cap.get(POS) == float(probe.nb_frames)
+        assert cap.get(cv2.CAP_PROP_FRAME_COUNT) == float(len(numbers))
+    finally:
+        cap.release()
+    assert numbers == cv2_numbers == list(range(probe.nb_frames)) and probe.nb_frames == 120
+
+
+@pytest.mark.parametrize("codec", ["prores", "h264"])
+def test_late_start_track_seeks_land_on_their_drawn_numbers(late_clips, codec):
+    """늦게 시작하는 파일의 먼 탐색(고정 시드 30곳 — 재시작 시각 time_of도 같은 바탕) + 이어진 ← 12번(링을 넘김) + → 12번 — 모두 그 번호의 그림.
+
+    깨지는 변경: 탐색 시각(time_of)이 번호(index_of)와 다른 바탕 — 재시작이 늦음만큼(12장) 어긋난 자리에 착지해 번호 검사에서 죽음."""
+    path = late_clips(codec)
+    cap = open_capture(path)
+    rng = random.Random(20261204)
+    try:
+        for n in [rng.randrange(120) for _ in range(30)] + [0, 119]:
+            assert seek_read(cap, n) == n
+        for n in range(80, 68, -1):
+            assert seek_read(cap, n) == n
+        for n in range(69, 81):
+            assert seek_read(cap, n) == n
+        assert not cap.is_dead
+    finally:
+        cap.release()

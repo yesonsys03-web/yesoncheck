@@ -54,6 +54,8 @@ from yesoncheck.main_window_styles import (
     POSITION_SCROLL_INITIAL_STYLE,
     POSITION_SCROLL_STYLE,
 )
+from yesoncheck.player_color import PlayerColorMixin
+from yesoncheck.player_fast_seek import PlayerFastSeekMixin
 from yesoncheck.player_hover_thumbs import PlayerHoverThumbsMixin
 from yesoncheck.player_language import PlayerLanguageMixin
 from yesoncheck.player_menus import PlayerMenusMixin
@@ -116,7 +118,7 @@ def korean_date(day):
     return f"{day.year}년 {day.month:02d}월 {day.day:02d}일"
 
 
-class VideoPlayerBase(PlayerHoverThumbsMixin, PlayerTransportMixin, PlayerToolsMixin, PlayerMenusMixin, PlayerLanguageMixin, PlayerOcrMixin,
+class VideoPlayerBase(PlayerHoverThumbsMixin, PlayerColorMixin, PlayerFastSeekMixin, PlayerTransportMixin, PlayerToolsMixin, PlayerMenusMixin, PlayerLanguageMixin, PlayerOcrMixin,
                       PlayerOverlayMixin, QMainWindow):
     # 창을 닫을 때 실행 중인 공유 설정 불러오기를 기다리는 최대 시간 (그 뒤에는 로그만 남기고 닫음)
     SHARED_CONFIG_CLOSE_WAIT_MS = 5000
@@ -183,6 +185,7 @@ class VideoPlayerBase(PlayerHoverThumbsMixin, PlayerTransportMixin, PlayerToolsM
         self.last_drag_update = 0
         self.drag_update_interval = 30  # 30ms로 단축 (33fps)
         self.is_dragging = False
+        self._drag_preview_failures = 0  # 이 드래그에서 미리보기(_quick_preview_seek)가 낸 예외 수 — 기록만 (player_playback)
         
         # 고급스러운 메인 윈도우 스타일 적용
         self.setStyleSheet(DARK_STYLESHEET)
@@ -383,6 +386,7 @@ class VideoPlayerBase(PlayerHoverThumbsMixin, PlayerTransportMixin, PlayerToolsM
         self.videoWidget.set_overlay_b_provider(self._overlay_b_text)  # 와이프 중 B 키 글자(오른쪽 아래 — A 글자처럼 와이프 선에 잘리지 않음)
         self.videoWidget.set_annotation_provider(self._annotations_for_native)  # 주석도 — 네이티브 프레임은 위젯의 주석 층으로
         self.videoWidget.streamPaintFailed.connect(self._on_stream_paint_failed)  # (Mac) 네이티브 그리기 첫 실패 → 이 창만 ffmpeg
+        self._color_widget_ready()  # (Mac) QuickTime 색 — 아이템의 색 실패 받기·GL이 아닌 창 기록·메뉴 맞춤 (PlayerColorMixin)
         self.videoWidget.roiSelectionFinished.connect(self.on_roi_selected)
         # 영상 영역에서 우클릭 → 메뉴 막대의 메뉴 전부를 띄움 (player_menus — 영상 영역은 우클릭을 다른 데 쓰지 않음)
         self.videoWidget.setContextMenuPolicy(Qt.CustomContextMenu)
@@ -499,6 +503,7 @@ class VideoPlayerBase(PlayerHoverThumbsMixin, PlayerTransportMixin, PlayerToolsM
         self.positionScroll.valueChanged.connect(self.on_slider_value_changed)  # 드래그 완료 시
         self.positionScroll.sliderMoved.connect(self.on_slider_moved)  # 드래그 중 실시간 업데이트
         self.positionScroll.sliderReleased.connect(self.sync_audio_on_release)
+        self.positionScroll.sliderPressed.connect(self._flush_drag_preview_failures)  # 새 드래그 — 앞 드래그의 미리보기 실패 수를 먼저 (기록만)
         
         # 도구 패널(뷰어 오른쪽 — 주석·OCR): 위에서 만든 OCR 위젯과 주석 위젯을 두 쪽으로 (player_tools). 예전의 가운데 열
         # (Open Video A/B·접는 상자 넷·와이프 단추·선택 재생 단추·작품 콤보)은 없앰 — 와이프는 재생 줄의 토글, 작품 고르기와
@@ -959,7 +964,7 @@ class VideoPlayerBase(PlayerHoverThumbsMixin, PlayerTransportMixin, PlayerToolsM
         super().resizeEvent(event)
         
         # V 키 활성 상태에서 윈도우 크기 변경 시 오버레이 컨트롤러를 하단 중앙으로 재배치
-        if hasattr(self, 'controls_visible') and not self.controls_visible:
+        if hasattr(self, 'controls_visible') and not self.controls_visible and not getattr(self, '_color_surface_resizing', False):  # QuickTime 색의 1픽셀 표면 새로 만들기는 빼고 (PlayerColorMixin)
             if hasattr(self, 'overlayFrame') and self.overlayFrame and self.overlayFrame.isVisible():
                 QTimer.singleShot(100, self.reposition_overlay_to_bottom_center)
     
@@ -1034,6 +1039,7 @@ class VideoPlayerBase(PlayerHoverThumbsMixin, PlayerTransportMixin, PlayerToolsM
         # 재생 디코더 서브메뉴 (Mac만 — VideoToolbox는 macOS에만 있음; Windows·Linux 메뉴는 그대로). 라디오의 체크는 맞춤 함수(_sync_decoder_menu)가 정함
         self.decoder_action_group = []  # 항목 차례(mac_native_gate.DECODERS) — Mac이 아니면 빈 채
         self.decoder_actions = {}  # 디코더 이름 → 항목
+        self.fast_seek_action = None  # (Mac) 재생 디코더 아래 '빠른 탐색' — Mac이 아니면 None (PlayerFastSeekMixin)
         if sys.platform == "darwin":
             decoder_menu = settings_menu.addMenu("")
             self._menu_text(decoder_menu.menuAction(), DECODER_MENU_KEY)
@@ -1044,7 +1050,9 @@ class VideoPlayerBase(PlayerHoverThumbsMixin, PlayerTransportMixin, PlayerToolsM
                 action.triggered.connect(lambda checked, decoder=name: self.set_playback_decoder(decoder))
                 self.decoder_action_group.append(action)
                 self.decoder_actions[name] = action
+            self._add_fast_seek_item(decoder_menu)  # (Mac) 구분선 + '빠른 탐색' 체크 항목 (PlayerFastSeekMixin)
             self._sync_decoder_menu()
+        self._add_quicktime_color_menu(settings_menu)  # (Mac) QuickTime과 같은 색 — 재생 디코더 바로 아래 (PlayerColorMixin)
         self._add_display_menu(settings_menu)
         self._add_downscale_menu(settings_menu)  # (Windows) 축소 필터 — Linear·고품질 (downscale_filter)
         self._add_hover_thumbs_menu(settings_menu)  # 슬라이더 썸네일 켜기/끄기 (PlayerHoverThumbsMixin)
@@ -1106,6 +1114,7 @@ class VideoPlayerBase(PlayerHoverThumbsMixin, PlayerTransportMixin, PlayerToolsM
                 action.setToolTip(ui_text.text(tip_key))
         self._sync_decoder_menu()
         self._sync_display_menu()
+        self._sync_color_menu()
     
     def set_playback_decoder(self, name: str) -> None:
         """(Mac) Settings → 재생 디코더 (Mac)에서 고른 디코더(mac_native_gate.DECODERS — videotoolbox·ffmpeg)를 이 Mac의 설정 파일에 저장하고 이 창에 바로 적용
@@ -1362,6 +1371,7 @@ class VideoPlayerBase(PlayerHoverThumbsMixin, PlayerTransportMixin, PlayerToolsM
             action.setChecked(name == decoder)
             action.setEnabled(enabled)
             action.setToolTip(tips[name])
+        self._sync_fast_seek_item()  # 아래 '빠른 탐색' — 유효 디코더를 따름 (PlayerFastSeekMixin)
 
     def show_help(self):
         """Help → 사용법(F1)·Help 단추: 사용법 매뉴얼을 엶 — 기능별 쪽·화면 그림·단축키 표·업데이트 내역이 든 HTML 한 파일을
@@ -1586,6 +1596,7 @@ class VideoPlayerBase(PlayerHoverThumbsMixin, PlayerTransportMixin, PlayerToolsM
             self._stop_seq_thumbnail_work()
 
             # 비디오 캡처 객체 정리
+            self.clear_cache()  # 드래그 미리보기 캐시 — 네이티브면 표면 손잡이를 쥐고 있으므로 캡처와 함께 놓음
             if hasattr(self, 'cap_a') and self.cap_a:
                 self.cap_a.release()
             if hasattr(self, 'cap_b') and self.cap_b:

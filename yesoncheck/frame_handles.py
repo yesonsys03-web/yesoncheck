@@ -36,12 +36,14 @@ BYTES_PER_PIXEL = 4  # BGRX
 @dataclass(eq=False)
 class NativeHandle:
     """한 프레임의 IOSurface 손잡이. iosurface: IOSurfaceRef C 포인터(int), index: 프레임 번호,
-    keepalive: 버퍼 소유자 — 이 손잡이가 살아 있는 동안 버퍼가 산다. 같음은 동일성(is)이다."""
+    keepalive: 버퍼 소유자 — 이 손잡이가 살아 있는 동안 버퍼가 산다. color: 그 파일의 색 기준 칸(mac_native_source.ColorSlot — 캡처의
+    프레임이 모두 같은 칸, 기본 None). 같음은 동일성(is)이다."""
     iosurface: int
     width: int
     height: int
     index: int
     keepalive: object
+    color: object = None
 
 
 class _SurfaceBuffer:

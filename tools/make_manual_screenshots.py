@@ -901,10 +901,12 @@ def shot_media_info(st):
     st.save("media_info", image)
 
 
-def menu_shot(st, name, title):
+def menu_shot(st, name, title, player=None, submenu_with=None):
+    """메뉴 막대의 title 메뉴를 펼친 그림 (player — 없으면 새로 띄움; st.player()는 부를 때마다 새 창). submenu_with(QAction)를 주면 그 항목이
+    든 하위 메뉴도 펼쳐 그 메뉴 항목 오른쪽에 얹음."""
     from PyQt5.QtCore import QPoint, QRect
 
-    player = st.player()
+    player = player or st.player()
     st.open_job(player)
     image = st.grab(player)
     bar = player.menuBar()
@@ -913,16 +915,38 @@ def menu_shot(st, name, title):
     menu = action.menu()
     menu.popup(bar.mapToGlobal(QPoint(title.left(), title.bottom() + 1)))
     st.pump(0.4)
+    submenu = None
+    if submenu_with is not None:
+        found = [a.menu() for a in menu.actions() if a.menu() is not None and submenu_with in a.menu().actions()]
+        sc.require(len(found) == 1, f"{submenu_with.text()!r}이 든 하위 메뉴가 하나가 아님: {len(found)}")
+        submenu = found[0]
+        menu.setActiveAction(submenu.menuAction())  # 펼친 하위 메뉴의 항목처럼 강조
+        st.pump(0.2)
     shot = menu.grab().toImage()
-    menu.close()
     at = bar.mapTo(player, QPoint(title.left(), title.bottom() + 1))
     paste(image, shot, at.x(), at.y())
     width, height = logical_size(shot)
-    st.save(name, image, crop_to=QRect(0, 0, max(at.x() + int(width) + 40, 520), at.y() + int(height) + 10), pad=14)
+    right, bottom = at.x() + int(width), at.y() + int(height)
+    if submenu is not None:
+        row = menu.actionGeometry(submenu.menuAction())
+        submenu.popup(menu.mapToGlobal(QPoint(row.right(), row.top())))
+        st.pump(0.4)
+        sub_shot = submenu.grab().toImage()
+        submenu.close()
+        sub_x, sub_y = at.x() + row.right(), at.y() + row.top()
+        paste(image, sub_shot, sub_x, sub_y)
+        sub_width, sub_height = logical_size(sub_shot)
+        right, bottom = max(right, sub_x + int(sub_width)), max(bottom, sub_y + int(sub_height))
+    menu.close()
+    st.save(name, image, crop_to=QRect(0, 0, max(right + 40, 520), bottom + 10), pad=14)
 
 
 def shot_settings_menu(st):
-    menu_shot(st, "settings_menu", "&Settings")
+    # offscreen은 raster라 색 항목이 회색·해제로 찍힘 — 진짜 Mac 창(GL)의 기본(켬)처럼 활성·체크로(찍는 그 창에). 재생 디코더 (Mac)를 펼쳐 빠른 탐색까지
+    player = st.player()
+    player.quicktime_color_action.setEnabled(True)
+    player.quicktime_color_action.setChecked(True)
+    menu_shot(st, "settings_menu", "&Settings", player=player, submenu_with=player.fast_seek_action)
 
 
 def shot_help_menu(st):

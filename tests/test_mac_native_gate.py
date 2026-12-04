@@ -10,14 +10,15 @@ import os
 import re
 import subprocess
 import sys
+from fractions import Fraction
 from types import SimpleNamespace
 
 import pytest
 
-from tests.prores_clips import make_numbered_clip
+from tests.prores_clips import make_numbered_clip, make_numbered_h264, make_vfr_h264
 from yesoncheck import mac_native_gate, mac_prefs, movie_pipe_source, windows_display
 from yesoncheck.mac_native_gate import (
-    DECODERS, HDR_PRIMARIES, HDR_TRANSFERS, NATIVE_CODEC, NATIVE_MODE_ENV, NATIVE_MODES, PREF_KEY, SOURCE_FALLBACK,
+    COLOR_CODECS, COLOR_PIX_FMTS, DECODERS, HDR_PRIMARIES, HDR_TRANSFERS, NATIVE_CODEC, NATIVE_MODE_ENV, NATIVE_MODES, PREF_KEY, SOURCE_FALLBACK,
     effective_decoder,
     native_eligible, native_ineligible_reason, native_mode, native_wanted, preferred_decoder,
     set_preferred_decoder,
@@ -434,6 +435,101 @@ def test_no_video_track_probe_is_negative(good_4k_probe):
     """영상 트랙이 없는 probe(전부 빈 값)는 양성 증거가 없으므로 음성."""
     empty = dataclasses.replace(good_4k_probe, codec="", width=0, height=0, pix_fmt="", color_space="", nb_frames=None)
     assert native_eligible(empty) is False
+
+
+# ---------------------------------------------------------------- ⑦′ 색이 걸린 창의 허용 코덱 (color_codecs — 2026-12-03 H.264)
+
+@pytest.fixture(scope="module")
+def h264_probe(tmp_path_factory):
+    """번호 H.264(libx264 4:2:0, 24fps, B 프레임 기본, GOP 48) 48장의 실제 ffprobe — 파이프 정확도 조건 ②~⑥ 양성(스파이크 실측과 같음)."""
+    path = str(tmp_path_factory.mktemp("gate_h264") / "numbered_h264.mp4")
+    make_numbered_h264(path, count=48, gop=48)
+    probe = probe_movie(path)
+    assert probe.codec == "h264" and movie_pipe_source.ineligible_reason(probe, check_codec=False) is None, probe
+    return probe
+
+
+@pytest.fixture(scope="module")
+def vfr_h264_probe(tmp_path_factory):
+    path = str(tmp_path_factory.mktemp("gate_vfr_h264") / "vfr.mp4")
+    make_vfr_h264(path)
+    return probe_movie(path)
+
+
+def test_color_codecs_constant():
+    """허용 목록은 h264 하나 — 양성 증거(스파이크 실측)가 있는 코덱만. 늘리면 이 시험이 실패 (설계 2)."""
+    assert COLOR_CODECS == ("h264",)
+
+
+def test_h264_passes_only_with_color_codecs(h264_probe):
+    """색이 걸리지 않은 창(인자 없음)의 H.264는 지금 그대로 ① — 걸린 창(("h264",))만 통과.
+
+    깨지는 변경: 인자 없이도 h264를 면제하면 첫 줄; 허용 코덱에 ⑦(prores 전용)을 그대로 걸면 둘째 줄."""
+    assert native_ineligible_reason(h264_probe).startswith("①")
+    assert native_eligible(h264_probe) is False
+    assert native_ineligible_reason(h264_probe, ("h264",)) is None
+    assert native_eligible(h264_probe, ("h264",)) is True
+
+
+@pytest.mark.parametrize("change,expected", [
+    (dict(avg=Fraction(25)), "②"),
+    (dict(nb_frames=None), "③"),
+    (dict(duration_ts=1), "④"),
+    (dict(rotation=90), "⑤"),
+    (dict(video_start=float("nan")), "⑥"),
+    (dict(color_transfer="smpte2084"), "⑨ HDR(smpte2084)"),
+    (dict(color_primaries="bt2020"), "⑨ HDR(원색 bt2020)"),
+], ids=["avg", "nb_frames", "duration_ts", "rotation", "video_start", "smpte2084", "bt2020"])
+def test_h264_under_color_needs_2_to_6_and_not_hdr(h264_probe, change, expected):
+    """허용 코덱이어도 파이프 정확도 조건 ②~⑥과 ⑨ HDR 아님은 그대로 — 번호가 cv2와 같다는 근거가 ②~⑥.
+
+    깨지는 변경: 허용 코덱에서 ②~⑥을 건너뛰거나 ⑨를 빠뜨리면 해당 줄이 None."""
+    reason = native_ineligible_reason(dataclasses.replace(h264_probe, **change), ("h264",))
+    assert reason is not None and reason.startswith(expected), reason
+
+
+def test_real_vfr_h264_is_negative_under_color(vfr_h264_probe):
+    """실제 가변 프레임 레이트 H.264(ffprobe 그대로)는 색이 걸린 창에서도 ② — 번호를 cv2와 맞출 수 없는 파일."""
+    assert vfr_h264_probe.codec == "h264"
+    assert native_ineligible_reason(vfr_h264_probe, ("h264",)).startswith("②")
+
+
+@pytest.mark.parametrize("codec", ["hevc", "mpeg4", "vp9", ""])
+def test_other_codecs_are_not_widened(h264_probe, codec):
+    """허용 목록 밖 코덱은 color_codecs가 있어도 지금과 같은 ① (HEVC 등은 양성 증거 없음 — 비목표)."""
+    probe = dataclasses.replace(h264_probe, codec=codec)
+    reason = native_ineligible_reason(probe)
+    assert reason.startswith("①") and native_ineligible_reason(probe, ("h264",)) == reason
+
+
+def test_color_pix_fmts_constant():
+    """색 허용 코덱의 픽셀 형식 허용 목록은 yuv420p 하나 — 번호·색을 잰 것(8비트 4:2:0 비디오 범위)만. 늘리면 이 시험이 실패 (F3)."""
+    assert COLOR_PIX_FMTS == ("yuv420p",)
+
+
+@pytest.mark.parametrize("pix_fmt", ["yuv420p10le", "yuv422p", "yuvj420p", ""])
+def test_h264_under_color_needs_yuv420p(h264_probe, pix_fmt):
+    """색이 걸린 창의 H.264도 픽셀 형식이 yuv420p가 아니면 사유(⑦′·받은 pix_fmt) — 10비트·4:2:2는 VideoToolbox가 못 풀 수 있어 열 때마다
+    '영상을 열 수 없음(네이티브)' 창이 뜸, yuvj420p(풀 범위)는 색 대조를 한 적이 없음, 빈 값은 확인하지 못함(양성 증거로만 켬).
+
+    깨지는 변경: 색 허용 코덱이 코덱만 보면 None; 사유에 받은 값을 빼면 둘째 단언."""
+    assert h264_probe.pix_fmt == "yuv420p" and native_ineligible_reason(h264_probe, COLOR_CODECS) is None
+    reason = native_ineligible_reason(dataclasses.replace(h264_probe, pix_fmt=pix_fmt), COLOR_CODECS)
+    assert reason is not None and reason.startswith("⑦′") and f"({pix_fmt or '없음'})" in reason, reason
+
+
+def test_h264_pix_fmt_does_not_touch_the_uncolored_answer(h264_probe):
+    """색이 걸리지 않은 창(인자 없음)의 10비트 H.264는 지금과 같은 ① — 픽셀 형식 조건은 색 허용 코덱의 길에만."""
+    probe = dataclasses.replace(h264_probe, pix_fmt="yuv420p10le")
+    assert native_ineligible_reason(probe).startswith("①")
+
+
+@pytest.mark.parametrize("change", [{}, dict(color_transfer="smpte2084"), dict(color_primaries="bt2020"), dict(nb_frames=None),
+                                    dict(rotation=90)], ids=["good", "pq", "bt2020", "nb_frames", "rotation"])
+def test_prores_answers_do_not_depend_on_color_codecs(good_4k_probe, change):
+    """ProRes의 답은 color_codecs가 있든 없든 같음 — 색 설정이 ProRes 길을 바꾸지 않음."""
+    probe = dataclasses.replace(good_4k_probe, **change)
+    assert native_ineligible_reason(probe, COLOR_CODECS) == native_ineligible_reason(probe)
 
 
 # ---------------------------------------------------------------- 어디서나 import

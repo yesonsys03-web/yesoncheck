@@ -794,7 +794,15 @@ PAGES = (
              ("table", ("Item", "What it does"), (
                  ("{{settings.decoder}}",
                   "How ProRes is opened — {{settings.decoder.videotoolbox}} / {{settings.decoder.ffmpeg}}. The choice is applied "
-                  "right away to the video you are viewing. Mac only. → [[prores]]"),
+                  "right away to the video you are viewing. While {{settings.qt_color}} is on (the default), H.264 follows this "
+                  "setting too. Mac only. → [[prores]]"),
+                 ("{{settings.decoder}} → {{settings.decoder.fast_seek}}",
+                  "Makes dragging the slider and long jumps quick, like QuickTime Player — always the exact frame. On by default. "
+                  "The choice is applied to this window right away. Mac only. → [[prores/seek]]"),
+                 ("{{settings.qt_color}}",
+                  "Draws with the colors QuickTime Player shows (file color tag → monitor). On by default — when it is off, the picture "
+                  "is drawn without conversion as before. The choice is applied to this window right away. ProRes and H.264 opened "
+                  "with the Mac decoder change; image sequences stay as they are. Mac only. → [[prores/color]]"),
                  ("{{settings.display}}",
                   "How the picture is drawn — {{settings.display.cpu}} / {{settings.display.gpu}}. If 4K playback stutters, try "
                   "GPU. It applies from the next window you open, and the `This window:` line in the menu shows the method actually "
@@ -813,7 +821,7 @@ PAGES = (
                   "At first it follows the language of the OS. Secondary windows (OCR review, bookmark manager and so on) and "
                   "error messages are in Korean."),
              )),
-             ("note", "The playback decoder, display rendering, downscale filter, slider thumbnail and language settings are saved "
+             ("note", "The playback decoder, fast seeking, QuickTime-matching color, display rendering, downscale filter, slider thumbnail and language settings are saved "
                       "**on this PC only**. Other YesonCheck windows that are already open pick up the change the next time they "
                       "are started."),
          )),
@@ -897,7 +905,8 @@ PAGES = (
                  ("Mac", "Opened with the decoder built into the Mac (VideoToolbox) and drawn straight on the GPU — all ProRes "
                          "that is not HDR."),
                  ("Windows", "Opened with the ffmpeg bundled in the app."),
-                 ("Other files", "Other formats such as h264 are opened exactly as before. Frame numbers are the same with every method."),
+                 ("Other files", "On a Mac, H.264 opens with the Mac decoder while {{settings.qt_color}} is on (the default) — "
+                                 "[[prores/color]]. Other formats open exactly as before. Frame numbers are the same with every method."),
              )),
              ("h", "Rewinding and seeking get faster after you pause (ffmpeg method)", "cache"),
              ("list", (
@@ -912,9 +921,84 @@ PAGES = (
                  "the windows you have finished with.",
              )),
              ("h", "Display color", "color"),
-             ("p", "The app draws the values in the file as they are, without converting them for the monitor. QuickTime Player "
+             ("p", "On Windows, and on a Mac with the color setting below turned off, the app draws the values in the file as they "
+                   "are, without converting them for the monitor. QuickTime Player "
                    "changes the colors according to the file's color tags and the monitor, so **the picture in the app can look "
                    "different from QuickTime.**"),
+             ("p", "On a Mac the app matches QuickTime by default — Settings → {{settings.qt_color}} is **on by default**; when it is "
+                   "off, the picture is drawn without conversion as described above. It matches ProRes and H.264 opened with the Mac "
+                   "decoder (VideoToolbox); videos opened with the ffmpeg method, HDR, image sequences and other formats keep their "
+                   "earlier colors. When one side of the wipe is a video that is not converted (an image sequence, a video opened with "
+                   "the ffmpeg method and so on), both sides are drawn without conversion for that time. → [[settings]]"),
+             ("list", (
+                 "**What changes while it is on (the default)** — the Mac picture looks different from 2.2.1 and from the Windows "
+                 "picture. Colors look different on each monitor (as in QuickTime). **H.264 also opens with the Mac decoder** (when "
+                 "it is off, H.264 opens the earlier way — frame numbers are the same either way).",
+                 "**To turn it off for one run only**, set the environment variable `YESONCHECK_MAC_COLOR=off` (the menu item turns "
+                 "grey).",
+                 "On an external monitor with HDR turned on in the display settings, it also matches QuickTime (this is about the "
+                 "monitor setting, not HDR video. MacBook screens and Apple monitors do not use this HDR-monitor rule).",
+                 "**What was checked** — on the two monitors of one Intel Mac used for development (an LG external monitor in HDR "
+                 "mode and an ordinary DELL monitor), the screen values matched QuickTime Player within one step (H.264 and ProRes: 32 "
+                 "colors each — measured again on the evening of 2026-12-04, after fast seeking was added; frames brought by fast "
+                 "seeking have the same colors. For one ProRes color on the DELL the meter's display lagged and the QuickTime side was "
+                 "misread in that run; it matched in the run before). **Not measured**: Apple Silicon Macs, MacBook screens and Apple monitors, the LG monitor with "
+                 "HDR off, other macOS versions.",
+             )),
+             ("p", "Changing the setting reopens the H.264 videos already open, on the spot — the frame you were viewing, playback "
+                   "and the wipe stay as they were. Files that do not meet the conditions — for example when "
+                   "{{settings.decoder.ffmpeg}} is chosen in {{settings.decoder}}, or an H.264 whose frame rate is not constant — open "
+                   "the earlier way and are not converted. Only common 8-bit 4:2:0 H.264 files get the matching colors; 10-bit and "
+                   "4:2:2 H.264 open the earlier way and their colors do not change."),
+             ("p", "Measured on one Intel Mac used for development (one monitor), turning it on did not make the first picture "
+                   "appear later. The first time on a Mac, though, the first picture can be about 0.1–0.3 seconds late while the "
+                   "app measures a color correction value; after that it uses the saved value (when the first picture is fully drawn, "
+                   "real work files and other Macs have not been measured)."),
+             ("h", "Fast seeking — dragging the slider (Mac)", "seek"),
+             ("p", "For moves that are **not in order** — dragging the slider or jumping far — frames come from the same engine as "
+                   "QuickTime Player (AVPlayer), so dragging keeps up like QuickTime Player. It is always **the exact frame**. Playback "
+                   "works as before (only the first frame when loop playback goes from the end back to the start comes from fast "
+                   "seeking)."),
+             ("list", (
+                 "**Turning it on and off** — Settings → {{settings.decoder}} → {{settings.decoder.fast_seek}} (on by default, applied "
+                 "to this window right away). It is not used when {{settings.decoder.ffmpeg}} is chosen.",
+                 "**Where it is used** — ProRes opened with the Mac decoder: every move that skips frames. H.264: for dragging "
+                 "backwards; long jumps forward go whichever way was measured faster for that file; short moves forward and one frame "
+                 "back ({←}) are left to the Mac decoder reading in order, which is faster there. "
+                 "Image sequences have not changed.",
+                 "It gets ready in the background after a video opens and its first picture is drawn (median 7.5–11 ms on the "
+                 "development Mac — the first one in the app can take longer). Moves before it is ready work as with fast seeking off. "
+                 "Opening times showed no noticeable difference with it on or off (same Mac, 3 runs each).",
+                 "Frames you pass while dragging are remembered, up to 50 (within 1 GiB — 32 for 4K), so passing them again shows them at once. "
+                 "This is cleared when you close or change the video.",
+                 "If it cannot be used, the dialog ‘빠른 탐색을 쓰지 못해 이 파일은 예전 방식으로 탐색합니다’ (fast seeking cannot be used, "
+                 "so this file is navigated the earlier way) appears once for that file, and that file is navigated the earlier way.",
+             )),
+             ("table", ("Video · drag", "QuickTime Player", "Earlier method", "Now"), (
+                 ("ProRes 4K · backwards at normal speed", "57.6 · 0.035 s", "8.0 · 0.257 s", "55.2 · 0.028 s"),
+                 ("ProRes 4K · back and forth quickly", "58.8 · 0.028 s", "25.0 · 0.094 s", "57.2 · 0.035 s"),
+                 ("ProRes 1080p · backwards at normal speed", "58.0 · 0.028 s", "22.2 · 0.076 s", "56.4 · 0.028 s"),
+                 ("H.264 1080p (GOP 48) · forwards at normal speed", "20.8 · 0.097 s", "7.4 · 0.208 s", "52.4 · 0.035 s"),
+                 ("H.264 1080p (GOP 48) · backwards at normal speed", "6.2 · 0.222 s", "8.4 · 0.201 s", "19.6 · 0.212 s"),
+                 ("H.264 1080p (GOP 250) · backwards at normal speed", "3.0 · 0.372 s", "5.0 · 0.285 s", "16.0 · 0.219 s"),
+             )),
+             ("note", "The table shows **picture changes per second · time behind the hand** (measured by dragging with a real mouse "
+                      "and capturing the screen 60 times a second; QuickTime Player was measured with the same tool). ‘Earlier "
+                      "method’ is fast seeking turned off for ProRes, and {{settings.qt_color}} turned off as in 2.2.1 for H.264. "
+                      "Range: one Intel Mac used for development · an ordinary monitor · synthetic videos on a local disk · the "
+                      "average of 2–6 runs per cell. Apple Silicon, real files on the NAS and the wipe were not measured. The full table "
+                      "is in the README under ‘빠른 탐색’ (fast seeking)."),
+             ("warn", "Known limits — for H.264 with a long keyframe interval, quick back-and-forth drags gave mixed results between "
+                      "measurements (either way more than 3 times QuickTime Player). Dragging 4K H.264 backwards is still slow (about 5 "
+                      "times a second). Repeating ‘drag a little, then stop’ very quickly on a heavy H.264 can still stall for a few hundred "
+                      "ms at a time (it did not happen in 32 runs that alternated H.264 with and without fast seeking — the longest wait with "
+                      "fast seeking was 0.185 s — and that order was not set up on purpose to measure it). **Not measured**: QuickTime "
+                      "Player's values for 4K H.264, dragging image sequences and the wipe with a real mouse, dragging a 4K file where fast "
+                      "seeking could not be used (it failed or is not ready yet), and the effect of fast seeking when moving between files "
+                      "with {↑} {↓}."),
+             ("p", "**Fixed** — a file whose video track starts later than its sound (for example a mov whose edit list starts with an "
+                   "empty entry) stopped reading at the second frame with an error dialog when opened with the Mac decoder. This is "
+                   "fixed (2.2.1 and earlier had it too)."),
              ("h", "Speed", "speed"),
              ("list", (
                  "Use the `real` value in the fps box of the playback bar to see whether playback is running in real time. "
@@ -941,6 +1025,8 @@ PAGES = (
                   "Settings → {{settings.downscale}} → {{settings.downscale.area}}."),
                  ("On Mac, the video area is empty or a drawing error dialog appears",
                   "Settings → {{settings.decoder}} → {{settings.decoder.ffmpeg}}."),
+                 ("On Mac, the ‘빠른 탐색을 쓰지 못해 …’ (fast seeking cannot be used) dialog keeps appearing",
+                  "Turn off Settings → {{settings.decoder}} → {{settings.decoder.fast_seek}}."),
                  ("A slider preview error dialog keeps appearing", "Turn off Settings → {{settings.hover_thumbs}}."),
                  ("While viewing a video, the notice ‘이 영상은 연 뒤에 파일이 다시 쓰였습니다’ (this video's file was written again "
                   "after it was opened) appears",
@@ -975,6 +1061,8 @@ PAGES = (
                  ("`YESONCHECK_MOVIE_SOURCE=cv2`", "Turns off all the fast ProRes playback and opens files the old way."),
                  ("`YESONCHECK_FRAME_CACHE=ring`", "Does not read the whole video into memory (the fast decoder stays as it is)."),
                  ("`YESONCHECK_MAC_NATIVE=off`", "(Mac) Opens files with the ffmpeg method instead of VideoToolbox, for that run only."),
+                 ("`YESONCHECK_MAC_COLOR=off`", "(Mac) Turns off QuickTime-matching color for that run only (H.264 opens the earlier way too)."),
+                 ("`YESONCHECK_MAC_FAST_SEEK=off`", "(Mac) Turns off fast seeking for that run only."),
                  ("`YESONCHECK_VIDEO_ITEM=pixmap`", "(Mac) Draws the picture the old way."),
                  ("`YESONCHECK_VIEWPORT=raster`", "(Windows) Draws the picture on the CPU."),
              )),

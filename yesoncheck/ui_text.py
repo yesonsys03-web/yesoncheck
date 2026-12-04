@@ -384,6 +384,27 @@ TEXTS = {
                                          "en": "Could not read prefs.json — ffmpeg for this session only"},
     "settings.decoder.source.gl_fallback": {"ko": "네이티브 화면 그리기 실패 — 이 창만 ffmpeg",
                                             "en": "Native drawing failed — ffmpeg for this window only"},
+    # 재생 디코더 (Mac) 아래 체크 항목 — 빠른 탐색 (mac_fast_seek · player_fast_seek)
+    "settings.decoder.fast_seek": {"ko": "빠른 탐색", "en": "Fast seeking"},
+    "settings.decoder.fast_seek.tip": {
+        "ko": "슬라이더를 끌거나 멀리 이동할 때 프레임을 AVPlayer에서 꺼내 QuickTime Player처럼 빠르게 따라갑니다 — 늘 정확한 프레임. "
+              "끄면 예전 방식. 다른 창은 다음에 켤 때부터.",
+        "en": "When you drag the slider or jump far, frames come from AVPlayer so seeking keeps up like QuickTime Player — always the "
+              "exact frame. Turn off for the original method. Other windows follow the next time they start."},
+    "settings.decoder.fast_seek.not_vt": {
+        "ko": "VideoToolbox로 재생할 때만 씁니다 — ffmpeg (예전 방식)에서는 예전 방식으로 탐색합니다",
+        "en": "Used only with VideoToolbox playback — with ffmpeg (legacy), seeking works the original way"},
+    "settings.decoder.fast_seek.env_tip.on": {
+        "ko": "환경 변수 YESONCHECK_MAC_FAST_SEEK=on이 우선합니다 — 지우고 앱을 다시 켜면 이 설정을 씁니다",
+        "en": "The environment variable YESONCHECK_MAC_FAST_SEEK=on takes precedence — remove it and restart the app to use this "
+              "setting"},
+    "settings.decoder.fast_seek.env_tip.off": {
+        "ko": "환경 변수 YESONCHECK_MAC_FAST_SEEK=off가 우선합니다 — 지우고 앱을 다시 켜면 이 설정을 씁니다",
+        "en": "The environment variable YESONCHECK_MAC_FAST_SEEK=off takes precedence — remove it and restart the app to use this "
+              "setting"},
+    # 빠른 탐색 실패 창의 끝 줄 (mac_native_source — 탈출구: 위 메뉴 이름 둘을 인용)
+    "seek.fast.failed": {"ko": "끄려면: Settings → 재생 디코더 (Mac) → 빠른 탐색",
+                         "en": "To turn it off: Settings → Playback decoder (Mac) → Fast seeking"},
     "settings.display": {"ko": "화면 그리기 (Windows)", "en": "Display rendering (Windows)"},
     "settings.display.cpu": {"ko": "CPU (기본)", "en": "CPU (default)"},
     "settings.display.gpu": {"ko": "GPU", "en": "GPU"},
@@ -402,6 +423,30 @@ TEXTS = {
         "ko": "줄여 볼 때 가는 선이 고르게 보입니다 — 프레임마다 CPU로 줄이므로 4K 재생이 느려지면 Linear로 되돌리세요 (이 창에 바로 적용)",
         "en": "Thin lines look even when the video is scaled down — every frame is scaled on the CPU, so switch back to Linear "
               "if 4K playback slows down (applies to this window right away)"},
+    "settings.qt_color": {"ko": "QuickTime과 같은 색 (Mac)", "en": "Match QuickTime colors (Mac)"},
+    "settings.qt_color.tip": {
+        "ko": "Mac의 QuickTime Player가 보여 주는 색으로 그립니다 — 영상(mov·mp4)만, 이미지 시퀀스는 그대로. "
+              "모니터마다 색이 다르게 보입니다(QuickTime과 같음). HDR은 제외.",
+        "en": "Draws with the colors QuickTime Player shows on this Mac — videos (mov, mp4) only; image sequences stay as they are. "
+              "Colors look different on each monitor (as in QuickTime). HDR is excluded."},
+    "settings.qt_color.tip.scope": {
+        "ko": " 지금은 VideoToolbox로 연 ProRes·H.264만 — ffmpeg 방식으로 연 영상·그 밖의 코덱은 그대로입니다.",
+        "en": " For now ProRes and H.264 opened with VideoToolbox only — videos opened with the ffmpeg method and other codecs stay as they are."},
+    "settings.qt_color.env_tip.on": {
+        "ko": "환경 변수 YESONCHECK_MAC_COLOR=on이 우선합니다 — 지우고 앱을 다시 켜면 이 설정을 씁니다",
+        "en": "The environment variable YESONCHECK_MAC_COLOR=on takes precedence — remove it and restart the app to use this setting"},
+    "settings.qt_color.env_tip.off": {
+        "ko": "환경 변수 YESONCHECK_MAC_COLOR=off가 우선합니다 — 지우고 앱을 다시 켜면 이 설정을 씁니다",
+        "en": "The environment variable YESONCHECK_MAC_COLOR=off takes precedence — remove it and restart the app to use this setting"},
+    "settings.qt_color.not_gl": {
+        "ko": "이 창은 GL 화면이 아니어서 쓸 수 없습니다",
+        "en": "Not available: this window does not draw with GL"},
+    "settings.qt_color.failed": {
+        "ko": "색 변환 실패 — 이 창은 변환 없이 그립니다: {reason}",
+        "en": "Color conversion failed — this window draws without conversion: {reason}"},
+    "settings.qt_color.wipe_mixed": {
+        "ko": "지금은 와이프의 한쪽이 변환되지 않는 영상이라 양쪽 모두 변환 없이 그립니다",
+        "en": "One side of the wipe is a video that is not converted, so both sides are drawn without conversion for now"},
     "settings.hover_thumbs": {"ko": "슬라이더 썸네일", "en": "Slider thumbnails"},
     "settings.hover_thumbs.tip": {
         "ko": "슬라이더 위에 커서를 올리면 그 프레임의 작은 그림을 보여 줍니다 — 이 창은 바로, 이미 열린 다른 창은 다음에 켤 때부터",

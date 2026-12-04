@@ -449,14 +449,40 @@ def make_truncated(src, path, cut_ratio=0.7):
         f.write(data[:int(len(data) * cut_ratio)])
 
 
-def make_numbered_h264(path, count=200, gop=12):
-    """번호 H.264 (libx264, 4:2:0, 24fps, 320x180) — 키프레임(IDR)이 gop장마다 정확히 (-keyint_min·-sc_threshold 0: 장면 전환으로 더 넣지 않음),
+def make_numbered_h264(path, count=200, gop=12, fps="24"):
+    """번호 H.264 (libx264, 4:2:0, 기본 24fps — fps는 ffmpeg 분수 글("24000/1001" 등), 320x180) — 키프레임(IDR)이 gop장마다 정확히 (-keyint_min·-sc_threshold 0: 장면 전환으로 더 넣지 않음),
     B 프레임은 기본대로(패킷 pts가 디코드 순서로 뒤섞임). 거친 띠 시험용 — 키프레임 번호가 range(0, count, gop)이고 그림의 번호가 frame_number로
     읽힘. 만든 뒤 cv2로 읽어 번호열이 range(count)인지 검증 (실패하면 ValueError)."""
-    run_ffmpeg(["-f", "rawvideo", "-pix_fmt", "yuv420p", "-s", f"{WIDTH}x{HEIGHT}", "-framerate", "24", "-i", "pipe:0",
+    run_ffmpeg(["-f", "rawvideo", "-pix_fmt", "yuv420p", "-s", f"{WIDTH}x{HEIGHT}", "-framerate", fps, "-i", "pipe:0",
                 "-c:v", "libx264", "-pix_fmt", "yuv420p", "-g", str(gop), "-keyint_min", str(gop), "-sc_threshold", "0", path],
                "번호 H.264 클립 인코드", stdin_bytes=_numbered_raw(count, "yuv420p"))
     _verify_numbered(path, count)
+
+
+def make_late_start(path, delay_s):
+    """영상 트랙이 delay_s초 늦게 시작하는 ProRes 번호 클립(422 HQ 120장 24fps) — 영상만 -itsoffset, 소리 트랙은 0부터라 mov의 영상
+    편집 목록이 '빈 첫 편집(delay_s초) + 영상'이 됨(make_voff와 같은 명령, 늦음만 인자). ffprobe 영상 start_time = delay_s."""
+    _encode_numbered(path, itsoffset=delay_s, audio=True)
+
+
+def make_late_start_h264(path, delay_s, count=120, gop=12):
+    """make_late_start의 H.264판 — 번호 H.264(make_numbered_h264와 같은 인코드 인자)를 영상만 -itsoffset delay_s, 소리 트랙은 0부터."""
+    run_ffmpeg(["-itsoffset", str(delay_s), "-f", "rawvideo", "-pix_fmt", "yuv420p", "-s", f"{WIDTH}x{HEIGHT}", "-framerate", "24",
+                "-i", "pipe:0", "-f", "lavfi", "-i", f"sine=frequency=440:duration={AUDIO_SECONDS}", "-map", "0:v:0", "-map", "1:a:0",
+                "-c:v", "libx264", "-pix_fmt", "yuv420p", "-g", str(gop), "-keyint_min", str(gop), "-sc_threshold", "0", "-c:a", "aac", path],
+               "영상이 늦게 시작하는 번호 H.264 클립 인코드", stdin_bytes=_numbered_raw(count, "yuv420p"))
+
+
+def make_edit_list(path, trim):
+    """편집 목록으로 앞을 trim초 자른 번호 H.264 — make_numbered_h264(200장, GOP 12)를 -ss trim -c copy로 다시 담음: 패킷은 앞
+    키프레임부터 들어가고 앞은 편집 목록이 감춤(ffprobe nb_frames는 패킷 수 그대로라 실제 재생 장수와 다름 — 네이티브 게이트 ④가 빼는 파일)."""
+    base = path + ".base.mp4"
+    try:
+        make_numbered_h264(base, count=200, gop=12)
+        run_ffmpeg(["-ss", str(trim), "-i", base, "-map", "0:v:0", "-c", "copy", path], "편집 목록으로 앞을 자른 H.264 재포장")
+    finally:
+        if os.path.exists(base):
+            os.remove(base)
 
 
 def make_vfr_h264(path):

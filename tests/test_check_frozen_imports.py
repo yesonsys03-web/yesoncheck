@@ -4,7 +4,8 @@
 cv2에 OpenEXR 코덱이 꺼진 환경(Windows 휠의 기본)에서는 EXR을 건너뛰고 TGA만 확인하며 그 사실을 결과에 적음.
 소스 import 모음(source_imports): `from yesoncheck import X`의 X 모듈도 모아 함수 안에서만 부르는 모듈(mac_native_source)도 대조됨.
 네이티브 디코드 실행(exercise_native_decode): macOS(Apple Silicon·Intel 모두)에서 번들 ffmpeg로 만든 4K 4444 클립을 NativeVTCapture로 3장
-읽어 네이티브 재생 길을 실제로 돌리고(macOS가 아니면 NATIVE_SKIPPED 한 줄), 틀린 프레임·게이트 음성·번들 ffmpeg 없음은 SystemExit. 가짜
+읽어 네이티브 재생 길을 실제로 돌리고(macOS가 아니면 NATIVE_SKIPPED 한 줄), 이어서 빠른 탐색 부품으로 2번·1번을 꺼내 봄(결과 줄의
+fast_seek=ok — 부품 준비 실패·틀린 프레임도 SystemExit), 틀린 프레임·게이트 음성·번들 ffmpeg 없음은 SystemExit. 가짜
 Mac(platform.machine·sys.platform 바꿔치기) + 가짜 캡처·클립·probe로 PyObjC 없이 어느 플랫폼에서나 돌고, 진짜 디코드는 PyObjC가 있는
 Mac 환경(두 Mac lock을 설치한 빌드 환경·CI의 두 Mac job)에서."""
 
@@ -183,19 +184,53 @@ def fake_native_frames(count, start=0, constant=False, width=NATIVE_WIDTH, heigh
             for i in range(count)]
 
 
-class FakeVTCapture:
-    """NativeVTCapture 자리 (read·release·hardware_decode_supported만 — exercise_native_decode가 쓰는 낱말)."""
+class FakeFetcher:
+    """빠른 탐색 부품(mac_seek_fetcher.SeekFetcher) 자리 — state·fetch·close·ready_ms·reason만 (exercise_native_decode가 쓰는 낱말).
+    states: state()가 차례로 돌려줄 값(마지막 값이 그 뒤로 계속), frames: 번호 → 프레임(없는 번호는 SeekFetchError)."""
 
-    def __init__(self, path, probe, results, hw):
+    def __init__(self, states, frames, ready_ms, reason=None):
+        self.states = list(states)
+        self.frames = dict(frames)
+        self.ready_ms = ready_ms
+        self.reason = reason
+        self.fetched = []
+        self.closed = False
+
+    def state(self):
+        return self.states.pop(0) if len(self.states) > 1 else self.states[0]
+
+    def fetch(self, n):
+        from yesoncheck.mac_seek_fetcher import SeekFetchError
+
+        self.fetched.append(n)
+        if n not in self.frames:
+            raise SeekFetchError(f"{n}번 프레임이 2초 안에 오지 않았습니다")
+        return self.frames[n]
+
+    def close(self):
+        self.closed = True
+
+
+class FakeVTCapture:
+    """NativeVTCapture 자리 (read·release·hardware_decode_supported·new_seek_fetcher만 — exercise_native_decode가 쓰는 낱말)."""
+
+    def __init__(self, path, probe, results, hw, make_fetcher=None):
         self.path, self.probe = path, probe
         self.results = list(results)
         self.hardware_decode_supported = hw
+        self.make_fetcher = make_fetcher
+        self.fetchers = []
         self.reads = 0
         self.released = False
 
     def read(self):
         self.reads += 1
         return self.results.pop(0) if self.results else (False, None)
+
+    def new_seek_fetcher(self):
+        fetcher = self.make_fetcher()
+        self.fetchers.append(fetcher)
+        return fetcher
 
     def release(self):
         self.released = True
@@ -216,6 +251,14 @@ def fake_mac(monkeypatch, tmp_path):
     rig.hw = False
     rig.probe = eligible_probe()
     rig.clips, rig.probed, rig.captures = [], [], []
+    # 빠른 탐색 부품: 런 루프를 두 번 돌린 뒤 ready, 2번·1번 프레임(번호가 맞는 표면 전체 손잡이), 준비 9.4ms
+    rig.fetcher_states = ["pending", "pending", "ready"]
+    rig.fetch_frames = {i: frame for i, frame in enumerate(fake_native_frames(cfi.NATIVE_READ_FRAMES))}
+    rig.fetcher_reason = None
+    rig.loop_spins = []
+
+    def make_fetcher():
+        return FakeFetcher(rig.fetcher_states, rig.fetch_frames, 9.4, rig.fetcher_reason)
 
     def make_clip(ffmpeg, path):
         rig.clips.append((ffmpeg, path, os.environ["PATH"].split(os.pathsep)[0]))
@@ -227,9 +270,11 @@ def fake_mac(monkeypatch, tmp_path):
         return rig.probe
 
     def capture(path, probe):
-        cap = FakeVTCapture(path, probe, rig.results, rig.hw)
+        cap = FakeVTCapture(path, probe, rig.results, rig.hw, make_fetcher)
         rig.captures.append(cap)
         return cap
+
+    monkeypatch.setattr(cfi, "run_main_loop", rig.loop_spins.append)
 
     monkeypatch.setattr(sys, "platform", "darwin")
     monkeypatch.setattr(platform, "machine", lambda: "arm64")
@@ -262,7 +307,7 @@ def test_frozen_check_runs_native_decode_on_intel_mac(fake_mac, monkeypatch):
     hw=no)."""
     monkeypatch.setattr(platform, "machine", lambda: "x86_64")
     result = cfi.exercise_native_decode()
-    assert result == f"네이티브 디코드: VideoToolbox 3장 {NATIVE_WIDTH}×{NATIVE_HEIGHT} 32BGRA (hw=no)"
+    assert result == f"네이티브 디코드: VideoToolbox 3장 {NATIVE_WIDTH}×{NATIVE_HEIGHT} 32BGRA (hw=no), fast_seek=ok (9ms)"
     [(ffmpeg, clip, path_head)] = fake_mac.clips
     assert (ffmpeg, path_head) == (os.path.join(fake_mac.folder, "ffmpeg"), fake_mac.folder)
     [cap] = fake_mac.captures
@@ -276,7 +321,7 @@ def test_frozen_check_runs_native_decode_on_apple_silicon(fake_mac, hw, label):
     fake_mac.hw = hw
     path_before = os.environ["PATH"]
     result = cfi.exercise_native_decode()
-    assert result == f"네이티브 디코드: VideoToolbox 3장 {NATIVE_WIDTH}×{NATIVE_HEIGHT} 32BGRA (hw={label})"
+    assert result == f"네이티브 디코드: VideoToolbox 3장 {NATIVE_WIDTH}×{NATIVE_HEIGHT} 32BGRA (hw={label}), fast_seek=ok (9ms)"
     assert os.environ["PATH"] == path_before
     [(ffmpeg, clip, path_head)] = fake_mac.clips
     assert ffmpeg == os.path.join(fake_mac.folder, "ffmpeg")
@@ -401,4 +446,86 @@ def test_native_decode_exercise_really_decodes():
     (두 Mac lock을 설치한 빌드 환경·CI의 두 Mac job — Intel Mac에서도 VideoToolbox가 ProRes를 디코드, hw=no); Windows는 PyObjC가 없어 건너뜀."""
     pytest.importorskip("AVFoundation", reason="PyObjC 없음 — 진짜 네이티브 디코드는 Mac lock을 설치한 환경(두 Mac CI job)에서")
     result = cfi.exercise_native_decode()
-    assert re.fullmatch(rf"네이티브 디코드: VideoToolbox 3장 {NATIVE_WIDTH}×{NATIVE_HEIGHT} 32BGRA \(hw=(yes|no|\?)\)", result), result
+    assert re.fullmatch(rf"네이티브 디코드: VideoToolbox 3장 {NATIVE_WIDTH}×{NATIVE_HEIGHT} 32BGRA \(hw=(yes|no|\?)\), fast_seek=ok \(\d+ms\)", result), result
+
+
+# ---------------------------------------------------------------- 빠른 탐색 부품 (exercise_native_decode의 둘째 단계)
+
+def test_exercise_native_decode_also_fetches(fake_mac):
+    """네이티브 3장을 읽은 뒤 같은 캡처의 빠른 탐색 부품(new_seek_fetcher)을 만들어 준비될 때까지 메인 런 루프를 돌리고(pending인 동안만),
+    2번·1번 프레임을 꺼내 번호를 대조한 뒤 닫음 — 결과 줄 끝에 `fast_seek=ok (<준비 ms>)`. 부품은 캡처보다 먼저 닫음."""
+    result = cfi.exercise_native_decode()
+    assert result.endswith(", fast_seek=ok (9ms)"), result
+    [cap] = fake_mac.captures
+    [fetcher] = cap.fetchers
+    assert fetcher.fetched == [2, 1]
+    assert fetcher.closed and cap.released
+    assert len(fake_mac.loop_spins) == 2 and all(0 < s <= 0.05 for s in fake_mac.loop_spins)
+
+
+def fetch_failures():
+    good = fake_native_frames(cfi.NATIVE_READ_FRAMES)
+    return {
+        "준비 실패": dict(states=["pending", "failed"], reason="AVPlayer 항목이 5초 안에 준비되지 않았습니다 (상태 0)"),
+        "번호가 다른 그림": dict(frames={2: good[1], 1: good[1]}),
+        "손잡이 없음(복사본)": dict(frames={2: np.array(good[2]), 1: good[1]}),
+    }
+
+
+@pytest.mark.parametrize("case", sorted(fetch_failures()))
+def test_exercise_native_decode_fails_when_the_fetcher_fails(fake_mac, case):
+    """부품이 준비되지 않거나(사유째) 꺼낸 프레임이 기대(번호·표면 전체 손잡이)와 다르면 검사 실패(SystemExit — 결과 줄에 ok를 적지 않음).
+    실패해도 부품을 닫고 캡처를 놓음."""
+    spec = fetch_failures()[case]
+    fake_mac.fetcher_states = spec.get("states", fake_mac.fetcher_states)
+    fake_mac.fetcher_reason = spec.get("reason")
+    fake_mac.fetch_frames = spec.get("frames", fake_mac.fetch_frames)
+    with pytest.raises(SystemExit) as exc:
+        cfi.exercise_native_decode()
+    assert "빠른 탐색" in str(exc.value)
+    if spec.get("reason"):
+        assert spec["reason"] in str(exc.value)
+    [cap] = fake_mac.captures
+    [fetcher] = cap.fetchers
+    assert fetcher.closed and cap.released
+
+
+def test_exercise_native_decode_lets_a_fetch_error_through(fake_mac):
+    """부품의 fetch가 내는 오류(SeekFetchError — 한도 초과 등)는 잡지 않고 그대로 올림(스택 트레이스째 검사 실패) — 부품은 닫고 캡처는 놓음."""
+    from yesoncheck.mac_seek_fetcher import SeekFetchError
+
+    fake_mac.fetch_frames = {}
+    with pytest.raises(SeekFetchError, match="2번 프레임"):
+        cfi.exercise_native_decode()
+    [cap] = fake_mac.captures
+    assert cap.fetchers[0].closed and cap.released
+
+
+def test_new_modules_are_in_source_imports():
+    """빠른 탐색의 새 모듈(함수 안에서 늦게 불리는 것 포함)이 소스 import 모음에 들어 있어 빌드 앱에 빠지면 대조에서 잡힘."""
+    names = cfi.source_imports()
+    for module in ("yesoncheck.mac_seek_fetcher", "yesoncheck.mac_fast_seek", "yesoncheck.player_fast_seek",
+                   "yesoncheck.native_drag_cache"):
+        assert module in names, module
+
+
+WARMUP_CLIP = os.path.normcase(os.path.join("decoder_warmup", "h264_warmup.mov"))
+
+
+def test_bundle_data_missing_on_mac_and_not_elsewhere():
+    """Mac 앱은 H.264 미리 깨우기 클립(spec의 decoder_warmup)이 있어야 함 — 빠지면 그 이름. Windows 빌드에는 넣지 않으므로 보지 않음."""
+    assert cfi.bundle_data_missing(set(), platform="darwin") == [WARMUP_CLIP]
+    assert cfi.bundle_data_missing({WARMUP_CLIP}, platform="darwin") == []
+    assert cfi.bundle_data_missing(set(), platform="win32") == []
+
+
+def test_main_fails_when_the_warmup_clip_is_missing(monkeypatch, capsys, tmp_path):
+    """main()은 Mac 앱(.app — Contents/Info.plist)에서 클립이 빠지면 누락으로 실패(종료 코드 1)하고 그 이름을 출력."""
+    bundle = tmp_path / "YesonCheck_Autocut_Intel.app"
+    (bundle / "Contents").mkdir(parents=True)
+    (bundle / "Contents" / "Info.plist").write_bytes(b"")
+    monkeypatch.setattr(sys, "argv", ["check_frozen_imports.py", str(bundle)])
+    monkeypatch.setattr(cfi, "exercise_app", lambda: (["Seq 02A"], [0, 30, 60], [], ["tga", "exr"], cfi.NATIVE_SKIPPED))
+    monkeypatch.setattr(cfi, "frozen_contents", lambda bundle: (set(), set()))
+    assert cfi.main() == 1
+    assert WARMUP_CLIP in capsys.readouterr().out

@@ -452,19 +452,34 @@ def test_qt_event_loop_alone_drives_it_in_the_real_platform(clips):
 
 
 def test_seek_after_the_end_is_kept_by_play(qapp, silent, clips):
-    """끝난 뒤 앱이 위치를 정하고 Play하면(play_video는 set_media_position 다음 play) 그 자리에서 — 처음으로 되돌리지 않음."""
+    """끝난 뒤 앱이 위치를 정하고 Play하면(play_video는 set_media_position 다음 play) 그 자리에서 — 처음으로 되돌리지 않음.
+
+    옮기기는 비동기라 옮긴 직후의 position()은 한동안 옛 자리(끝)를 돌려줄 수 있음 — 그 값을 '2000을 넘었다'로 읽으면 안 됨: 예전 단언
+    (`position() > 2000`을 기다린 뒤 멈추고 2000 < 위치 < 3000)은 느린 CI 러너에서 옮기기가 끝나기 전의 끝 자리를 읽고 통과한 뒤, 멈춘 자리에서
+    2000(옮기기만 끝남)이나 끝 자리를 읽어 실패했음(2026-12-04 — Apple Silicon 두 번·Intel 한 번). 그래서 2000~3000 사이의 위치가 보일 때까지
+    읽은 값을 모아, 그 사이에 2000보다 앞(= 처음부터 다시 재생)이 한 번도 없었음을 본다 — 옛 끝 자리(3000보다 뒤)는 조건에도 실패에도 안 걸림."""
     import CoreMedia
 
     _opened(qapp, silent, clips.with_audio)
     duration = round(CoreMedia.CMTimeGetSeconds(silent._player.currentItem().duration()) * 1000)
+    assert duration > 4000  # 끝 자리가 2000~3000 구간과 겹치지 않아야 위 가름이 성립
     silent.setPosition(duration - 200)
     silent.play()
     spin_until(qapp, lambda: silent.state() == QMediaPlayer.StoppedState, timeout=10)
     silent.setPosition(2000)
     silent.play()
-    spin_until(qapp, lambda: silent.position() > 2000, timeout=10)
+    seen = []
+
+    def playing_from_there():
+        seen.append(silent.position())
+        return 2000 < seen[-1] < 3000
+
+    spin_until(qapp, playing_from_there, timeout=10)
+    # 옮기기가 끝나기 전의 옛 끝 자리를 보고 재생기가 '끝'으로 정지하지 않았어야 함(_check_end — 그랬다면 2000에 선 채 위 기다림이 한도에 걸림)
+    assert silent.state() == QMediaPlayer.PlayingState, seen[:60]
     silent.pause()
-    assert 2000 < silent.position() < 3000
+    assert min(seen) >= 2000, seen[:60]  # 처음(0)부터 다시 재생했다면 2000에 닿기 전의 위치들이 보였을 것
+    assert silent.position() >= 2000
 
 
 class _RecordingSeeks:
@@ -1176,10 +1191,22 @@ def test_short_item_threshold_scales_with_its_length(qapp, silent, tiny_clip, av
         spin_until(qapp, lambda: silent.position() == position, timeout=10)
         capsys.readouterr()
         assert silent.state() == QMediaPlayer.PlayingState
+        # 알림이 '앱 명령 창'(COMMAND_WINDOW_S 1초) 안에 오게 고정 — 느린 CI 러너에서 위 옮기기가 1초를 넘기면 창이 지나 다시 재생하지 않고
+        # (제품은 맞게 동작), 이 시험이 보려는 위치 경계와 무관하게 실패했음(2026-12-05 Apple Silicon — 위치 100에서 기록 없음)
+        silent._command_at = time.monotonic()
         _post_end(avf, silent._player.currentItem())
-        spin(qapp, 0.03)
-        out = capsys.readouterr().out
+        out = _out_until(qapp, capsys, RESUMED, 3.0 if resumes else 0.3)  # 알림은 메인 큐로 옴 — 0.03초 고정 대신 보일 때까지
         assert (RESUMED in out) is resumes, (position, duration, out)
         silent.pause()
+
+
+def _out_until(qapp, capsys, text, seconds):
+    """seconds초까지 이벤트를 돌리며 stdout을 모음 — text가 보이면 바로 돌려줌(없음을 볼 때는 seconds를 다 기다림)."""
+    out, end = "", time.monotonic() + seconds
+    while True:
+        spin(qapp, 0.03)
+        out += capsys.readouterr().out
+        if text in out or time.monotonic() >= end:
+            return out
 
 

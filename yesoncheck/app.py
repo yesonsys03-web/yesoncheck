@@ -18,7 +18,7 @@ if __package__ in (None, ""):
     from yesoncheck.main_window import VideoPlayer  # type: ignore  # pylint: disable=import-error
     from yesoncheck import (  # type: ignore  # pylint: disable=import-error
         build_info, default_app, downscale_filter, error_window, file_associations, gl_video_item, hover_strip, launch_args, mac_app_events,
-        mac_mounts, mac_native_gate, mac_prefs, mac_sound_player, movie_pipe_source, new_window, paths, qt_messages, timing_log, ui_language, ui_text,
+        mac_color, mac_fast_seek, mac_mounts, mac_native_gate, mac_prefs, mac_sound_player, movie_pipe_source, new_window, paths, qt_messages, timing_log, ui_language, ui_text,
         update_install, user_files, video_list, windows_display,
     )
     from yesoncheck.player_base import EXIT_WAIT_S, wait_for_released_workers  # type: ignore  # pylint: disable=import-error
@@ -27,7 +27,7 @@ else:
     from .main_window import VideoPlayer
     from . import (
         build_info, default_app, downscale_filter, error_window, file_associations, gl_video_item, hover_strip, launch_args, mac_app_events,
-        mac_mounts, mac_native_gate, mac_prefs, mac_sound_player, movie_pipe_source, new_window, paths, qt_messages, timing_log, ui_language, ui_text,
+        mac_color, mac_fast_seek, mac_mounts, mac_native_gate, mac_prefs, mac_sound_player, movie_pipe_source, new_window, paths, qt_messages, timing_log, ui_language, ui_text,
         update_install, user_files, video_list, windows_display,
     )
     from .player_base import EXIT_WAIT_S, wait_for_released_workers
@@ -284,6 +284,92 @@ def load_slider_thumbnails():
     print(f"{hover_strip.LOG_PREFIX} 설정: {'켬' if hover_strip.enabled() else '끔'}", flush=True)
 
 
+def load_quicktime_color():
+    """(Mac) 'QuickTime과 같은 색' 설정(prefs.json의 "quicktime_color")을 시작 때 한 번 읽어 mac_color의 캐시에 둠 — 창(Settings 메뉴 체크)·그리기가 그 캐시를 봄.
+    키가 없으면(파일이 없는 것 포함) 기본 켬(mac_color.DEFAULT_ENABLED — 출처 "기본값"), 있으면 그 값(출처 "prefs.json"). 환경 변수 YESONCHECK_MAC_COLOR가 on·off면 파일을 읽지 않고
+    기록만(환경 변수가 덮음). 끝에 한 줄: `[색] 설정: 켬|끔 (<출처>)`.
+    나쁜 환경 변수 값은 ValueError 그대로 — 파일 읽기의 try 밖에서 먼저 봐서 '설정 파일이 깨졌다'는 창으로 둔갑하지 않게 (시작이 스플래시 전에 멈춤).
+    깨진 prefs.json(UserFileError)·불리언 아닌 값(ValueError)은 트레이스백·창 한 번 뒤 이 세션은 끔 — 읽지 못한 채 켜지 않음. 파일은 건드리지 않는다.
+    창의 끝 글은 둘: 나쁜 값은 메뉴로 켜면 고쳐 쓰므로 '다시 켤 수 있습니다', 깨진 JSON은 메뉴도 덮지 않아 '설정 파일을 고치거나 지운 뒤'. macOS가 아니면 아무것도 안 함."""
+    if sys.platform != "darwin":
+        return
+    if mac_color.color_mode(os.environ) == "auto":
+        try:
+            prefs = mac_prefs.read_prefs()
+            mac_color.set_preferred(mac_color.read_enabled(), mac_color.SOURCE_PREFS if mac_color.PREF_KEY in prefs else mac_color.SOURCE_DEFAULT)
+        except (user_files.UserFileError, ValueError) as exc:
+            traceback.print_exc()
+            menu = ui_text.text(mac_color.MENU_KEY)
+            if isinstance(exc, user_files.UserFileError):
+                note = (f"이 세션은 QuickTime과 같은 색을 끕니다.\n설정 파일을 고치거나 지운 뒤 다시 켜면 켜집니다 — Settings → {ui_text.with_particle(menu, '은')} "
+                        "파일을 덮지 않습니다")
+            else:
+                note = f"이 세션은 QuickTime과 같은 색을 끕니다 — Settings → {menu}에서 다시 켤 수 있습니다"
+            QMessageBox.warning(None, mac_color.SETTINGS_TITLE, f"{exc}\n\n{note}")
+            mac_color.set_preferred(False, mac_color.SOURCE_READ_FAILED)
+    enabled, source = mac_color.effective()
+    print(f"{mac_color.LOG_PREFIX} 설정: {'켬' if enabled else '끔'} ({source})", flush=True)
+
+
+def load_fast_seek():
+    """(Mac) 빠른 탐색 설정(prefs.json의 "fast_seek")을 시작 때 한 번 읽어 mac_fast_seek의 캐시에 둠 — 창(Settings 메뉴 체크)·영상을 열 때 그 캐시를 봄.
+    load_quicktime_color와 같은 규칙: 키가 없으면(파일이 없는 것 포함) 기본 켬(출처 "기본값"), 있으면 그 값(출처 "prefs.json"). 환경 변수
+    YESONCHECK_MAC_FAST_SEEK가 on·off면 파일을 읽지 않음(덮음). 끝에 한 줄: `[탐색] 빠른 탐색 설정: 켬|끔 (<출처>)`.
+    나쁜 환경 변수 값은 ValueError 그대로 — 파일 읽기의 try 밖에서 먼저. 깨진 prefs.json(UserFileError)·불리언 아닌 값(ValueError)은 기본(켬)으로
+    치지 않고 트레이스백·창 한 번 뒤 이 세션은 끔(SOURCE_READ_FAILED — 읽지 못한 채 켜지 않음). 파일은 건드리지 않는다. 창의 끝 글은 둘: 나쁜 값은 메뉴로
+    고르면 고쳐 쓰므로 '다시 켤 수 있습니다', 깨진 JSON은 메뉴도 덮지 않아 '설정 파일을 고치거나 지운 뒤'. macOS가 아니면 아무것도 안 함."""
+    if sys.platform != "darwin":
+        return
+    if mac_fast_seek.fast_seek_mode(os.environ) == "auto":
+        try:
+            prefs = mac_prefs.read_prefs()
+            mac_fast_seek.set_preferred(mac_fast_seek.read_enabled(),
+                                        mac_fast_seek.SOURCE_PREFS if mac_fast_seek.PREF_KEY in prefs else mac_fast_seek.SOURCE_DEFAULT)
+        except (user_files.UserFileError, ValueError) as exc:
+            traceback.print_exc()
+            menu = f"{ui_text.text('settings.decoder')} → {ui_text.text(mac_fast_seek.MENU_KEY)}"
+            if isinstance(exc, user_files.UserFileError):
+                note = (f"이 세션은 빠른 탐색을 끕니다.\n설정 파일을 고치거나 지운 뒤 다시 켜면 켜집니다 — Settings → {ui_text.with_particle(menu, '은')} "
+                        "파일을 덮지 않습니다")
+            else:
+                note = f"이 세션은 빠른 탐색을 끕니다 — Settings → {menu}에서 다시 켤 수 있습니다"
+            QMessageBox.warning(None, mac_fast_seek.SETTINGS_TITLE, f"{exc}\n\n{note}")
+            mac_fast_seek.set_preferred(False, mac_fast_seek.SOURCE_READ_FAILED)
+    enabled, source = mac_fast_seek.effective()
+    print(f"{mac_fast_seek.LOG_PREFIX} 빠른 탐색 설정: {'켬' if enabled else '끔'} ({source})", flush=True)
+
+
+def start_color_prebuild():
+    """(Mac) 색 변환이 켜져 있으면 기본 기준의 LUT를 뒤 스레드에서 미리 만들기 시작 — launch가 창을 보인 뒤 Qt 루프에 줄 세워(run_color_prebuild_queued)
+    시작 일 다음, 받은 첫 파일 열기 바로 앞에서 부름(첫 그리기는 끝나기를 기다림). 시작한 스레드를 돌려주고,
+    꺼져 있거나 macOS가 아니면 None (그때는 스레드도 없고 PyObjC 프레임워크도 불러지지 않음 — mac_colorsync 모듈 자체는 gl_video_item이 import하지만 PyObjC는 함수 안에서 늦게). 나쁜 토글 값은 launch가 이미 걸러 둠.
+
+    왜 그 자리인가(2026-12-03 실측 — 이 Intel Mac, 진짜 launch, 합성 4K 4444): 처음에는 스플래시 앞에서 불렀는데 스레드(PyObjC import + LUT 둘)가 창을 만드는
+    메인 스레드와 GIL을 다퉈 새로 띄운 창의 첫 그림이 켬에서 +28.3ms(n=30씩)·+46.7ms(n=12씩) 늦었고(기준 +10ms), 미리 만들기 자체도 0.8~1.4초 걸렸음.
+    첫 파일 열기 바로 앞으로 옮긴 실험은 +2.8ms(n=30씩)·미리 만들기 215ms."""
+    if sys.platform != "darwin" or not mac_color.active():
+        return None
+    from yesoncheck import mac_colorsync  # 켜져 있을 때만 부름 — 끄면(Windows 포함) 스레드도 PyObjC 로드도 없음
+    # H.264를 네이티브로 열 수 있는 창이면 LUT를 다 만든 뒤 같은 스레드에서 디코더 미리 깨우기(mac_decoder_warmup — 모듈도 그때만 부름).
+    # after는 넘길 때만 키워드로 — 넘길 것이 없으면 예전 호출 그대로
+    if movie_pipe_source.movie_source_mode() != "cv2" and mac_native_gate.native_wanted():
+        from yesoncheck import mac_decoder_warmup
+        thread = mac_color.LUTS.start_prebuild(mac_colorsync.prebuild_default, after=mac_decoder_warmup.run_in_background)
+    else:
+        thread = mac_color.LUTS.start_prebuild(mac_colorsync.prebuild_default)
+    print(f"{mac_color.LOG_PREFIX} LUT 미리 만들기 시작", flush=True)
+    return thread
+
+
+def run_color_prebuild_queued():
+    """(Qt 루프 — launch가 줄 세움) start_color_prebuild를 부르되 예외를 Qt 루프로 내보내지 않음(PyQt5가 프로세스를 끝냄): 트레이스백을 기록하고
+    오류 창(error_window.report_from_handler). 삼키지 않음 — 그 뒤 첫 그리기는 미리 만들기 없이 LUT를 그때 만들거나 색 실패로 크게 알림."""
+    try:
+        start_color_prebuild()
+    except BaseException:
+        error_window.report_from_handler(mac_color.LOG_PREFIX, "LUT 미리 만들기를 시작하지 못했습니다")
+
+
 def system_ui_languages():
     """OS의 화면 언어 목록 (앞이 먼저 — 예 ['ko-KR', 'en-US']). 지역(날짜·숫자 형식)이 아니라 화면 언어를 봄:
     영문 macOS를 한국 지역으로 쓰면 QLocale.system().name()은 en_KR이고 이 목록의 첫 항목은 en-KR."""
@@ -444,6 +530,38 @@ def finish_released_workers(timeout_s):
     os._exit(0)
 
 
+NATIVE_EXIT_WAIT_S = 10.0  # (Mac) 끝날 때 PyObjC 일을 하는 뒤 스레드를 기다리는 한도(초) — 넘으면 기록 뒤 강제 종료 (finish_native_threads)
+NATIVE_WAIT_LOG_S = 0.2  # 기다린 시간이 이보다 길면 기록 한 줄 — 조용히 늦어지지 않게
+
+
+def finish_native_threads(timeout_s):
+    """(Mac) launch가 돌아가기 전에(= 인터프리터 정리 전에) PyObjC 일을 하는 뒤 스레드가 끝나기를 모두 합쳐 timeout_s초까지 기다림:
+    LUT 미리 만들기 스레드(→ 디코더 미리 깨우기 → H.264 배율 — mac_color.LUTS.join_prebuild) 다음 네이티브 캡처의 읽기·미리 띄우기 스레드
+    (mac_native_source.join_background_threads — 그 모듈이 이미 불려 있을 때만; 여기서 import하지 않음). 그래도 남으면 기록 + flush 뒤 os._exit(0).
+
+    왜(2026-12-04 — 배포 전 CI의 종료 코드 −4): 정리(Py_FinalizeEx)가 시작된 뒤 데몬 스레드가 PyObjC 호출 안에서 파이썬으로 되돌아오면
+    (예: startReading → VTDecompressionSessionCreate가 dispatch_sync 블록 안에서 PyObjC가 감싼 파이썬 값을 읽음) CPython이 그 스레드를
+    pthread_exit로 끝내고 libdispatch가 'Premature thread exit while a dispatch queue is running'으로 프로세스를 죽임. 한도를 넘겨 그대로
+    정리에 들어가면 같은 충돌이라 finish_released_workers처럼 드러나게(기록) 강제 종료. macOS가 아니면 아무것도 안 함."""
+    if sys.platform != "darwin":
+        return
+    started = time.monotonic()
+    still_running = mac_color.LUTS.join_prebuild(timeout_s)
+    native = sys.modules.get("yesoncheck.mac_native_source")  # 네이티브를 안 쓴 창은 그 모듈이 불리지 않음 — 불러오지 않음
+    if native is not None:
+        still_running += native.join_background_threads(max(0.0, timeout_s - (time.monotonic() - started)))
+    if not still_running:
+        waited = time.monotonic() - started
+        if waited > NATIVE_WAIT_LOG_S:
+            print(f"[닫기] 네이티브 작업 스레드를 기다림: {waited:.2f}초", flush=True)
+        return
+    print(f"[닫기] 네이티브 작업 스레드 {len(still_running)}개가 {timeout_s:g}초 안에 끝나지 않아 강제로 종료합니다: "
+          f"{', '.join(still_running)}", flush=True)
+    sys.stdout.flush()
+    sys.stderr.flush()  # 빌드 앱은 stdout·stderr가 로그 파일 (setup_app_logging)
+    os._exit(0)
+
+
 def release_windows_before_app(app, router, windows):
     """exec_()가 끝난 뒤, launch가 돌아가기 전에: 앱 전체 이벤트 필터(router — Mac만 걸려 있음)를 떼고 창들을 바로 지움.
 
@@ -513,12 +631,18 @@ def launch(argv=None):
     load_playback_decoder()
     load_display_renderer()  # (Windows) 화면 그리기 설정 — 창(뷰포트)을 만들기 전에
     load_slider_thumbnails()  # 슬라이더 썸네일 켬/끔 — 창(Settings 메뉴 체크)을 만들기 전에
+    load_quicktime_color()  # (Mac) QuickTime과 같은 색 — 메뉴 이름을 인용하므로 load_language 뒤, 창을 만들기 전에
+    load_fast_seek()  # (Mac) 빠른 탐색 — 같은 까닭으로 같은 자리
     load_downscale_filter()  # (Windows) 축소 필터 — 창(Settings 메뉴 체크·영상 아이템)을 만들기 전에
     # 네이티브 재생 토글(YESONCHECK_MAC_NATIVE)도 같은 이유로 여기서 — 값(native_mode)과 함께 on이 macOS 밖이면 ValueError (native_wanted가
     # 열 때마다 늦게 실패하지 않게)
     mac_native_gate.native_wanted()
     # 소리 재생기 토글(YESONCHECK_MAC_SOUND)도 — 나쁜 값·macOS 밖의 avplayer는 첫 영상을 열 때가 아니라 여기서 ValueError
     mac_sound_player.use_avplayer()
+    # QuickTime 색 토글(YESONCHECK_MAC_COLOR)도 — 나쁜 값·macOS 밖의 on은 여기서 ValueError
+    # (LUT 미리 만들기는 여기가 아니라 창을 보인 뒤 — 아래 router.ready 바로 앞)
+    mac_color.color_mode(os.environ)
+    mac_fast_seek.fast_seek_mode(os.environ)  # 빠른 탐색 토글(YESONCHECK_MAC_FAST_SEEK)도 — 나쁜 값·macOS 밖의 on은 여기서 ValueError
 
     # 스플래시 스크린 생성 (즉시 표시)
     pixmap = QPixmap(500, 300)
@@ -566,6 +690,10 @@ def launch(argv=None):
     # 했으므로 읽기만, 같은 PC의 다른 계정은 여기서 처음 등록 (file_associations — 창을 보인 뒤라 시작을 늦추지 않음, 실패는 오류 창)
     if file_associations.registers_on_start():
         QTimer.singleShot(0, file_associations.register_at_start)
+    # (Mac, QuickTime 색이 켜져 있으면) 기본 기준 LUT를 뒤 스레드에서 미리 — 위의 시작 일 다음, 받은 첫 파일 열기(아래 ready가 줄 세움) 바로 앞.
+    # 파일 없이 켠 창도 같은 자리에서 한 번(사용자가 첫 파일을 열기 전에 끝남). 스플래시 앞에서 띄우면 창을 만드는 메인 스레드와 GIL을 다퉈
+    # 새로 띄운 창의 첫 그림이 늦었음 (start_color_prebuild의 실측)
+    QTimer.singleShot(0, run_color_prebuild_queued)
     # 받은 파일(명령줄 + 시작 중에 온 파일 열기)의 첫 파일은 이 창의 A, 나머지는 파일마다 새 창 — 창을 보인 뒤 위의 일 다음에
     # (여는 중 소리 재생기를 만들고(처음에는 수 초), 오류 창이 스플래시에 가려지지 않게. 공유 설정 불러오기를 먼저 시작해
     # 두어 그동안 백그라운드에서 읽음). (Mac) 여기서 Dock 클릭·앱 다시 열기(reopen) 처리기를 등록 — 스플래시의
@@ -577,6 +705,9 @@ def launch(argv=None):
         # 창을 닫을 때 끝나지 않아 붙잡아 둔 작업(예: TensorFlow 추론 중인 애니매틱2)을 EXIT_WAIT_S초까지 기다림
         # (넘으면 로그를 남기고 강제 종료 — 실행 중인 QThread가 파이썬 종료 중에 파괴되면 앱이 오류로 죽음)
         finish_released_workers(EXIT_WAIT_S)
+        # (Mac) PyObjC 일을 하는 뒤 스레드(LUT 미리 만들기 → 디코더 미리 깨우기, 네이티브 캡처의 읽기·미리 띄우기)도 NATIVE_EXIT_WAIT_S초까지 —
+        # 창의 캡처는 닫을 때 이미 release됨. 살아 있는 채 인터프리터 정리에 들어가면 libdispatch가 프로세스를 죽임 (finish_native_threads)
+        finish_native_threads(NATIVE_EXIT_WAIT_S)
         # QApplication(파이썬 래퍼)이 풀리기 전에 앱 전체 이벤트 필터를 떼고 창을 먼저 지움 — 종료 때의 간헐 세그폴트
         release_windows_before_app(app, router, (player, splash))
         return code
