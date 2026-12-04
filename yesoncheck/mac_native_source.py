@@ -773,12 +773,14 @@ class NativeVTCapture:
         threading.Thread(target=_prep_main, args=(weakref.ref(self), n, cancel), name=f"{NATIVE_PREP_THREAD}-{n}", daemon=True).start()
 
     def _prep(self, n, cancel):
-        """(미리 띄우기 스레드) _seek_mutex 아래에서 아직 n에 서 있고(취소 안 됨·pos == n) 스트림이 n이 아니면 리더를 n에서 K = 0으로 —
+        """(미리 띄우기 스레드) _seek_mutex 아래에서 아직 n에 서 있고(취소 안 됨·pos == n·set만 한 목표 없음) n이 끝 자리가 아니고 스트림이
+        n이 아니면 리더를 n에서 K = 0으로 —
         read와 겹치지 않음(재시작이 두 번 나지 않음, 부품이 꺼내는 중이 아님). 재시작 실패는 _restart_stream의 죽음 길 그대로."""
         with self._seek_mutex:
             with self._lock:
                 session = self._session
-                if cancel.is_set() or session is None or self._pos != n or self._stream_pos == n:
+                if (cancel.is_set() or session is None or self._pos != n or self._stream_pos == n or n >= self._count
+                        or self._target is not None):  # 끝 자리는 띄울 장이 없음, set만 한 목표가 있으면 옛 자리는 쓸모없음
                     return
                 if self._prep_cancel is cancel:
                     self._prep_cancel = None

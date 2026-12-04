@@ -312,17 +312,25 @@ def test_quiet_prep_restarts_reader_in_background(clip, caps, monkeypatch):
 def test_prep_never_overlaps_a_fetch(clip, caps, monkeypatch):
     """부품이 꺼내는 동안 미리 띄우기 시각이 지나도 리더 재시작이 시작되지 않고, 꺼내기가 끝난 뒤에 (덧붙임 3 — 겹치면 부품이 1.3~1.9배 느림).
 
-    깨지는 변경: 꺼내기 시작에 예약을 지우지 않고 미리 띄우기가 꺼내기와 같은 잠금을 잡지 않음."""
-    monkeypatch.setattr(mac_fast_seek, "PREP_QUIET_S", 0.1)
+    깨지는 변경: 꺼내기 시작에 예약을 지우지 않고, 미리 띄우기가 꺼내기와 같은 잠금을 잡지 않고, set한 목표를 보지 않음 (셋 중 하나만
+    있어도 지켜짐 — 꺼내는 동안은 목표가 걸려 있음). (101의 미리 띄우기는 시각이 된 뒤 둘째 꺼내기가 시작될 때까지 문에서 붙잡음 — 시간에 기대지 않음)"""
+    monkeypatch.setattr(mac_fast_seek, "PREP_QUIET_S", 0.02)
     events = []
     cap = caps(clip)
     fake = started(cap, FakeFetcher(events=events))
-    real_restart = cap._restart_stream
+    real_restart, real_prep = cap._restart_stream, cap._prep
 
     def recording_restart(*args, **kwargs):
         events.append(("restart", threading.current_thread().name))
         return real_restart(*args, **kwargs)
+
+    def door_prep(n, cancel):
+        if n == 101:  # 예약 시각이 지난 101의 미리 띄우기 — 둘째 꺼내기가 도는 중에 들어가게
+            assert fake.entered.wait(WAIT_S)
+            events.append(("prep101_due", n))
+        return real_prep(n, cancel)
     monkeypatch.setattr(cap, "_restart_stream", recording_restart)
+    monkeypatch.setattr(cap, "_prep", door_prep)
 
     assert seek_read(cap, 100) == 100  # 101의 미리 띄우기가 예약됨
     fake.gate = threading.Event()
@@ -336,7 +344,7 @@ def test_prep_never_overlaps_a_fetch(clip, caps, monkeypatch):
     reader.join(WAIT_S)
     assert result == {"n": 150}
     assert wait_for(lambda: cap.restart_count == 1)
-    assert [e[0] for e in events] == ["fetch_start", "fetch_end", "fetch_start", "fetch_end", "restart"]
+    assert [e[0] for e in events if e[0] != "prep101_due"] == ["fetch_start", "fetch_end", "fetch_start", "fetch_end", "restart"]
     assert events[-1] == ("restart", f"{PREP_THREAD}-151")
     assert cap._session.start == 151
 
@@ -391,6 +399,38 @@ def test_prep_waits_for_a_read_in_progress(clip, caps, monkeypatch):
     assert plain_read(cap) == 101
     assert plain_read(cap) == 102
     assert cap.restart_count == 1 and cap._session.start == 101
+
+
+def test_prep_after_fetching_last_frame_does_nothing(clip, caps, windows, monkeypatch):
+    """(고침 1차 C1) 마지막 장(count − 1)을 부품에서 꺼낸 뒤 쉬어도 미리 띄우기는 count에 리더를 띄우지 않음 — 재시작 0·죽지 않음, 다음 read는
+    끝 (False, None), 창 0."""
+    monkeypatch.setattr(mac_fast_seek, "PREP_QUIET_S", 0.02)
+    cap = caps(clip)
+    started(cap, FakeFetcher())
+    assert seek_read(cap, COUNT - 1) == COUNT - 1
+    time.sleep(0.15)
+    assert wait_for(lambda: not prep_threads())
+    assert cap.restart_count == 0 and not cap.is_dead
+    assert cap.read() == (False, None)
+    assert cap.isOpened() and not cap.is_dead and cap.restart_count == 0
+    assert windows() == []
+
+
+def test_prep_skips_when_a_target_is_set(clip, caps, monkeypatch):
+    """(고침 1차 M1) 부품 이동 뒤 set만 해 둔 목표가 있으면(드래그 캐시 적중 — 과제 9) 옛 자리에서 리더를 미리 띄우지 않음 — 쓸모없는
+    재시작 0. 그 목표의 read는 부품, 이어지는 재생은 리더를 그다음 장에서 한 번."""
+    monkeypatch.setattr(mac_fast_seek, "PREP_QUIET_S", 0.02)
+    cap = caps(clip)
+    fake = started(cap, FakeFetcher())
+    assert seek_read(cap, 100) == 100
+    assert cap.set(POS, 30)
+    time.sleep(0.15)
+    assert wait_for(lambda: not prep_threads())
+    assert cap.restart_count == 0
+    ok, frame = cap.read()
+    assert ok and number_of(frame) == 30
+    assert [plain_read(cap) for _ in range(6)] == list(range(31, 37))
+    assert cap.restart_count == 1 and cap._session.start == 31 and fake.calls == [100, 30]
 
 
 def test_playback_never_calls_fetcher(clip, caps):
