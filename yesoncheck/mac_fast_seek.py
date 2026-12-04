@@ -3,7 +3,9 @@
 (read의 길 고르기·start_fast_seek·실패 알림).
 
 정책 표(스파이크 — 내부 records/2026-12-04-fast-seek-spike/findings.md): ProRes는 부품(4K 보통 뒤로 8번·257ms → 57번·28ms — QuickTime 수준),
-H.264는 섞기 "mixed"(Task 7 — 앞으로는 리더, 뒤로·멀리는 부품: 아래 ⑥). 표에 없는 코덱은 리더("reader" — 부품을 만들지 않음).
+H.264는 리더 + 링("reader" — 부품을 만들지 않음). 표에 없는 코덱도 리더. 섞기 "mixed"(아래 ⑥ — Task 7)는 만들고 시험했지만 H.264에 켜지 않음:
+진짜 드래그에서 GOP 48(B)은 모든 궤적이 나아졌으나(보통 뒤 12.4/424 → 20.4/160, 빠르게 왕복 중앙 14.5 → 20.6번·회차 폭 2.0 → 1.4배) GOP 250(C)의
+빠르게 왕복이 지금보다 낮아졌음(번갈아 잰 두 번 — 중앙 22.5 → 21·18.7 → 12번) — 과제의 규칙 '지금보다 나빠지는 궤적이 생기면 넣지 않음'.
 
 길(route — 캡처가 _lock 안에서 부름; 끝 자리(n ≥ 장수)는 캡처가 먼저 보고 부품 갈래를 끔):
 ① 스트림 위치(n == 리더가 다음에 줄 번호) → "stream" ② 링 → "ring" — 둘은 부품보다 먼저(재생·작은 뒤로는 지금 그대로)
@@ -39,7 +41,7 @@ FAILURE_HEADLINE = "빠른 탐색을 쓰지 못해 이 파일은 예전 방식�
 ESCAPE_HINT_KEY = "seek.fast.failed"  # 실패 창의 끝 줄 — 글자 표(ui_text)의 키 (화면 언어를 따름; 메뉴 이름 둘을 인용)
 ESCAPE_HINT = "끄려면: Settings → 재생 디코더 (Mac) → 빠른 탐색"  # 그 키의 한국어 글 (기록·비교용 — ui_text.korean(ESCAPE_HINT_KEY)와 같음)
 PREP_QUIET_S = 0.25  # 부품 이동 뒤 이만큼 새 이동이 없으면 뒤에서 리더를 다음 장에 미리 띄움 (부를 때마다 모듈 값을 읽음 — 시험이 바꿈)
-FETCH_POLICY = {"prores": "fetch", "h264": "mixed"}  # 코덱 → "fetch"(부품) | "mixed"(섞기 — 모듈 설명 ⑥) | "reader"(부품을 만들지 않음)
+FETCH_POLICY = {"prores": "fetch", "h264": "reader"}  # 코덱 → "fetch"(부품) | "mixed"(섞기 — 모듈 설명 ⑥, 지금 쓰는 코덱 없음) | "reader"(부품을 만들지 않음)
 POLICIES = ("fetch", "mixed", "reader")
 FETCH_TIMEOUT_S = {"fetch": 2.0, "mixed": 5.0}  # 부품 한 번 꺼내기의 한도(초) — H.264는 먼 이동이 최대 1.5초(4K·GOP 250 실측 905~1488ms)
 MIXED_FORWARD_MAX = 24  # 섞기: 스트림보다 이만큼 앞까지는 리더가 꺼내 버림 (= mac_native_source.NATIVE_SEEK_FORWARD_MAX; 64장도 재 봤지만 낫지 않았음 — Task 7)

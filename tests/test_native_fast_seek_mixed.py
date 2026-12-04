@@ -1,4 +1,6 @@
 """H.264 네이티브 캡처의 섞기 정책 "mixed" (Task 7 — yesoncheck/mac_native_source.py의 read 길 고르기, mac_fast_seek.route ⑥).
+정책 표의 H.264는 "reader" 그대로라(진짜 드래그에서 C 빠르게 왕복이 낮아짐 — mac_fast_seek 설명) 이 파일은 표를 "mixed"로 바꿔 둔 채(autouse) 봄 —
+캡처는 start_fast_seek 때 정책을 읽음.
 
 진짜 캡처(AVAssetReader — 번호 H.264 320×180 200장, GOP 48 — 이 크기의 링은 keep_behind_for로 24장) + 가짜 부품(test_native_fast_seek.FakeFetcher)
 으로 조작열마다 번호·restart_count(리더 재시작)·fetch_count(부품에서 꺼낸 수)를 보고, 끝에 진짜 부품으로 H.264 GOP 48·250·늦게 시작하는
@@ -30,6 +32,11 @@ def h264_clip(tmp_path_factory):
     return path
 
 
+@pytest.fixture(autouse=True)
+def _mixed_policy(monkeypatch):
+    monkeypatch.setitem(mac_fast_seek.FETCH_POLICY, "h264", "mixed")
+
+
 @pytest.fixture
 def no_prep(monkeypatch):
     """미리 띄우기를 붙잡음 (조용함을 기다리는 시간을 길게) — 조작열의 재시작 수가 시간에 흔들리지 않게."""
@@ -54,7 +61,7 @@ def walk(cap, targets):
 
 
 def test_h264_builds_a_fetcher_and_passes_its_policy(h264_clip, caps, capsys):
-    """H.264는 정책이 mixed라 부품을 만듦(기록 한 줄) — 진짜 부품의 꺼내기 한도는 정책별(H.264 5초, ProRes 2초)."""
+    """정책이 mixed인 H.264는 부품을 만듦(기록 한 줄) — 진짜 부품의 꺼내기 한도는 정책별(mixed 5초, ProRes fetch 2초)."""
     cap = caps(h264_clip)
     cap.start_fast_seek(make_fetcher=lambda: FakeFetcher())
     assert "[탐색] 빠른 탐색 부품을 만듦: h48.mp4 (" in capsys.readouterr().out

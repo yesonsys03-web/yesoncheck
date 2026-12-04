@@ -39,7 +39,7 @@ n − 7..n이고 ←는 8번에 한 번만 재시작(스파이크는 ←마다 �
 K = 0으로 재시작(뒤로 미리 채우기 없음 — 재생은 늘 리더가 함, 부품은 재생 중 아무것도 디코드하지 않음). 부품 이동 뒤 PREP_QUIET_S(0.25초)
 동안 새 부품 이동이 없으면 짧은 스레드가 리더를 다음 장에 미리 띄움(아래 '스레드') — 그러면 Play의 첫 장이 재시작을 기다리지 않음.
 끝 자리(n ≥ 장수)는 지금처럼 캡처가 먼저 봄. 부품이 없거나 준비 전·실패·멈춤이면 길은 지금 그대로(글자 그대로 같은 코드). 정책은 코덱별
-(mac_fast_seek.FETCH_POLICY — ProRes는 부품 "fetch", H.264는 섞기 "mixed": 스트림보다 앞으로 24장 안은 리더가 꺼내 버리고, 마지막으로 보인
+(mac_fast_seek.FETCH_POLICY — ProRes는 부품 "fetch", H.264는 부품을 만들지 않음 "reader"; 섞기 "mixed"(지금 쓰는 코덱 없음 — Task 7)는: 스트림보다 앞으로 24장 안은 리더가 꺼내 버리고, 마지막으로 보인
 번호에서 한 장 뒤로(←·느리게 뒤로)는 지금 길(링·미리 채우는 재시작), 그 밖의 앞으로는 리더를 그 자리에 K = 0으로 다시 세우고(부품 이동 바로 뒤
 두 장 이하의 첫 앞으로 — 손 떨림 — 만 부품), 뒤로 두 장 넘게는 부품 — 규칙은 mac_fast_seek.route ⑥, 마지막으로 보인 번호는 set이 그 앞 위치(get(POS_FRAMES))를 적어 둔 것 − 1). 실패(부품을 만들지 못함·준비 한도·표시 시각이 n이 아님·꺼내기
 한도·부품 안의 어떤 예외): 그 요청은 지금 길로 정확한 프레임을 내주고, 부품을 닫고, 기록(stderr)에 사유 전문 + 트레이스백, 오류 창은
@@ -596,7 +596,7 @@ class NativeVTCapture:
         self._fast_seek = "off"  # 부품이 없을 때의 상태: "off" | "failed"
         self._after_fetch = False  # 바로 앞의 이동이 부품이었고 스트림을 아직 다시 맞추지 않음 (이어 읽기 → 리더를 K = 0으로)
         self._prep_cancel = None  # 예약한 미리 띄우기의 취소 표지 (threading.Event)
-        self._policy = mac_fast_seek.policy_for(probe.codec)  # 부품 정책 ("fetch"·"mixed"·"reader") — route에 넘김
+        self._policy = "reader"  # 부품 정책 ("fetch"·"mixed"·"reader") — route에 넘김; start_fast_seek가 그때의 표(policy_for(codec))로 정함
         self._set_from = None  # 마지막 set 바로 앞의 위치(get(POS_FRAMES) 값) — 그 read의 '마지막으로 보인 번호' = 이것 − 1 (섞기 정책)
         self._forward_run = 0  # 연달아 마지막으로 보인 번호보다 앞으로 간 명시 목표 수 (섞기 정책 — route의 forward_run)
         self._fetch_ms = None  # 부품 이동(꺼내기)에 걸린 ms의 이동 평균 (섞기 정책 — mac_fast_seek.ema·cheaper_reader)
@@ -661,8 +661,9 @@ class NativeVTCapture:
                 return
         if mac_fast_seek.has_failed(self._path):
             return
+        self._policy = mac_fast_seek.policy_for(self.codec)  # 부품 없이 read는 어느 정책이든 지금 규칙 (route — fetcher_ready 거짓)
         if self._policy not in ("fetch", "mixed"):
-            print(f"{mac_fast_seek.LOG_PREFIX} 빠른 탐색 부품을 쓰지 않음 — {self.codec}는 정책이 {self._policy}: {name}", flush=True)
+            print(f"{mac_fast_seek.LOG_PREFIX} 빠른 탐색 부품을 쓰지 않음 — {self.codec}는 리더 + 링이 더 빠름(실측): {name}", flush=True)
             return
         reason = mac_fast_seek.fast_seek_ineligible_reason(self._probe)
         if reason is not None:

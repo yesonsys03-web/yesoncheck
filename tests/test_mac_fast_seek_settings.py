@@ -564,13 +564,12 @@ def test_decoder_to_ffmpeg_closes_fetcher(new_player, real_native, prores_clips_
 @mac_only
 def test_color_swap_replaces_fetcher(new_player, real_native, prores_clips_dir, tmp_path, monkeypatch, qapp):  # noqa: F811
     """색 켬/끔의 바꿔 끼우기도 열기 길을 지나므로 같은 한 자리로 덮음: 켜면 새 네이티브 H.264에 start_fast_seek 한 번(부품 하나),
-    끄면 옛 네이티브를 놓아 부품의 백엔드 close(GUI 스레드). H.264는 Task 7부터 정책이 mixed라 부품을 만듦 (예전에는 이 시험만 정책 표를
-    fetch로 바꿔 뒀음)."""
+    끄면 옛 네이티브를 놓아 부품의 백엔드 close(GUI 스레드). H.264는 정책상 부품을 만들지 않으므로 이 시험만 정책 표를 fetch로 바꿔 둠."""
     from yesoncheck import mac_color
     from yesoncheck.mac_native_source import NativeVTCapture
 
     starts_seen = real_native
-    assert mac_fast_seek.policy_for("h264") == "mixed"
+    monkeypatch.setitem(mac_fast_seek.FETCH_POLICY, "h264", "fetch")
     monkeypatch.setenv(VIEWPORT_ENV, "gl")
     monkeypatch.delenv("YESONCHECK_MAC_COLOR", raising=False)
     player = new_player(make_config(str(tmp_path / "config"), {}))

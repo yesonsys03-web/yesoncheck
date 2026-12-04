@@ -1,6 +1,6 @@
 """빠른 탐색의 순수 규칙 (yesoncheck/mac_fast_seek.py) — 언제 무엇으로(route)·코덱별 정책 표·실패한 파일 기록. Qt·PyObjC 없이 세 플랫폼에서.
 
-정답의 출처: 계획 Task 2 지시문 + 덧붙임(스파이크 findings), Task 7 지시문(섞기 "mixed" — H.264; 정책 표를 {"prores": "fetch", "h264": "mixed"}로 바꿈).
+정답의 출처: 계획 Task 2 지시문 + 덧붙임(스파이크 findings), Task 7 지시문(섞기 "mixed" — 규칙은 만들고 시험하지만 H.264 정책은 "reader" 그대로: 진짜 드래그에서 C 빠르게 왕복이 낮아짐).
 """
 import pytest
 
@@ -48,12 +48,12 @@ def test_route_without_ready_fetcher_is_always_the_old_rules(n, stream_pos, in_r
 
 
 def test_fetch_policy_table():
-    """정책 표 (Task 7이 바꿈 — 스파이크의 결론은 H.264 "reader"였음): ProRes는 부품 "fetch", H.264는 섞기 "mixed", 표에 없는 코덱은 "reader".
+    """정책 표 (스파이크의 결론 — Task 7의 섞기는 C 빠르게 왕복을 낮춰 켜지 않음): ProRes는 부품 "fetch", H.264·표에 없는 코덱은 "reader".
     route의 policy는 POLICIES 중 하나 — 모르는 값은 ValueError. "reader"는 부품이 준비돼 있다고 불러도 지금 규칙(부품 없음과 같음)."""
-    assert mac_fast_seek.FETCH_POLICY == {"prores": "fetch", "h264": "mixed"}
+    assert mac_fast_seek.FETCH_POLICY == {"prores": "fetch", "h264": "reader"}
     assert mac_fast_seek.POLICIES == ("fetch", "mixed", "reader")
     assert mac_fast_seek.policy_for("prores") == "fetch"
-    assert mac_fast_seek.policy_for("h264") == "mixed"
+    assert mac_fast_seek.policy_for("h264") == "reader"
     assert mac_fast_seek.policy_for("hevc") == "reader"
     for policy in ("", "fetcher", "MIXED", None):
         with pytest.raises(ValueError):
