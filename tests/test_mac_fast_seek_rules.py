@@ -1,6 +1,6 @@
 """빠른 탐색의 순수 규칙 (yesoncheck/mac_fast_seek.py) — 언제 무엇으로(route)·코덱별 정책 표·실패한 파일 기록. Qt·PyObjC 없이 세 플랫폼에서.
 
-정답의 출처: 계획 Task 2 지시문 + 덧붙임(스파이크 findings), Task 7 지시문(섞기 "mixed" — 규칙은 만들고 시험하지만 H.264 정책은 "reader" 그대로: 진짜 드래그에서 C 빠르게 왕복이 낮아짐).
+정답의 출처: 계획 Task 2 지시문 + 덧붙임(스파이크 findings), Task 7 지시문·고침 1차(섞기 "mixed" — H.264; 정책 표 {"prores": "fetch", "h264": "mixed"}).
 """
 import pytest
 
@@ -48,12 +48,12 @@ def test_route_without_ready_fetcher_is_always_the_old_rules(n, stream_pos, in_r
 
 
 def test_fetch_policy_table():
-    """정책 표 (스파이크의 결론 — Task 7의 섞기는 C 빠르게 왕복을 낮춰 켜지 않음): ProRes는 부품 "fetch", H.264·표에 없는 코덱은 "reader".
+    """정책 표 (Task 7이 바꿈 — 스파이크의 결론은 H.264 "reader"였음): ProRes는 부품 "fetch", H.264는 섞기 "mixed", 표에 없는 코덱은 "reader".
     route의 policy는 POLICIES 중 하나 — 모르는 값은 ValueError. "reader"는 부품이 준비돼 있다고 불러도 지금 규칙(부품 없음과 같음)."""
-    assert mac_fast_seek.FETCH_POLICY == {"prores": "fetch", "h264": "reader"}
+    assert mac_fast_seek.FETCH_POLICY == {"prores": "fetch", "h264": "mixed"}
     assert mac_fast_seek.POLICIES == ("fetch", "mixed", "reader")
     assert mac_fast_seek.policy_for("prores") == "fetch"
-    assert mac_fast_seek.policy_for("h264") == "reader"
+    assert mac_fast_seek.policy_for("h264") == "mixed"
     assert mac_fast_seek.policy_for("hevc") == "reader"
     for policy in ("", "fetcher", "MIXED", None):
         with pytest.raises(ValueError):
@@ -66,8 +66,8 @@ def test_fetch_policy_table():
 
 
 def test_fetch_timeout_by_policy():
-    """부품 한 번 꺼내기의 한도는 정책별 — ProRes 2.0초 그대로, H.264 5.0초(먼 이동 최대 1.5초 실측)."""
-    assert mac_fast_seek.FETCH_TIMEOUT_S == {"fetch": 2.0, "mixed": 5.0}
+    """부품 한 번 꺼내기의 한도는 정책별 — ProRes 2.0초 그대로, H.264 3.0초(먼 이동 최대 1.5초 실측의 약 2배 — 부품이 멈추면 드래그가 이만큼 멈춤)."""
+    assert mac_fast_seek.FETCH_TIMEOUT_S == {"fetch": 2.0, "mixed": 3.0}
 
 
 def _mixed(n, *, stream_pos=200, last=None, forward_run=0, after_fetch=True, in_ring=False, fetcher_last=None, explicit=True,
@@ -167,14 +167,43 @@ def test_module_imports_without_qt_or_pyobjc():
     assert result.returncode == 0, result.stdout + result.stderr
 
 
-def test_ema_and_cheaper_reader():
-    """이동 평균: 처음은 그 값, 그 뒤는 MIXED_EMA_WEIGHT만큼 다가감. 싼 쪽은 둘 다 잰 적이 있을 때만 — 리더가 더 싸야(같으면 아님) 참."""
+def test_ema():
+    """이동 평균: 처음은 그 값, 그 뒤는 MIXED_EMA_WEIGHT만큼 다가감."""
     assert mac_fast_seek.MIXED_EMA_WEIGHT == 0.3
     assert mac_fast_seek.ema(None, 100.0) == 100.0
     assert mac_fast_seek.ema(100.0, 200.0) == pytest.approx(130.0)
-    assert not mac_fast_seek.cheaper_reader(None, 300.0)
-    assert not mac_fast_seek.cheaper_reader(200.0, None)
-    assert not mac_fast_seek.cheaper_reader(None, None)
-    assert mac_fast_seek.cheaper_reader(200.0, 300.0)
-    assert not mac_fast_seek.cheaper_reader(300.0, 300.0)
-    assert not mac_fast_seek.cheaper_reader(300.0, 200.0)
+
+
+@pytest.mark.parametrize("previous, restart_ms, fetch_ms, expected", [
+    (None, None, 300.0, None), (True, None, 300.0, True), (False, 200.0, None, False),  # 하나라도 모르면 앞 결정
+    (None, 239.0, 300.0, True), (False, 239.0, 300.0, True),  # 0.8배 아래 → 리더
+    (None, 361.0, 300.0, False), (True, 361.0, 300.0, False),  # 1.2배 위 → 부품
+    (None, 300.0, 300.0, None), (True, 300.0, 300.0, True), (False, 300.0, 300.0, False),  # 사이 — 앞 결정 그대로 (B는 166 대 166ms)
+    (True, 359.0, 300.0, True), (False, 241.0, 300.0, False), (None, 240.0, 300.0, None), (None, 360.0, 300.0, None),  # 경계 (정확히 0.8·1.2배는 사이)
+])
+def test_reader_choice_has_a_dead_band(previous, restart_ms, fetch_ms, expected):
+    """앞으로를 리더로 할지 — 재시작 < 0.8 × 앞으로 부품이면 리더, > 1.2배면 부품, 그 사이는 앞 결정 (고침 1차 I-3 — 여유 없이 견주면 B가 동전 던지기)."""
+    assert (mac_fast_seek.MIXED_READER_BELOW, mac_fast_seek.MIXED_FETCH_ABOVE) == (0.8, 1.2)
+    assert mac_fast_seek.reader_choice(previous, restart_ms, fetch_ms) is expected
+
+
+@pytest.mark.parametrize("policy, restart_ms, expected", [
+    ("fetch", None, True), ("fetch", 500.0, True),  # ProRes는 그대로
+    ("mixed", None, False), ("mixed", 61.0, False), ("mixed", 60.0, True), ("mixed", 20.0, True),
+])
+def test_prep_allowed(policy, restart_ms, expected):
+    """미리 띄우기 — 섞기는 리더 K = 0 재시작이 60ms 이하로 재진 파일만 (고침 1차 I-2 — 긴 GOP에서 _seek_mutex를 수백 ms 쥐어 드래그를 멈춤)."""
+    assert mac_fast_seek.PREP_MAX_RESTART_MS == 60.0
+    assert mac_fast_seek.prep_allowed(policy, restart_ms) is expected
+
+
+def test_costs_are_remembered_per_path():
+    """같은 파일을 다시 열면 앞으로 고르기를 처음부터 재지 않음 — 경로마다, 프로세스 안, clear_costs가 지움(시험용)."""
+    mac_fast_seek.clear_costs()
+    try:
+        assert mac_fast_seek.recall_costs("/a/x.mov") == (None, None, None)
+        mac_fast_seek.remember_costs("/a/x.mov", (300.0, 200.0, True))
+        assert mac_fast_seek.recall_costs("/a/x.mov") == (300.0, 200.0, True)
+        assert mac_fast_seek.recall_costs("/a/y.mov") == (None, None, None)
+    finally:
+        mac_fast_seek.clear_costs()

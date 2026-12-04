@@ -558,17 +558,18 @@ def test_make_fetcher_failure_is_a_failure(clip, caps, windows, capsys):
 
 def test_start_fast_seek_logs_and_skips_when_it_should(clip, caps, capsys, monkeypatch):
     """만들면 기록 한 줄 `[탐색] 빠른 탐색 부품을 만듦: <이름> (<ms>ms)`; 이미 있으면·닫힌 캡처면 아무것도 안 함;
-    reader 정책 코덱(H.264)은 부품을 만들지 않고 기록 한 줄; 사유가 있으면 기록 한 줄."""
+    reader 정책 코덱(표에 없는 코덱 — Task 7부터 H.264는 mixed라 부품을 만듦)은 부품을 만들지 않고 기록 한 줄; 사유가 있으면 기록 한 줄."""
     cap = caps(clip)
     started(cap, FakeFetcher())
     assert "[탐색] 빠른 탐색 부품을 만듦: fs200.mov (" in capsys.readouterr().out
     cap.start_fast_seek(make_fetcher=lambda: pytest.fail("이미 있는데 또 만듦"))
 
-    h264 = caps(clip)
-    monkeypatch.setattr(h264, "codec", "h264")
-    h264.start_fast_seek(make_fetcher=lambda: pytest.fail("reader 정책 코덱에 부품을 만듦"))
-    assert "[탐색] 빠른 탐색 부품을 쓰지 않음 — h264는 리더 + 링이 더 빠름(실측): fs200.mov" in capsys.readouterr().out
-    assert h264.fast_seek_state() == "off"
+    hevc = caps(clip)
+    monkeypatch.setattr(hevc, "codec", "hevc")
+    monkeypatch.setattr(hevc, "_policy", mac_fast_seek.policy_for("hevc"))
+    hevc.start_fast_seek(make_fetcher=lambda: pytest.fail("reader 정책 코덱에 부품을 만듦"))
+    assert "[탐색] 빠른 탐색 부품을 쓰지 않음 — hevc는 정책이 reader: fs200.mov" in capsys.readouterr().out
+    assert hevc.fast_seek_state() == "off"
 
     odd = caps(clip)
     monkeypatch.setattr(mac_fast_seek, "fast_seek_ineligible_reason", lambda probe: "가짜 사유")
@@ -674,10 +675,11 @@ def spin(seconds=0.01):
     Foundation.NSRunLoop.currentRunLoop().runUntilDate_(Foundation.NSDate.dateWithTimeIntervalSinceNow_(seconds))
 
 
-@pytest.mark.parametrize("name, uses_fetcher", [("prores200", True), ("h264_gop250_23976", False), ("late_prores", True)])
+@pytest.mark.parametrize("name, uses_fetcher", [("prores200", True), ("h264_gop250_23976", True), ("late_prores", True)])
 def test_real_drag_then_play_numbers(real_clips, caps, name, uses_fetcher):
     """진짜 부품: 먼 이동 40 + ← 20, 그 사이 이어 읽기 10장씩 3번 — 모든 번호 = 기대(그린 번호), 이어 읽기 중 fetch_count 증가 0.
-    첫 요청은 0이 아닌 번호(늦게 시작하는 클립 — 리더가 0번을 읽기 전에 부품이 먼저). H.264는 정책이 reader라 부품을 만들지 않음."""
+    첫 요청은 0이 아닌 번호(늦게 시작하는 클립 — 리더가 0번을 읽기 전에 부품이 먼저). H.264는 Task 7부터 정책이 mixed라 부품도 씀
+    (섞기의 뒤로·방향 바꾸기 번호는 test_native_fast_seek_mixed.test_real_mixed_drag_numbers)."""
     import random
 
     path, count = real_clips(name)

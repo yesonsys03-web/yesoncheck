@@ -3,9 +3,8 @@
 (read의 길 고르기·start_fast_seek·실패 알림).
 
 정책 표(스파이크 — 내부 records/2026-12-04-fast-seek-spike/findings.md): ProRes는 부품(4K 보통 뒤로 8번·257ms → 57번·28ms — QuickTime 수준),
-H.264는 리더 + 링("reader" — 부품을 만들지 않음). 표에 없는 코덱도 리더. 섞기 "mixed"(아래 ⑥ — Task 7)는 만들고 시험했지만 H.264에 켜지 않음:
-진짜 드래그에서 GOP 48(B)은 모든 궤적이 나아졌으나(보통 뒤 12.4/424 → 20.4/160, 빠르게 왕복 중앙 14.5 → 20.6번·회차 폭 2.0 → 1.4배) GOP 250(C)의
-빠르게 왕복이 지금보다 낮아졌음(번갈아 잰 두 번 — 중앙 22.5 → 21·18.7 → 12번) — 과제의 규칙 '지금보다 나빠지는 궤적이 생기면 넣지 않음'.
+H.264는 섞기 "mixed"(아래 ⑥ — Task 7: 진짜 드래그에서 '보통 뒤'의 뒤처짐이 리더만으로는 QuickTime의 약 2배 — B 424·C 514ms → 섞기 160·247ms).
+표에 없는 코덱은 리더("reader" — 부품을 만들지 않음).
 
 길(route — 캡처가 _lock 안에서 부름; 끝 자리(n ≥ 장수)는 캡처가 먼저 보고 부품 갈래를 끔):
 ① 스트림 위치(n == 리더가 다음에 줄 번호) → "stream" ② 링 → "ring" — 둘은 부품보다 먼저(재생·작은 뒤로는 지금 그대로)
@@ -23,7 +22,8 @@ H.264는 리더 + 링("reader" — 부품을 만들지 않음). 표에 없는 �
 모름) → "fetch". 싼 쪽을 재는 까닭(Task 7 실측): 키프레임 간격에 따라 갈림 — GOP 48(B)은 부품 이동과 리더 재시작이 비슷(≈170 대 ≈190ms)하고
 '두 번째 앞으로에서 리더'가 빠르게 왕복 중앙 19.7번, 늘 리더면 14.8번; GOP 250(C)은 부품의 앞으로 이동 160~690ms 대 리더 재시작 105~324ms라
 '두 번째 앞으로'면 C 빠르게 왕복이 지금보다 낮아졌음(중앙 15.0 → 10.7번), 늘 리더면 21.3번. 캡처가 last·forward_run(그 앞까지 연달아 last보다
-앞으로 간 명시 목표 수)·두 이동 시간의 이동 평균(cheaper_reader)을 쥠.
+앞으로 간 명시 목표 수)·두 이동 시간의 이동 평균과 고른 것(reader_choice — 여유를 둠, 프로세스 안에서 파일마다 기억)을 쥠. 미리 띄우기는
+prep_allowed(긴 GOP에서는 하지 않음).
 
 설정(켬/끔 — mac_color와 같은 모양, 그 모듈을 본뜸·공통으로 묶지 않음): prefs.json의 fast_seek(mac_prefs 위치 — 없으면 DEFAULT_ENABLED 켬,
 깨진 파일은 UserFileError, 불리언이 아닌 값은 ValueError — 값을 지어내지 않음), 진단 토글 YESONCHECK_MAC_FAST_SEEK(auto|on|off — on·off가
@@ -41,12 +41,17 @@ FAILURE_HEADLINE = "빠른 탐색을 쓰지 못해 이 파일은 예전 방식�
 ESCAPE_HINT_KEY = "seek.fast.failed"  # 실패 창의 끝 줄 — 글자 표(ui_text)의 키 (화면 언어를 따름; 메뉴 이름 둘을 인용)
 ESCAPE_HINT = "끄려면: Settings → 재생 디코더 (Mac) → 빠른 탐색"  # 그 키의 한국어 글 (기록·비교용 — ui_text.korean(ESCAPE_HINT_KEY)와 같음)
 PREP_QUIET_S = 0.25  # 부품 이동 뒤 이만큼 새 이동이 없으면 뒤에서 리더를 다음 장에 미리 띄움 (부를 때마다 모듈 값을 읽음 — 시험이 바꿈)
-FETCH_POLICY = {"prores": "fetch", "h264": "reader"}  # 코덱 → "fetch"(부품) | "mixed"(섞기 — 모듈 설명 ⑥, 지금 쓰는 코덱 없음) | "reader"(부품을 만들지 않음)
+FETCH_POLICY = {"prores": "fetch", "h264": "mixed"}  # 코덱 → "fetch"(부품) | "mixed"(섞기 — 모듈 설명 ⑥) | "reader"(부품을 만들지 않음)
 POLICIES = ("fetch", "mixed", "reader")
-FETCH_TIMEOUT_S = {"fetch": 2.0, "mixed": 5.0}  # 부품 한 번 꺼내기의 한도(초) — H.264는 먼 이동이 최대 1.5초(4K·GOP 250 실측 905~1488ms)
+FETCH_TIMEOUT_S = {"fetch": 2.0, "mixed": 3.0}  # 부품 한 번 꺼내기의 한도(초) — H.264는 먼 이동이 최대 1.5초(4K·GOP 250 실측 905~1488ms)의 약 2배
+# (부품이 멈추면 드래그가 이만큼 멈춤 — 와이프 A·B면 두 배)
 MIXED_FORWARD_MAX = 24  # 섞기: 스트림보다 이만큼 앞까지는 리더가 꺼내 버림 (= mac_native_source.NATIVE_SEEK_FORWARD_MAX; 64장도 재 봤지만 낫지 않았음 — Task 7)
 MIXED_STEP_BACK = 1  # 섞기: 마지막으로 보인 번호에서 이만큼 뒤로는 지금 길(링·미리 채우는 재시작) — ←·느리게 뒤로
-MIXED_EMA_WEIGHT = 0.3  # 섞기: 부품 이동·리더 재시작 시간의 이동 평균 무게 (ema)
+MIXED_EMA_WEIGHT = 0.3  # 섞기: 앞으로 부품 이동·리더 K = 0 재시작 시간의 이동 평균 무게 (ema)
+MIXED_READER_BELOW = 0.8  # 섞기의 앞으로 고르기(reader_choice): 재시작 < 0.8 × 부품이면 리더, > MIXED_FETCH_ABOVE × 부품이면 부품, 그 사이는 앞 결정 그대로
+MIXED_FETCH_ABOVE = 1.2
+PREP_MAX_RESTART_MS = 60.0  # 섞기: 리더 K = 0 재시작이 이보다 오래 걸리는(또는 아직 모르는) 파일은 미리 띄우지 않음 (prep_allowed — 긴 GOP에서 미리 띄우기가
+# _seek_mutex를 수백 ms 쥐어 드래그를 멈춤; H.264는 GOP 48도 ≈170ms라 사실상 미리 띄우지 않음, ProRes "fetch"는 그대로)
 MIXED_JITTER = 2  # 섞기: 부품 이동 바로 뒤 첫 앞으로가 이만큼 이하면 부품(손 떨림 — 리더를 띄우지 않음; 부품 한 장 앞 ≈21~23ms)
 # 메인 슬라이더 드래그의 (간격 ms, 건너뛰기 문턱) — 빠른 탐색이 켜진 네이티브 캡처만(PlayerFastSeekMixin._drag_limits; 그 밖은 플레이어의 30ms·5장).
 # 문턱은 '정밀 길이 도는가'를 정함: 걸린 이벤트는 valueChanged → _precise_seek로 가서 그 UI 갱신이 4K를 초당 35~40번에 묶음 — 0·1이면 미리보기 길이
@@ -70,6 +75,7 @@ ENV_TIP_KEYS = {"on": "settings.decoder.fast_seek.env_tip.on", "off": "settings.
 
 _failed_lock = threading.Lock()
 _failed_paths = set()
+_costs = {}  # 경로 → (앞으로 부품 ms, 재시작 ms, 고른 것) — 섞기의 앞으로 고르기 (remember_costs)
 _preferred = (DEFAULT_ENABLED, SOURCE_DEFAULT)  # 프로세스 캐시 (켬/끔, 출처) — app이 시작 때 정하고 Settings 메뉴가 바꿈
 
 
@@ -138,7 +144,7 @@ def route(n, *, explicit, stream_pos, in_ring, fetcher_last, fetcher_ready, afte
     explicit: set이 기록한 목표를 실행하는 read인가, fetcher_last: 부품이 쥔 마지막 번호(없으면 None), after_fetch: 바로 앞이 부품 이동이고
     스트림을 아직 다시 맞추지 않음. policy: POLICIES 중 하나(모르는 값은 ValueError) — "reader"는 부품이 없는 것과 같음(늘 지금 규칙).
     last·forward_run·reader_cheaper는 "mixed"만 씀: last = 마지막으로 보인 번호(없으면 None), forward_run = 그 앞까지 연달아 last보다 앞으로 간 명시
-    목표 수, reader_cheaper = 이 파일에서 리더의 K = 0 재시작이 부품 이동보다 싸게 재졌음(cheaper_reader)."""
+    목표 수, reader_cheaper = 이 파일에서 앞으로를 리더로 고름(reader_choice가 True)."""
     if policy not in POLICIES:
         raise ValueError(f"route의 정책은 {POLICIES} 중 하나여야 합니다: {policy!r}")
     if policy == "reader":
@@ -172,9 +178,42 @@ def ema(old, sample):
     return sample if old is None else old + MIXED_EMA_WEIGHT * (sample - old)
 
 
-def cheaper_reader(restart_ms, fetch_ms):
-    """리더의 K = 0 재시작이 부품 이동보다 싸게 재졌는가 — 둘 다 잰 적이 있을 때만 참일 수 있음."""
-    return restart_ms is not None and fetch_ms is not None and restart_ms < fetch_ms
+def reader_choice(previous, restart_ms, fetch_ms):
+    """섞기의 앞으로를 리더로 할지 (True 리더·False 부품·None 아직 모름 — 지시문 규칙) — 같은 것을 견줌: 리더의 K = 0 재시작 대 '앞으로' 부품 이동.
+    둘 중 하나라도 모르면 previous. 재시작 < MIXED_READER_BELOW × 부품이면 True, > MIXED_FETCH_ABOVE × 부품이면 False, 그 사이는 previous(여유 —
+    B(GOP 48)는 두 값이 같아 흔들렸음: 166 대 166ms)."""
+    if restart_ms is None or fetch_ms is None:
+        return previous
+    if restart_ms < MIXED_READER_BELOW * fetch_ms:
+        return True
+    if restart_ms > MIXED_FETCH_ABOVE * fetch_ms:
+        return False
+    return previous
+
+
+def prep_allowed(policy, restart_ms):
+    """부품 이동 뒤 조용하면 리더를 미리 띄울지 — "fetch"(ProRes)는 늘, "mixed"는 리더 K = 0 재시작이 PREP_MAX_RESTART_MS 이하로 재진 파일만."""
+    if policy != "mixed":
+        return True
+    return restart_ms is not None and restart_ms <= PREP_MAX_RESTART_MS
+
+
+def remember_costs(path, costs):
+    """이 프로세스에서 path의 (앞으로 부품 ms, 재시작 ms, 고른 것)을 기억 — 같은 파일을 다시 열면 처음부터 재지 않음."""
+    with _failed_lock:
+        _costs[path] = costs
+
+
+def recall_costs(path):
+    """기억한 (앞으로 부품 ms, 재시작 ms, 고른 것) — 없으면 (None, None, None)."""
+    with _failed_lock:
+        return _costs.get(path, (None, None, None))
+
+
+def clear_costs():
+    """(시험용) 기억한 이동 시간을 비움."""
+    with _failed_lock:
+        _costs.clear()
 
 
 def fast_seek_ineligible_reason(probe):

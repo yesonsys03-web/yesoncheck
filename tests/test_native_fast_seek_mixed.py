@@ -1,6 +1,5 @@
 """H.264 네이티브 캡처의 섞기 정책 "mixed" (Task 7 — yesoncheck/mac_native_source.py의 read 길 고르기, mac_fast_seek.route ⑥).
-정책 표의 H.264는 "reader" 그대로라(진짜 드래그에서 C 빠르게 왕복이 낮아짐 — mac_fast_seek 설명) 이 파일은 표를 "mixed"로 바꿔 둔 채(autouse) 봄 —
-캡처는 start_fast_seek 때 정책을 읽음.
+정책 표의 H.264는 "mixed"(고침 1차에서 켬). 앞으로 고르기의 이동 시간은 프로세스 안에서 파일마다 기억되므로 시험마다 비움(autouse).
 
 진짜 캡처(AVAssetReader — 번호 H.264 320×180 200장, GOP 48 — 이 크기의 링은 keep_behind_for로 24장) + 가짜 부품(test_native_fast_seek.FakeFetcher)
 으로 조작열마다 번호·restart_count(리더 재시작)·fetch_count(부품에서 꺼낸 수)를 보고, 끝에 진짜 부품으로 H.264 GOP 48·250·늦게 시작하는
@@ -33,8 +32,10 @@ def h264_clip(tmp_path_factory):
 
 
 @pytest.fixture(autouse=True)
-def _mixed_policy(monkeypatch):
-    monkeypatch.setitem(mac_fast_seek.FETCH_POLICY, "h264", "mixed")
+def _fresh_costs():
+    mac_fast_seek.clear_costs()
+    yield
+    mac_fast_seek.clear_costs()
 
 
 @pytest.fixture
@@ -61,14 +62,15 @@ def walk(cap, targets):
 
 
 def test_h264_builds_a_fetcher_and_passes_its_policy(h264_clip, caps, capsys):
-    """정책이 mixed인 H.264는 부품을 만듦(기록 한 줄) — 진짜 부품의 꺼내기 한도는 정책별(mixed 5초, ProRes fetch 2초)."""
+    """H.264는 정책이 mixed라 부품을 만듦(기록 한 줄) — 진짜 부품의 꺼내기 한도는 정책별(mixed 3초, ProRes fetch 2초)."""
+    assert mac_fast_seek.policy_for("h264") == "mixed"
     cap = caps(h264_clip)
     cap.start_fast_seek(make_fetcher=lambda: FakeFetcher())
     assert "[탐색] 빠른 탐색 부품을 만듦: h48.mp4 (" in capsys.readouterr().out
     assert cap._policy == "mixed"
     real = cap.new_seek_fetcher()
     try:
-        assert real._fetch_timeout == 5.0
+        assert real._fetch_timeout == 3.0
     finally:
         real.close()
 
@@ -136,7 +138,7 @@ def test_forward_goes_to_reader_once_reader_is_measured_cheaper(h264_clip, caps,
     """부품 이동이 리더의 K = 0 재시작보다 비싸게 재진 파일(GOP 250 H.264 — 실측 앞으로 부품 160~690ms 대 재시작 105~324ms)은 앞으로를 리더로:
     두 쪽을 다 재기 전에는 지시문 규칙(첫 앞으로 부품·둘째 리더), 잰 뒤에는 첫 앞으로(3장)·먼 앞으로 모두 재시작(부품 0) — 손 떨림(2장)과 뒤로는 부품."""
     cap = caps(h264_clip)
-    fake = started(cap, SlowFetcher(0.15))
+    fake = started(cap, SlowFetcher(0.4))
     assert plain_read(cap) == 0
     walk(cap, [150, 140, 143, 146])  # 140 부품 → 143 부품(첫 앞으로) → 146 리더(둘째) — 이제 두 쪽 다 잼
     assert cap._restart_ms is not None and cap._fetch_ms is not None and cap._restart_ms < cap._fetch_ms
@@ -198,10 +200,13 @@ def test_drag_cache_hit_counts_as_shown(h264_clip, caps, no_prep):
 
 
 def test_prep_after_fetch_puts_reader_at_next_frame(h264_clip, caps, monkeypatch):
-    """미리 띄우기는 mixed에서도 그대로: 부품 이동 뒤 조용하면 리더를 다음 장에(재시작 1) — 그 뒤 앞으로는 스트림·버리기(재시작·부품 없음)."""
+    """미리 띄우기는 리더 K = 0 재시작이 60ms 이하로 재진 파일에서만(이 작은 클립은 몇 ms): 재시작을 한 번 잰 뒤 부품 이동 뒤 조용하면 리더를
+    다음 장에(재시작 1) — 그 뒤 앞으로는 스트림·버리기(재시작·부품 없음)."""
     monkeypatch.setattr(mac_fast_seek, "PREP_QUIET_S", 0.05)
     cap, fake = mixed_cap(caps, h264_clip)
     assert plain_read(cap) == 0
+    walk(cap, [150, 140, 143, 146])  # 146에서 리더 K = 0 재시작 — 시간을 잼
+    assert cap._restart_ms is not None and cap._restart_ms <= mac_fast_seek.PREP_MAX_RESTART_MS
     walk(cap, [100])
     base = counts(cap)
     assert wait_for(lambda: cap.restart_count == base[0] + 1)
@@ -338,3 +343,49 @@ def test_release_from_another_thread_during_mixed_fetch(h264_clip, caps, no_prep
     assert cap.read() == (False, None)
     helper.join(10)
     assert fake.closed and fake.close_thread == threading.get_ident()
+
+
+def test_no_prep_while_restart_is_unknown_or_slow(h264_clip, caps, monkeypatch):
+    """(고침 1차 I-2) 섞기에서 리더 재시작 시간을 모르거나 문턱보다 길면 부품 이동 뒤 조용해도 미리 띄우지 않음 — 미리 띄우기 스레드 0·재시작 0
+    (긴 GOP에서는 그 재시작이 _seek_mutex를 수백 ms 쥐어 다음 드래그의 read를 붙잡음)."""
+    monkeypatch.setattr(mac_fast_seek, "PREP_QUIET_S", 0.05)
+    cap, fake = mixed_cap(caps, h264_clip)
+    assert plain_read(cap) == 0
+    walk(cap, [100])
+    base = counts(cap)
+    time.sleep(0.3)
+    assert not [t for t in threading.enumerate() if t.name.startswith("native-vt-prep")] and counts(cap) == base
+    walk(cap, [150, 140, 143, 146])  # 재시작을 잼 (몇 ms)
+    monkeypatch.setattr(mac_fast_seek, "PREP_MAX_RESTART_MS", cap._restart_ms / 2)  # '느린 파일'로
+    walk(cap, [60])
+    base = counts(cap)
+    time.sleep(0.3)
+    assert counts(cap) == base
+
+
+def test_prep_restart_time_counts(h264_clip, caps, monkeypatch):
+    """미리 띄우기의 재시작도 리더 K = 0 재시작 시간에 들어감 (고침 1차 I-2 — 예전에는 빠졌음)."""
+    monkeypatch.setattr(mac_fast_seek, "PREP_QUIET_S", 0.05)
+    cap, fake = mixed_cap(caps, h264_clip)
+    assert plain_read(cap) == 0
+    walk(cap, [150, 140, 143, 146])
+    cap._restart_ms = 1.0
+    walk(cap, [100])
+    assert wait_for(lambda: cap._restart_ms != 1.0)
+
+
+def test_forward_choice_uses_only_forward_fetches_and_is_remembered(h264_clip, caps, no_prep):
+    """(고침 1차 I-3) 앞으로 고르기의 부품 시간은 '앞으로' 부품 이동만 — 뒤로 이동은 넣지 않음; 고른 것은 같은 파일의 새 캡처가 이어받음."""
+    cap = caps(h264_clip)
+    started(cap, SlowFetcher(0.4))  # 재시작(프로세스의 첫 재시작은 ≈190ms)보다 0.8배 넘게 비쌈 — 여유 안에 들지 않게
+    assert plain_read(cap) == 0
+    walk(cap, [150])  # 앞으로 부품 — 잼
+    first = cap._fetch_ms
+    assert first is not None and first >= 400
+    walk(cap, [140, 120, 100])  # 뒤로 부품 — 넣지 않음
+    assert cap._fetch_ms == first
+    walk(cap, [103, 106])  # 첫 앞으로(3장) 부품 — 잼, 둘째는 리더(재시작 잼)
+    assert cap._fetch_ms != first and cap._restart_ms is not None and cap._fwd_reader is True
+    again = caps(h264_clip)
+    started(again, FakeFetcher())
+    assert (again._fetch_ms, again._restart_ms, again._fwd_reader) == (cap._fetch_ms, cap._restart_ms, True)
