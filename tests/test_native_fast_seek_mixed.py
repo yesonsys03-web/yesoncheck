@@ -134,11 +134,17 @@ class SlowFetcher(FakeFetcher):
         return super().fetch(n)
 
 
-def test_forward_goes_to_reader_once_reader_is_measured_cheaper(h264_clip, caps, no_prep):
+def test_forward_goes_to_reader_once_reader_is_measured_cheaper(h264_clip, caps, no_prep, monkeypatch):
     """부품 이동이 리더의 K = 0 재시작보다 비싸게 재진 파일(GOP 250 H.264 — 실측 앞으로 부품 160~690ms 대 재시작 105~324ms)은 앞으로를 리더로:
-    두 쪽을 다 재기 전에는 지시문 규칙(첫 앞으로 부품·둘째 리더), 잰 뒤에는 첫 앞으로(3장)·먼 앞으로 모두 재시작(부품 0) — 손 떨림(2장)과 뒤로는 부품."""
+    두 쪽을 다 재기 전에는 지시문 규칙(첫 앞으로 부품·둘째 리더), 잰 뒤에는 첫 앞으로(3장)·먼 앞으로 모두 재시작(부품 0) — 손 떨림(2장)과 뒤로는 부품.
+
+    표본 시간은 주입(끝 검토 B3): 캡처가 잰 값 대신 재시작 200ms·앞으로 부품 400ms를 이동 평균에 넣음 — 이 Mac의 실제 재시작이 150ms를 넘는 때
+    (부하)에도 '리더가 더 쌈'이 흔들리지 않게. 무엇을 언제 재는지(K = 0 재시작·앞으로 부품만)는 캡처의 코드 그대로."""
     cap = caps(h264_clip)
-    fake = started(cap, SlowFetcher(0.4))
+    real_note = cap._note_cost
+    monkeypatch.setattr(cap, "_note_cost", lambda restart_ms=None, fetch_ms=None: real_note(
+        restart_ms=None if restart_ms is None else 200.0, fetch_ms=None if fetch_ms is None else 400.0))
+    fake = started(cap, FakeFetcher())
     assert plain_read(cap) == 0
     walk(cap, [150, 140, 143, 146])  # 140 부품 → 143 부품(첫 앞으로) → 146 리더(둘째) — 이제 두 쪽 다 잼
     assert cap._restart_ms is not None and cap._fetch_ms is not None and cap._restart_ms < cap._fetch_ms

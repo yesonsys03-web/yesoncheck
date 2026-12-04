@@ -582,6 +582,44 @@ def test_start_fast_seek_logs_and_skips_when_it_should(clip, caps, capsys, monke
     assert closed.fast_seek_state() == "off"
 
 
+def test_start_after_failure_logs_once_per_capture(clip, caps, capsys):
+    """(끝 검토 B2) 앞서 실패한 파일이면 start_fast_seek는 부품을 만들지 않고 기록 한 줄 — 메뉴를 껐다 켜도 다시 시도하지 않는다는 것을;
+    같은 캡처에서는 한 번, 다른 캡처(같은 파일을 다시 엶)에서는 다시 한 번."""
+    mac_fast_seek.mark_failed(clip)
+    line = "[탐색] 이 파일은 앞서 빠른 탐색에 실패해 이 창에서는 다시 쓰지 않음: fs200.mov"
+    cap = caps(clip)
+    capsys.readouterr()
+    cap.start_fast_seek(make_fetcher=lambda: pytest.fail("실패한 파일에 부품을 만듦"))
+    cap.stop_fast_seek()
+    cap.start_fast_seek(make_fetcher=lambda: pytest.fail("실패한 파일에 부품을 만듦"))  # 메뉴를 껐다 켬
+    assert capsys.readouterr().out.count(line) == 1
+    other = caps(clip)
+    other.start_fast_seek(make_fetcher=lambda: pytest.fail("실패한 파일에 부품을 만듦"))
+    assert capsys.readouterr().out.count(line) == 1
+
+
+def test_prep_thread_that_cannot_start_does_not_leave_read(clip, caps, capsys, monkeypatch):
+    """(끝 검토 B1) 미리 띄우기 스레드를 띄우지 못해도(RuntimeError: can't start new thread) read는 프레임을 정상으로 내주고 기록 한 줄 +
+    트레이스백, 예약은 지워짐(시작 못 한 표지가 남지 않음) — 이어 읽기는 지금 길(리더 재시작)."""
+    cap = caps(clip)
+    started(cap, FakeFetcher())
+
+    def cannot_start(self):
+        if self.name.startswith(PREP_THREAD):
+            raise RuntimeError("can't start new thread")
+        return real_start(self)
+    real_start = threading.Thread.start
+    monkeypatch.setattr(threading.Thread, "start", cannot_start)
+    capsys.readouterr()
+    assert seek_read(cap, 100) == 100
+    err = capsys.readouterr().err
+    assert "[탐색] 리더를 101번에 미리 띄울 스레드를 시작하지 못했습니다(미리 띄우기 없이 계속)" in err
+    assert "RuntimeError: can't start new thread" in err and "Traceback" in err
+    assert cap._prep_cancel is None
+    monkeypatch.setattr(threading.Thread, "start", real_start)
+    assert plain_read(cap) == 101 and plain_read(cap) == 102
+
+
 # ---------------------------------------------------------------- 수명: 닫기·죽음·부품을 닫는 스레드
 
 def test_release_closes_fetcher_and_prep(clip, caps):

@@ -44,6 +44,9 @@ from yesoncheck.player_sidebar import ThumbnailContext
 NATIVE_THEN_PIPE = "ffmpeg 파이프로"  # 네이티브로 못 열었을 때 이어 가는 길 — 파이프 게이트 양성 (_native_or_pipe_capture의 기록·창 글)
 NATIVE_THEN_CV2 = "예전 방식(OpenCV)으로"  # 파이프 게이트도 음성 (색이 걸린 창의 H.264)
 DRAG_B_MAX_PIXELS = 1920 * 1080  # 와이프 중 슬라이더 드래그: B의 화소 수가 이 이하면 끄는 동안에도 B를 A와 같은 장으로 읽음(_drag_wipe_b — 사용자 결정 2026-11-20)
+# 드래그 미리보기(_quick_preview_seek)의 예외 기록 머리 — 기록용(ui_text 아님). 드래그 한 번에 첫 예외만 `<머리>: <종류>: <글>` + 트레이스백,
+# 뒤의 것은 세었다가 놓을 때(또는 다음 드래그를 누를 때) `<머리> … 같은 드래그에서 n번 더` (_note_drag_preview_failure·_flush_drag_preview_failures)
+DRAG_PREVIEW_FAILED_LOG = "[탐색] 드래그 미리보기 실패 — 그림이 갱신되지 않음"
 
 
 def measurement_line(frames, elapsed, native, wipe, display, name, max_gap=0.0, stalls=0):
@@ -1224,8 +1227,23 @@ class PlayerPlaybackMixin:
                 self._ultra_fast_ui_update(target_frame_idx, total_frames)
                 
         except Exception as e:
-            # 오류 발생 시 무시하고 계속 진행
-            pass
+            # 이 이벤트는 건너뜀(화면 동작은 예전 그대로 — 슬롯 밖으로 내보내면 소스 실행이 abort) — 단 삼키지 않고 기록에 (창은 띄우지 않음)
+            self._note_drag_preview_failure(e)
+
+    def _note_drag_preview_failure(self, exc):
+        """(_quick_preview_seek의 except 안에서) 드래그 한 번에 첫 예외는 기록(stderr)에 머리 한 줄 + 트레이스백 전문, 그 뒤의 것은 세기만 —
+        드래그 이벤트마다 쏟아지지 않게. 센 것은 _flush_drag_preview_failures가 놓을 때·다음 드래그를 누를 때 한 줄로."""
+        if self._drag_preview_failures == 0:
+            print(f"{DRAG_PREVIEW_FAILED_LOG}: {type(exc).__name__}: {exc}", file=sys.stderr, flush=True)
+            traceback.print_exc()
+        self._drag_preview_failures += 1
+
+    def _flush_drag_preview_failures(self):
+        """(메인 슬라이더를 놓을 때·누를 때) 이 드래그에서 첫 예외 뒤에 더 난 예외가 있으면 `… 같은 드래그에서 n번 더` 한 줄, 세기를 0으로."""
+        more = self._drag_preview_failures - 1
+        if more > 0:
+            print(f"{DRAG_PREVIEW_FAILED_LOG} … 같은 드래그에서 {more}번 더", file=sys.stderr, flush=True)
+        self._drag_preview_failures = 0
 
     def _ultra_fast_ui_update(self, frame_idx, total_frames):
         """초고속 UI 업데이트 - 드래그 중 전용"""
@@ -1656,6 +1674,7 @@ class PlayerPlaybackMixin:
             self.update_frame()
 
     def sync_audio_on_release(self):
+        self._flush_drag_preview_failures()  # 이 드래그의 미리보기 실패 수 (있으면 한 줄)
         if self.cap_a:
             # 드래그 표지 해제(on_overlay_slider_released와 같음): 드래그 미리보기가 슬라이더 값을 blockSignals로 먼저 써 두면 놓을 때
             # valueChanged가 안 와 on_slider_value_changed의 해제가 안 걸려 True로 남음 — 아래 이동이 와이프 B를 다시 그리도록 맨 앞에서

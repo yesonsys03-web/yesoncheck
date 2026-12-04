@@ -598,6 +598,7 @@ class NativeVTCapture:
         self._fast_seek = "off"  # 부품이 없을 때의 상태: "off" | "failed"
         self._after_fetch = False  # 바로 앞의 이동이 부품이었고 스트림을 아직 다시 맞추지 않음 (이어 읽기 → 리더를 K = 0으로)
         self._prep_cancel = None  # 예약한 미리 띄우기의 취소 표지 (threading.Event)
+        self._failed_noted = False  # start_fast_seek가 '앞서 실패한 파일이라 다시 쓰지 않음'을 이 캡처에서 기록했는가 (캡처마다 한 번)
         self._policy = "reader"  # 부품 정책 ("fetch"·"mixed"·"reader") — route에 넘김; start_fast_seek가 그때의 표(policy_for(codec))로 정함
         self._set_from = None  # 마지막 set 바로 앞의 위치(get(POS_FRAMES) 값) — 그 read의 '마지막으로 보인 번호' = 이것 − 1 (섞기 정책)
         self._forward_run = 0  # 연달아 마지막으로 보인 번호보다 앞으로 간 명시 목표 수 (섞기 정책 — route의 forward_run)
@@ -663,6 +664,9 @@ class NativeVTCapture:
             if self._session is None or self._fetcher is not None:
                 return
         if mac_fast_seek.has_failed(self._path):
+            if not self._failed_noted:  # 메뉴를 껐다 켜도 다시 시도하지 않는다는 것을 기록에 (캡처마다 한 번)
+                self._failed_noted = True
+                print(f"{mac_fast_seek.LOG_PREFIX} 이 파일은 앞서 빠른 탐색에 실패해 이 창에서는 다시 쓰지 않음: {name}", flush=True)
             return
         self._policy = mac_fast_seek.policy_for(self.codec)  # 부품 없이 read는 어느 정책이든 지금 규칙 (route — fetcher_ready 거짓)
         with self._lock:
@@ -787,7 +791,8 @@ class NativeVTCapture:
 
     def _schedule_prep(self, n):
         """(read 안) 미리 띄우기 예약: 앞 예약을 취소하고, PREP_QUIET_S 동안 새 부품 이동이 없으면 리더를 n에 띄우는 짧은 데몬 스레드
-        (캡처를 weakref로만 쥠)."""
+        (캡처를 weakref로만 쥠). 스레드를 띄우지 못하면(RuntimeError: can't start new thread 등) read 밖으로 내지 않고 기록 + 트레이스백,
+        예약을 지움(시작 못 한 표지가 남지 않게) — 미리 띄우기 없이 계속(다음 이어 읽기는 지금 길의 재시작)."""
         cancel = threading.Event()
         with self._lock:
             if self._session is None or self._fetcher is None:
@@ -795,7 +800,14 @@ class NativeVTCapture:
             old, self._prep_cancel = self._prep_cancel, cancel
         if old is not None:
             old.set()
-        threading.Thread(target=_prep_main, args=(weakref.ref(self), n, cancel), name=f"{NATIVE_PREP_THREAD}-{n}", daemon=True).start()
+        try:
+            threading.Thread(target=_prep_main, args=(weakref.ref(self), n, cancel), name=f"{NATIVE_PREP_THREAD}-{n}", daemon=True).start()
+        except Exception:
+            with self._lock:
+                if self._prep_cancel is cancel:
+                    self._prep_cancel = None
+            print(f"{mac_fast_seek.LOG_PREFIX} 리더를 {n}번에 미리 띄울 스레드를 시작하지 못했습니다(미리 띄우기 없이 계속) — {self._path}\n"
+                  f"{traceback.format_exc().rstrip()}", file=sys.stderr, flush=True)
 
     def _prep(self, n, cancel):
         """(미리 띄우기 스레드) _seek_mutex 아래에서 아직 n에 서 있고(취소 안 됨·pos == n·set만 한 목표 없음) n이 끝 자리가 아니고 스트림이

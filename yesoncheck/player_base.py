@@ -185,6 +185,7 @@ class VideoPlayerBase(PlayerHoverThumbsMixin, PlayerColorMixin, PlayerFastSeekMi
         self.last_drag_update = 0
         self.drag_update_interval = 30  # 30ms로 단축 (33fps)
         self.is_dragging = False
+        self._drag_preview_failures = 0  # 이 드래그에서 미리보기(_quick_preview_seek)가 낸 예외 수 — 기록만 (player_playback)
         
         # 고급스러운 메인 윈도우 스타일 적용
         self.setStyleSheet(DARK_STYLESHEET)
@@ -502,6 +503,7 @@ class VideoPlayerBase(PlayerHoverThumbsMixin, PlayerColorMixin, PlayerFastSeekMi
         self.positionScroll.valueChanged.connect(self.on_slider_value_changed)  # 드래그 완료 시
         self.positionScroll.sliderMoved.connect(self.on_slider_moved)  # 드래그 중 실시간 업데이트
         self.positionScroll.sliderReleased.connect(self.sync_audio_on_release)
+        self.positionScroll.sliderPressed.connect(self._flush_drag_preview_failures)  # 새 드래그 — 앞 드래그의 미리보기 실패 수를 먼저 (기록만)
         
         # 도구 패널(뷰어 오른쪽 — 주석·OCR): 위에서 만든 OCR 위젯과 주석 위젯을 두 쪽으로 (player_tools). 예전의 가운데 열
         # (Open Video A/B·접는 상자 넷·와이프 단추·선택 재생 단추·작품 콤보)은 없앰 — 와이프는 재생 줄의 토글, 작품 고르기와

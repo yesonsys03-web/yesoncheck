@@ -190,7 +190,10 @@ def drag_and_count_precise(player, monkeypatch):
 @pytest.mark.parametrize("on", [True, False])
 def test_fast_limits_keep_the_precise_path_idle_during_drag(fake_native_player, monkeypatch, on):
     """진짜 QSlider 드래그: 빠른 캡처는 끄는 동안 _precise_seek 0번(미리보기 길이 모든 이벤트를 그림 — 정밀 길은 놓을 때만),
-    30ms·5장이면 문턱에 걸린 이벤트가 정밀 길로 감(이벤트를 30ms 안에 잇달아 보내므로 여러 번)."""
+    30ms·5장이면 문턱에 걸린 이벤트가 정밀 길로 감(여러 번). 놓은 뒤 그려진 프레임 = 슬라이더 값의 프레임(두 갈래 모두).
+
+    시계는 고정(끝 검토 B3): 드래그 간격 판단(on_slider_moved의 QDateTime.currentMSecsSinceEpoch)이 늘 같은 값을 보게 해 '이벤트가 30ms 안에
+    도착'에 기대지 않음 — 첫 이벤트 뒤의 이벤트는 모두 30ms 문턱 안(끔 갈래), 0ms 문턱은 늘 통과(켬 갈래)."""
     rig = fake_native_player(viewport="raster")
     as_native(rig.cap_a)
     if on:
@@ -200,9 +203,15 @@ def test_fast_limits_keep_the_precise_path_idle_during_drag(fake_native_player, 
     player.show()
     QTest.qWaitForWindowExposed(player)
     QApplication.processEvents()
+    frozen = QDateTime.currentMSecsSinceEpoch()
+    monkeypatch.setattr(player_playback, "QDateTime", SimpleNamespace(currentMSecsSinceEpoch=lambda: frozen))
+    player.last_drag_update = 0
 
-    during, _at_release = drag_and_count_precise(player, monkeypatch)
+    during, at_release = drag_and_count_precise(player, monkeypatch)
     if on:
-        assert during == 0
+        assert during == 0 and at_release <= 1
     else:
         assert during > 0
+    shown = player._hover_main_frame(player.positionScroll.value(), TOTAL - 1)
+    assert player.frame_a is rig.cap_a.frames[shown]
+    assert int(rig.cap_a.get(POS)) == shown + 1
