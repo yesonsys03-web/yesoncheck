@@ -28,7 +28,7 @@ class Release:
 
 
 RELEASES = (
-    Release("2.3.0", "2026-12-04",
+    Release("2.3.0", "2026-12-05",
             "Mac에서 ProRes와 H.264 영상이 QuickTime Player와 같은 색으로 보이고, ProRes와 1080p H.264는 슬라이더를 끌 때가 "
             "QuickTime Player 수준으로 빨라졌습니다. "
             "Mac 재생이 CPU를 덜 쓰고, 반복 재생에서 소리가 빠지던 문제를 고쳤습니다. Windows는 바뀐 것이 없습니다.",

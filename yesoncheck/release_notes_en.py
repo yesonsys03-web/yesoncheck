@@ -7,7 +7,7 @@ entry for entry (no Qt). The deploy notes (GitHub Release, update banner) still 
 from yesoncheck.release_notes import Release
 
 RELEASES = (
-    Release("2.3.0", "2026-12-04",
+    Release("2.3.0", "2026-12-05",
             "On a Mac, ProRes and H.264 videos now show the same colors as QuickTime Player, and dragging the slider on ProRes and "
             "1080p H.264 is now about as fast as in QuickTime Player. Mac playback uses less CPU, and sound no longer drops out during loop playback. Nothing has changed "
             "on Windows.",
