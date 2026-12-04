@@ -1191,10 +1191,22 @@ def test_short_item_threshold_scales_with_its_length(qapp, silent, tiny_clip, av
         spin_until(qapp, lambda: silent.position() == position, timeout=10)
         capsys.readouterr()
         assert silent.state() == QMediaPlayer.PlayingState
+        # 알림이 '앱 명령 창'(COMMAND_WINDOW_S 1초) 안에 오게 고정 — 느린 CI 러너에서 위 옮기기가 1초를 넘기면 창이 지나 다시 재생하지 않고
+        # (제품은 맞게 동작), 이 시험이 보려는 위치 경계와 무관하게 실패했음(2026-12-05 Apple Silicon — 위치 100에서 기록 없음)
+        silent._command_at = time.monotonic()
         _post_end(avf, silent._player.currentItem())
-        spin(qapp, 0.03)
-        out = capsys.readouterr().out
+        out = _out_until(qapp, capsys, RESUMED, 3.0 if resumes else 0.3)  # 알림은 메인 큐로 옴 — 0.03초 고정 대신 보일 때까지
         assert (RESUMED in out) is resumes, (position, duration, out)
         silent.pause()
+
+
+def _out_until(qapp, capsys, text, seconds):
+    """seconds초까지 이벤트를 돌리며 stdout을 모음 — text가 보이면 바로 돌려줌(없음을 볼 때는 seconds를 다 기다림)."""
+    out, end = "", time.monotonic() + seconds
+    while True:
+        spin(qapp, 0.03)
+        out += capsys.readouterr().out
+        if text in out or time.monotonic() >= end:
+            return out
 
 
