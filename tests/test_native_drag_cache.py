@@ -205,3 +205,53 @@ def test_reading_on_while_holding_many_frames_keeps_numbers():
         finally:
             held = None
             cap.release()
+
+
+# ---------------------------------------------------------------- 캡처의 링 (뒤로 재시작 미리 채우기) — 코덱별
+
+def test_keep_behind_by_codec_and_bytes():
+    """링 깊이(= 뒤로 재시작이 미리 채우는 장수): ProRes는 크기와 상관없이 NATIVE_KEEP_BEHIND(8) 그대로, H.264는 표면 바이트 한도
+    NATIVE_H264_KEEP_BEHIND_BYTES(512MiB — 덧붙임의 '링은 64장·512MiB 중 작은 쪽까지') 안에서 최대 NATIVE_H264_KEEP_BEHIND_MAX(24)장 —
+    1080p 24장(199MB), 4K 16장(531MB), 8장 아래로는 내리지 않음.
+
+    깨지는 변경: 코덱을 보지 않음(ProRes도 24 — 4K 4444 링 800MB) / 바이트 한도 없음(4K H.264 24장 = 796MB)."""
+    from yesoncheck.mac_native_source import NATIVE_KEEP_BEHIND, keep_behind_for
+
+    assert NATIVE_KEEP_BEHIND == 8
+    for size in ((320, 180), (1920, 1080), (3840, 2160)):
+        assert keep_behind_for("prores", *size) == 8
+        assert keep_behind_for(None, *size) == 8
+    assert keep_behind_for("h264", 320, 180) == 24
+    assert keep_behind_for("h264", 1920, 1080) == 24
+    assert keep_behind_for("h264", 3840, 2160) == 16
+    assert keep_behind_for("h264", 7680, 4320) == 8
+
+
+def test_h264_backward_drag_restarts_once_per_keep_behind():
+    """진짜 AVFoundation(번호 H.264 200장, GOP 48): 11장씩 뒤로 끄는 드래그 — 뒤로 재시작이 목표 24장 앞에서 띄워 그 장들을 링에 두므로
+    재시작은 세 칸에 한 번(8장이면 칸마다), 모든 번호가 그림 번호와 같음.
+
+    깨지는 변경: H.264도 링 8장(칸마다 재시작 — 진짜 앱에서 칸당 0.22~0.30초)."""
+    pytest.importorskip("AVFoundation", reason="PyObjC 없음 — 진짜 네이티브 캡처 시험은 Mac lock을 설치한 환경에서")
+    import tempfile
+
+    from yesoncheck.mac_native_source import NativeVTCapture
+    from yesoncheck.movie_pipe_source import probe_movie
+
+    with tempfile.TemporaryDirectory() as folder:
+        path = f"{folder}/h264_200_48.mp4"
+        prores_clips.make_numbered_h264(path, count=200, gop=48)
+        cap = NativeVTCapture(path, probe_movie(path))
+        try:
+            assert cap.keep_behind == 24
+            assert cap.set(POS, 150) and cap.read()[0]
+            base = cap.restart_count
+            for n in range(139, 0, -11):  # 139 128 117 106 95 84 73 62 51 40 29 18 7
+                assert cap.set(POS, n)
+                ok, frame = cap.read()
+                assert ok
+                assert native_surface_of(frame).index == n == prores_clips.frame_number(frame[..., :3])
+            assert cap.restart_count - base == 5, f"13칸에 재시작 {cap.restart_count - base}번 (링 24장이면 139·106·73·40·7에서 5번)"
+            assert not cap.is_dead
+        finally:
+            cap.release()

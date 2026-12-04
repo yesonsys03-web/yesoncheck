@@ -23,10 +23,10 @@ CMTime의 value/timescale을 Fraction으로 그대로(_frame_index — 프레임
 끝나면(파일이 probe보다 짧음·잘림) 조용한 EOF가 아니라 죽음 + 기록, 넘쳐도 죽음 (재시작한 리더는 시작 번호부터 세므로 기준이 저절로 맞음).
 
 탐색은 지연(lazy): set은 목표만 기록하고(0~count로 자르고 소수 버림, NaN·무한은 0), 다음 read()가 목표 n으로 — 스트림 우선(파이프와
-같은 순서): ① n == 스트림 위치(리더가 다음에 줄 번호) → 리더에서 꺼내 내줌 ② 링(최근 리더에서 꺼낸 NATIVE_KEEP_BEHIND장)에 있음 → 그
+같은 순서): ① n == 스트림 위치(리더가 다음에 줄 번호) → 리더에서 꺼내 내줌 ② 링(최근 리더에서 꺼낸 keep_behind장 — keep_behind_for)에 있음 → 그
 프레임 ③ 스트림 위치 < n ≤ 스트림 위치 + NATIVE_SEEK_FORWARD_MAX → 큐·리더에서 꺼내 버린 뒤 ①(버린 것도 링에) ④ 그 밖 → 리더 재시작:
 그 프레임 시각부터 timeRange로 새 AVAssetReader. 재시작 시작 번호 = n − K — 앞으로(n > 스트림 위치)는 K = 0(목표에서 바로 — 앞으로
-끄는 슬라이더가 느려지지 않게), 뒤로(n < 스트림 위치)는 K = min(NATIVE_KEEP_BEHIND, n)(파이프의 '뒤로 재시작 미리 채우기'와 같은 규칙,
+끄는 슬라이더가 느려지지 않게), 뒤로(n < 스트림 위치)는 K = min(keep_behind, n)(파이프의 '뒤로 재시작 미리 채우기'와 같은 규칙,
 Ruling 11 ①): 목표 8장 앞에서 띄워 그 장들을 꺼내 버리며 링에 보관하므로 이어지는 ←가 링에서 나온다 — 링은 8장 FIFO라 착지 뒤 링은
 n − 7..n이고 ←는 8번에 한 번만 재시작(스파이크는 ←마다 재시작이었음, M1 4K 43~75ms). 재시작은 링을 비운다(링은 늘 리더에서 최근 꺼낸
 연속 구간). set(count)처럼 끝 자리로의 먼 탐색은 리더를 띄우지 않고 곧바로 끝(False, None)이다. 재시작 비용(Ruling 8): 이 Mac·M1 정상
@@ -55,7 +55,8 @@ memoryview는 wrap_native에만 넘기고(뷰의 .base 사슬이 손잡이 → k
 keepalive와 수명: 손잡이의 keepalive는 _LockedBuffer(CVPixelBuffer 하나의 읽기 잠금 주인) — 이 객체가 사라질 때(참조 계수만으로, gc
 없이) CVPixelBufferUnlockBaseAddress(ReadOnly) 뒤 버퍼 참조를 놓는다. 배열은 쥐지 않는다(배열 → _SurfaceBuffer → 손잡이 → 주인 → 버퍼,
 한 방향 — 순환 없음). 캡처의 메모리(4K BGRA 33.2MB/장 — 모두 VideoToolbox의 IOSurface, 앱 RSS에는 0으로 잡힘): 선읽기 큐
-NATIVE_READAHEAD 4장 + 링 8장 + 읽기 스레드가 손에 든 1장 ≈ 13장 ≈ 430MB, 호출자가 쥔 프레임(플레이어의 frame_a 등)은 따로.
+NATIVE_READAHEAD 4장 + 링 keep_behind장(ProRes 8 — H.264는 keep_behind_for: 1080p 24·4K 16) + 읽기 스레드가 손에 든 1장 ≈ 4K ProRes 13장 ≈ 430MB,
+호출자가 쥔 프레임(플레이어의 frame_a·드래그 미리보기 캐시 — native_drag_cache)은 따로.
 
 실패 처리 (B 방식 — 스펙 §5.3, 파이프와 같은 모양): NativeCaptureError(원인·파일)는 열 때만(생성자·open_native_capture) — AVFoundation이
 못 읽는 파일, 크기가 probe와 다름, 리더를 시작하지 못함, 첫 프레임이 NATIVE_READ_TIMEOUT_S 안에 안 옴·번호가 0이 아님, PyObjC 없음.
@@ -94,6 +95,8 @@ from yesoncheck.movie_pipe_source import PLAY_LOG_PREFIX
 
 NATIVE_READAHEAD = 4  # 읽기 스레드가 미리 받아 두는 프레임 수 (4K BGRA 33.2MB/장 — 캡처당 총량은 모듈 설명)
 NATIVE_KEEP_BEHIND = 8  # 링: 리더에서 최근 꺼낸 프레임 보관 수 = 뒤로 재시작이 미리 채우는 장수 (Ruling 8·11 ①)
+NATIVE_H264_KEEP_BEHIND_MAX = 24  # H.264(long-GOP — 색이 걸린 창)의 링·뒤로 재시작 미리 채우기 장수 상한 (keep_behind_for — 과제 9, 2026-12-04)
+NATIVE_H264_KEEP_BEHIND_BYTES = 512 * 2 ** 20  # 그 링이 붙드는 표면(BGRX)의 한도 512MiB — 1080p는 장수 상한 24장(199MB)이 먼저, 4K 16장(531MB)
 NATIVE_SEEK_FORWARD_MAX = 24  # 앞으로 이만큼까지는 큐·리더에서 꺼내 버림 (그보다 멀면 재시작)
 NATIVE_READ_TIMEOUT_S = 30.0  # read()·생성자가 빈 큐를 기다리는 한도: 넘으면 멈춘 리더(NAS hard mount 등)로 보고 실패 처리
 NATIVE_LOG_PREFIX = f"{PLAY_LOG_PREFIX} 네이티브(VideoToolbox):"  # 열기 기록 줄·도중 실패 기록의 머리 — 기록에 이 줄이 있으면 네이티브 경로
@@ -504,11 +507,24 @@ def _hardware_decode_supported(fw, codec_type):
     return bool(function(codec_type))
 
 
+def keep_behind_for(codec, width, height):
+    """링 깊이 = 뒤로 재시작이 미리 채우는 장수(K). ProRes(그리고 코덱을 모르면)는 NATIVE_KEEP_BEHIND(8) — all-intra라 재시작이 싸서(≈24ms)
+    그대로. H.264는 long-GOP라 재시작이 키프레임부터 디코드(이 Mac 1080p GOP 48·250에서 칸당 0.22~0.30초 — 슬라이더를 뒤로 끌 때 칸마다)
+    → 표면 바이트 한도 NATIVE_H264_KEEP_BEHIND_BYTES 안에서 최대 NATIVE_H264_KEEP_BEHIND_MAX장(1080p 24장 — 11장 간격으로 뒤로 끌면 세 칸에
+    한 번 재시작; 4K 16장 — 두 칸에 한 번), NATIVE_KEEP_BEHIND 아래로는 내리지 않음. 24장인 까닭: 이 Mac 1080p에서 링 24·32·48·64장의 뒤로
+    끌기(11장 간격 43칸, 창 없이)는 중앙이 모두 0ms이고 합은 4.9·5.8·4.2·4.0초로 비슷한데 최악(재시작 한 번)은 501·572·622·655ms로 늘어남."""
+    if codec != "h264":
+        return NATIVE_KEEP_BEHIND
+    by_bytes = NATIVE_H264_KEEP_BEHIND_BYTES // (width * height * 4)
+    return max(NATIVE_KEEP_BEHIND, min(NATIVE_H264_KEEP_BEHIND_MAX, by_bytes))
+
+
 class NativeVTCapture:
     """VideoToolbox(AVAssetReader) 32BGRA IOSurface 캡처 — cv2.VideoCapture 계약 (모듈 설명: 계약·번호·탐색·실패·스레드). probe:
     movie_pipe_source.MovieProbe (프레임 수·fps·크기를 파이프·cv2와 같은 출처로).
 
     생성자가 리더를 띄우고 첫 프레임이 올 때까지 기다린다(eager) — 못 열면 NativeCaptureError. 첫 프레임은 큐에 남아 첫 read()가 씀.
+    keep_behind: 링 깊이 = 뒤로 재시작이 미리 채우는 장수(keep_behind_for — ProRes 8, H.264 1080p 24).
     시험용: restart_count(열기 뒤 리더를 새로 띄운 횟수 — 탐색 ④), is_dead(도중 실패로 죽음 — release는 아님),
     hardware_decode_supported(이 코덱의 하드웨어 디코드 여부, 알 수 없으면 None)."""
 
@@ -523,11 +539,12 @@ class NativeVTCapture:
         self._fps = float(probe.avg)
         self._width = probe.width
         self._height = probe.height
+        self.keep_behind = keep_behind_for(probe.codec, probe.width, probe.height)
         self._lock = threading.Lock()
         self._session = None  # 지금 세션. None = 닫힘(release)·죽음
         self._pos = 0  # 다음에 내줄 프레임 번호
         self._stream_pos = 0  # 스트림 위치: 리더가 다음에 줄 번호 (재시작에서 시작 번호, 꺼낼 때마다 +1)
-        self._ring = collections.OrderedDict()  # 번호 → 프레임: 리더에서 최근 꺼낸 NATIVE_KEEP_BEHIND장 (연속 구간, 재시작에서 비움)
+        self._ring = collections.OrderedDict()  # 번호 → 프레임: 리더에서 최근 꺼낸 keep_behind장 (연속 구간, 재시작에서 비움)
         self._target = None  # set()이 기록한 탐색 목표 (다음 read()가 실행)
         self.restart_count = 0
         self.is_dead = False
@@ -659,7 +676,7 @@ class NativeVTCapture:
         세션 → 캡처의 세션·GC 안전망을 바꾸고 링을 비우고 스트림 위치를 start로(pos는 목표 그대로 — 미리 채우는 동안 다른 스레드의
         get(POS_FRAMES)가 목표 앞 번호를 보지 않게). → 새 세션, 또는 None (옛 리더가 멈추지 않음·새 리더를 시작하지 못해 죽음 — 알림까지
         끝냄 / 그사이 release됨). read 밖으로 예외를 내지 않는다 (B 방식)."""
-        start = target - min(NATIVE_KEEP_BEHIND if backward else 0, target)
+        start = target - min(self.keep_behind if backward else 0, target)
         old.stop()
         timeout = NATIVE_READ_TIMEOUT_S
         if not old.closed.wait(timeout):
@@ -711,7 +728,7 @@ class NativeVTCapture:
             expected = self._stream_pos
             if outcome == _FRAME and expected < self._count and value.native.index == expected:
                 self._ring[expected] = value
-                while len(self._ring) > NATIVE_KEEP_BEHIND:
+                while len(self._ring) > self.keep_behind:
                     self._ring.popitem(last=False)
                 self._stream_pos = expected + 1
                 if not deliver:
