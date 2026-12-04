@@ -16,7 +16,8 @@ FPS는 float(avg)(cv2·파이프와 같은 출처 — AVFoundation의 nominalFra
 속성은 0.0. release한 캡처·죽은 캡처는 isOpened False, read (False, None), get 0.0, set False. 파이프와 달리 내주는 프레임은 새 복사본이
 아니라 읽기 전용 원본이다 — 링에서 다시 내줄 때도 같은 객체(쓰기는 ValueError라 호출자가 고칠 수 없음).
 
-번호: 프레임 번호는 받은 순서가 아니라 PTS에서 — round((PTS − 트랙 시작) × r), r은 probe의 정확한 분수 r_frame_rate이고 뺄셈·곱셈은
+번호: 프레임 번호는 받은 순서가 아니라 PTS에서 — round((PTS − 트랙 시작) × r)(트랙 시작 = 0번 그림의 시각 — 영상이 늦게 시작하는
+파일(빈 첫 편집)은 첫 비어 있지 않은 segment의 시작, _Movie), r은 probe의 정확한 분수 r_frame_rate이고 뺄셈·곱셈은
 CMTime의 value/timescale을 Fraction으로 그대로(_frame_index — 프레임마다 따로 계산하므로 쌓이는 오차가 없고, 시간 단위가 600처럼 PTS를
 반올림해 둔 파일도 ±0.5틱이 반올림 안에 듦). 리더가 주는 번호는 시작 번호부터 +1씩 빈틈 없이 이어져야 하고 어긋나면(빠짐·겹침·넘침)
 죽음 — 번호를 믿을 수 없는 프레임을 내주지 않는다. EOF 불변식: 정상 끝은 '받은 장 수 == nb_frames'에서 리더가 끝났을 때뿐이다 — 일찍
@@ -263,9 +264,19 @@ class _Movie:
             size = self.track.naturalSize()
             self.width, self.height = int(size.width), int(size.height)
             start = self.track.timeRange().start
+            segments = self.track.segments() or ()
+            # 영상이 늦게 시작하는 파일(빈 첫 편집 — 예: 소리는 0초, 영상은 0.5초부터): timeRange는 빈 편집의 시작(0)이라 번호의 바탕이
+            # 아님 — 0번 그림의 시각은 첫 비어 있지 않은 segment의 시작. 처음부터 여는 리더도 그 시각부터(_start_reader — 빈 편집
+            # 자리에 리더가 PTS 0으로 한 장을 더 내줌). 첫 segment가 비어 있지 않은 파일은 예전 값 그대로.
+            self.starts_late = len(segments) > 0 and bool(segments[0].isEmpty())
+            if self.starts_late:
+                filled = [segment for segment in segments if not segment.isEmpty()]
+                if not filled:
+                    raise RuntimeError("영상 트랙의 segment가 모두 비어 있습니다 (그림이 없는 트랙)")
+                start = filled[0].timeMapping().target.start
             if not _valid_time(CM, start):
                 raise RuntimeError(f"영상 트랙의 시작 시각이 유효하지 않습니다: {start}")
-            self.start_time = start  # CMTime — 탐색 시각의 바탕
+            self.start_time = start  # CMTime — 탐색 시각의 바탕 (0번 그림의 시각)
             self.start = Fraction(start.value, start.timescale)  # 초 — 번호 계산의 바탕
             descriptions = self.track.formatDescriptions()
             if not descriptions:
@@ -287,7 +298,7 @@ class _Movie:
 
 def _start_reader(fw, movie, start_index):
     """새 AVAssetReader + 트랙 출력(32BGRA, IOSurface, alwaysCopiesSampleData=False — 리더가 버퍼를 복사하지 않음) → (리더, 출력).
-    start_index > 0이면 그 프레임 시각부터 끝까지(timeRange). 만들지 못하면 RuntimeError (리더 상태·오류 글 그대로)."""
+    start_index > 0이면(영상이 늦게 시작하는 파일은 0도) 그 프레임 시각부터 끝까지(timeRange). 만들지 못하면 RuntimeError (리더 상태·오류 글 그대로)."""
     AVF, CM, Q = fw.AVFoundation, fw.CoreMedia, fw.Quartz  # noqa: N806
     with fw.objc.autorelease_pool():
         reader, error = AVF.AVAssetReader.assetReaderWithAsset_error_(movie.asset, None)
@@ -299,7 +310,7 @@ def _start_reader(fw, movie, start_index):
         if not reader.canAddOutput_(output):
             raise RuntimeError("AVAssetReader가 트랙 출력을 받지 않습니다")
         reader.addOutput_(output)
-        if start_index > 0:
+        if start_index > 0 or movie.starts_late:
             reader.setTimeRange_(CM.CMTimeRangeMake(movie.time_of(start_index), CM.kCMTimePositiveInfinity))
         if not reader.startReading():
             raise RuntimeError(f"AVAssetReader startReading 실패 ({start_index}번 프레임부터): {_reader_state(reader)}")

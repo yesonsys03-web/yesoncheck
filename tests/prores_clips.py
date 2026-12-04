@@ -459,6 +459,20 @@ def make_numbered_h264(path, count=200, gop=12, fps="24"):
     _verify_numbered(path, count)
 
 
+def make_late_start(path, delay_s):
+    """영상 트랙이 delay_s초 늦게 시작하는 ProRes 번호 클립(422 HQ 120장 24fps) — 영상만 -itsoffset, 소리 트랙은 0부터라 mov의 영상
+    편집 목록이 '빈 첫 편집(delay_s초) + 영상'이 됨(make_voff와 같은 명령, 늦음만 인자). ffprobe 영상 start_time = delay_s."""
+    _encode_numbered(path, itsoffset=delay_s, audio=True)
+
+
+def make_late_start_h264(path, delay_s, count=120, gop=12):
+    """make_late_start의 H.264판 — 번호 H.264(make_numbered_h264와 같은 인코드 인자)를 영상만 -itsoffset delay_s, 소리 트랙은 0부터."""
+    run_ffmpeg(["-itsoffset", str(delay_s), "-f", "rawvideo", "-pix_fmt", "yuv420p", "-s", f"{WIDTH}x{HEIGHT}", "-framerate", "24",
+                "-i", "pipe:0", "-f", "lavfi", "-i", f"sine=frequency=440:duration={AUDIO_SECONDS}", "-map", "0:v:0", "-map", "1:a:0",
+                "-c:v", "libx264", "-pix_fmt", "yuv420p", "-g", str(gop), "-keyint_min", str(gop), "-sc_threshold", "0", "-c:a", "aac", path],
+               "영상이 늦게 시작하는 번호 H.264 클립 인코드", stdin_bytes=_numbered_raw(count, "yuv420p"))
+
+
 def make_vfr_h264(path):
     """가변 프레임 레이트 H.264 (게이트 음성용) — 10장마다 한 프레임이 2배 길이로 머묾 (인코더 시간 단위가 1/24라 정수 프레임 간격)."""
     run_ffmpeg(["-f", "rawvideo", "-pix_fmt", "yuv420p", "-s", f"{WIDTH}x{HEIGHT}", "-framerate", "24", "-i", "pipe:0",

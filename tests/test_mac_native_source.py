@@ -929,3 +929,66 @@ def test_color_slot_h264_asks_the_process_gain(monkeypatch, clip30):
         assert native_surface_of(frame).color._probe is not None
     finally:
         cap.release()
+
+
+# ---------------------------------------------------------------- 영상 트랙이 늦게 시작하는 파일 (빈 첫 편집 — 2026-12-04)
+
+LATE_START_S = 0.5  # 영상이 0.5초 뒤에 시작 (스파이크가 재현한 파일과 같은 늦음)
+
+
+@pytest.fixture(scope="session")
+def late_clips(tmp_path_factory):
+    """영상 트랙이 LATE_START_S초 늦게 시작하는 번호 클립 120장 — 코덱("prores"·"h264")마다 하나 (경로를 돌려주는 함수)."""
+    made = {}
+
+    def clip(codec):
+        if codec not in made:
+            path = str(tmp_path_factory.mktemp("native_late") / f"late_{codec}.mov")
+            make = prores_clips.make_late_start if codec == "prores" else prores_clips.make_late_start_h264
+            make(path, LATE_START_S)
+            made[codec] = path
+        return made[codec]
+    return clip
+
+
+@pytest.mark.parametrize("codec", ["prores", "h264"])
+def test_late_start_track_reads_every_frame_with_its_drawn_number(late_clips, codec):
+    """영상 트랙이 늦게 시작하는 파일(빈 첫 편집)을 처음부터 끝까지 — 죽지 않고 그린 번호 == 손잡이 번호 == n == cv2 번호,
+    FRAME_COUNT == 실제 장수, 끝은 (False, None). v2.2.1까지는 둘째 장에서 죽었음('PTS에서 계산한 번호 12가 기대 번호 1와 다릅니다').
+
+    깨지는 변경: 번호의 바탕을 track.timeRange().start(빈 편집의 시작 0)로 둠 / 처음부터 여는 리더가 빈 편집 자리에 내주는 장(PTS 0)을
+    받음 — 그 장의 번호가 바탕 앞(음수)이라 열기가 실패하거나 다음 장에서 번호가 어긋나 죽음."""
+    path = late_clips(codec)
+    probe = probe_movie(path)
+    assert probe.codec == codec and probe.video_start == LATE_START_S and probe.format_start == 0.0, probe
+    assert native_ineligible_reason(probe, ("h264",)) is None, "네이티브 게이트가 받는 파일이어야 이 시험이 뜻이 있음"
+    cv2_numbers = [prores_clips.frame_number(f) for f in prores_clips.read_all_frames(path)]
+    cap = NativeVTCapture(path, probe)
+    try:
+        numbers = [number_of(f) for f in read_until_false(cap)]
+        assert not cap.is_dead and cap.isOpened()
+        assert cap.read() == (False, None) and cap.get(POS) == float(probe.nb_frames)
+        assert cap.get(cv2.CAP_PROP_FRAME_COUNT) == float(len(numbers))
+    finally:
+        cap.release()
+    assert numbers == cv2_numbers == list(range(probe.nb_frames)) and probe.nb_frames == 120
+
+
+@pytest.mark.parametrize("codec", ["prores", "h264"])
+def test_late_start_track_seeks_land_on_their_drawn_numbers(late_clips, codec):
+    """늦게 시작하는 파일의 먼 탐색(고정 시드 30곳 — 재시작 시각 time_of도 같은 바탕) + 이어진 ← 12번(링을 넘김) + → 12번 — 모두 그 번호의 그림.
+
+    깨지는 변경: 탐색 시각(time_of)이 번호(index_of)와 다른 바탕 — 재시작이 늦음만큼(12장) 어긋난 자리에 착지해 번호 검사에서 죽음."""
+    path = late_clips(codec)
+    cap = open_capture(path)
+    rng = random.Random(20261204)
+    try:
+        for n in [rng.randrange(120) for _ in range(30)] + [0, 119]:
+            assert seek_read(cap, n) == n
+        for n in range(80, 68, -1):
+            assert seek_read(cap, n) == n
+        for n in range(69, 81):
+            assert seek_read(cap, n) == n
+        assert not cap.is_dead
+    finally:
+        cap.release()
