@@ -112,9 +112,10 @@ sys.exit(code)
 '''
 
 
-def run_child(tmp_path, scenario):
+def run_child(tmp_path, scenario, child=CHILD):
+    """child(자식 스크립트 글 — 기본은 이 모듈의 CHILD)를 격리 환경에서 `<스크립트> ROOT scenario`로 돌림 — tests/test_native_exit_threads도 씀."""
     script = tmp_path / "exit_child.py"
-    script.write_text(CHILD, encoding="utf-8")
+    script.write_text(child, encoding="utf-8")
     home = tmp_path / "home"
     config = tmp_path / "share" / ".yesoncheck"
     instances = tmp_path / "instances"

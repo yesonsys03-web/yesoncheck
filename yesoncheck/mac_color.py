@@ -218,6 +218,8 @@ class LutCache:
         self._generation = 0  # clear()가 올림 — 지워진 뒤 끝나는 옛 미리 만들기가 새 상태를 건드리지 않게
         self._thread: threading.Thread | None = None  # 지금(또는 마지막) 미리 만들기 스레드
         self._detached: set = set()  # clear()가 떼어 낸 채 아직 도는 스레드 — 이들의 put은 새 캐시에 넣지 않음
+        # 띄운 미리 만들기 스레드 전부(떼어 낸 것·after를 도는 것 포함 — 끝난 것은 다음 start_prebuild가 걸러 냄): 앱이 끝날 때 join_prebuild가 기다림
+        self._started: list = []
         self._error: BaseException | None = None
         self._error_pending = False  # 실패를 아직 get이 내보내지 않음
 
@@ -279,6 +281,7 @@ class LutCache:
             generation, done = self._generation, self._done
             thread = self._thread = threading.Thread(
                 target=self._run_prebuild, args=(job, generation, done, after), name=PREBUILD_THREAD_NAME, daemon=True)
+            self._started = [old for old in self._started if old.is_alive()] + [thread]
         try:
             thread.start()
         except BaseException:
@@ -305,6 +308,18 @@ class LutCache:
             after()  # done 뒤 — get은 이것을 기다리지 않음
         except BaseException as error:  # 스레드 밖으로 내보내지 않음 — 크게 기록만
             sys.stderr.write(PREBUILD_AFTER_FAILED_LOG + "\n" + "".join(traceback.format_exception(error)))
+
+    def join_prebuild(self, timeout_s: float) -> list[str]:
+        """(앱이 끝날 때 — app.finish_native_threads) 띄운 미리 만들기 스레드(지금 것·clear()가 떼어 낸 것)가 after(디코더 미리 깨우기·H.264 배율)까지
+        끝나기를 모두 합쳐 timeout_s초까지 기다리고, 그래도 살아 있는 스레드의 이름을 돌려줌(없으면 빈 목록). 인터프리터 정리가 시작된 뒤 이 스레드가
+        PyObjC 호출 안에서 파이썬으로 되돌아오면 프로세스가 죽음(libdispatch abort — app.finish_native_threads)."""
+        deadline = time.monotonic() + timeout_s
+        with self._lock:
+            threads = list(self._started)
+        for thread in threads:
+            if thread.is_alive():
+                thread.join(max(0.0, deadline - time.monotonic()))
+        return [thread.name for thread in threads if thread.is_alive()]
 
     def clear(self) -> None:
         """사전·실패 기록을 비움. 도는 미리 만들기가 있으면 기다리지 않고 떼어 냄 — 그 스레드는 끝나도 이 캐시를 바꾸지 않고, 기다리던 get은 풀린다."""

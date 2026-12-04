@@ -530,6 +530,38 @@ def finish_released_workers(timeout_s):
     os._exit(0)
 
 
+NATIVE_EXIT_WAIT_S = 10.0  # (Mac) 끝날 때 PyObjC 일을 하는 뒤 스레드를 기다리는 한도(초) — 넘으면 기록 뒤 강제 종료 (finish_native_threads)
+NATIVE_WAIT_LOG_S = 0.2  # 기다린 시간이 이보다 길면 기록 한 줄 — 조용히 늦어지지 않게
+
+
+def finish_native_threads(timeout_s):
+    """(Mac) launch가 돌아가기 전에(= 인터프리터 정리 전에) PyObjC 일을 하는 뒤 스레드가 끝나기를 모두 합쳐 timeout_s초까지 기다림:
+    LUT 미리 만들기 스레드(→ 디코더 미리 깨우기 → H.264 배율 — mac_color.LUTS.join_prebuild) 다음 네이티브 캡처의 읽기·미리 띄우기 스레드
+    (mac_native_source.join_background_threads — 그 모듈이 이미 불려 있을 때만; 여기서 import하지 않음). 그래도 남으면 기록 + flush 뒤 os._exit(0).
+
+    왜(2026-12-04 — 배포 전 CI의 종료 코드 −4): 정리(Py_FinalizeEx)가 시작된 뒤 데몬 스레드가 PyObjC 호출 안에서 파이썬으로 되돌아오면
+    (예: startReading → VTDecompressionSessionCreate가 dispatch_sync 블록 안에서 PyObjC가 감싼 파이썬 값을 읽음) CPython이 그 스레드를
+    pthread_exit로 끝내고 libdispatch가 'Premature thread exit while a dispatch queue is running'으로 프로세스를 죽임. 한도를 넘겨 그대로
+    정리에 들어가면 같은 충돌이라 finish_released_workers처럼 드러나게(기록) 강제 종료. macOS가 아니면 아무것도 안 함."""
+    if sys.platform != "darwin":
+        return
+    started = time.monotonic()
+    still_running = mac_color.LUTS.join_prebuild(timeout_s)
+    native = sys.modules.get("yesoncheck.mac_native_source")  # 네이티브를 안 쓴 창은 그 모듈이 불리지 않음 — 불러오지 않음
+    if native is not None:
+        still_running += native.join_background_threads(max(0.0, timeout_s - (time.monotonic() - started)))
+    if not still_running:
+        waited = time.monotonic() - started
+        if waited > NATIVE_WAIT_LOG_S:
+            print(f"[닫기] 네이티브 작업 스레드를 기다림: {waited:.2f}초", flush=True)
+        return
+    print(f"[닫기] 네이티브 작업 스레드 {len(still_running)}개가 {timeout_s:g}초 안에 끝나지 않아 강제로 종료합니다: "
+          f"{', '.join(still_running)}", flush=True)
+    sys.stdout.flush()
+    sys.stderr.flush()  # 빌드 앱은 stdout·stderr가 로그 파일 (setup_app_logging)
+    os._exit(0)
+
+
 def release_windows_before_app(app, router, windows):
     """exec_()가 끝난 뒤, launch가 돌아가기 전에: 앱 전체 이벤트 필터(router — Mac만 걸려 있음)를 떼고 창들을 바로 지움.
 
@@ -673,6 +705,9 @@ def launch(argv=None):
         # 창을 닫을 때 끝나지 않아 붙잡아 둔 작업(예: TensorFlow 추론 중인 애니매틱2)을 EXIT_WAIT_S초까지 기다림
         # (넘으면 로그를 남기고 강제 종료 — 실행 중인 QThread가 파이썬 종료 중에 파괴되면 앱이 오류로 죽음)
         finish_released_workers(EXIT_WAIT_S)
+        # (Mac) PyObjC 일을 하는 뒤 스레드(LUT 미리 만들기 → 디코더 미리 깨우기, 네이티브 캡처의 읽기·미리 띄우기)도 NATIVE_EXIT_WAIT_S초까지 —
+        # 창의 캡처는 닫을 때 이미 release됨. 살아 있는 채 인터프리터 정리에 들어가면 libdispatch가 프로세스를 죽임 (finish_native_threads)
+        finish_native_threads(NATIVE_EXIT_WAIT_S)
         # QApplication(파이썬 래퍼)이 풀리기 전에 앱 전체 이벤트 필터를 떼고 창을 먼저 지움 — 종료 때의 간헐 세그폴트
         release_windows_before_app(app, router, (player, splash))
         return code
