@@ -1086,7 +1086,7 @@ class PlayerPlaybackMixin:
             # OCR 검토 창이 열려있을 때는 업데이트 간격을 3배로 늘림
             drag_update_interval = self.drag_update_interval * 3
         else:
-            drag_update_interval = self.drag_update_interval
+            drag_update_interval = self._drag_limits()[0]  # 빠른 탐색이 켜진 네이티브 캡처는 0ms, 그 밖은 drag_update_interval (player_fast_seek)
 
         # 드래그 중 업데이트 빈도 제어
         current_time = QDateTime.currentMSecsSinceEpoch()
@@ -1182,13 +1182,13 @@ class PlayerPlaybackMixin:
                 self._ultra_fast_ui_update(target_frame_idx, total_frames)
                 return
             
-            # 2. 가까운 프레임은 건너뜀 (문턱 frame_skip_threshold — 고정 5)
+            # 2. 가까운 프레임은 건너뜀 (문턱 _drag_limits()[1] — 빠른 탐색이 켜진 네이티브 캡처는 1, 그 밖은 frame_skip_threshold 5)
             current_pos = int(self.cap_a.get(cv2.CAP_PROP_POS_FRAMES)) - 1
             if current_pos < 0:
                 current_pos = 0
-            
-            # 스킵 임계값 (고정 — Settings의 4K 성능 모드는 2026-11-12에 뺌)
-            skip_threshold = self.frame_skip_threshold
+
+            # 스킵 임계값 (Settings의 4K 성능 모드는 2026-11-12에 뺌)
+            skip_threshold = self._drag_limits()[1]
             if abs(target_frame_idx - current_pos) < skip_threshold:
                 return
             
@@ -2131,10 +2131,18 @@ class PlayerPlaybackMixin:
         widget = self.videoWidget
         if not (self.cap_b and widget.wipeEnabled and (widget.wipe_enabled_x or widget.wipe_enabled_y)):
             return None
-        pixels = int(self.cap_b.get(cv2.CAP_PROP_FRAME_WIDTH)) * int(self.cap_b.get(cv2.CAP_PROP_FRAME_HEIGHT))
-        if 0 < pixels <= DRAG_B_MAX_PIXELS and (self.frame_b is None or int(self.cap_b.get(cv2.CAP_PROP_POS_FRAMES)) - 1 != frame_idx):
+        if self._drag_reads_b() and (self.frame_b is None or int(self.cap_b.get(cv2.CAP_PROP_POS_FRAMES)) - 1 != frame_idx):
             self._read_wipe_b(frame_idx, quick=True)
         return self.frame_b
+
+    def _drag_reads_b(self):
+        """끄는 동안 B도 A와 같은 장으로 읽는가 (_drag_wipe_b의 조건 — 드래그 문턱 _drag_limits도 씀): B가 있고 와이프 축이 켜져 있고
+        B의 화소 수가 0보다 크고 DRAG_B_MAX_PIXELS 이하."""
+        widget = self.videoWidget
+        if not (self.cap_b and widget.wipeEnabled and (widget.wipe_enabled_x or widget.wipe_enabled_y)):
+            return False
+        pixels = int(self.cap_b.get(cv2.CAP_PROP_FRAME_WIDTH)) * int(self.cap_b.get(cv2.CAP_PROP_FRAME_HEIGHT))
+        return 0 < pixels <= DRAG_B_MAX_PIXELS
 
     def _update_ui_fast(self, frame_idx, total_frames):
         """빠른 UI 업데이트 - 단축키용 (오버레이 반영)"""

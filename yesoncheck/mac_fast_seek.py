@@ -29,6 +29,11 @@ ESCAPE_HINT_KEY = "seek.fast.failed"  # 실패 창의 끝 줄 — 글자 표(ui_
 ESCAPE_HINT = "끄려면: Settings → 재생 디코더 (Mac) → 빠른 탐색"  # 그 키의 한국어 글 (기록·비교용 — ui_text.korean(ESCAPE_HINT_KEY)와 같음)
 PREP_QUIET_S = 0.25  # 부품 이동 뒤 이만큼 새 이동이 없으면 뒤에서 리더를 다음 장에 미리 띄움 (부를 때마다 모듈 값을 읽음 — 시험이 바꿈)
 FETCH_POLICY = {"prores": "fetch", "h264": "reader"}  # 코덱 → "fetch"(부품) | "reader"(부품을 만들지 않음)
+# 메인 슬라이더 드래그의 (간격 ms, 건너뛰기 문턱) — 빠른 탐색이 켜진 네이티브 캡처만(PlayerFastSeekMixin._drag_limits; 그 밖은 플레이어의 30ms·5장).
+# 문턱은 '정밀 길이 도는가'를 정함: 걸린 이벤트는 valueChanged → _precise_seek로 가서 그 UI 갱신이 4K를 초당 35~40번에 묶음 — 0·1이면 미리보기 길이
+# 모든 이벤트를 그림(스파이크 진짜 드래그 실측: ProRes 15/15 QuickTime 수준, 부품 없는 H.264도 왕복 12.2 → 29.5번)
+FAST_DRAG_INTERVAL_MS = 0
+FAST_DRAG_SKIP = 1
 
 PREF_KEY = "fast_seek"
 DEFAULT_ENABLED = True  # 키가 없을 때 (사용자 결정 — 드래그가 QuickTime Player 수준)

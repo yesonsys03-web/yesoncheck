@@ -94,6 +94,15 @@ class PlayerFastSeekMixin:
         if sys.platform == "darwin" and mac_fast_seek.active() and hasattr(cap, "start_fast_seek"):
             QTimer.singleShot(0, lambda: self._fast_seek_start(cap))
 
+    def _drag_limits(self) -> tuple:
+        """메인 슬라이더 드래그의 (간격 ms, 건너뛰기 문턱) — on_slider_moved·_quick_preview_seek가 씀. 빠른 탐색이 켜져 있고(mac_fast_seek.active())
+        cap_a가 네이티브 캡처(fast_seek_state를 가짐 — 부품 상태 무엇이든)이고, 끄는 동안 B도 읽으면(_drag_reads_b) cap_b도 네이티브일 때
+        (FAST_DRAG_INTERVAL_MS, FAST_DRAG_SKIP), 그 밖(cv2·파이프·시퀀스·설정 끔·Windows)은 예전 (drag_update_interval, frame_skip_threshold)."""
+        if mac_fast_seek.active() and hasattr(self.cap_a, "fast_seek_state"):
+            if not self._drag_reads_b() or hasattr(self.cap_b, "fast_seek_state"):
+                return mac_fast_seek.FAST_DRAG_INTERVAL_MS, mac_fast_seek.FAST_DRAG_SKIP
+        return self.drag_update_interval, self.frame_skip_threshold
+
     def _fast_seek_start(self, cap) -> None:
         """(Qt 차례 — _fast_seek_attach) 그 캡처가 아직 cap_a나 cap_b이고 빠른 탐색이 아직 켜져 있으면 start_fast_seek (그사이 놓았거나 껐으면
         아무것도 안 함). 예외는 Qt 루프로 내보내지 않음 — 기록 + 오류 창(report_from_handler)."""
