@@ -95,6 +95,9 @@ NATIVE_READAHEAD 4장 + 링 keep_behind장(ProRes 8 — H.264는 keep_behind_for
 취소. 부품(AVPlayer)은 만든 스레드(GUI)에서만 닫는다: 다른 스레드의 stop_fast_seek(죽음은 읽기·미리 띄우기 스레드에서도 옴, release는
 다른 스레드에서도 됨)는 부품을 떼어 놓기만 하고(그 뒤로 쓰지 않음) 만든 스레드의 다음 호출(read·get·set·release·stop_fast_seek·
 fast_seek_state)이 닫는다. 놓는 차례(release·죽음): 세션 → 부품 → 링.
+끝날 때: 읽기·미리 띄우기 스레드는 만들 때 모듈 등록부(_track — 약한 참조, 끝난 것은 저절로 빠짐)에 들어가고, 앱이 끝날 때만
+app.finish_native_threads가 join_background_threads로 한도까지 기다림(release()는 그대로 기다리지 않음) — 인터프리터 정리 중에 이 스레드가
+PyObjC 호출 안에서 파이썬으로 되돌아오면 프로세스가 죽으므로(2026-12-04).
 """
 
 import collections
@@ -128,6 +131,28 @@ NATIVE_READER_THREAD = "native-vt-reader"  # 읽기 스레드 이름의 머리 (
 NATIVE_PREP_THREAD = "native-vt-prep"  # 빠른 탐색 뒤 리더를 미리 띄우는 짧은 스레드 이름의 머리 (뒤에 띄울 번호)
 READER_STATUS = {0: "unknown", 1: "reading", 2: "completed", 3: "failed", 4: "cancelled"}  # AVAssetReaderStatus
 _STACK_HEADER = "읽던 곳 (가장 최근 호출이 마지막):\n"
+_BACKGROUND_LOCK = threading.Lock()
+_BACKGROUND = weakref.WeakSet()  # 읽기·미리 띄우기 스레드 등록부 — 약한 참조라 끝나고 놓인 스레드는 저절로 빠짐 (join_background_threads)
+
+
+def _track(thread):
+    """(스레드를 만드는 곳 — 시작 전) 등록부에 넣고 그대로 돌려줌."""
+    with _BACKGROUND_LOCK:
+        _BACKGROUND.add(thread)
+    return thread
+
+
+def join_background_threads(timeout_s):
+    """(앱이 끝날 때 — app.finish_native_threads) 등록부의 살아 있는 읽기·미리 띄우기 스레드가 끝나기를 모두 합쳐 timeout_s초까지 기다리고, 그래도
+    살아 있는 스레드의 이름을 돌려줌(없으면 빈 목록). 기다리는 사이 새로 생긴 것(미리 띄우기가 띄운 리더의 읽기 스레드)도 다시 봄."""
+    deadline = time.monotonic() + timeout_s
+    while True:
+        with _BACKGROUND_LOCK:
+            alive = [thread for thread in _BACKGROUND if thread.is_alive()]
+        remaining = deadline - time.monotonic()
+        if not alive or remaining <= 0:
+            return [thread.name for thread in alive]
+        alive[0].join(remaining)
 
 
 def native_escape_hint(codec="prores"):
@@ -433,7 +458,7 @@ class _ReaderSession:
         reader, output = _start_reader(fw, movie, start)
         # 리더는 이 칸으로 넘기고 읽기 스레드가 꺼내 감 — 스레드 인자로 넘기면 threading.Thread가 _run이 끝난 뒤(closed 뒤)까지 쥔다
         self._handoff = (reader, output)
-        thread = threading.Thread(target=self._run, args=(fw, movie), name=f"{NATIVE_READER_THREAD}-{start}", daemon=True)
+        thread = _track(threading.Thread(target=self._run, args=(fw, movie), name=f"{NATIVE_READER_THREAD}-{start}", daemon=True))
         try:
             thread.start()
         except BaseException:
@@ -801,7 +826,8 @@ class NativeVTCapture:
         if old is not None:
             old.set()
         try:
-            threading.Thread(target=_prep_main, args=(weakref.ref(self), n, cancel), name=f"{NATIVE_PREP_THREAD}-{n}", daemon=True).start()
+            _track(threading.Thread(target=_prep_main, args=(weakref.ref(self), n, cancel), name=f"{NATIVE_PREP_THREAD}-{n}",
+                                    daemon=True)).start()
         except Exception:
             with self._lock:
                 if self._prep_cancel is cancel:
