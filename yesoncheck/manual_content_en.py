@@ -939,9 +939,10 @@ PAGES = (
                  "On an external monitor with HDR turned on in the display settings, it also matches QuickTime (this is about the "
                  "monitor setting, not HDR video. MacBook screens and Apple monitors do not use this HDR-monitor rule).",
                  "**What was checked** — on the two monitors of one Intel Mac used for development (an LG external monitor in HDR "
-                 "mode and an ordinary DELL monitor), the screen values matched QuickTime Player within one step (H.264: 32 colors on both "
-                 "monitors; ProRes: 32 colors on the DELL, 27 on the LG — the other 5 were hidden behind another window and could not "
-                 "be read). **Not measured**: Apple Silicon Macs, MacBook screens and Apple monitors, the LG monitor with "
+                 "mode and an ordinary DELL monitor), the screen values matched QuickTime Player within one step (H.264 and ProRes: 32 "
+                 "colors each — measured again on the evening of 2026-12-04, after fast seeking was added; frames brought by fast "
+                 "seeking have the same colors. For one ProRes color on the DELL the meter's display lagged and the QuickTime side was "
+                 "misread in that run; it matched in the run before). **Not measured**: Apple Silicon Macs, MacBook screens and Apple monitors, the LG monitor with "
                  "HDR off, other macOS versions.",
              )),
              ("p", "Changing the setting reopens the H.264 videos already open, on the spot — the frame you were viewing, playback "
@@ -956,7 +957,8 @@ PAGES = (
              ("h", "Fast seeking — dragging the slider (Mac)", "seek"),
              ("p", "For moves that are **not in order** — dragging the slider or jumping far — frames come from the same engine as "
                    "QuickTime Player (AVPlayer), so dragging keeps up like QuickTime Player. It is always **the exact frame**. Playback "
-                   "works as before, and this feature does not decode anything during playback."),
+                   "works as before (only the first frame when loop playback goes from the end back to the start comes from fast "
+                   "seeking)."),
              ("list", (
                  "**Turning it on and off** — Settings → {{settings.decoder}} → {{settings.decoder.fast_seek}} (on by default, applied "
                  "to this window right away). It is not used when {{settings.decoder.ffmpeg}} is chosen.",
@@ -967,7 +969,7 @@ PAGES = (
                  "It gets ready in the background after a video opens and its first picture is drawn (median 7.5–11 ms on the "
                  "development Mac — the first one in the app can take longer). Moves before it is ready work as with fast seeking off. "
                  "Opening times showed no noticeable difference with it on or off (same Mac, 3 runs each).",
-                 "Frames you pass while dragging are remembered, up to 50 (within 1 GiB), so passing them again shows them at once. "
+                 "Frames you pass while dragging are remembered, up to 50 (within 1 GiB — 32 for 4K), so passing them again shows them at once. "
                  "This is cleared when you close or change the video.",
                  "If it cannot be used, the dialog ‘빠른 탐색을 쓰지 못해 이 파일은 예전 방식으로 탐색합니다’ (fast seeking cannot be used, "
                  "so this file is navigated the earlier way) appears once for that file, and that file is navigated the earlier way.",
@@ -989,7 +991,11 @@ PAGES = (
              ("warn", "Known limits — for H.264 with a long keyframe interval, quick back-and-forth drags gave mixed results between "
                       "measurements (either way more than 3 times QuickTime Player). Dragging 4K H.264 backwards is still slow (about 5 "
                       "times a second). Repeating ‘drag a little, then stop’ very quickly on a heavy H.264 can still stall for a few hundred "
-                      "ms at a time (it did not happen in the 32 runs measured, and that order was not set up on purpose to measure it)."),
+                      "ms at a time (it did not happen in 32 runs that alternated H.264 with and without fast seeking — the longest wait with "
+                      "fast seeking was 0.185 s — and that order was not set up on purpose to measure it). **Not measured**: QuickTime "
+                      "Player's values for 4K H.264, dragging image sequences and the wipe with a real mouse, dragging a 4K file where fast "
+                      "seeking could not be used (it failed or is not ready yet), and the effect of fast seeking when moving between files "
+                      "with {↑} {↓}."),
              ("p", "**Fixed** — a file whose video track starts later than its sound (for example a mov whose edit list starts with an "
                    "empty entry) stopped reading at the second frame with an error dialog when opened with the Mac decoder. This is "
                    "fixed (2.2.1 and earlier had it too)."),

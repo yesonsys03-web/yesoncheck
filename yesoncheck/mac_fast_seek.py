@@ -3,7 +3,7 @@
 (read의 길 고르기·start_fast_seek·실패 알림).
 
 정책 표(스파이크 — 내부 records/2026-12-04-fast-seek-spike/findings.md): ProRes는 부품(4K 보통 뒤로 8번·257ms → 57번·28ms — QuickTime 수준),
-H.264는 섞기 "mixed"(아래 ⑥ — Task 7: 진짜 드래그에서 '보통 뒤'의 뒤처짐이 리더만으로는 QuickTime의 약 2배 — B 424·C 514ms → 섞기 160·247ms).
+H.264는 섞기 "mixed"(아래 ⑥ — Task 7: 진짜 드래그에서 '보통 뒤'의 뒤처짐이 리더만으로는 B가 QuickTime의 약 2배(424 대 222ms), C가 약 1.4배(514 대 372ms) → 섞기 160·247ms).
 표에 없는 코덱은 리더("reader" — 부품을 만들지 않음).
 
 길(route — 캡처가 _lock 안에서 부름; 끝 자리(n ≥ 장수)는 캡처가 먼저 보고 부품 갈래를 끔):
