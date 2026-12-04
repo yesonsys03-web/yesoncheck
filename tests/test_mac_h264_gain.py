@@ -20,6 +20,11 @@ WAIT_S = 10
 FIT = GainFit(gain=0.99541, used=48, before=0.61, after=0.01)
 
 
+# 캐시를 가르는 기계 모델은 `/usr/sbin/sysctl -n hw.model`(mac_h264_gain.machine_model)에서 옴 — 그 명령은 macOS에만 있고
+# 앱도 이 모듈을 Mac의 네이티브 경로에서만 부름. 모델을 읽는 규칙(캐시·기록 줄)의 시험은 Mac에서만 돌림.
+mac_only = pytest.mark.skipif(sys.platform != "darwin", reason="Mac 전용 — 기계 모델(sysctl hw.model)로 캐시를 가름")
+
+
 def here():
     return {"macos": platform.mac_ver()[0], "arch": platform.machine(), "model": mac_h264_gain.machine_model(),
             "version": mac_h264_gain.CACHE_VERSION}
@@ -41,6 +46,7 @@ def stored():
     return mac_prefs.read_prefs().get(mac_h264_gain.PREF_KEY)
 
 
+@mac_only
 def test_gain_measures_once_then_writes_cache(measured, capsys):
     """처음엔 재고(기록 한 줄 stdout) prefs.json에 값·macOS 판·아키텍처·기계 모델·판본을 씀, 같은 프로세스의 두 번째는 재지도 기록하지도 않음."""
     assert mac_h264_gain.PREF_KEY == "h264_rgb_gain" and mac_h264_gain.CACHE_VERSION == 2
@@ -54,6 +60,7 @@ def test_gain_measures_once_then_writes_cache(measured, capsys):
     assert lines[0].endswith("ms") and captured.err == ""
 
 
+@mac_only
 def test_cached_value_is_used_without_decoding(monkeypatch, capsys):
     """이 Mac(같은 판·아키텍처·기계 모델·판본)이 저장해 둔 값이면 디코드 없이 그 값 — 기록 한 줄(stdout)."""
     mac_prefs.update_pref(mac_h264_gain.PREF_KEY, {"gain": 0.99555, **here()})
@@ -70,6 +77,7 @@ def test_cached_value_is_used_without_decoding(monkeypatch, capsys):
 
 
 @pytest.mark.parametrize("key, value", [("macos", "11.0"), ("arch", "arm64-다른"), ("model", "Mac14,3-다른"), ("version", 0)])
+@mac_only
 def test_other_macos_arch_or_version_measures_again(measured, capsys, key, value):
     """macOS를 올렸거나 다른 아키텍처(Rosetta 빌드)·다른 기계(마이그레이션으로 옮겨 온 prefs.json)·옛 판본이 쓴 값은 쓰지 않고 다시 재 덮어씀 — 사유 한 줄(stdout)."""
     old = {"gain": 0.99555, **here(), key: value}
@@ -82,6 +90,7 @@ def test_other_macos_arch_or_version_measures_again(measured, capsys, key, value
     assert out[1].startswith("[색] H.264 배율 잼: ")
 
 
+@mac_only
 def test_broken_cache_value_is_not_used(measured, capsys):
     """깨진 값(문자열 배율)은 쓰지 않고 크게(stderr에 repr) 알린 뒤 다시 재 그 키만 새 값으로 — 다른 키는 그대로."""
     mac_prefs.update_pref("playback_decoder", "ffmpeg")
@@ -95,6 +104,7 @@ def test_broken_cache_value_is_not_used(measured, capsys):
     assert "'gain': '1'" in err
 
 
+@mac_only
 def test_broken_prefs_file_is_not_overwritten(measured, capsys):
     """prefs.json 자체가 깨졌으면(UserFileError) 그 파일을 덮지 않음 — 트레이스백째 stderr, 잰 값은 이 프로세스에만."""
     path = mac_prefs.prefs_path()
@@ -109,6 +119,7 @@ def test_broken_prefs_file_is_not_overwritten(measured, capsys):
     assert "[색] H.264 배율 잼: " in captured.out
 
 
+@mac_only
 def test_save_failure_is_logged_and_value_kept(measured, monkeypatch, capsys):
     """저장 실패(OSError·잠금 시간 초과)는 트레이스백째 stderr 한 줄 — 잰 값은 그대로 쓰고 다음에 켤 때 다시 잼."""
     def fail(key, value, path=None):
@@ -124,6 +135,7 @@ def test_save_failure_is_logged_and_value_kept(measured, monkeypatch, capsys):
 
 @pytest.mark.parametrize("error", [NativeCaptureError("AVFoundation으로 영상을 열지 못했습니다", "/x/h264_warmup.mov"),
                                    GainFitError("맞춘 배율 1.03000이 허용 범위 밖")])
+@mac_only
 def test_measure_failure_uses_default_loudly(monkeypatch, capsys, error):
     """못 구하면(열기 실패·범위 밖) 218/219를 쓰고 크게(사유·트레이스백 stderr) — 1.0이 아님(그러면 +1이 말없이 남음), prefs에 쓰지 않음,
     같은 프로세스의 두 번째는 다시 재지도 기록하지도 않음."""
@@ -171,12 +183,14 @@ def test_concurrent_calls_measure_once(monkeypatch):
     assert calls == [1] and got == [FIT.gain, FIT.gain]
 
 
+@mac_only
 def test_machine_model_is_the_sysctl_value():
     """기계 모델은 /usr/sbin/sysctl -n hw.model 그대로(지어내지 않음 — 빈 값·실패는 RuntimeError)."""
     result = subprocess.run(["/usr/sbin/sysctl", "-n", "hw.model"], capture_output=True, text=True, check=True)
     assert mac_h264_gain.machine_model() == result.stdout.strip() != ""
 
 
+@mac_only
 def test_v1_cache_without_model_measures_again_quietly(measured, capsys):
     """판본 1(모델 키 없음)이 쓴 값은 깨짐이 아니라 '다시 잼'(stdout 한 줄, stderr 없음) — 재서 모델과 함께 덮어씀.
 
@@ -189,6 +203,7 @@ def test_v1_cache_without_model_measures_again_quietly(measured, capsys):
     assert captured.out.splitlines()[0] == mac_h264_gain.GAIN_REMEASURE_LOG.format(reason="저장 판본 1 → 2")
 
 
+@mac_only
 def test_model_lookup_failure_measures_without_cache(measured, monkeypatch, capsys):
     """기계 모델을 얻지 못하면 값을 지어내지 않고 기록 한 줄(사유·트레이스백 stderr) — 그 실행은 캐시를 읽지도 쓰지도 않고 재기만.
 
@@ -208,6 +223,7 @@ def test_model_lookup_failure_measures_without_cache(measured, monkeypatch, caps
     assert "[색] H.264 배율 잼: " in captured.out
 
 
+@mac_only
 def test_saving_happens_outside_the_process_lock(measured, monkeypatch):
     """prefs.json 저장(update_pref — 파일 잠금, 한도 10초)이 막혀 있는 동안에도 다른 스레드의 gain()은 기다리지 않고 바로 값을 받음 — 저장은 한 번.
 
