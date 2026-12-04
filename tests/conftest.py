@@ -24,6 +24,9 @@ os.environ.pop("YESONCHECK_JOB_SCAN_THREADS", None)  # job 목록 스레드 수 
 os.environ["YESONCHECK_MAC_NATIVE"] = "off"
 # 색 변환 토글도 off로 고정: 켜 두면(auto + prefs) 기존 시험의 그리기에 셰이더·LUT가 끼어든다. 색 변환을 보는 시험이 delenv하거나 on을 명시한다
 os.environ["YESONCHECK_MAC_COLOR"] = "off"
+# 빠른 탐색 토글도 off로 고정 (YESONCHECK_MAC_NATIVE와 같은 까닭): 기본이 켬이라 지우기만 하면 Mac에서 네이티브로 연 기존 시험의 캡처에 영상을
+# 열 때마다 부품(AVPlayer)이 붙어 탐색 길·스레드가 바뀐다. 빠른 탐색 설정을 보는 시험(tests/test_mac_fast_seek_settings.py)이 지우거나 on·off를 명시한다
+os.environ["YESONCHECK_MAC_FAST_SEEK"] = "off"
 # 소리 재생기 토글도 qt로 고정: auto(= macOS면 AVPlayer 소리 재생기)면 기존 시험(QMediaPlayer의 상태·media()·findChildren을 봄)이 Mac에서
 # 새 재생기를 만난다. 새 재생기를 보는 시험(tests/test_mac_sound_player.py)이 YESONCHECK_MAC_SOUND를 명시하거나 재생기를 직접 만든다
 os.environ["YESONCHECK_MAC_SOUND"] = "qt"
@@ -227,6 +230,18 @@ def _isolated_prefs_and_decoder_cache(monkeypatch, tmp_path_factory):
     mac_color.reset_for_tests()
     windows_display.set_preferred(windows_display.DEFAULT_RENDERER)
     downscale_filter.set_preferred(downscale_filter.DEFAULT_FILTER)
+
+
+@pytest.fixture(autouse=True)
+def _fresh_fast_seek_state():
+    """빠른 탐색의 프로세스 캐시(app.load_fast_seek·메뉴가 바꿈)와 실패한 파일 기록을 시험 앞뒤로 처음으로 — 다른 시험에 남지 않게."""
+    from yesoncheck import mac_fast_seek
+
+    mac_fast_seek.set_preferred(mac_fast_seek.DEFAULT_ENABLED, mac_fast_seek.SOURCE_DEFAULT)
+    mac_fast_seek.clear_failed()
+    yield
+    mac_fast_seek.set_preferred(mac_fast_seek.DEFAULT_ENABLED, mac_fast_seek.SOURCE_DEFAULT)
+    mac_fast_seek.clear_failed()
 
 
 @pytest.fixture(autouse=True)

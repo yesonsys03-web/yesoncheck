@@ -121,8 +121,10 @@ def test_menu_is_the_first_settings_item_on_mac(make_player, auto):
     player = make_player()
     texts = [a.text() for a in settings_menu(player).actions()]
     assert texts[0] == MENU_TEXT
-    items = decoder_submenu(player).actions()
-    assert [a.text() for a in items] == [LABELS["videotoolbox"], LABELS["ffmpeg"]]
+    every = decoder_submenu(player).actions()
+    items = every[:2]
+    # 두 항목 뒤에는 구분선 + '빠른 탐색' 체크 항목(2026-12-04 — PlayerFastSeekMixin, tests/test_mac_fast_seek_settings.py)
+    assert [a.text() for a in every] == [LABELS["videotoolbox"], LABELS["ffmpeg"], "", "빠른 탐색"] and every[2].isSeparator()
     assert all(a.isCheckable() for a in items)
     assert list(player.decoder_actions) == ["videotoolbox", "ffmpeg"]
     assert [player.decoder_actions[name] for name in ("videotoolbox", "ffmpeg")] == items == player.decoder_action_group

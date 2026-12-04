@@ -11,17 +11,96 @@ H.264는 리더 + 링(앞으로·왕복은 리더 쪽이 훨씬 나음 — 부�
 버리기 창 안이어도(스파이크: 창 안도 부품이 빠름) ④ 명시하지 않은 이어 읽기이고 바로 앞이 부품 → "reader_k0"(리더를 n에서 K = 0으로 —
 재생은 리더가, 뒤로 재시작의 미리 채우기 없이) ⑤ 그 밖 → "old"(지금 규칙 그대로 — 앞으로 24장 버리기·재시작·뒤로 미리 채우기).
 부품이 없거나 준비 전·실패면 캡처가 fetcher_ready=False·after_fetch=False로 불러 늘 "stream"|"ring"|"old" — 끄면 지금 길 글자 그대로.
+
+설정(켬/끔 — mac_color와 같은 모양, 그 모듈을 본뜸·공통으로 묶지 않음): prefs.json의 fast_seek(mac_prefs 위치 — 없으면 DEFAULT_ENABLED 켬,
+깨진 파일은 UserFileError, 불리언이 아닌 값은 ValueError — 값을 지어내지 않음), 진단 토글 YESONCHECK_MAC_FAST_SEEK(auto|on|off — on·off가
+설정을 덮음, macOS 밖의 on은 ValueError), 프로세스 캐시(app.load_fast_seek가 시작 때 한 번 정하고 Settings 메뉴가 바꿈 — player_fast_seek).
+active()는 macOS이고 켜져 있을 때 — 플레이어가 영상을 연 뒤 부품을 붙일지(PlayerFastSeekMixin._fast_seek_attach).
 """
+import os
+import sys
 import threading
+
+from yesoncheck import mac_prefs
 
 LOG_PREFIX = "[탐색]"
 FAILURE_HEADLINE = "빠른 탐색을 쓰지 못해 이 파일은 예전 방식으로 탐색합니다"
-ESCAPE_HINT = "끄려면: Settings → 재생 디코더 (Mac) → 빠른 탐색"  # 실패 창의 끝 줄 (메뉴는 다음 과제)
+ESCAPE_HINT_KEY = "seek.fast.failed"  # 실패 창의 끝 줄 — 글자 표(ui_text)의 키 (화면 언어를 따름; 메뉴 이름 둘을 인용)
+ESCAPE_HINT = "끄려면: Settings → 재생 디코더 (Mac) → 빠른 탐색"  # 그 키의 한국어 글 (기록·비교용 — ui_text.korean(ESCAPE_HINT_KEY)와 같음)
 PREP_QUIET_S = 0.25  # 부품 이동 뒤 이만큼 새 이동이 없으면 뒤에서 리더를 다음 장에 미리 띄움 (부를 때마다 모듈 값을 읽음 — 시험이 바꿈)
 FETCH_POLICY = {"prores": "fetch", "h264": "reader"}  # 코덱 → "fetch"(부품) | "reader"(부품을 만들지 않음)
 
+PREF_KEY = "fast_seek"
+DEFAULT_ENABLED = True  # 키가 없을 때 (사용자 결정 — 드래그가 QuickTime Player 수준)
+MODE_ENV = "YESONCHECK_MAC_FAST_SEEK"
+MODES = ("auto", "on", "off")
+SOURCE_PREFS = "prefs.json"
+SOURCE_DEFAULT = "기본값"
+SOURCE_READ_FAILED = "prefs.json 읽기 실패 — 이 세션은 끔"
+ENV_SOURCE_PREFIX = "환경 변수"
+SETTINGS_TITLE = "빠른 탐색 설정"  # 시작 때 읽기 실패·메뉴의 저장 실패 알림 창 제목
+MENU_KEY = "settings.decoder.fast_seek"  # 글자 표(ui_text)의 키들 — 화면의 글은 ui_text.text(키)
+TIP_KEY = "settings.decoder.fast_seek.tip"
+NOT_VT_TIP_KEY = "settings.decoder.fast_seek.not_vt"
+ENV_TIP_KEYS = {"on": "settings.decoder.fast_seek.env_tip.on", "off": "settings.decoder.fast_seek.env_tip.off"}
+
 _failed_lock = threading.Lock()
 _failed_paths = set()
+_preferred = (DEFAULT_ENABLED, SOURCE_DEFAULT)  # 프로세스 캐시 (켬/끔, 출처) — app이 시작 때 정하고 Settings 메뉴가 바꿈
+
+
+def fast_seek_mode(env):
+    """YESONCHECK_MAC_FAST_SEEK 값 — "auto"·"on"·"off". 없거나 비면 "auto", 대소문자 무시. 그 밖의 값, 그리고 macOS 밖의 on은 ValueError(조용한 폴백 금지)."""
+    value = env.get(MODE_ENV)
+    if not value:
+        return "auto"
+    mode = value.lower()
+    if mode not in MODES:
+        raise ValueError(f"{MODE_ENV}는 auto, on 또는 off여야 합니다: {value!r}")
+    if mode == "on" and sys.platform != "darwin":
+        raise ValueError(f"{MODE_ENV}=on은 macOS에서만 됩니다")
+    return mode
+
+
+def read_enabled(path=None):
+    """저장된 켬/끔 (키가 없으면 DEFAULT_ENABLED). 불리언이 아니면 ValueError, 깨진 파일은 UserFileError 그대로 — 값을 지어내지 않음."""
+    value = mac_prefs.read_prefs(path or mac_prefs.prefs_path()).get(PREF_KEY, DEFAULT_ENABLED)
+    if not isinstance(value, bool):
+        raise ValueError(f"{PREF_KEY}는 true 또는 false여야 합니다: {value!r}")
+    return value
+
+
+def save_enabled(value, path=None):
+    """파일에 저장 (그 키만 고침 — 다른 키는 그대로). 불리언이 아니면 TypeError — read_enabled가 거부할 값을 쓰지 않음. 깨진 파일은 덮지 않고 UserFileError."""
+    if not isinstance(value, bool):
+        raise TypeError(f"{PREF_KEY}는 bool이어야 합니다: {value!r}")
+    mac_prefs.update_pref(PREF_KEY, value, path or mac_prefs.prefs_path())
+
+
+def set_preferred(value, source):
+    """프로세스 캐시를 (value, source)로. 불리언이 아니면 TypeError — 캐시는 그대로."""
+    global _preferred
+    if not isinstance(value, bool):
+        raise TypeError(f"{PREF_KEY}는 bool이어야 합니다: {value!r}")
+    _preferred = (value, source)
+
+
+def preferred():
+    """프로세스 캐시의 (켬/끔, 출처) — 환경 변수는 보지 않음."""
+    return _preferred
+
+
+def effective(env=None):
+    """실제로 쓸 (켬/끔, 출처). 환경 변수가 on·off면 그것이 우선, auto면 preferred(). env 기본은 os.environ."""
+    mode = fast_seek_mode(os.environ if env is None else env)
+    if mode == "auto":
+        return preferred()
+    return mode == "on", f"{ENV_SOURCE_PREFIX} {MODE_ENV}={mode}"
+
+
+def active():
+    """부품을 붙일지 — macOS이고 켜져 있음(effective)."""
+    return sys.platform == "darwin" and effective()[0]
 
 
 def policy_for(codec):

@@ -384,6 +384,27 @@ TEXTS = {
                                          "en": "Could not read prefs.json — ffmpeg for this session only"},
     "settings.decoder.source.gl_fallback": {"ko": "네이티브 화면 그리기 실패 — 이 창만 ffmpeg",
                                             "en": "Native drawing failed — ffmpeg for this window only"},
+    # 재생 디코더 (Mac) 아래 체크 항목 — 빠른 탐색 (mac_fast_seek · player_fast_seek)
+    "settings.decoder.fast_seek": {"ko": "빠른 탐색", "en": "Fast seeking"},
+    "settings.decoder.fast_seek.tip": {
+        "ko": "슬라이더를 끌거나 멀리 이동할 때 프레임을 AVPlayer에서 꺼내 QuickTime Player처럼 빠르게 따라갑니다 — 늘 정확한 프레임. "
+              "끄면 예전 방식. 다른 창은 다음에 켤 때부터.",
+        "en": "When you drag the slider or jump far, frames come from AVPlayer so seeking keeps up like QuickTime Player — always the "
+              "exact frame. Turn off for the original method. Other windows follow the next time they start."},
+    "settings.decoder.fast_seek.not_vt": {
+        "ko": "VideoToolbox로 재생할 때만 씁니다 — ffmpeg (예전 방식)에서는 예전 방식으로 탐색합니다",
+        "en": "Used only with VideoToolbox playback — with ffmpeg (legacy), seeking works the original way"},
+    "settings.decoder.fast_seek.env_tip.on": {
+        "ko": "환경 변수 YESONCHECK_MAC_FAST_SEEK=on이 우선합니다 — 지우고 앱을 다시 켜면 이 설정을 씁니다",
+        "en": "The environment variable YESONCHECK_MAC_FAST_SEEK=on takes precedence — remove it and restart the app to use this "
+              "setting"},
+    "settings.decoder.fast_seek.env_tip.off": {
+        "ko": "환경 변수 YESONCHECK_MAC_FAST_SEEK=off가 우선합니다 — 지우고 앱을 다시 켜면 이 설정을 씁니다",
+        "en": "The environment variable YESONCHECK_MAC_FAST_SEEK=off takes precedence — remove it and restart the app to use this "
+              "setting"},
+    # 빠른 탐색 실패 창의 끝 줄 (mac_native_source — 탈출구: 위 메뉴 이름 둘을 인용)
+    "seek.fast.failed": {"ko": "끄려면: Settings → 재생 디코더 (Mac) → 빠른 탐색",
+                         "en": "To turn it off: Settings → Playback decoder (Mac) → Fast seeking"},
     "settings.display": {"ko": "화면 그리기 (Windows)", "en": "Display rendering (Windows)"},
     "settings.display.cpu": {"ko": "CPU (기본)", "en": "CPU (default)"},
     "settings.display.gpu": {"ko": "GPU", "en": "GPU"},

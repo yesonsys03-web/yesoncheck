@@ -752,11 +752,11 @@ class NativeVTCapture:
             from PyQt5.QtCore import QCoreApplication
 
             if QCoreApplication.instance() is not None:
-                from yesoncheck import error_window, movie_pipe_source
+                from yesoncheck import error_window, movie_pipe_source, ui_text
 
                 context = f"{mac_fast_seek.FAILURE_HEADLINE}.\n파일: {self._path}\n원인: {reason}"
                 text = error_window.with_details(context, details) if details else context
-                movie_pipe_source._window_relay().requested.emit(f"{text}\n\n{mac_fast_seek.ESCAPE_HINT}")
+                movie_pipe_source._window_relay().requested.emit(f"{text}\n\n{ui_text.text(mac_fast_seek.ESCAPE_HINT_KEY)}")
         except Exception:
             _last_resort(f"{mac_fast_seek.FAILURE_HEADLINE}: {self._path}\n원인: {reason}")
 

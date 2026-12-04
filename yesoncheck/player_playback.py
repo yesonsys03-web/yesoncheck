@@ -544,7 +544,7 @@ class PlayerPlaybackMixin:
             # 실패 뒤 이어 갈 길의 글은 try 앞에서 — 이 계산이 예외를 내도 열기 실패 알림을 가리지 않게
             then = NATIVE_THEN_PIPE if pipe_eligible(probe, check_codec=mode != "pipe") else NATIVE_THEN_CV2
             try:
-                return mac_native_source.open_native_capture(file_path, probe)
+                cap = mac_native_source.open_native_capture(file_path, probe)
             except mac_native_source.NativeCaptureError as e:
                 details = traceback.format_exc()
                 traceback.print_exc()
@@ -552,6 +552,9 @@ class PlayerPlaybackMixin:
                 QMessageBox.critical(self, "영상을 열 수 없음(네이티브)",
                                      f"VideoToolbox(네이티브)로 영상을 열지 못해 {then} 계속합니다: {file_path}\n"
                                      f"이유: {type(e).__name__}: {e}\n\n{details}\n{mac_native_source.native_escape_hint(probe.codec)}")
+            else:
+                self._fast_seek_attach(cap)  # (Mac) 빠른 탐색 부품은 열기 길 밖, 첫 그림 뒤 Qt 차례에서 (PlayerFastSeekMixin)
+                return cap
         return maybe_pipe_capture(file_path, full_cache=True, probe=probe)
 
     def _open_sequence_capture(self, file_path):
