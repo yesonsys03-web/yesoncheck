@@ -33,6 +33,16 @@ n − 7..n이고 ←는 8번에 한 번만 재시작(스파이크는 ←마다 �
 연속 구간). set(count)처럼 끝 자리로의 먼 탐색은 리더를 띄우지 않고 곧바로 끝(False, None)이다. 재시작 비용(Ruling 8): 이 Mac·M1 정상
 상태 ≈24ms(프로세스의 첫 재시작만 ≈190ms) — 그래서 링 8장만 두고 파일 전체 보관은 하지 않는다.
 
+빠른 탐색 (start_fast_seek로 켬 — 부품 mac_seek_fetcher.SeekFetcher, 길 고르기는 mac_fast_seek.route): 부품이 준비(ready)되면 read의 길이
+하나 더 생긴다 — ①·②는 그대로 먼저, 명시한 목표(set 뒤의 read)가 스트림·링 밖이면 앞으로 24장 창 안이어도 부품에서 꺼냄(GUI 스레드에서
+동기 — 4K 이동 중앙 7ms 안팎, 같은 n이면 부품이 쥔 그림), 그 바로 뒤의 이어 읽기(재생·→ 없이 read)가 스트림·링 밖이면 리더를 그 번호에서
+K = 0으로 재시작(뒤로 미리 채우기 없음 — 재생은 늘 리더가 함, 부품은 재생 중 아무것도 디코드하지 않음). 부품 이동 뒤 PREP_QUIET_S(0.25초)
+동안 새 부품 이동이 없으면 짧은 스레드가 리더를 다음 장에 미리 띄움(아래 '스레드') — 그러면 Play의 첫 장이 재시작을 기다리지 않음.
+끝 자리(n ≥ 장수)는 지금처럼 캡처가 먼저 봄. 부품이 없거나 준비 전·실패·멈춤이면 길은 지금 그대로(글자 그대로 같은 코드). 정책은 코덱별
+(mac_fast_seek.FETCH_POLICY — ProRes는 부품, H.264는 부품을 만들지 않음). 실패(부품을 만들지 못함·준비 한도·표시 시각이 n이 아님·꺼내기
+한도·부품 안의 어떤 예외): 그 요청은 지금 길로 정확한 프레임을 내주고, 부품을 닫고, 기록(stderr)에 사유 전문 + 트레이스백, 오류 창은
+그 파일이 이 프로세스에서 처음일 때만(전달자 — Qt 루프), 그 파일은 이 프로세스에서 다시 시도하지 않음(mac_fast_seek.mark_failed).
+
 리더 churn (Ruling 11 ②): 재시작은 옛 리더를 먼저 멈추고 — 옛 읽기 스레드가 하던 한 장을 마친 뒤 스스로 cancelReading하고 리더 참조를
 놓고 끝나기를 기다린 '뒤에'(보통 한 장 디코드 이하) — 새 리더를 만든다: 같은 애셋의 리더 둘이 겹쳐 돌지 않는다. 리더는 만든 뒤 읽기
 스레드만 만진다 — 다른 스레드가 cancelReading하면 그때 copyNextSampleBuffer 안에 있던 읽기 스레드가 AVFoundation 안에서 죽는다(이 Mac
@@ -57,7 +67,8 @@ keepalive와 수명: 손잡이의 keepalive는 _LockedBuffer(CVPixelBuffer 하�
 없이) CVPixelBufferUnlockBaseAddress(ReadOnly) 뒤 버퍼 참조를 놓는다. 배열은 쥐지 않는다(배열 → _SurfaceBuffer → 손잡이 → 주인 → 버퍼,
 한 방향 — 순환 없음). 캡처의 메모리(4K BGRA 33.2MB/장 — 모두 VideoToolbox의 IOSurface, 앱 RSS에는 0으로 잡힘): 선읽기 큐
 NATIVE_READAHEAD 4장 + 링 keep_behind장(ProRes 8 — H.264는 keep_behind_for: 1080p 24·4K 16) + 읽기 스레드가 손에 든 1장 ≈ 4K ProRes 13장 ≈ 430MB,
-호출자가 쥔 프레임(플레이어의 frame_a·드래그 미리보기 캐시 — native_drag_cache)은 따로.
+호출자가 쥔 프레임(플레이어의 frame_a·드래그 미리보기 캐시 — native_drag_cache)은 따로. 빠른 탐색 부품을 켜면 AVPlayer 하나(디코더를
+열어 둔 채)와 부품이 쥔 마지막 한 장(출력은 표면 2~3개를 돌려 씀 — 4K 33.2MB/장)이 더해짐 — 이것도 VideoToolbox 쪽.
 
 실패 처리 (B 방식 — 스펙 §5.3, 파이프와 같은 모양): NativeCaptureError(원인·파일)는 열 때만(생성자·open_native_capture) — AVFoundation이
 못 읽는 파일, 크기가 probe와 다름, 리더를 시작하지 못함, 첫 프레임이 NATIVE_READ_TIMEOUT_S 안에 안 옴·번호가 0이 아님, PyObjC 없음.
@@ -73,6 +84,13 @@ NATIVE_READAHEAD 4장 + 링 keep_behind장(ProRes 8 — H.264는 keep_behind_for
 잡지 않는다 — 다른 스레드의 release가 기다림을 깨워 끝낼 수 있다(그 read는 (False, None), 실패 아님). 죽음 전이는 '_session이 아직 그
 세션일 때 None으로 바꾼 쪽'만 하므로 한 번뿐. 읽기 스레드는 데몬이고 캡처를 붙잡지 않는다(세션만 — 리더·출력·영상 정보·큐). release
 없이 버려진 캡처의 리더는 weakref.finalize가 멈춘다(재시작하면 새 세션으로 다시 등록하고 옛 것은 불러서 끝냄).
+빠른 탐색: _seek_mutex는 read 전체와 미리 띄우기 스레드(native-vt-prep-<n> — 짧게 사는 데몬, 캡처를 weakref로만 쥠, 본문 전체를 막아
+예외는 기록 + 트레이스백)가 함께 잡는다 — 미리 띄우기의 리더 재시작이 read의 재시작·꺼내기와 겹치지 않고(같은 애셋의 리더 둘이 겹치지
+않게, 재시작 중 read가 세션을 잃지 않게) 부품이 꺼내는 중에도 시작되지 않음(겹치면 부품이 1.3~1.9배 느려짐 — 스파이크). 잡은 뒤 아직 그
+자리(pos == n)이고 스트림이 n이 아닐 때만 재시작(_restart_stream — K = 0, pos는 건드리지 않음). 새 부품 이동·멈춤·release·죽음은 예약을
+취소. 부품(AVPlayer)은 만든 스레드(GUI)에서만 닫는다: 다른 스레드의 stop_fast_seek(죽음은 읽기·미리 띄우기 스레드에서도 옴, release는
+다른 스레드에서도 됨)는 부품을 떼어 놓기만 하고(그 뒤로 쓰지 않음) 만든 스레드의 다음 호출(read·get·set·release·stop_fast_seek·
+fast_seek_state)이 닫는다. 놓는 차례(release·죽음): 세션 → 부품 → 링.
 """
 
 import collections
@@ -88,7 +106,7 @@ from fractions import Fraction
 
 import cv2
 
-from yesoncheck import file_change, h264_gain, ui_text
+from yesoncheck import file_change, h264_gain, mac_fast_seek, ui_text
 from yesoncheck.mac_pyobjc import _IMPORT_LOCK, PYOBJC_NAMES, _prefetch_names  # noqa: F401 — 잠금·이름 묶음은 mac_pyobjc 한 곳(옛 이름으로도 읽힘)
 from yesoncheck.frame_handles import NativeHandle, wrap_native
 from yesoncheck.mac_native_gate import NATIVE_MODE_ENV
@@ -103,6 +121,7 @@ NATIVE_READ_TIMEOUT_S = 30.0  # read()·생성자가 빈 큐를 기다리는 한
 NATIVE_LOG_PREFIX = f"{PLAY_LOG_PREFIX} 네이티브(VideoToolbox):"  # 열기 기록 줄·도중 실패 기록의 머리 — 기록에 이 줄이 있으면 네이티브 경로
 NATIVE_FAILURE_HEADLINE = "VideoToolbox로 영상을 읽다가 도중에 실패해 이 영상을 더 읽을 수 없습니다"  # 도중 실패의 기록·오류 창 첫 줄
 NATIVE_READER_THREAD = "native-vt-reader"  # 읽기 스레드 이름의 머리 (뒤에 리더 시작 번호)
+NATIVE_PREP_THREAD = "native-vt-prep"  # 빠른 탐색 뒤 리더를 미리 띄우는 짧은 스레드 이름의 머리 (뒤에 띄울 번호)
 READER_STATUS = {0: "unknown", 1: "reading", 2: "completed", 3: "failed", 4: "cancelled"}  # AVAssetReaderStatus
 _STACK_HEADER = "읽던 곳 (가장 최근 호출이 마지막):\n"
 
@@ -566,6 +585,16 @@ class NativeVTCapture:
         self._stream_pos = 0  # 스트림 위치: 리더가 다음에 줄 번호 (재시작에서 시작 번호, 꺼낼 때마다 +1)
         self._ring = collections.OrderedDict()  # 번호 → 프레임: 리더에서 최근 꺼낸 keep_behind장 (연속 구간, 재시작에서 비움)
         self._target = None  # set()이 기록한 탐색 목표 (다음 read()가 실행)
+        self._probe = probe
+        # 빠른 탐색 (모듈 설명의 '빠른 탐색') — _fetcher·_fast_seek·_after_fetch·_closing·_prep_cancel은 _lock이 지킴
+        self._seek_mutex = threading.Lock()  # read 전체와 미리 띄우기가 함께 잡음 (리더 재시작·부품 꺼내기가 겹치지 않게)
+        self._fetcher = None  # 빠른 탐색 부품 (SeekFetcher) — 없음·멈춤·실패면 None
+        self._fetcher_thread = None  # 부품을 만든 스레드(GUI) — 부품은 이 스레드에서만 닫음
+        self._closing = []  # 떼어 놓았지만 아직 닫지 않은 부품 (다른 스레드가 멈춤 — 만든 스레드의 다음 호출이 닫음)
+        self._fast_seek = "off"  # 부품이 없을 때의 상태: "off" | "failed"
+        self._after_fetch = False  # 바로 앞의 이동이 부품이었고 스트림을 아직 다시 맞추지 않음 (이어 읽기 → 리더를 K = 0으로)
+        self._prep_cancel = None  # 예약한 미리 띄우기의 취소 표지 (threading.Event)
+        self.fetch_count = 0  # 부품에서 꺼낸 수 (같은 n을 다시 준 것은 세지 않음)
         self.restart_count = 0
         self.is_dead = False
         try:
@@ -605,40 +634,226 @@ class NativeVTCapture:
 
     def new_seek_fetcher(self):
         """이 파일의 빠른 탐색 부품(mac_seek_fetcher.SeekFetcher — 아직 pending) — 캡처의 애셋·_Movie(번호·탐색 시각의 바탕)와 같은 손잡이
-        (_wrap_pixel_buffer — 색 칸 movie.color)로 만듦. 준비에는 메인 런 루프가 돌아야 함. 부른 쪽이 close할 것. 이 메서드는 만들기만 하고
-        read()는 부품을 쓰지 않음."""
+        (_wrap_pixel_buffer — 색 칸 movie.color)로 만듦. 준비에는 메인 런 루프가 돌아야 함. 부른 쪽이 close할 것 — start_fast_seek의
+        기본 부품(그때는 캡처가 닫음)."""
         from yesoncheck.mac_seek_fetcher import AVPlayerBackend, SeekFetcher  # 늦게 — 부품을 만들 때만
 
         fw, movie = self._fw, self._movie
         return SeekFetcher(AVPlayerBackend(fw, movie, lambda buffer, index: _wrap_pixel_buffer(fw, movie, buffer, index)))
 
+    # ------------------------------------------------------------ 빠른 탐색 (모듈 설명의 '빠른 탐색')
+
+    def start_fast_seek(self, make_fetcher=None):
+        """(GUI 스레드) 빠른 탐색 부품을 만듦 — 닫힘·죽음·이미 있음·그 파일이 이 프로세스에서 실패함이면 아무것도 안 함, 정책이 reader인
+        코덱(H.264)·부품을 쓰지 않을 사유가 있는 파일은 기록 한 줄만. make_fetcher: 부품을 만드는 함수(기본 new_seek_fetcher). 만들다
+        예외면 실패(_fast_seek_failed — 기록·창 한 번). 만든 부품은 아직 준비 전(pending) — 준비되기 전의 read는 지금 길 그대로."""
+        name = os.path.basename(self._path)
+        with self._lock:
+            if self._session is None or self._fetcher is not None:
+                return
+        if mac_fast_seek.has_failed(self._path):
+            return
+        if mac_fast_seek.policy_for(self.codec) != "fetch":
+            print(f"{mac_fast_seek.LOG_PREFIX} 빠른 탐색 부품을 쓰지 않음 — {self.codec}는 리더 + 링이 더 빠름(실측): {name}", flush=True)
+            return
+        reason = mac_fast_seek.fast_seek_ineligible_reason(self._probe)
+        if reason is not None:
+            print(f"{mac_fast_seek.LOG_PREFIX} 빠른 탐색 부품을 쓰지 않음 — {reason}: {name}", flush=True)
+            return
+        began = time.perf_counter()
+        try:
+            fetcher = (make_fetcher or self.new_seek_fetcher)()
+        except Exception as exc:
+            self._fast_seek_failed(f"부품을 만들지 못했습니다 — {type(exc).__name__}: {exc}", traceback.format_exc())
+            return
+        with self._lock:
+            self._fetcher_thread = threading.get_ident()
+            if self._session is None:  # 만드는 사이 다른 스레드가 닫음
+                self._closing.append(fetcher)
+            else:
+                self._fetcher = fetcher
+        self._close_stashed_fetchers()
+        print(f"{mac_fast_seek.LOG_PREFIX} 빠른 탐색 부품을 만듦: {name} ({(time.perf_counter() - began) * 1000:.1f}ms)", flush=True)
+
+    def stop_fast_seek(self):
+        """부품을 떼고 미리 띄우기를 취소 (여러 번 불러도 됨, 어느 스레드에서도). 위치·스트림은 그대로. 부품은 만든 스레드에서만 닫음 — 다른
+        스레드(읽기·미리 띄우기 스레드의 죽음, 다른 스레드의 release)면 떼어 놓기만 하고 만든 스레드의 다음 호출(read·get·set·release·
+        stop_fast_seek·fast_seek_state)이 닫음; 뗀 뒤로는 부품을 쓰지 않음."""
+        with self._lock:
+            self._detach_fetcher_locked()
+            if self._fast_seek != "failed":
+                self._fast_seek = "off"
+        self._close_stashed_fetchers()
+
+    def fast_seek_ready(self):
+        return self.fast_seek_state() == "ready"
+
+    def fast_seek_state(self):
+        """"off" | "pending" | "ready" | "failed" — 부품이 있으면 그 상태를 물음(기다리지 않음). 부품이 실패로 넘어갔으면(준비 한도 등) 여기서
+        실패 처리(_fast_seek_failed)."""
+        self._close_stashed_fetchers()
+        with self._lock:
+            fetcher, state = self._fetcher, self._fast_seek
+        if fetcher is None:
+            return state
+        try:
+            state = fetcher.state()
+        except Exception as exc:
+            self._fast_seek_failed(f"부품의 상태를 보다 예외가 났습니다 — {type(exc).__name__}: {exc}", traceback.format_exc())
+            return "failed"
+        if state in ("pending", "ready"):
+            return state
+        reason = fetcher.reason if state == "failed" else f"부품이 뜻밖의 상태입니다: {state}"
+        self._fast_seek_failed(reason, "")
+        return "failed"
+
+    def _detach_fetcher_locked(self):
+        """(_lock 안) 부품을 떼어 닫을 목록에 넣고 미리 띄우기를 취소."""
+        fetcher, self._fetcher = self._fetcher, None
+        if fetcher is not None:
+            self._closing.append(fetcher)
+        self._after_fetch = False
+        cancel, self._prep_cancel = self._prep_cancel, None
+        if cancel is not None:
+            cancel.set()
+
+    def _close_stashed_fetchers(self):
+        """떼어 놓은 부품을 닫음 — 부품을 만든 스레드에서만 (AVPlayer는 만든 스레드에서). 닫다 실패하면 기록 + 트레이스백 (예외를 내지 않음 —
+        read·release 안)."""
+        if self._fetcher_thread != threading.get_ident():
+            return
+        with self._lock:
+            closing, self._closing = self._closing, []
+        for fetcher in closing:
+            try:
+                fetcher.close()
+            except Exception:
+                try:
+                    print(f"{mac_fast_seek.LOG_PREFIX} 빠른 탐색 부품을 닫지 못했습니다: {self._path}\n{traceback.format_exc().rstrip()}",
+                          file=sys.stderr, flush=True)
+                except Exception:
+                    _last_resort(f"빠른 탐색 부품을 닫지 못했습니다: {self._path}")
+
+    def _fast_seek_failed(self, reason, details):
+        """빠른 탐색 실패: 부품을 떼어 닫고 상태 failed, 그 파일은 이 프로세스에서 다시 쓰지 않음(mac_fast_seek.mark_failed), 기록(stderr)에
+        사유 전문 + 트레이스백, 오류 창은 그 경로가 처음일 때만(Qt 루프 — 전달자). 예외를 내지 않음 (read 안)."""
+        try:
+            with self._lock:
+                self._detach_fetcher_locked()
+                self._fast_seek = "failed"
+            self._close_stashed_fetchers()
+            first = not mac_fast_seek.has_failed(self._path)
+            mac_fast_seek.mark_failed(self._path)
+            details = details.rstrip()
+            print(f"{mac_fast_seek.LOG_PREFIX} {mac_fast_seek.FAILURE_HEADLINE}: {self._path}\n원인: {reason}"
+                  + (f"\n\n{details}" if details else ""), file=sys.stderr, flush=True)
+            if not first:
+                return
+            from PyQt5.QtCore import QCoreApplication
+
+            if QCoreApplication.instance() is not None:
+                from yesoncheck import error_window, movie_pipe_source
+
+                context = f"{mac_fast_seek.FAILURE_HEADLINE}.\n파일: {self._path}\n원인: {reason}"
+                text = error_window.with_details(context, details) if details else context
+                movie_pipe_source._window_relay().requested.emit(f"{text}\n\n{mac_fast_seek.ESCAPE_HINT}")
+        except Exception:
+            _last_resort(f"{mac_fast_seek.FAILURE_HEADLINE}: {self._path}\n원인: {reason}")
+
+    def _schedule_prep(self, n):
+        """(read 안) 미리 띄우기 예약: 앞 예약을 취소하고, PREP_QUIET_S 동안 새 부품 이동이 없으면 리더를 n에 띄우는 짧은 데몬 스레드
+        (캡처를 weakref로만 쥠)."""
+        cancel = threading.Event()
+        with self._lock:
+            if self._session is None or self._fetcher is None:
+                return
+            old, self._prep_cancel = self._prep_cancel, cancel
+        if old is not None:
+            old.set()
+        threading.Thread(target=_prep_main, args=(weakref.ref(self), n, cancel), name=f"{NATIVE_PREP_THREAD}-{n}", daemon=True).start()
+
+    def _prep(self, n, cancel):
+        """(미리 띄우기 스레드) _seek_mutex 아래에서 아직 n에 서 있고(취소 안 됨·pos == n) 스트림이 n이 아니면 리더를 n에서 K = 0으로 —
+        read와 겹치지 않음(재시작이 두 번 나지 않음, 부품이 꺼내는 중이 아님). 재시작 실패는 _restart_stream의 죽음 길 그대로."""
+        with self._seek_mutex:
+            with self._lock:
+                session = self._session
+                if cancel.is_set() or session is None or self._pos != n or self._stream_pos == n:
+                    return
+                if self._prep_cancel is cancel:
+                    self._prep_cancel = None
+            self._restart_stream(session, n, n)
+
+    # ------------------------------------------------------------ cv2 계약
+
     def isOpened(self):  # noqa: N802 (cv2 이름)
         return self._session is not None
 
     def read(self):
-        with self._lock:
-            session, target = self._session, self._target
-            if session is None:
-                return False, None
-            n = self._pos if target is None else target  # 이번에 내줄 번호 (지연 탐색의 목표가 있으면 그것)
-            ahead = n - self._stream_pos
-            if ahead == 0:  # ① 스트림 위치 — 아래에서 꺼내 내줌
-                self._arrive(n, target)
-            elif n in self._ring:  # ② 링 — 그 프레임 그대로 (읽기 전용이라 복사 없음)
-                frame = self._ring[n]
+        """다음 프레임 (계약은 모듈 설명). 길은 mac_fast_seek.route — 부품이 없거나 준비 전·실패면 지금 길 그대로. 예외를 내지 않음."""
+        with self._seek_mutex:
+            try:
+                return self._read()
+            finally:
+                self._close_stashed_fetchers()
+
+    def _read(self):
+        """(read 안, _seek_mutex 아래)"""
+        ready = self._fetcher is not None and self.fast_seek_state() == "ready"
+        while True:
+            with self._lock:
+                session, target = self._session, self._target
+                if session is None:
+                    return False, None
+                n = self._pos if target is None else target  # 이번에 내줄 번호 (지연 탐색의 목표가 있으면 그것)
+                fetcher = self._fetcher if ready else None
+                usable = fetcher is not None and n < self._count  # 끝 자리는 지금처럼 캡처가 먼저 봄 (부품·reader_k0 없음)
+                way = mac_fast_seek.route(n, explicit=target is not None, stream_pos=self._stream_pos, in_ring=n in self._ring,
+                                          fetcher_last=fetcher.last_index if usable else None, fetcher_ready=usable,
+                                          after_fetch=usable and self._after_fetch)
+                if way == "ring":  # ② 링 — 그 프레임 그대로 (읽기 전용이라 복사 없음)
+                    frame = self._ring[n]
+                    self._arrive(n + 1, target)
+                    return True, frame
+                if way in ("fetch", "fetcher_last"):
+                    cancel, self._prep_cancel = self._prep_cancel, None  # 새 부품 이동 — 앞 미리 띄우기 예약은 버림
+                    if cancel is not None:
+                        cancel.set()
+                else:
+                    ahead = n - self._stream_pos
+                    if way == "stream":  # ① 스트림 위치 — 아래에서 꺼내 내줌
+                        self._arrive(n, target)
+                    restart, backward = (True, False) if way == "reader_k0" else (not 0 < ahead <= NATIVE_SEEK_FORWARD_MAX, ahead < 0)
+                    if ahead and restart and n >= self._count:  # 끝 자리로의 먼 탐색: 리더를 띄우지 않고 끝 (cv2처럼 pos = count)
+                        self._arrive(n, target)
+                        return False, None
+            if way not in ("fetch", "fetcher_last"):
+                if ahead:  # ③ 앞으로 버리기 / ④ 재시작(뒤로면 미리 채움; reader_k0는 n에서 K = 0) — 끝나면 스트림 위치 == n (①)
+                    session = self._seek(session, n, target, restart, backward=backward)
+                    if session is None:
+                        return False, None
+                return self._pull(session, deliver=True)
+            try:
+                frame = fetcher.fetch(n)
+                if frame.native.index != n:
+                    raise RuntimeError(f"부품이 {n}번이 아니라 {frame.native.index}번 프레임을 줬습니다")
+            except Exception as exc:  # 그 요청은 지금 길로 정확히 (아래 루프가 다시 고름 — 부품 없음)
+                reason = exc.reason if hasattr(exc, "reason") and isinstance(exc.reason, str) else f"{type(exc).__name__}: {exc}"
+                self._fast_seek_failed(f"{n}번 프레임 — {reason}", traceback.format_exc())
+                ready = False
+                continue
+            with self._lock:
+                if self._session is not session:  # 꺼내는 사이 다른 스레드가 release함 (실패 아님)
+                    return False, None
                 self._arrive(n + 1, target)
-                return True, frame
-            restart = not 0 < ahead <= NATIVE_SEEK_FORWARD_MAX
-            if ahead and restart and n >= self._count:  # 끝 자리로의 먼 탐색: 리더를 띄우지 않고 끝 (cv2처럼 pos = count)
-                self._arrive(n, target)
-                return False, None
-        if ahead:  # ③ 앞으로 버리기 / ④ 재시작(ahead < 0이면 뒤로 — 미리 채움) — 끝나면 스트림 위치 == n (①)
-            session = self._seek(session, n, target, restart, backward=ahead < 0)
-            if session is None:
-                return False, None
-        return self._pull(session, deliver=True)
+                self._after_fetch = True
+                if way == "fetch":
+                    self.fetch_count += 1
+            self._schedule_prep(n + 1)
+            return True, frame
 
     def get(self, prop):
+        self._close_stashed_fetchers()
         with self._lock:
             if self._session is None:
                 return 0.0
@@ -657,6 +872,7 @@ class NativeVTCapture:
         곧바로 그 값, 실제 이동은 다음 read()가 한다 (지연). 닫힌·죽은 캡처, 다른 속성은 False. 숫자가 아니면 TypeError(부른 쪽 버그)."""
         number = float(value)
         target = min(max(int(number), 0), self._count) if math.isfinite(number) else 0
+        self._close_stashed_fetchers()
         with self._lock:
             if self._session is None or prop != cv2.CAP_PROP_POS_FRAMES:
                 return False
@@ -664,13 +880,16 @@ class NativeVTCapture:
             return True
 
     def release(self):
-        """닫기 (여러 번 불러도 됨): 세션을 떼고 링을 비운 뒤 세션 stop(정지 표지·큐 비움 — 읽기 스레드가 스스로 cancelReading하고
-        끝남, 기다리지 않음). 호출자가 쥔 프레임은 그대로 읽힌다(자기 keepalive가 버퍼를 쥠)."""
+        """닫기 (여러 번 불러도 됨): 세션을 떼고 → 빠른 탐색 부품을 멈추고(stop_fast_seek — 다른 스레드면 떼어 놓기만) → 링을 비운 뒤 세션
+        stop(정지 표지·큐 비움 — 읽기 스레드가 스스로 cancelReading하고 끝남, 기다리지 않음). 호출자가 쥔 프레임은 그대로 읽힌다(자기
+        keepalive가 버퍼를 쥠)."""
         with self._lock:
             session, self._session = self._session, None
             self._pos, self._target, self._stream_pos = 0, None, 0
-            self._ring.clear()
             finalizer = self._finalizer
+        self.stop_fast_seek()
+        with self._lock:
+            self._ring.clear()
         if session is not None:
             finalizer()
 
@@ -700,12 +919,17 @@ class NativeVTCapture:
                 return None
 
     def _restart(self, old, target, backward):
-        """(read 안, _lock 밖) 리더 재시작 (모듈 설명의 '리더 churn'): 옛 세션을 먼저 멈추고 그 읽기 스레드가 cancelReading하고 리더를
-        놓고 끝나기를 기다린 뒤(보통 한 장 디코드 이하 — NATIVE_READ_TIMEOUT_S를 넘으면 멈춘 저장소로 보고 죽음) start = target − K부터 새
-        세션 → 캡처의 세션·GC 안전망을 바꾸고 링을 비우고 스트림 위치를 start로(pos는 목표 그대로 — 미리 채우는 동안 다른 스레드의
-        get(POS_FRAMES)가 목표 앞 번호를 보지 않게). → 새 세션, 또는 None (옛 리더가 멈추지 않음·새 리더를 시작하지 못해 죽음 — 알림까지
-        끝냄 / 그사이 release됨). read 밖으로 예외를 내지 않는다 (B 방식)."""
+        """(read 안, _lock 밖) 리더 재시작 (모듈 설명의 '리더 churn'): start = target − K부터 _restart_stream — pos는 목표로(미리 채우는
+        동안 다른 스레드의 get(POS_FRAMES)가 목표 앞 번호를 보지 않게). → 새 세션, 또는 None."""
         start = target - min(self.keep_behind if backward else 0, target)
+        return self._restart_stream(old, start, target, pos=target)
+
+    def _restart_stream(self, old, start, target, pos=None):
+        """(_lock 밖 — read 또는 미리 띄우기 스레드, 둘 다 _seek_mutex 아래) 옛 세션을 먼저 멈추고 그 읽기 스레드가 cancelReading하고
+        리더를 놓고 끝나기를 기다린 뒤(보통 한 장 디코드 이하 — NATIVE_READ_TIMEOUT_S를 넘으면 멈춘 저장소로 보고 죽음) start부터 새 세션 →
+        캡처의 세션·GC 안전망을 바꾸고 링을 비우고 스트림 위치를 start로(pos가 있으면 pos도 — 미리 띄우기는 건드리지 않음), 스트림을 다시
+        맞췄으므로 '부품 뒤' 표지를 내림. target은 사유 글의 탐색 목표. → 새 세션, 또는 None (옛 리더가 멈추지 않음·새 리더를 시작하지
+        못해 죽음 — 알림까지 끝냄 / 그사이 release됨). 밖으로 예외를 내지 않는다 (B 방식)."""
         old.stop()
         timeout = NATIVE_READ_TIMEOUT_S
         if not old.closed.wait(timeout):
@@ -728,7 +952,10 @@ class NativeVTCapture:
                 self._session = new
                 old_finalizer, self._finalizer = self._finalizer, weakref.finalize(self, new.stop)
                 self._ring.clear()
-                self._stream_pos, self._pos = start, target
+                self._stream_pos = start
+                if pos is not None:
+                    self._pos = pos
+                self._after_fetch = False
                 self.restart_count += 1
         if not swapped:  # 띄우는 사이 다른 스레드가 release함
             new.stop()
@@ -763,6 +990,7 @@ class NativeVTCapture:
                 if not deliver:
                     return True, None
                 self._pos = expected + 1
+                self._after_fetch = False  # 스트림에서 내줌 — 스트림이 보이는 자리와 맞음
                 return True, value
             if outcome == _END and expected == self._count:  # 정상 끝: cv2처럼 pos 그대로, 열린 채
                 return False, None
@@ -794,7 +1022,11 @@ class NativeVTCapture:
         """죽음 전이 뒤의 뒤처리 (read가 _lock 밖에서 한 번): 링 비움 → 세션 stop(큐 비움 — 읽기 스레드가 cancelReading) → 기록 한 번 → 오류 창은 Qt
         루프에서 한 번. _lock을 스스로 잡으므로 _lock을 쥔 채 부르면 안 된다. 예외를 내지 않음 (read 안 — B 방식).
         연 뒤 파일이 다시 쓰였으면(다시 렌더링 — file_change) 오류 창 대신 쉬운 말의 알림 창(파이프의 _report_rewritten) — 탈출구
-        안내는 없음(디코더를 바꿔도 같은 일 — 다시 열어야 함)."""
+        안내는 없음(디코더를 바꿔도 같은 일 — 다시 열어야 함). 놓는 차례는 세션(부른 쪽이 뗌) → 빠른 탐색 부품 → 링."""
+        try:
+            self.stop_fast_seek()
+        except Exception:
+            _last_resort(f"빠른 탐색 부품을 멈추지 못했습니다: {self._path}")
         with self._lock:
             self._ring.clear()  # 죽은 캡처는 더 읽지 않음 — 잠긴 버퍼(4K 8장 ~266MB)를 붙들지 않게
             self._target = None
@@ -820,6 +1052,23 @@ class NativeVTCapture:
         from yesoncheck import movie_pipe_source  # (이 모듈은 PLAY_LOG_PREFIX만 모듈 수준에서 가져옴)
 
         movie_pipe_source._report_rewritten(NATIVE_LOG_PREFIX, note, technical)
+
+
+def _prep_main(capture_ref, n, cancel):
+    """미리 띄우기 스레드 본문: PREP_QUIET_S(부를 때의 모듈 값) 동안 취소가 없으면 캡처(살아 있으면)의 _prep. 본문 전체를 막아 예외는
+    기록(stderr) + 트레이스백 — 스레드 밖으로 내지 않음."""
+    try:
+        if cancel.wait(mac_fast_seek.PREP_QUIET_S):
+            return
+        capture = capture_ref()
+        if capture is not None:
+            capture._prep(n, cancel)
+    except BaseException:
+        try:
+            print(f"{mac_fast_seek.LOG_PREFIX} 리더를 {n}번에 미리 띄우다 예외가 났습니다:\n{traceback.format_exc().rstrip()}",
+                  file=sys.stderr, flush=True)
+        except BaseException:
+            _last_resort(f"리더를 {n}번에 미리 띄우다 예외가 났습니다")
 
 
 def _report_failure(context, details, codec="prores"):

@@ -1,5 +1,6 @@
 """(Mac) 빠른 탐색 부품: 순차가 아닌 이동의 프레임 n을 AVPlayer + AVPlayerItemVideoOutput에서 꺼냄 — SeekFetcher(규칙·한도·닫기)와
-진짜 백엔드 AVPlayerBackend(PyObjC). 이 모듈은 만들기까지이고 아직 어디에도 끼우지 않음(캡처에 끼우는 일은 다음 과제).
+진짜 백엔드 AVPlayerBackend(PyObjC). 캡처에 끼우는 일(언제 부품에서 꺼낼지·실패·닫기)은 mac_native_source.NativeVTCapture.start_fast_seek와
+mac_fast_seek.
 
 왜: 리더(AVAssetReader)는 먼 이동·뒤로 이동마다 리더를 다시 띄워(재시작 — ProRes 4K 수십 ms, H.264는 키프레임부터 디코드) 드래그가
 QuickTime보다 뜸했음. QuickTime과 같은 엔진(AVPlayer — 디코더를 열어 둔 채 정확한 시각으로 seek)을 쓰면 ProRes 드래그(뒤로·왕복)가
@@ -26,6 +27,7 @@ IOSurface 수가 열기 전 이하로 돌아감. 소유 규칙(S5): copyPixelBuf
 PyObjC는 AVPlayerBackend를 만들 때 mac_pyobjc.prefetch("mac_seek_fetcher")로만(잠금 아래 이름 미리 찾기) — 이 모듈은 PyObjC 없이(Windows)도
 import됨.
 """
+import sys
 import threading
 import time
 import traceback
@@ -164,15 +166,23 @@ class AVPlayerBackend:
         self._movie = movie
         self._wrap = wrap_pixel_buffer
         self._time = None  # (n, CMTime) — 마지막 seek
-        with fw.objc.autorelease_pool():
-            self._item = self._av.AVPlayerItem.playerItemWithAsset_(movie.asset)
-            attributes = {Q.kCVPixelBufferPixelFormatTypeKey: Q.kCVPixelFormatType_32BGRA, Q.kCVPixelBufferIOSurfacePropertiesKey: {}}
-            self._output = self._av.AVPlayerItemVideoOutput.alloc().initWithPixelBufferAttributes_(attributes)
-            self._item.addOutput_(self._output)
-            self._player = self._av.AVPlayer.playerWithPlayerItem_(self._item)
-            self._player.setMuted_(True)
-            self._player.setAutomaticallyWaitsToMinimizeStalling_(False)
-            self._player.setActionAtItemEnd_(self._av.AVPlayerActionAtItemEndPause)
+        self._player = self._item = self._output = None
+        try:
+            with fw.objc.autorelease_pool():
+                self._item = self._av.AVPlayerItem.playerItemWithAsset_(movie.asset)
+                attributes = {Q.kCVPixelBufferPixelFormatTypeKey: Q.kCVPixelFormatType_32BGRA, Q.kCVPixelBufferIOSurfacePropertiesKey: {}}
+                self._output = self._av.AVPlayerItemVideoOutput.alloc().initWithPixelBufferAttributes_(attributes)
+                self._item.addOutput_(self._output)
+                self._player = self._av.AVPlayer.playerWithPlayerItem_(self._item)
+                self._player.setMuted_(True)
+                self._player.setAutomaticallyWaitsToMinimizeStalling_(False)
+                self._player.setActionAtItemEnd_(self._av.AVPlayerActionAtItemEndPause)
+        except BaseException:  # 만든 것까지 정리하고 원래 예외 그대로 (정리 실패는 기록 — 원래 예외를 가리지 않음)
+            try:
+                self.close()
+            except Exception:
+                print(f"[탐색] 만들다 실패한 AVPlayer를 정리하지 못했습니다:\n{traceback.format_exc().rstrip()}", file=sys.stderr, flush=True)
+            raise
 
     def status(self):
         status = self._item.status()
@@ -221,9 +231,15 @@ class AVPlayerBackend:
             return StaleFrame(index)
 
     def close(self):
-        """멈춤 → 출력 떼기 → 항목 비우기 → 참조 놓기."""
-        with self._fw.objc.autorelease_pool():
-            self._player.pause()
-            self._item.removeOutput_(self._output)
-            self._player.replaceCurrentItemWithPlayerItem_(None)
-        self._player = self._item = self._output = None
+        """멈춤 → 출력 떼기 → 항목 비우기 → 참조 놓기 (도중 예외여도 참조는 놓고 예외는 그대로 올림). 만들다 실패한 반쪽(없는 것은
+        건너뜀)에도 씀."""
+        try:
+            with self._fw.objc.autorelease_pool():
+                if self._player is not None:
+                    self._player.pause()
+                if self._item is not None and self._output is not None:
+                    self._item.removeOutput_(self._output)
+                if self._player is not None:
+                    self._player.replaceCurrentItemWithPlayerItem_(None)
+        finally:
+            self._player = self._item = self._output = None

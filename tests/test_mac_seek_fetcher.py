@@ -285,3 +285,76 @@ def test_module_imports_without_pyobjc():
     assert result.returncode == 0, result.stderr
     assert "LOADED False False False" in result.stdout, result.stdout
     assert mac_seek_fetcher.SeekFetchError.__mro__[1] is RuntimeError
+
+
+# ---------------------------------------------------------------- AVPlayerBackend의 정리 (Task 1 검토 — 가짜 PyObjC 묶음)
+
+from types import SimpleNamespace  # noqa: E402
+
+
+class _Pool:
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+
+class _Recorder:
+    """부른 메서드를 calls에 적는 가짜 PyObjC 객체 — fail에 든 이름을 부르면 RuntimeError."""
+
+    def __init__(self, name, calls, fail=()):
+        self._name, self._calls, self._fail = name, calls, fail
+
+    def __getattr__(self, method):
+        def call(*args):
+            self._calls.append(f"{self._name}.{method}")
+            if method in self._fail:
+                raise RuntimeError(f"가짜 {self._name}.{method} 실패")
+            return self
+        return call
+
+
+def _fake_backend_modules(calls, fail=()):
+    from types import SimpleNamespace
+
+    item = _Recorder("item", calls, fail)
+    output = _Recorder("output", calls, fail)
+    player = _Recorder("player", calls, fail)
+    av = SimpleNamespace(
+        AVPlayerItem=SimpleNamespace(playerItemWithAsset_=lambda asset: item),
+        AVPlayerItemVideoOutput=SimpleNamespace(alloc=lambda: SimpleNamespace(initWithPixelBufferAttributes_=lambda attrs: output)),
+        AVPlayer=SimpleNamespace(playerWithPlayerItem_=lambda it: player),
+        AVPlayerActionAtItemEndPause=1)
+    quartz = SimpleNamespace(kCVPixelBufferPixelFormatTypeKey="fmt", kCVPixelFormatType_32BGRA=0x42475241,
+                             kCVPixelBufferIOSurfacePropertiesKey="ios")
+    return {"AVFoundation": av, "CoreMedia": SimpleNamespace(), "Quartz": quartz}
+
+
+def _fake_fw():
+    from types import SimpleNamespace
+
+    return SimpleNamespace(objc=SimpleNamespace(autorelease_pool=_Pool))
+
+
+def test_backend_init_failure_cleans_up_what_it_made(monkeypatch):
+    """__init__ 도중 실패(플레이어 설정) → 만든 것을 정리(멈춤·출력 떼기·항목 비우기)하고 원래 예외 그대로."""
+    from yesoncheck import mac_pyobjc
+
+    calls = []
+    monkeypatch.setattr(mac_pyobjc, "prefetch", lambda user: _fake_backend_modules(calls, fail=("setMuted_",)))
+    with pytest.raises(RuntimeError, match="setMuted_"):
+        mac_seek_fetcher.AVPlayerBackend(_fake_fw(), SimpleNamespace(asset="asset"), lambda buffer, n: None)
+    assert calls[-3:] == ["player.pause", "item.removeOutput_", "player.replaceCurrentItemWithPlayerItem_"]
+
+
+def test_backend_close_drops_references_even_when_it_fails(monkeypatch):
+    """close 도중 예외(출력 떼기)여도 _player·_item·_output 참조는 놓고 예외는 그대로 올림."""
+    from yesoncheck import mac_pyobjc
+
+    calls = []
+    monkeypatch.setattr(mac_pyobjc, "prefetch", lambda user: _fake_backend_modules(calls, fail=("removeOutput_",)))
+    backend = mac_seek_fetcher.AVPlayerBackend(_fake_fw(), SimpleNamespace(asset="asset"), lambda buffer, n: None)
+    with pytest.raises(RuntimeError, match="removeOutput_"):
+        backend.close()
+    assert backend._player is None and backend._item is None and backend._output is None
