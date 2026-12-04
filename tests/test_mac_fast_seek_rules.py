@@ -71,9 +71,10 @@ def test_fetch_timeout_by_policy():
 
 
 def _mixed(n, *, stream_pos=200, last=None, forward_run=0, after_fetch=True, in_ring=False, fetcher_last=None, explicit=True,
-           fetcher_ready=True):
+           fetcher_ready=True, reader_cheaper=False):
     return mac_fast_seek.route(n, explicit=explicit, stream_pos=stream_pos, in_ring=in_ring, fetcher_last=fetcher_last,
-                               fetcher_ready=fetcher_ready, after_fetch=after_fetch, policy="mixed", last=last, forward_run=forward_run)
+                               fetcher_ready=fetcher_ready, after_fetch=after_fetch, policy="mixed", last=last, forward_run=forward_run,
+                               reader_cheaper=reader_cheaper)
 
 
 @pytest.mark.parametrize("case, kwargs, expected", [
@@ -96,6 +97,14 @@ def _mixed(n, *, stream_pos=200, last=None, forward_run=0, after_fetch=True, in_
     ("부품 뒤 셋째 앞으로도 (스트림이 아직 먼 곳)", dict(n=109, last=106, forward_run=2), "reader_k0"),
     ("부품 뒤 둘째 앞으로지만 24장 넘게 — 부품", dict(n=140, last=103, forward_run=1), "fetch"),
     ("부품 뒤가 아님 + 스트림보다 뒤의 앞으로 — 부품", dict(n=106, last=103, forward_run=1, after_fetch=False), "fetch"),
+    # 이 파일에서 리더 재시작이 부품 이동보다 싸게 재졌음 (reader_cheaper — GOP가 긴 H.264)
+    ("싼 리더 — 부품 뒤 첫 앞으로 3장", dict(n=103, last=100, reader_cheaper=True), "reader_k0"),
+    ("싼 리더 — 먼 앞으로", dict(n=225, last=200, after_fetch=False, reader_cheaper=True), "reader_k0"),
+    ("싼 리더 — 부품 뒤 24장 넘는 앞으로", dict(n=140, last=103, forward_run=1, reader_cheaper=True), "reader_k0"),
+    ("싼 리더라도 손 떨림(부품 뒤 첫 앞으로 2장)은 부품", dict(n=102, last=100, reader_cheaper=True), "fetch"),
+    ("싼 리더라도 뒤로 두 장은 부품", dict(n=98, last=100, reader_cheaper=True), "fetch"),
+    ("싼 리더라도 ←는 지금 길", dict(n=99, last=100, reader_cheaper=True), "old"),
+    ("손 떨림 두 장 — 부품", dict(n=102, last=100), "fetch"),
     # 이어 읽기·준비 전
     ("이어 읽기 — 부품 뒤", dict(n=101, explicit=False, after_fetch=True), "reader_k0"),
     ("이어 읽기 — 부품 뒤가 아님", dict(n=101, explicit=False, after_fetch=False), "old"),
@@ -104,10 +113,12 @@ def _mixed(n, *, stream_pos=200, last=None, forward_run=0, after_fetch=True, in_
 ])
 def test_mixed_route_table(case, kwargs, expected):
     """섞기 표 (Task 7 — 모듈 설명 ⑥): 뒤로 연속·먼 이동 → 부품, ←·한 장 뒤로 → 지금 길(링·미리 채우는 재시작), 앞으로 첫 칸 → 부품,
-    둘째 칸 → 리더를 그 자리에, 그 뒤 앞으로(스트림 24장 안) → 리더 버리기, 준비 전 → 지금 길.
+    둘째 칸 → 리더를 그 자리에, 그 뒤 앞으로(스트림 24장 안) → 리더 버리기, 준비 전 → 지금 길. 리더 재시작이 부품 이동보다 싸게 재진 파일
+    (reader_cheaper)은 앞으로를 모두 리더로 — 단 부품 뒤 첫 앞으로가 두 장 이하(손 떨림)면 부품.
 
     깨지는 변경: 섞기를 fetch처럼(창 안 앞으로도 부품) / 한 장 뒤로를 부품으로(← 연타가 링을 못 씀) / 첫째 앞으로에 리더를 띄움(손 떨림마다 재시작) /
-    둘째 앞으로도 부품(앞으로가 부품의 한 장 21ms + 6.5ms/장에 묶임)."""
+    둘째 앞으로도 부품(앞으로가 부품의 한 장 21ms + 6.5ms/장에 묶임) / 싼 리더를 보지 않음(GOP 250에서 앞으로 부품 160~690ms) /
+    손 떨림에도 리더."""
     assert _mixed(**kwargs) == expected, case
 
 
@@ -154,3 +165,16 @@ def test_module_imports_without_qt_or_pyobjc():
             "bad = [m for m in ('PyQt5', 'objc', 'AVFoundation', 'cv2') if m in sys.modules]; print(bad); sys.exit(1 if bad else 0)")
     result = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=60)
     assert result.returncode == 0, result.stdout + result.stderr
+
+
+def test_ema_and_cheaper_reader():
+    """이동 평균: 처음은 그 값, 그 뒤는 MIXED_EMA_WEIGHT만큼 다가감. 싼 쪽은 둘 다 잰 적이 있을 때만 — 리더가 더 싸야(같으면 아님) 참."""
+    assert mac_fast_seek.MIXED_EMA_WEIGHT == 0.3
+    assert mac_fast_seek.ema(None, 100.0) == 100.0
+    assert mac_fast_seek.ema(100.0, 200.0) == pytest.approx(130.0)
+    assert not mac_fast_seek.cheaper_reader(None, 300.0)
+    assert not mac_fast_seek.cheaper_reader(200.0, None)
+    assert not mac_fast_seek.cheaper_reader(None, None)
+    assert mac_fast_seek.cheaper_reader(200.0, 300.0)
+    assert not mac_fast_seek.cheaper_reader(300.0, 300.0)
+    assert not mac_fast_seek.cheaper_reader(300.0, 200.0)

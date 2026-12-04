@@ -8,6 +8,7 @@ H.264의 번호를 본다. 정답은 늘 그린 번호. 시간 단언 없음 —
 """
 import random
 import threading
+import time
 
 import pytest
 
@@ -111,8 +112,38 @@ def test_back_again_after_reader_is_ring_then_fetcher(h264_clip, caps, no_prep):
     assert counts(cap) == (base[0], base[1] + 2)
 
 
+class SlowFetcher(FakeFetcher):
+    """꺼낼 때마다 delay초 걸리는 가짜 부품 (GOP가 긴 H.264처럼 부품 이동이 리더 재시작보다 비쌈)."""
+
+    def __init__(self, delay, **kwargs):
+        super().__init__(**kwargs)
+        self.delay = delay
+
+    def fetch(self, n):
+        if n != self.last_index:
+            time.sleep(self.delay)
+        return super().fetch(n)
+
+
+def test_forward_goes_to_reader_once_reader_is_measured_cheaper(h264_clip, caps, no_prep):
+    """부품 이동이 리더의 K = 0 재시작보다 비싸게 재진 파일(GOP 250 H.264 — 실측 앞으로 부품 160~690ms 대 재시작 105~324ms)은 앞으로를 리더로:
+    두 쪽을 다 재기 전에는 지시문 규칙(첫 앞으로 부품·둘째 리더), 잰 뒤에는 첫 앞으로(3장)·먼 앞으로 모두 재시작(부품 0) — 손 떨림(2장)과 뒤로는 부품."""
+    cap = caps(h264_clip)
+    fake = started(cap, SlowFetcher(0.15))
+    assert plain_read(cap) == 0
+    walk(cap, [150, 140, 143, 146])  # 140 부품 → 143 부품(첫 앞으로) → 146 리더(둘째) — 이제 두 쪽 다 잼
+    assert cap._restart_ms is not None and cap._fetch_ms is not None and cap._restart_ms < cap._fetch_ms
+    base = counts(cap)
+    walk(cap, [100, 103])  # 뒤로는 부품, 첫 앞으로 3장은 리더
+    assert counts(cap) == (base[0] + 1, base[1] + 1)
+    walk(cap, [104, 180])  # 스트림 → 먼 앞으로도 리더
+    assert counts(cap) == (base[0] + 2, base[1] + 1)
+    walk(cap, [120, 122])  # 뒤로 부품 → 손 떨림 2장도 부품
+    assert counts(cap) == (base[0] + 2, base[1] + 3)
+
+
 def test_far_forward_uses_the_fetcher(h264_clip, caps, no_prep):
-    """스트림보다 24장 넘게 앞(먼 앞으로) → 부품 (지금 길이면 키프레임부터 재시작)."""
+    """스트림보다 24장 넘게 앞(먼 앞으로) → 부품 (지금 길이면 키프레임부터 재시작) — 부품이 리더보다 비싸게 재지기 전."""
     cap, fake = mixed_cap(caps, h264_clip)
     assert plain_read(cap) == 0
     base = counts(cap)
@@ -136,6 +167,7 @@ def test_left_arrow_keeps_the_ring_rule(h264_clip, caps, no_prep):
     assert counts(cap) == base
     assert left() == 75
     assert counts(cap) == (base[0] + 1, base[1])
+    assert cap._restart_ms is None  # 미리 채우는 뒤로 재시작은 '싼 쪽' 재기에 넣지 않음 (K = 0 재시작만)
     assert [left() for _ in range(23)] == list(range(74, 51, -1))
     assert counts(cap) == (base[0] + 1, base[1])
 

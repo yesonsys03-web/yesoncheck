@@ -40,8 +40,8 @@ K = 0으로 재시작(뒤로 미리 채우기 없음 — 재생은 늘 리더가
 동안 새 부품 이동이 없으면 짧은 스레드가 리더를 다음 장에 미리 띄움(아래 '스레드') — 그러면 Play의 첫 장이 재시작을 기다리지 않음.
 끝 자리(n ≥ 장수)는 지금처럼 캡처가 먼저 봄. 부품이 없거나 준비 전·실패·멈춤이면 길은 지금 그대로(글자 그대로 같은 코드). 정책은 코덱별
 (mac_fast_seek.FETCH_POLICY — ProRes는 부품 "fetch", H.264는 섞기 "mixed": 스트림보다 앞으로 24장 안은 리더가 꺼내 버리고, 마지막으로 보인
-번호에서 한 장 뒤로(←·느리게 뒤로)는 지금 길(링·미리 채우는 재시작), 부품 뒤에 연달아 두 번째 앞으로는 리더를 그 자리에 K = 0으로 다시 세우고, 그 밖
-(뒤로·먼 이동)은 부품 — 규칙은 mac_fast_seek.route ⑥, 마지막으로 보인 번호는 set이 그 앞 위치(get(POS_FRAMES))를 적어 둔 것 − 1). 실패(부품을 만들지 못함·준비 한도·표시 시각이 n이 아님·꺼내기
+번호에서 한 장 뒤로(←·느리게 뒤로)는 지금 길(링·미리 채우는 재시작), 그 밖의 앞으로는 리더를 그 자리에 K = 0으로 다시 세우고(부품 이동 바로 뒤
+두 장 이하의 첫 앞으로 — 손 떨림 — 만 부품), 뒤로 두 장 넘게는 부품 — 규칙은 mac_fast_seek.route ⑥, 마지막으로 보인 번호는 set이 그 앞 위치(get(POS_FRAMES))를 적어 둔 것 − 1). 실패(부품을 만들지 못함·준비 한도·표시 시각이 n이 아님·꺼내기
 한도·부품 안의 어떤 예외): 그 요청은 지금 길로 정확한 프레임을 내주고, 부품을 닫고, 기록(stderr)에 사유 전문 + 트레이스백, 오류 창은
 그 파일이 이 프로세스에서 처음일 때만(전달자 — Qt 루프), 그 파일은 이 프로세스에서 다시 시도하지 않음(mac_fast_seek.mark_failed).
 
@@ -599,6 +599,8 @@ class NativeVTCapture:
         self._policy = mac_fast_seek.policy_for(probe.codec)  # 부품 정책 ("fetch"·"mixed"·"reader") — route에 넘김
         self._set_from = None  # 마지막 set 바로 앞의 위치(get(POS_FRAMES) 값) — 그 read의 '마지막으로 보인 번호' = 이것 − 1 (섞기 정책)
         self._forward_run = 0  # 연달아 마지막으로 보인 번호보다 앞으로 간 명시 목표 수 (섞기 정책 — route의 forward_run)
+        self._fetch_ms = None  # 부품 이동(꺼내기)에 걸린 ms의 이동 평균 (섞기 정책 — mac_fast_seek.ema·cheaper_reader)
+        self._restart_ms = None  # 리더 K = 0 재시작(앞으로·reader_k0 — 미리 채우기 없는 것)에 걸린 ms의 이동 평균
         self.fetch_count = 0  # 부품에서 꺼낸 수 (같은 n을 다시 준 것은 세지 않음)
         self.restart_count = 0
         self.is_dead = False
@@ -821,7 +823,8 @@ class NativeVTCapture:
                 way = mac_fast_seek.route(n, explicit=target is not None, stream_pos=self._stream_pos, in_ring=n in self._ring,
                                           fetcher_last=fetcher.last_index if usable else None, fetcher_ready=usable,
                                           after_fetch=usable and self._after_fetch, policy=self._policy, last=last,
-                                          forward_run=self._forward_run)
+                                          forward_run=self._forward_run,
+                                          reader_cheaper=mac_fast_seek.cheaper_reader(self._restart_ms, self._fetch_ms))
                 if first and target is not None:  # 연달아 앞으로 — 한 read에 한 번 (부품 실패 뒤 다시 고를 때는 세지 않음)
                     self._forward_run = self._forward_run + 1 if last is not None and n > last else 0
                 first = False
@@ -848,12 +851,20 @@ class NativeVTCapture:
                         return False, None
             if way not in ("fetch", "fetcher_last"):
                 if ahead:  # ③ 앞으로 버리기 / ④ 재시작(뒤로면 미리 채움; reader_k0는 n에서 K = 0) — 끝나면 스트림 위치 == n (①)
+                    began = time.perf_counter()
                     session = self._seek(session, n, target, restart, backward=backward)
                     if session is None:
                         return False, None
+                    result = self._pull(session, deliver=True)
+                    if restart and not backward and result[0]:  # K = 0 재시작에 걸린 시간 (섞기의 싼 쪽 고르기)
+                        self._restart_ms = mac_fast_seek.ema(self._restart_ms, (time.perf_counter() - began) * 1000)
+                    return result
                 return self._pull(session, deliver=True)
             try:
+                began = time.perf_counter()
                 frame = fetcher.fetch(n)
+                if way == "fetch":
+                    self._fetch_ms = mac_fast_seek.ema(self._fetch_ms, (time.perf_counter() - began) * 1000)
                 if frame.native.index != n:
                     raise RuntimeError(f"부품이 {n}번이 아니라 {frame.native.index}번 프레임을 줬습니다")
             except Exception as exc:  # 그 요청은 지금 길로 정확히 (아래 루프가 다시 고름 — 부품 없음)

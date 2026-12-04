@@ -15,9 +15,13 @@ H.264는 섞기 "mixed"(Task 7 — 앞으로는 리더, 뒤로·멀리는 부품
 꺼내 버림 — 지금 길과 같음). 왜(Task 7 기록 — 리더만 쓰던 길의 되먹임): 키프레임부터의 재시작(앞으로 ≈170ms·뒤로 미리 채우기까지 ≈330ms) 한 번 동안
 손이 24장 넘게 가 있어 다음 이벤트도 재시작 → 빠르게 왕복이 회차마다 5.8~29.8번으로 갈렸음; 뒤로·먼 이동을 부품(이동 한 번 — 같은 GOP 안이면 25~80ms)으로 돌려 끊음
 · 마지막으로 보인 번호(last)에서 MIXED_STEP_BACK장 뒤로(←·느리게 뒤로) → "old"(링 밖이면 지금처럼 미리 채우는 재시작 — 이어지는 ←는 링에서)
-· 부품 뒤에 연달아 두 번째로 last보다 앞으로(forward_run ≥ 1) → "reader_k0"(리더를 그 자리에 다시 세움 — 그 뒤 앞으로는 버리기; 첫째는 부품 —
-손 떨림의 한 칸에 리더를 띄우지 않게) · 그 밖(뒤로 두 장 넘게·먼 앞으로·스트림보다 뒤의 앞으로) → "fetch". 캡처가 last·forward_run(그 앞까지
-연달아 last보다 앞으로 간 명시 목표 수)을 쥠.
+· last보다 앞으로(스트림 24장 밖 — 먼 앞으로·방향을 바꾼 앞으로): 부품 이동 바로 뒤의 첫 앞으로가 MIXED_JITTER장 이하(손 떨림 — forward_run 0)면
+"fetch"(한 칸에 리더를 띄우지 않게), 이 파일에서 리더 재시작이 부품 이동보다 싸게 재졌으면(reader_cheaper) "reader_k0"(리더를 그 자리에 K = 0으로
+다시 세움 — 그 뒤 앞으로는 버리기), 아니면 부품 뒤 연달아 두 번째 앞으로(24장 안)에서 "reader_k0", 그 밖 "fetch" · 그 밖(뒤로 두 장 넘게, last를
+모름) → "fetch". 싼 쪽을 재는 까닭(Task 7 실측): 키프레임 간격에 따라 갈림 — GOP 48(B)은 부품 이동과 리더 재시작이 비슷(≈170 대 ≈190ms)하고
+'두 번째 앞으로에서 리더'가 빠르게 왕복 중앙 19.7번, 늘 리더면 14.8번; GOP 250(C)은 부품의 앞으로 이동 160~690ms 대 리더 재시작 105~324ms라
+'두 번째 앞으로'면 C 빠르게 왕복이 지금보다 낮아졌음(중앙 15.0 → 10.7번), 늘 리더면 21.3번. 캡처가 last·forward_run(그 앞까지 연달아 last보다
+앞으로 간 명시 목표 수)·두 이동 시간의 이동 평균(cheaper_reader)을 쥠.
 
 설정(켬/끔 — mac_color와 같은 모양, 그 모듈을 본뜸·공통으로 묶지 않음): prefs.json의 fast_seek(mac_prefs 위치 — 없으면 DEFAULT_ENABLED 켬,
 깨진 파일은 UserFileError, 불리언이 아닌 값은 ValueError — 값을 지어내지 않음), 진단 토글 YESONCHECK_MAC_FAST_SEEK(auto|on|off — on·off가
@@ -40,6 +44,8 @@ POLICIES = ("fetch", "mixed", "reader")
 FETCH_TIMEOUT_S = {"fetch": 2.0, "mixed": 5.0}  # 부품 한 번 꺼내기의 한도(초) — H.264는 먼 이동이 최대 1.5초(4K·GOP 250 실측 905~1488ms)
 MIXED_FORWARD_MAX = 24  # 섞기: 스트림보다 이만큼 앞까지는 리더가 꺼내 버림 (= mac_native_source.NATIVE_SEEK_FORWARD_MAX; 64장도 재 봤지만 낫지 않았음 — Task 7)
 MIXED_STEP_BACK = 1  # 섞기: 마지막으로 보인 번호에서 이만큼 뒤로는 지금 길(링·미리 채우는 재시작) — ←·느리게 뒤로
+MIXED_EMA_WEIGHT = 0.3  # 섞기: 부품 이동·리더 재시작 시간의 이동 평균 무게 (ema)
+MIXED_JITTER = 2  # 섞기: 부품 이동 바로 뒤 첫 앞으로가 이만큼 이하면 부품(손 떨림 — 리더를 띄우지 않음; 부품 한 장 앞 ≈21~23ms)
 # 메인 슬라이더 드래그의 (간격 ms, 건너뛰기 문턱) — 빠른 탐색이 켜진 네이티브 캡처만(PlayerFastSeekMixin._drag_limits; 그 밖은 플레이어의 30ms·5장).
 # 문턱은 '정밀 길이 도는가'를 정함: 걸린 이벤트는 valueChanged → _precise_seek로 가서 그 UI 갱신이 4K를 초당 35~40번에 묶음 — 0·1이면 미리보기 길이
 # 모든 이벤트를 그림(스파이크 진짜 드래그 실측: ProRes 15/15 QuickTime 수준, 부품 없는 H.264도 왕복 12.2 → 29.5번)
@@ -124,11 +130,13 @@ def policy_for(codec):
     return FETCH_POLICY.get(codec, "reader")
 
 
-def route(n, *, explicit, stream_pos, in_ring, fetcher_last, fetcher_ready, after_fetch, policy="fetch", last=None, forward_run=0):
+def route(n, *, explicit, stream_pos, in_ring, fetcher_last, fetcher_ready, after_fetch, policy="fetch", last=None, forward_run=0,
+          reader_cheaper=False):
     """n번을 어디서 꺼낼지 (모듈 설명의 ①~⑥) → "stream"·"ring"·"fetcher_last"·"fetch"·"reader_k0"·"discard"·"old".
     explicit: set이 기록한 목표를 실행하는 read인가, fetcher_last: 부품이 쥔 마지막 번호(없으면 None), after_fetch: 바로 앞이 부품 이동이고
     스트림을 아직 다시 맞추지 않음. policy: POLICIES 중 하나(모르는 값은 ValueError) — "reader"는 부품이 없는 것과 같음(늘 지금 규칙).
-    last·forward_run은 "mixed"만 씀: last = 마지막으로 보인 번호(없으면 None), forward_run = 그 앞까지 연달아 last보다 앞으로 간 명시 목표 수."""
+    last·forward_run·reader_cheaper는 "mixed"만 씀: last = 마지막으로 보인 번호(없으면 None), forward_run = 그 앞까지 연달아 last보다 앞으로 간 명시
+    목표 수, reader_cheaper = 이 파일에서 리더의 K = 0 재시작이 부품 이동보다 싸게 재졌음(cheaper_reader)."""
     if policy not in POLICIES:
         raise ValueError(f"route의 정책은 {POLICIES} 중 하나여야 합니다: {policy!r}")
     if policy == "reader":
@@ -146,12 +154,25 @@ def route(n, *, explicit, stream_pos, in_ring, fetcher_last, fetcher_ready, afte
             return "discard"
         if last is not None and 0 < last - n <= MIXED_STEP_BACK:
             return "old"
-        if after_fetch and last is not None and 0 < n - last <= MIXED_FORWARD_MAX and forward_run >= 1:
-            return "reader_k0"
+        if last is not None and n > last:
+            if after_fetch and forward_run == 0 and n - last <= MIXED_JITTER:
+                return "fetch"
+            if reader_cheaper or (after_fetch and forward_run >= 1 and n - last <= MIXED_FORWARD_MAX):
+                return "reader_k0"
         return "fetch"
     if not explicit and fetcher_ready and after_fetch:
         return "reader_k0"
     return "old"
+
+
+def ema(old, sample):
+    """이동 평균 (MIXED_EMA_WEIGHT — 처음이면 그 값). 캡처가 부품 이동·리더 재시작의 걸린 ms를 쌓음."""
+    return sample if old is None else old + MIXED_EMA_WEIGHT * (sample - old)
+
+
+def cheaper_reader(restart_ms, fetch_ms):
+    """리더의 K = 0 재시작이 부품 이동보다 싸게 재졌는가 — 둘 다 잰 적이 있을 때만 참일 수 있음."""
+    return restart_ms is not None and fetch_ms is not None and restart_ms < fetch_ms
 
 
 def fast_seek_ineligible_reason(probe):
