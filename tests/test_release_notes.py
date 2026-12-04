@@ -97,8 +97,8 @@ def test_newest_release_is_the_ui_redesign():
     from yesoncheck import release_notes_en
 
     for notes in (release_notes, release_notes_en):
-        assert [(r.version, r.date) for r in notes.RELEASES[:8]] == [
-            ("2.2.1", "2026-12-02"), ("2.2.0", "2026-11-30"),
+        assert [(r.version, r.date) for r in notes.RELEASES[:9]] == [
+            ("2.3.0", "2026-12-05"), ("2.2.1", "2026-12-02"), ("2.2.0", "2026-11-30"),
             ("2.1.3", "2026-11-25"), ("2.1.2", "2026-11-24"), ("2.1.1", "2026-11-23"), ("2.1.0", "2026-11-20"),
             ("2.0.1", "2026-11-18"), ("2.0.0", "2026-11-17")], notes.__name__
     text = release_notes.notes_text("2.0.0")
@@ -129,7 +129,15 @@ def test_newest_release_is_the_ui_redesign():
     # "너가 머지하고 2.2.1로 배포해줘")
     text = release_notes.notes_text("2.2.1")
     assert "Dock" in text and "떠 있는 창이 맨 앞으로" in text and "더블클릭" in text and "Windows는 바뀐 것이 없습니다" in text
-    newest = release_notes_en.RELEASES[0]
+    newest = next(r for r in release_notes_en.RELEASES if r.version == "2.2.1")
     english = newest.summary + " ".join(item for _title, items in newest.groups for item in items)
     assert newest.version == "2.2.1" and "Dock" in english and "comes to the front" in english and "double-click" in english
     assert "Nothing has changed on Windows" in english
+    # 2.3.0 — Mac: QuickTime과 같은 색 기본 켬·H.264도 Mac 디코더·빠른 탐색(#92) · 소리 재생기가 영상을 한 번 더 디코드하지 않음(#91)
+    text = release_notes.notes_text("2.3.0")
+    assert "QuickTime과 같은 색 (Mac)" in text and "재생 디코더 (Mac) → 빠른 탐색" in text and "확인하지 못했습니다" in text
+    assert "반복 재생" in text and "둘째 프레임" in text and "Windows는 바뀐 것이 없습니다" in text
+    newest = release_notes_en.RELEASES[0]
+    english = newest.summary + " ".join(item for _title, items in newest.groups for item in items)
+    assert newest.version == "2.3.0" and "Match QuickTime colors (Mac)" in english and "Fast seeking" in english
+    assert "were not checked" in english and "Nothing has changed on Windows" in english

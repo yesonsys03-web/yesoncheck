@@ -7,6 +7,60 @@ entry for entry (no Qt). The deploy notes (GitHub Release, update banner) still 
 from yesoncheck.release_notes import Release
 
 RELEASES = (
+    Release("2.3.0", "2026-12-05",
+            "On a Mac, ProRes and H.264 videos now show the same colors as QuickTime Player, and dragging the slider on ProRes and "
+            "1080p H.264 is now about as fast as in QuickTime Player. Mac playback uses less CPU, and sound no longer drops out during loop playback. Nothing has changed "
+            "on Windows.",
+            (
+                ("Mac — Match QuickTime colors (on by default)", (
+                    "ProRes and H.264 opened with the Mac decoder are drawn in **the colors QuickTime Player shows** (from the file's "
+                    "color information to the monitor the window is on). This setting is **on by default** — to turn it off, uncheck "
+                    "Settings → Match QuickTime colors (Mac) (applies to that window right away, saved on "
+                    "this Mac only).",
+                    "With it on, colors on the Mac look different from earlier versions and from Windows. The result differs from "
+                    "monitor to monitor (as in QuickTime Player). Image sequences, HDR videos, and other formats (videos that are not "
+                    "ProRes or H.264) keep their earlier colors.",
+                    "**H.264 is also opened with the Mac decoder** (the common 8-bit 4:2:0 files, while this setting is on — turn it off for the earlier way). So "
+                    "strong colors now match QuickTime Player too. Frame numbers are the same as before.",
+                    "What was checked: on one Intel Mac with two monitors (an external monitor in HDR mode and a regular monitor), the "
+                    "screen values matched QuickTime Player (largest difference 1). Apple Silicon Macs, other macOS versions, and "
+                    "MacBook screens or Apple monitors **were not checked** — if colors look wrong, turn it off in the menu above.",
+                )),
+                ("Mac — Fast seeking (on by default)", (
+                    "With ProRes and 1080p H.264, dragging the slider and jumping far ahead or back are now **about as fast as in QuickTime "
+                    "Player**. The frame "
+                    "shown is always the exact frame. Playback works as before.",
+                    "Measured on one Intel Mac used for development, dragging synthetic videos with a real mouse (screen updates per "
+                    "second): dragging a 4K ProRes backward at normal speed went from 8 to 55 (QuickTime Player 58 under the same "
+                    "conditions), and dragging a 1080p H.264 forward from 7 to 52 (QuickTime Player 21). Dragging H.264 backward is "
+                    "faster too.",
+                    "To turn it off: Settings → Playback decoder (Mac) → Fast seeking (applies to that "
+                    "window right away, saved on this Mac only).",
+                    "If fast seeking cannot be used for a file, that file seeks the earlier way, and a notice window appears once "
+                    "for that file.",
+                )),
+                ("Mac — Playback", (
+                    "**Playback uses less CPU**: the part that plays the sound no longer decodes the picture of the same video a second "
+                    "time in the background. On the Intel Mac used for development, playing a synthetic 4K ProRes video with sound, the "
+                    "CPU used by the Mac decoder dropped to about half.",
+                    "Fixed **a whole loop going silent during loop playback**.",
+                    "Fixed playback stopping at the second frame when opening a file whose video track starts later than its sound "
+                    "(for example a mov whose sound starts first) — this was also in 2.2.1 and earlier.",
+                )),
+                ("Good to know", (
+                    "Dragging a 4K H.264 backward is still slow (the format has to decode again from a keyframe — QuickTime Player is "
+                    "also slow when dragging H.264 backward).",
+                    "Frames you drag past are remembered (up to 50 frames · about 1GB), so they show at once when you pass them again. "
+                    "This uses that much more memory.",
+                    "Choosing `ffmpeg (legacy)` in Settings → Playback decoder (Mac) works as before (no QuickTime colors, no fast "
+                    "seeking).",
+                    "Nothing has changed on Windows.",
+                )),
+                ("Manual", (
+                    "Updated the Settings menu picture and the Mac color and fast seeking text on the ‘Settings’, ‘ProRes · 4K "
+                    "playback’, and ‘Troubleshooting’ pages.",
+                )),
+            )),
     Release("2.2.1", "2026-12-02",
             "On a Mac, clicking the YesonCheck icon in the Dock no longer opens a new window — the open window comes to the front.",
             (
