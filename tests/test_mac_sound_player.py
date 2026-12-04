@@ -452,19 +452,32 @@ def test_qt_event_loop_alone_drives_it_in_the_real_platform(clips):
 
 
 def test_seek_after_the_end_is_kept_by_play(qapp, silent, clips):
-    """끝난 뒤 앱이 위치를 정하고 Play하면(play_video는 set_media_position 다음 play) 그 자리에서 — 처음으로 되돌리지 않음."""
+    """끝난 뒤 앱이 위치를 정하고 Play하면(play_video는 set_media_position 다음 play) 그 자리에서 — 처음으로 되돌리지 않음.
+
+    옮기기는 비동기라 옮긴 직후의 position()은 한동안 옛 자리(끝)를 돌려줄 수 있음 — 그 값을 '2000을 넘었다'로 읽으면 안 됨: 예전 단언
+    (`position() > 2000`을 기다린 뒤 멈추고 2000 < 위치 < 3000)은 느린 CI 러너에서 옮기기가 끝나기 전의 끝 자리를 읽고 통과한 뒤, 멈춘 자리에서
+    2000(옮기기만 끝남)이나 끝 자리를 읽어 실패했음(2026-12-04 — Apple Silicon 두 번·Intel 한 번). 그래서 2000~3000 사이의 위치가 보일 때까지
+    읽은 값을 모아, 그 사이에 2000보다 앞(= 처음부터 다시 재생)이 한 번도 없었음을 본다 — 옛 끝 자리(3000보다 뒤)는 조건에도 실패에도 안 걸림."""
     import CoreMedia
 
     _opened(qapp, silent, clips.with_audio)
     duration = round(CoreMedia.CMTimeGetSeconds(silent._player.currentItem().duration()) * 1000)
+    assert duration > 4000  # 끝 자리가 2000~3000 구간과 겹치지 않아야 위 가름이 성립
     silent.setPosition(duration - 200)
     silent.play()
     spin_until(qapp, lambda: silent.state() == QMediaPlayer.StoppedState, timeout=10)
     silent.setPosition(2000)
     silent.play()
-    spin_until(qapp, lambda: silent.position() > 2000, timeout=10)
+    seen = []
+
+    def playing_from_there():
+        seen.append(silent.position())
+        return 2000 < seen[-1] < 3000
+
+    spin_until(qapp, playing_from_there, timeout=10)
     silent.pause()
-    assert 2000 < silent.position() < 3000
+    assert min(seen) >= 2000, seen[:60]  # 처음(0)부터 다시 재생했다면 2000에 닿기 전의 위치들이 보였을 것
+    assert silent.position() >= 2000
 
 
 class _RecordingSeeks:
