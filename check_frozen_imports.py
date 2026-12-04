@@ -17,7 +17,8 @@
   PIL 이미지 플러그인(PIL.TgaImagePlugin 등)은 지연 import라 소스 import만으로는 쓰인 모듈에 안 잡히므로, 실제로 디코딩해서 앱에 있는지 대조함
 - 네이티브 재생(macOS 빌드마다 — Apple Silicon·Intel 모두): 번들 ffmpeg(vendor/ffmpeg/<machine>)로 만든 4K ProRes 4444 6장 클립을
   yesoncheck.mac_native_source.NativeVTCapture (VideoToolbox → IOSurface 32BGRA)로 3장 읽음 — PyObjC(objc·AVFoundation·CoreMedia·Quartz …)를
-  import만이 아니라 실제로 써서 그 모듈이 앱에 있는지 대조함. Windows는 건너뛰고 건너뛴 사실을 결과 줄에 적음 (Windows 빌드에는 PyObjC가
+  import만이 아니라 실제로 써서 그 모듈이 앱에 있는지 대조함. 이어서 같은 클립으로 빠른 탐색 부품(yesoncheck.mac_seek_fetcher — AVPlayer)을
+  만들어 준비시키고 2번·1번 프레임을 꺼내 번호를 대조함(결과 줄의 fast_seek=ok). Windows는 건너뛰고 건너뛴 사실을 결과 줄에 적음 (Windows 빌드에는 PyObjC가
   없음 — PyObjC는 Mac 두 lock에만)
 
 사용법: python check_frozen_imports.py <앱 번들(.app) 또는 Windows 앱 폴더(dist\\YesonCheck_Autocut)>
@@ -232,7 +233,8 @@ def native_frame_problem(ok, frame, index):
 
 def exercise_native_decode():
     """macOS면(Apple Silicon·Intel 모두) 네이티브 재생 경로(VideoToolbox → IOSurface 32BGRA, yesoncheck.mac_native_source.NativeVTCapture)를 실제로 돌림.
-    결과 줄(main()이 그대로 출력)을 돌려줌: "네이티브 디코드: VideoToolbox 3장 3840×2160 32BGRA (hw=yes|no|?)".
+    결과 줄(main()이 그대로 출력)을 돌려줌: "네이티브 디코드: VideoToolbox 3장 3840×2160 32BGRA (hw=yes|no|?), fast_seek=ok (<준비 ms>)" —
+    3장을 읽은 뒤 같은 캡처로 빠른 탐색 부품도 돌려 봄(exercise_fast_seek).
 
     소스 import(source_imports)가 PyObjC 모듈(objc·AVFoundation·CoreMedia·Foundation·Quartz)을 불러오기는 하지만, 그것만으로는 네이티브
     재생이 실제로 거치는 길(_pyobjc의 메타데이터 등록·AVAssetReader·CVPixelBuffer 잠금·IOSurface 손잡이)이 이 빌드 환경에서 도는지,
@@ -262,9 +264,42 @@ def exercise_native_decode():
                 if problem:
                     raise SystemExit(f"네이티브 디코드(VideoToolbox) 결과가 다릅니다: {problem}")
             hw = mac_native_source.HW_LABELS[capture.hardware_decode_supported]  # 열기 기록 줄의 hw=와 같은 낱말
+            ready_ms = exercise_fast_seek(capture)
         finally:
             capture.release()
-    return f"네이티브 디코드: VideoToolbox {NATIVE_READ_FRAMES}장 {width}×{height} 32BGRA (hw={hw})"
+    return f"네이티브 디코드: VideoToolbox {NATIVE_READ_FRAMES}장 {width}×{height} 32BGRA (hw={hw}), fast_seek=ok ({ready_ms:.0f}ms)"
+
+
+FAST_SEEK_FRAMES = (2, 1)  # 빠른 탐색 부품으로 꺼내는 번호 — 뒤로 가는 이동(앱의 부품이 맡는 길)
+RUN_LOOP_STEP_S = 0.01  # 부품이 준비되기를 기다리며 메인 런 루프를 한 번에 돌리는 시간
+
+
+def run_main_loop(seconds):
+    """메인 런 루프(NSRunLoop)를 seconds 동안 돌림 — 부품(AVPlayerItem)이 ReadyToPlay가 되려면 한 번은 돌아야 함(앱에서는 Qt 루프가 줌)."""
+    import Foundation
+
+    Foundation.NSRunLoop.currentRunLoop().runUntilDate_(Foundation.NSDate.dateWithTimeIntervalSinceNow_(seconds))
+
+
+def exercise_fast_seek(capture):
+    """빠른 탐색 부품(yesoncheck.mac_seek_fetcher — AVPlayer + AVPlayerItemVideoOutput)을 그 캡처로 만들어(new_seek_fetcher) 준비될 때까지
+    메인 런 루프를 돌리고(부품이 스스로 mac_seek_fetcher.READY_TIMEOUT_S 뒤 failed), FAST_SEEK_FRAMES의 프레임을 꺼내 번호·모양·손잡이를
+    대조(native_frame_problem)한 뒤 닫음. 준비 ms(부품의 ready_ms)를 돌려줌. 부품은 이 함수 안의 지연 import·PyObjC 이름(AVPlayer 등)을
+    쓰므로 실제로 돌려야 그 모듈들이 '실행에 쓰인 모듈'에 잡힘. 준비 실패·틀린 프레임은 SystemExit, fetch의 오류(SeekFetchError)는 그대로 올림."""
+    fetcher = capture.new_seek_fetcher()
+    try:
+        while fetcher.state() == "pending":
+            run_main_loop(RUN_LOOP_STEP_S)
+        state = fetcher.state()
+        if state != "ready":
+            raise SystemExit(f"빠른 탐색 부품이 준비되지 않았습니다 (상태 {state}): {fetcher.reason}")
+        for index in FAST_SEEK_FRAMES:
+            problem = native_frame_problem(True, fetcher.fetch(index), index)
+            if problem:
+                raise SystemExit(f"빠른 탐색 부품(AVPlayer)이 꺼낸 프레임이 다릅니다: {problem}")
+        return fetcher.ready_ms
+    finally:
+        fetcher.close()
 
 
 MAC_REQUIRED = ("AppKit",)  # Mac 앱이 꼭 쓰는 모듈 — '폴더 열기'의 기본 열기 창(yesoncheck.mac_open_panel → mac_pyobjc.prefetch의 지연 import)
