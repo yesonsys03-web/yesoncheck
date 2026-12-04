@@ -475,6 +475,8 @@ def test_seek_after_the_end_is_kept_by_play(qapp, silent, clips):
         return 2000 < seen[-1] < 3000
 
     spin_until(qapp, playing_from_there, timeout=10)
+    # 옮기기가 끝나기 전의 옛 끝 자리를 보고 재생기가 '끝'으로 정지하지 않았어야 함(_check_end — 그랬다면 2000에 선 채 위 기다림이 한도에 걸림)
+    assert silent.state() == QMediaPlayer.PlayingState, seen[:60]
     silent.pause()
     assert min(seen) >= 2000, seen[:60]  # 처음(0)부터 다시 재생했다면 2000에 닿기 전의 위치들이 보였을 것
     assert silent.position() >= 2000
