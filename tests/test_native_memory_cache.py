@@ -11,6 +11,7 @@ import gc
 import random
 import threading
 import time
+import types
 import weakref
 
 import pytest
@@ -18,8 +19,9 @@ import pytest
 AVFoundation = pytest.importorskip("AVFoundation", reason="PyObjC 없음 — 네이티브 캡처 시험은 Mac lock을 설치한 환경에서")
 
 from tests import prores_clips  # noqa: E402
-from tests.test_native_fast_seek import POS, caps, number_of, plain_read, seek_read, windows  # noqa: E402,F401 — 픽스처·도우미
-from yesoncheck import frame_cache_budget, h264_cache_rules, mac_h264_cache, mac_native_source  # noqa: E402
+from tests.test_native_fast_seek import (  # noqa: E402,F401 — 픽스처·도우미
+    POS, FakeFetcher, caps, number_of, plain_read, prep_threads, seek_read, started, wait_for, windows)
+from yesoncheck import frame_cache_budget, h264_cache_rules, mac_fast_seek, mac_h264_cache, mac_native_source  # noqa: E402
 from yesoncheck.frame_handles import native_surface_of  # noqa: E402
 from yesoncheck.mac_native_source import NativeVTCapture  # noqa: E402
 from yesoncheck.movie_pipe_source import probe_movie  # noqa: E402
@@ -347,3 +349,249 @@ def test_read_clock_counts_reads(h264_clip, caps):
     assert result["value"][0] and number_of(result["value"][1]) == 0
     time.sleep(0.02)
     assert clock.idle_for() > 0
+
+
+# ---------------------------------------------------------------- 옮겨 두기 (Task 5 — 보관에서 내주는 동안 리더를 보관 끝으로)
+
+PARK_THREAD = mac_native_source.NATIVE_PARK_THREAD
+
+
+def park_threads():
+    return [t for t in threading.enumerate() if t.name.startswith(PARK_THREAD)]
+
+
+def source_frames(caps, path, count=COUNT):
+    """다른 캡처로 0..count-1을 읽어 둠 — 보관에 넣을 진짜 프레임."""
+    return read_all(caps(path), count)
+
+
+def put_range(store, frames, numbers):
+    for n in numbers:
+        assert store.put(n, frames[n])
+
+
+def test_playing_from_store_parks_reader_at_frontier(h264_clip, caps, cache_on):
+    """0..99를 넣고 set(0) + 이어 읽기 1번 → 뒤에서 리더가 보관 끝(100)으로 옮겨지고 재시작 한 번, pos는 그대로(1).
+    깨지는 변경: 보관에서 내줄 때 옮겨 두지 않음(_stream_pos가 0에 남음)."""
+    frames = source_frames(caps, h264_clip, 100)
+    cap, store = store_cap(caps, h264_clip)
+    put_range(store, frames, range(100))
+    before = cap.restart_count
+    assert seek_read(cap, 0) == 0
+    assert wait_for(lambda: cap._stream_pos == 100)
+    assert wait_for(lambda: not park_threads())
+    assert cap.restart_count == before + 1
+    assert cap.get(POS) == 1
+
+
+def test_play_through_frontier_without_extra_restart(h264_clip, caps, cache_on):
+    """그 뒤 이어 읽기 150번 → 번호 0..150 빈틈 없음, 재시작은 옮겨 두기 한 번뿐(보관 끝 100에서 스트림으로 이어짐).
+    깨지는 변경: 옮겨 두지 않음(100에서 재시작) — 재시작 수는 같지만 첫 단언(옮겨짐)에서 / 옮긴 자리가 틀림(번호가 어긋남)."""
+    frames = source_frames(caps, h264_clip, 100)
+    cap, store = store_cap(caps, h264_clip)
+    put_range(store, frames, range(100))
+    before = cap.restart_count
+    got = [seek_read(cap, 0)]
+    assert wait_for(lambda: cap._stream_pos == 100)
+    got += [plain_read(cap) for _ in range(150)]
+    assert got == list(range(151))
+    assert cap.restart_count == before + 1
+
+
+def test_no_park_when_whole_file_stored(h264_clip, caps, cache_on):
+    """0..199 전부 보관 → 이어 읽기 200번 동안 옮겨 두기 없음(재시작 0), 끝에서 (False, None). 깨지는 변경: 파일 끝까지 다 있어도 옮김."""
+    frames = source_frames(caps, h264_clip)
+    cap, store = store_cap(caps, h264_clip)
+    put_range(store, frames, range(COUNT))
+    before = cap.restart_count
+    got = [seek_read(cap, 0)] + [plain_read(cap) for _ in range(COUNT - 1)]
+    assert got == list(range(COUNT))
+    assert cap.read() == (False, None)
+    assert not park_threads()
+    assert cap.restart_count == before
+
+
+def test_no_repark_when_stream_already_inside(h264_clip, caps, cache_on):
+    """0..99 보관 → 옮겨 둠(100). 그 뒤 보관이 120까지 늘어도(채움기 흉내) →를 천천히 30번 하는 동안 스트림(100)이 보관 구간 안이라
+    다시 옮기지 않음 — 재시작 합 1. 깨지는 변경: 스트림이 구간 안이어도 보관 끝으로 옮김(→마다 리더를 다시 세움)."""
+    frames = source_frames(caps, h264_clip, 120)
+    cap, store = store_cap(caps, h264_clip)
+    put_range(store, frames, range(100))
+    before = cap.restart_count
+    assert seek_read(cap, 0) == 0
+    assert wait_for(lambda: cap._stream_pos == 100)
+    put_range(store, frames, range(100, 120))
+    for n in range(1, 31):
+        assert seek_read(cap, n) == n
+        time.sleep(0.01)
+        assert wait_for(lambda: not park_threads())
+    assert cap._stream_pos == 100
+    assert cap.restart_count - before <= 1
+
+
+def test_park_waits_for_seek_mutex(h264_clip, caps, cache_on):
+    """옮겨 두기는 _seek_mutex 아래에서만 리더를 세움 — 다른 스레드가 쥔 동안(read의 재시작·꺼내기와 같음)은 기다렸다가 놓은 뒤 옮김.
+    깨지는 변경: _seek_mutex 없이 옮김(같은 캡처의 리더 둘이 겹칠 수 있음)."""
+    frames = source_frames(caps, h264_clip, 100)
+    cap, store = store_cap(caps, h264_clip)
+    put_range(store, frames, range(100))
+    before = cap.restart_count
+    held = threading.Event()
+    done = threading.Event()
+
+    def hold():
+        with cap._seek_mutex:
+            held.set()
+            done.wait(10)
+
+    holder = threading.Thread(target=hold, daemon=True)
+    holder.start()
+    try:
+        assert held.wait(5)
+        assert seek_read(cap, 0) == 0  # 보관에서 — 잠금을 기다리지 않음
+        assert wait_for(lambda: bool(park_threads()))
+        time.sleep(0.3)
+        assert cap.restart_count == before and cap._stream_pos == 0
+    finally:
+        done.set()
+        holder.join(5)
+    assert wait_for(lambda: cap._stream_pos == 100)
+    assert cap.restart_count == before + 1
+
+
+def test_release_cancels_park_thread(h264_clip, caps, cache_on):
+    """옮겨 두기가 _seek_mutex를 기다리는 동안 release → 잠금이 풀리면 옮기지 않고 0.5초 안에 끝남."""
+    frames = source_frames(caps, h264_clip, 100)
+    cap, store = store_cap(caps, h264_clip)
+    put_range(store, frames, range(100))
+    before = cap.restart_count
+    held = threading.Event()
+    done = threading.Event()
+
+    def hold():
+        with cap._seek_mutex:
+            held.set()
+            done.wait(10)
+
+    holder = threading.Thread(target=hold, daemon=True)
+    holder.start()
+    try:
+        assert held.wait(5)
+        assert seek_read(cap, 0) == 0
+        assert wait_for(lambda: bool(park_threads()))
+        cap.release()
+    finally:
+        done.set()
+        holder.join(5)
+    assert wait_for(lambda: not park_threads(), timeout=0.5)
+    assert cap.restart_count == before
+
+
+def test_explicit_fetch_cancels_pending_park(h264_clip, caps, cache_on, monkeypatch):
+    """예약된(아직 리더를 세우지 않은) 옮겨 두기는 보관이 아닌 길의 명시 이동(부품 꺼내기)이 취소 — 그 뒤 옮기지 않음(재시작 0, 스트림 그대로).
+    깨지는 변경: _park가 취소를 보지 않음(꺼낸 뒤 옛 보관 끝 100으로 리더를 세움)."""
+    monkeypatch.setitem(mac_fast_seek.FETCH_POLICY, "h264", "fetch")
+    monkeypatch.setattr(mac_fast_seek, "PREP_QUIET_S", 60.0)  # 부품 뒤 미리 띄우기가 이 시험 안에 리더를 세우지 않게
+    gate = threading.Event()
+    original = mac_native_source._park_main
+
+    def gated(capture_ref, t, cancel):
+        assert gate.wait(10)
+        original(capture_ref, t, cancel)
+
+    monkeypatch.setattr(mac_native_source, "_park_main", gated)
+    frames = source_frames(caps, h264_clip, 100)
+    cap, store = store_cap(caps, h264_clip)
+    put_range(store, frames, range(100))
+    fake = started(cap, FakeFetcher())
+    assert wait_for(cap.fast_seek_ready)
+    before = cap.restart_count
+    assert seek_read(cap, 0) == 0  # 보관 — 옮겨 두기 예약(100), 문 앞에서 기다림
+    assert wait_for(lambda: bool(park_threads()))
+    assert seek_read(cap, 150) == 150  # 보관에 없음 — 부품
+    assert fake.calls == [150]
+    gate.set()
+    assert wait_for(lambda: not park_threads())
+    assert cap.restart_count == before and cap._stream_pos == 0
+
+
+def test_park_after_fetch_does_not_restart_twice(h264_clip, caps, cache_on, monkeypatch):
+    """부품 이동(120 — 미리 띄우기 예약 121) 뒤 보관 적중(10)으로 옮겨 두기(100)가 리더를 세우면, 미리 띄우기(pos가 121이 아님)도
+    보관 밖의 다음 이어 읽기(reader_k0 — '부품 뒤' 표지는 옮겨 두기가 내림)도 리더를 다시 세우지 않음: 재시작 합 1, 번호 10..140 빈틈 없음."""
+    monkeypatch.setitem(mac_fast_seek.FETCH_POLICY, "h264", "fetch")
+    frames = source_frames(caps, h264_clip, 100)
+    cap, store = store_cap(caps, h264_clip)
+    put_range(store, frames, range(100))
+    started(cap, FakeFetcher())
+    assert wait_for(cap.fast_seek_ready)
+    before = cap.restart_count
+    assert seek_read(cap, 120) == 120  # 부품
+    assert cap._after_fetch
+    got = [seek_read(cap, 10)]  # 보관 — 옮겨 두기 100
+    assert wait_for(lambda: cap._stream_pos == 100)
+    assert wait_for(lambda: not park_threads() and not prep_threads())
+    assert not cap._after_fetch
+    got += [plain_read(cap) for _ in range(130)]
+    assert got == list(range(10, 141))
+    assert cap.restart_count == before + 1
+
+
+def test_park_thread_is_registered(monkeypatch):
+    """옮겨 두기 스레드(_schedule_park)가 등록부에 들어감 — 본문(_park_main)을 Event 기다리기로 바꿔치기 (test_prep_thread_is_registered 본뜸)."""
+    release = threading.Event()
+    monkeypatch.setattr(mac_native_source, "_park_main", lambda _ref, _t, _cancel: release.wait(5))
+
+    class _Capture(types.SimpleNamespace):  # weakref.ref(self)를 받는 자리
+        pass
+
+    capture = _Capture(_lock=threading.Lock(), _session=object(), _store=object(), _park_cancel=None, _park_target=None,
+                       _path="x.mp4")
+    NativeVTCapture._schedule_park(capture, 7)
+    try:
+        assert f"{PARK_THREAD}-7" in mac_native_source.join_background_threads(0.05)
+    finally:
+        release.set()
+    assert f"{PARK_THREAD}-7" not in mac_native_source.join_background_threads(5)
+
+
+def test_real_store_numbers_across_drag_play_and_rewindow(h264_clip, caps, cache_on, monkeypatch):
+    """몫을 작게(창 60장) — 고정 시드 이동 40번(먼 이동·← 연타) 사이사이 이어 읽기 10장씩, 매번 시험이 새 창을 잡아(rewindow_if_needed)
+    창 안을 채움: 보관 적중·옮겨 두기·리더 길이 섞여도 모든 번호 = 그린 번호 = 기대."""
+    frames = source_frames(caps, h264_clip)
+    cap = caps(h264_clip)
+    fb = cap.frame_bytes
+    mac_h264_cache.set_preferred(10, mac_h264_cache.SOURCE_PREFS)
+    small = 60 * fb * 10  # 10% = 60장
+    monkeypatch.setattr(frame_cache_budget, "memory_snapshot", lambda: (small, small))
+    cap.start_memory_cache()
+    store = cap.memory_cache
+    assert store.window == h264_cache_rules.Window(0, 60)
+
+    def refill():
+        store.rewindow_if_needed()
+        window = store.window
+        assert window.end - window.start == 60
+        for n in range(window.start, window.end):
+            store.put(n, frames[n])
+
+    refill()
+    rng = random.Random(5)
+    for step in range(40):
+        if rng.random() < 0.5:
+            n = rng.randrange(COUNT - 12)
+            assert seek_read(cap, n) == n, step
+        else:
+            for _ in range(rng.randint(2, 6)):  # ← 연타
+                shown = int(cap.get(POS)) - 1
+                want = max(shown - 1, 0)
+                assert seek_read(cap, want) == want, step
+        refill()
+        for _ in range(10):
+            want = int(cap.get(POS))
+            if want >= COUNT:
+                break
+            ok, frame = cap.read()
+            assert ok, step
+            assert prores_clips.frame_number(frame[..., :3]) == want == native_surface_of(frame).index, step
+        refill()
+    assert wait_for(lambda: not park_threads())
