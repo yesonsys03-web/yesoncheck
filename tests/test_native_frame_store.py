@@ -355,3 +355,107 @@ def test_window_follows_playback_when_reads_rewindow():
         assert len(store) <= 96
     assert store.window == (216, 312)
     assert store.indices() == list(range(216, 300))
+
+
+# --- 측정 뒤 F1: 보관에서 뺀 프레임을 부른 스레드에서 놓지 않고 dispose에 넘김 ---
+
+class Bin:
+    """dispose 자리 — 받은 목록을 쥐고 있음(그동안 프레임이 살아 있음). 받을 때 보관의 잠금이 잡혀 있었는지도 적음."""
+
+    def __init__(self):
+        self.batches = []
+        self.locked = []
+        self.store = None
+
+    def __call__(self, frames):
+        self.locked.append(self.store._lock.locked())
+        self.batches.append(frames)
+
+    def numbers(self):
+        return sorted(frame.native.index for batch in self.batches for frame in batch)
+
+    def empty(self):
+        """쥔 것을 모두 놓음 (놓기 스레드가 하는 일)."""
+        self.batches.clear()
+
+
+def disposing_store(cap, pos, count=COUNT):
+    """dispose가 Bin인 보관 + 번호 → keepalive의 약한 참조(프레임이 살아 있는지)."""
+    held = Bin()
+    store = NativeFrameStore(MB, count, "시험", dispose=held)
+    held.store = store
+    store.note_position(pos)
+    store.set_share(cap * MB + MB // 2)
+    alive = {}
+
+    def add(numbers):
+        for n in numbers:
+            keep = Tracker()
+            alive[n] = weakref.ref(keep)
+            assert store.put(n, make_frame(n, keep)), n
+    return store, held, alive, add
+
+
+def living(alive):
+    return sorted(n for n, ref in alive.items() if ref() is not None)
+
+
+@pytest.mark.parametrize("drop", ["close", "clear", "rewindow", "shrink", "farthest"])
+def test_dropped_frames_are_handed_to_dispose_not_released_in_place(drop):
+    """close·clear·rewindow_if_needed·set_share(줄임)·release_farthest가 보관에서 뺀 프레임을 dispose에 목록으로 넘기고 그 자리(부른
+    스레드)에서는 놓지 않음 — dispose가 쥐고 있는 동안 손잡이가 살아 있고 dispose가 놓아야 죽음. 넘길 때 보관의 잠금은 풀려 있고,
+    보관의 장수·held_bytes에서는 이미 빠져 있음. 깨지는 변경: 뺀 프레임을 그 자리에서 놓음(GUI 스레드의 넘기기·종료·창 다시 잡기가
+    장수만큼 걸림 — 4K 540장에서 1.1초)."""
+    store, held, alive, add = disposing_store(cap=100, pos=300)  # 창 225..325
+    add(range(225, 325))
+    assert held.batches == [] and living(alive) == list(range(225, 325))
+    if drop == "close":
+        store.close()
+        expected, left = list(range(225, 325)), []
+    elif drop == "clear":
+        store.clear()
+        expected, left = list(range(225, 325)), []
+    elif drop == "rewindow":
+        store.note_position(240)  # 뒤쪽 여유 15 < 25 → 새 창 165..265
+        assert store.rewindow_if_needed() is True
+        expected, left = list(range(265, 325)), list(range(225, 265))
+    elif drop == "shrink":
+        assert store.set_share(50 * MB + MB // 2) == 50  # 새 창 263..313
+        expected, left = list(range(225, 263)) + list(range(313, 325)), list(range(263, 313))
+    else:
+        assert store.release_farthest(10) == 10
+        expected = sorted(native_frame_store.h264_cache_rules.farthest_first(range(225, 325), 300)[:10])
+        left = sorted(set(range(225, 325)) - set(expected))
+    assert store.indices() == left and store.held_bytes() == len(left) * MB
+    assert held.numbers() == expected and held.locked == [False]
+    assert living(alive) == list(range(225, 325))  # 넘긴 프레임도 아직 살아 있음 — 그 자리에서 놓지 않음
+    held.empty()
+    assert living(alive) == left
+
+
+def test_dispose_is_not_called_when_nothing_was_dropped():
+    """뺀 것이 없으면 dispose를 부르지 않음(몫이 늘어남·창이 그대로·빈 보관을 닫음·0장 놓기)."""
+    store, held, alive, add = disposing_store(cap=50, pos=300)
+    add(range(270, 280))
+    assert store.set_share(100 * MB + MB // 2) == 0
+    assert store.rewindow_if_needed() is False
+    assert store.release_farthest(0) == 0
+    empty, nothing, _alive, _add = disposing_store(cap=10, pos=5, count=20)
+    empty.clear()
+    empty.close()
+    assert held.batches == [] and nothing.batches == []
+
+
+def test_without_dispose_frames_are_released_in_place_as_before():
+    """dispose를 넘기지 않으면(기본) 지금처럼 그 자리에서 놓음 — 보관 단위 시험·다른 쓰는 쪽 그대로."""
+    store = new_store(cap=100, pos=300)
+    refs = {}
+    for n in range(225, 325):
+        keep = Tracker()
+        refs[n] = weakref.ref(keep)
+        assert store.put(n, make_frame(n, keep))
+        del keep
+    assert store.release_farthest(10) == 10
+    assert len(living(refs)) == 90
+    store.close()
+    assert living(refs) == []

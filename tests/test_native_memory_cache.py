@@ -293,7 +293,8 @@ def test_note_position_follows_both_paths(h264_clip, caps, cache_on):
 
 def test_release_drops_every_store_handle(h264_clip, caps, cache_on):
     """release 뒤 보관이 쥔 프레임의 keepalive(CVPixelBuffer 주인)가 gc 없이 모두 죽고 장부에 산 보관이 없음.
-    깨지는 변경: release가 보관을 닫지 않음."""
+    깨지는 변경: release가 보관을 닫지 않음.
+    (측정 뒤 F1: 보관의 프레임은 release가 돌아온 그 자리가 아니라 놓기 스레드에서 곧 죽음 — 그 한 단언만 기다리게 바꿈.)"""
     cap, store = store_cap(caps, h264_clip)
     frames = read_all(cap, 30)
     alive = [weakref.ref(native_surface_of(f).keepalive) for f in frames]
@@ -303,7 +304,7 @@ def test_release_drops_every_store_handle(h264_clip, caps, cache_on):
     try:
         cap.release()
         assert store.closed and len(store) == 0 and cap.memory_cache is None
-        assert [ref for ref in alive if ref() is not None] == []
+        assert wait_for(lambda: [ref for ref in alive if ref() is not None] == [])
         assert REGISTRY.live() == 0
     finally:
         gc.enable()
@@ -883,3 +884,58 @@ def test_window_follows_playback_while_guard_stopped_without_new_frames(h264_cli
         assert plain_read(cap) == want
     assert store.window == h264_cache_rules.Window(45, 105)
     assert store.indices() == list(range(45, 50))
+
+
+# ---------------------------------------------------------------- 보관이 놓는 프레임은 부른 스레드에서 놓지 않음 (측정 뒤 F1)
+
+DISPOSE_THREAD = mac_native_source.NATIVE_DISPOSE_THREAD
+
+
+def death_threads(frames):
+    """프레임마다 그 keepalive(CVPixelBuffer의 읽기 잠금 주인)가 죽은 스레드의 이름을 적는 목록 — 약한 참조의 콜백은 객체가 죽는 그
+    스레드에서 불림. (목록, 쥔 약한 참조들 — 콜백이 살아 있게 부른 쪽이 쥠)"""
+    where = []
+    refs = [weakref.ref(native_surface_of(frame).keepalive, lambda _ref: where.append(threading.current_thread().name))
+            for frame in frames]
+    return where, refs
+
+
+def test_release_disposes_store_frames_off_the_calling_thread(h264_clip, caps, cache_on):
+    """보관에 40장(리더가 넣은 것 — 끝 24장은 링에도 있음)을 쥔 채 release: 그 프레임들의 잠금 풀기·버퍼 놓기는 부른 스레드가 아니라
+    놓기 스레드(native-vt-dispose-40)에서 일어남 — 넘기기·종료가 장수만큼 늘지 않음(4K 540장이면 부른 스레드에서 1.1초였음).
+    release는 놓기를 기다리지 않고, 보관은 곧바로 닫힌 채 0장. 깨지는 변경: 보관이 닫히며 그 자리에서 놓음 / 링을 보관보다 뒤에 비워
+    링에도 있던 프레임이 부른 스레드에서 놓임."""
+    cap, store = store_cap(caps, h264_clip)
+    frames = read_all(cap, 40)
+    assert len(store) == 40 and len(cap._ring) > 0
+    where, refs = death_threads(frames)
+    del frames
+    gc.disable()
+    try:
+        cap.release()
+        assert store.closed and len(store) == 0
+        assert wait_for(lambda: len(where) == 40)
+    finally:
+        gc.enable()
+    assert set(where) == {f"{DISPOSE_THREAD}-40"}, set(where)
+    assert wait_for(lambda: not [t for t in threading.enumerate() if t.name.startswith(DISPOSE_THREAD)])
+    del refs
+
+
+def test_playback_rewindow_disposes_dropped_frames_off_the_reading_thread(h264_clip, caps, cache_on, monkeypatch):
+    """창 모드(60장) 재생: 60번에서 창이 (15,75)로 옮겨지며 0..14가 보관에서 빠짐 — 그 15장은 읽는(GUI) 스레드가 아니라 놓기 스레드에서
+    놓임(창을 다시 잡는 틱이 놓는 장수만큼 길어지지 않게 — 4K 측정에서 100ms를 넘었음). 보관의 장수는 그 read가 돌아올 때 이미 줄어 있음."""
+    cap, store = small_window_cap(caps, h264_clip, monkeypatch)
+    where, refs = [], []
+    for want in range(61):
+        ok, frame = cap.read()
+        assert ok and number_of(frame) == want
+        if want < 15:
+            more_where, more_refs = death_threads([frame])
+            where.append(more_where)
+            refs += more_refs
+        del frame
+    assert store.window == h264_cache_rules.Window(15, 75) and store.indices() == list(range(15, 61))
+    assert wait_for(lambda: all(len(one) == 1 for one in where))
+    assert {one[0] for one in where} == {f"{DISPOSE_THREAD}-15"}, where
+    del refs

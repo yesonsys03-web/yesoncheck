@@ -111,9 +111,14 @@ _change_probe)가 보관을 비우고 멈춤 → 그 뒤 읽기는 리더 길이
 자리(pos == n)이고 스트림이 n이 아닐 때만 재시작(_restart_stream — K = 0, pos는 건드리지 않음). 새 부품 이동·멈춤·release·죽음은 예약을
 취소. 부품(AVPlayer)은 만든 스레드(GUI)에서만 닫는다: 다른 스레드의 stop_fast_seek(죽음은 읽기·미리 띄우기 스레드에서도 옴, release는
 다른 스레드에서도 됨)는 부품을 떼어 놓기만 하고(그 뒤로 쓰지 않음) 만든 스레드의 다음 호출(read·get·set·release·stop_fast_seek·
-fast_seek_state)이 닫는다. 놓는 차례(release·죽음): 세션 → 부품 → 보관(stop_memory_cache — _lock 안에서는 참조만 떼고 닫기는
-_lock 밖: 손잡이가 놓일 때의 해제 코드가 캡처의 잠금 안에서 돌지 않게) → 링. release 없이 버려진 캡처의 보관은 weakref.finalize가
-_close_memory_cache — 채움기 stop + store.close(캡처를 쥐지 않음 — 장부에서 빠져 남은 보관의 몫이 다시 나뉨; atexit은 세션의 GC 길과 같은 기본). 보관 조회는 read 안이지만 _seek_mutex 밖(_lock → 보관의 잠금
+fast_seek_state)이 닫는다. 놓는 차례(release·죽음): 세션 → 부품 → 링 → 보관(stop_memory_cache — _lock 안에서는 참조만 떼고 닫기는
+_lock 밖: 손잡이가 놓일 때의 해제 코드가 캡처의 잠금 안에서 돌지 않게; 링이 먼저인 까닭은 release 설명). release 없이 버려진 캡처의
+보관은 weakref.finalize가 _close_memory_cache — 채움기 stop + store.close(캡처를 쥐지 않음 — 장부에서 빠져 남은 보관의 몫이 다시 나뉨;
+atexit은 세션의 GC 길과 같은 기본).
+놓기(보관이 뺀 프레임 — 측정 뒤 2026-12-05): 보관이 닫히거나(release·죽음·끔·GC) 창을 다시 잡거나(재생·쉬는 때) 몫이 줄거나 안전장치가
+놓을 때 뺀 프레임은 부른 스레드에서 놓지 않고 _dispose_frames가 짧은 데몬 스레드(native-vt-dispose-<장수>, _track)에 넘겨 한 장씩
+놓음(장마다 GIL을 내줌) — 4K 한 장을 놓는 데 약 2ms라 GUI 스레드에서 놓으면 꽉 찬 보관(540장)의 넘기기·종료가 1.1초 늘고 창을 다시
+잡는 재생 틱이 100ms를 넘었음(그 함수 설명). release()는 놓기를 기다리지 않고, 앱이 끝날 때는 등록부가 기다림. 보관 조회는 read 안이지만 _seek_mutex 밖(_lock → 보관의 잠금
 차례 — 보관은 캡처를 부르지 않음). 모든 read는 프로세스 시계 NATIVE_READS(movie_pipe_source._ReadClock)를 enter/leave.
 끝날 때: 읽기·미리 띄우기 스레드는 만들 때 모듈 등록부(_track — 약한 참조, 끝난 것은 저절로 빠짐)에 들어가고, 앱이 끝날 때만
 app.finish_native_threads가 join_background_threads로 한도까지 기다림(release()는 그대로 기다리지 않음) — 인터프리터 정리 중에 이 스레드가
@@ -164,6 +169,8 @@ NATIVE_FAILURE_HEADLINE = "VideoToolbox로 영상을 읽다가 도중에 실패�
 NATIVE_READER_THREAD = "native-vt-reader"  # 읽기 스레드 이름의 머리 (뒤에 리더 시작 번호)
 NATIVE_PREP_THREAD = "native-vt-prep"  # 빠른 탐색 뒤 리더를 미리 띄우는 짧은 스레드 이름의 머리 (뒤에 띄울 번호)
 NATIVE_PARK_THREAD = "native-vt-park"  # 보관에서 내주는 동안 리더를 보관 끝으로 옮겨 두는 짧은 스레드 이름의 머리 (Task 5 — 옮겨 두기)
+NATIVE_DISPOSE_THREAD = "native-vt-dispose"  # 보관이 뺀 프레임을 놓는 짧은 스레드 이름의 머리 (뒤에 장수 — _dispose_frames)
+DISPOSE_INLINE_MAX = 2  # 보관이 뺀 프레임이 이만큼까지면 스레드를 띄우지 않고 그 자리에서 놓음 (한 장 약 2ms — 스레드를 띄우는 것보다 쌈)
 STORE_READER_FRAMES = True  # 리더에서 꺼낸 프레임도 보관(창 안·몫 안이면)에 넣음 — _pull이 부를 때마다 읽음 (잠정 — 재생 fps 켬/끔 측정으로 정함)
 NATIVE_READS = movie_pipe_source._ReadClock()  # 이 프로세스의 모든 네이티브 캡처의 read (빠른 탐색 부품의 꺼내기도 read 안이라 함께 셈) — 채움기의 쉬는 때
 READER_STATUS = {0: "unknown", 1: "reading", 2: "completed", 3: "failed", 4: "cancelled"}  # AVAssetReaderStatus
@@ -982,7 +989,7 @@ class NativeVTCapture:
                 self._store_reason_noted = True
                 print(f"{mac_h264_cache.LOG_PREFIX} 쓰지 않음 — {reason}: {name}", flush=True)
             return
-        store = NativeFrameStore(self.frame_bytes, self._count, name)
+        store = NativeFrameStore(self.frame_bytes, self._count, name, dispose=_dispose_frames)  # 뺀 프레임은 놓기 스레드가 놓음
         REGISTRY.register(store)  # 내놓기 전에 몫·창을 받음 (read가 빈 창을 보지 않게)
         tags = native_cache_filler.SessionTags(frame=_FRAME, end=_END, failed=_FAILED, timeout=_TIMEOUT, stopped=_STOPPED)
         sessions = _fill_session_factory(self._fw, self._path, self._probe, self._movie.color, self._opened, self._stamp_problem)
@@ -1192,19 +1199,21 @@ class NativeVTCapture:
             return True
 
     def release(self):
-        """닫기 (여러 번 불러도 됨): 세션을 떼고 → 빠른 탐색 부품을 멈추고(stop_fast_seek — 다른 스레드면 떼어 놓기만) → 보관을 닫고
-        (stop_memory_cache) → 링을 비운 뒤 세션
-        stop(정지 표지·큐 비움 — 읽기 스레드가 스스로 cancelReading하고 끝남, 기다리지 않음). 호출자가 쥔 프레임은 그대로 읽힌다(자기
-        keepalive가 버퍼를 쥠)."""
+        """닫기 (여러 번 불러도 됨): 세션을 떼고 → 빠른 탐색 부품을 멈추고(stop_fast_seek — 다른 스레드면 떼어 놓기만) → 링을 비우고 →
+        보관을 닫은 뒤(stop_memory_cache — 보관이 쥔 프레임은 놓기 스레드가 놓음: _dispose_frames, 기다리지 않음) 세션
+        stop(정지 표지·큐 비움 — 읽기 스레드가 스스로 cancelReading하고 끝남, 기다리지 않음). 링이 보관보다 먼저인 까닭: 링의 프레임은
+        거의 다 보관에도 있어, 보관이 아직 쥐고 있을 때 링을 비우면 그 프레임들이 여기(부른 스레드)서 놓이지 않고 보관과 함께 놓기
+        스레드로 감(반대 순서면 놓기 스레드가 먼저 꺼낸 프레임이 링을 비울 때 부른 스레드에서 놓임). 호출자가 쥔 프레임은 그대로 읽힌다
+        (자기 keepalive가 버퍼를 쥠)."""
         with self._lock:
             session, self._session = self._session, None
             self._pos, self._target, self._stream_pos = 0, None, 0
             self._set_from, self._forward_run = None, 0
             finalizer = self._finalizer
         self.stop_fast_seek()
-        self.stop_memory_cache()
         with self._lock:
             self._ring.clear()
+        self.stop_memory_cache()
         if session is not None:
             finalizer()
 
@@ -1340,19 +1349,20 @@ class NativeVTCapture:
         """죽음 전이 뒤의 뒤처리 (read가 _lock 밖에서 한 번): 링 비움 → 세션 stop(큐 비움 — 읽기 스레드가 cancelReading) → 기록 한 번 → 오류 창은 Qt
         루프에서 한 번. _lock을 스스로 잡으므로 _lock을 쥔 채 부르면 안 된다. 예외를 내지 않음 (read 안 — B 방식).
         연 뒤 파일이 다시 쓰였으면(다시 렌더링 — file_change) 오류 창 대신 쉬운 말의 알림 창(파이프의 _report_rewritten) — 탈출구
-        안내는 없음(디코더를 바꿔도 같은 일 — 다시 열어야 함). 놓는 차례는 세션(부른 쪽이 뗌) → 빠른 탐색 부품 → 보관 → 링."""
+        안내는 없음(디코더를 바꿔도 같은 일 — 다시 열어야 함). 놓는 차례는 세션(부른 쪽이 뗌) → 빠른 탐색 부품 → 링 → 보관(링이 먼저인
+        까닭은 release 설명 — 보관의 프레임은 놓기 스레드가 놓음)."""
         try:
             self.stop_fast_seek()
         except Exception:
             _last_resort(f"빠른 탐색 부품을 멈추지 못했습니다: {self._path}")
-        try:
-            self.stop_memory_cache()
-        except Exception:
-            _last_resort(f"H.264 보관을 닫지 못했습니다: {self._path}")
         with self._lock:
             self._ring.clear()  # 죽은 캡처는 더 읽지 않음 — 잠긴 버퍼(4K 8장 ~266MB)를 붙들지 않게
             self._target = None
             finalizer = self._finalizer
+        try:
+            self.stop_memory_cache()
+        except Exception:
+            _last_resort(f"H.264 보관을 닫지 못했습니다: {self._path}")
         try:
             finalizer()
         except Exception:
@@ -1376,9 +1386,61 @@ class NativeVTCapture:
 
 def _close_memory_cache(filler, store):
     """보관의 끝 길 (stop_memory_cache·GC — weakref.finalize가 부름): 채움기 stop(기다리지 않음) → store.close. 캡처를 쥐지 않음
-    (모듈 함수 — 인자는 채움기·보관뿐)."""
+    (모듈 함수 — 인자는 채움기·보관뿐). 보관이 쥔 프레임은 store.close가 _dispose_frames에 넘김(부른 스레드에서 놓지 않음)."""
     filler.stop()
     store.close()
+
+
+def _interpreter_ending():
+    """인터프리터가 끝나는 중인가 — 정리(sys.is_finalizing) 또는 그 앞의 atexit 단계(threading._shutdown이 메인 스레드를 '끝남'으로 둔
+    뒤 — release 없이 남은 캡처의 weakref.finalize가 도는 때; 이 Python 3.10에서 sys.is_finalizing()은 그때 아직 거짓). 이때 띄운 뒤
+    스레드는 아무도 기다리지 않아(app.finish_native_threads는 이미 지남) PyObjC 호출 안에서 정리를 만나면 프로세스가 죽음."""
+    return sys.is_finalizing() or not threading.main_thread().is_alive()
+
+
+def _dispose_frames(frames):
+    """보관이 뺀 프레임 목록을 놓음 (NativeFrameStore의 dispose — 보관의 잠금 밖, 어느 스레드에서나: GUI의 release·창 다시 잡기·메뉴,
+    채움 스레드의 안전장치, GC). 부른 스레드에서 놓지 않고 짧게 사는 데몬 스레드(native-vt-dispose-<장수> — _track에 올라 앱이 끝날 때
+    기다려짐)에 목록째 넘김: 4K 한 장을 놓는 데 약 2ms(진짜 앱 측정 2026-12-05 — Intel Mac·합성 4K H.264: 꽉 찬 540장을 GUI 스레드에서
+    닫으면 넘기기·종료가 1.1초 늘고, 재생 중 창을 다시 잡는 틱이 100ms를 넘었음)라 GUI 스레드의 일이 장수만큼 늘지 않게. 오래 사는 일꾼
+    스레드는 두지 않음(끝나지 않는 스레드는 종료 때의 기다림을 한도까지 끌어 강제 종료를 부름). 그 자리에서 놓는 경우: DISPOSE_INLINE_MAX
+    이하(스레드보다 쌈) · 인터프리터가 끝나는 중(_interpreter_ending — 기다려 줄 쪽이 없음) · 스레드를 띄우지 못함(자원 고갈 — 이때만
+    기록(stderr) 한 줄 + 트레이스백). 예외를 내지 않음(read·release·죽음·finalizer 안). 넘긴 프레임은 보관의 장수·held_bytes에 이미
+    없음 — 놓이기까지의 겹침은 남은 메모리 안전장치(시스템 값)가 봄. 놓는 일은 참조를 버리는 것뿐(손잡이의 keepalive가 풀리며 읽기 잠금을
+    풀고 버퍼를 돌려줌 — 지금까지 부른 스레드에서 하던 그 일; 리더·AVFoundation은 건드리지 않음)."""
+    count = len(frames)
+    if count <= DISPOSE_INLINE_MAX or _interpreter_ending():
+        frames.clear()
+        return
+    try:
+        _track(threading.Thread(target=_dispose_main, args=(frames,), name=f"{NATIVE_DISPOSE_THREAD}-{count}", daemon=True)).start()
+    except BaseException:
+        try:
+            trace = traceback.format_exc().rstrip()
+        except BaseException:
+            trace = "(트레이스백을 만들지 못함)"
+        frames.clear()  # 그 자리에서 놓음 — 쥔 채 남기지 않음
+        try:
+            print(f"{mac_h264_cache.LOG_PREFIX} 보관에서 뺀 프레임 {count}장을 놓을 스레드를 시작하지 못해 그 자리에서 놓음\n{trace}",
+                  file=sys.stderr, flush=True)
+        except BaseException:
+            _last_resort(f"보관에서 뺀 프레임 {count}장을 놓을 스레드를 시작하지 못해 그 자리에서 놓음")
+
+
+def _dispose_main(frames):
+    """놓기 스레드 본문: 목록에서 한 장씩 꺼내 버리고(마지막 참조면 여기서 손잡이가 죽음) 장마다 GIL을 내줌(time.sleep(0) — 한 장 놓기가
+    약 2ms라 그사이 GUI 스레드가 GIL을 오래 기다리지 않게). 본문 전체를 막아 예외는 기록(stderr) + 트레이스백 — 스레드 밖으로 내지 않음
+    (손잡이의 __del__이 낸 예외는 파이썬이 'Exception ignored in …'으로 stderr에 드러냄 — 지금과 같음)."""
+    try:
+        while frames:
+            frames.pop()
+            time.sleep(0)
+    except BaseException:
+        try:
+            print(f"{mac_h264_cache.LOG_PREFIX} 보관에서 뺀 프레임을 놓다 예외가 났습니다:\n{traceback.format_exc().rstrip()}",
+                  file=sys.stderr, flush=True)
+        except BaseException:
+            _last_resort("보관에서 뺀 프레임을 놓다 예외가 났습니다")
 
 
 class _FillSessions:

@@ -468,3 +468,227 @@ def test_exit_while_filling_is_clean(tmp_path):
     assert "CHILD: launch 끝 0" in out, report
     assert "강제로 종료" not in out, report
     assert code == 0, report
+
+
+# --- 보관이 뺀 프레임을 놓는 스레드 (측정 뒤 F1 — mac_native_source._dispose_frames) --------------------------------------------------
+
+
+class _Handle:
+    """놓일 때 그 스레드의 이름을 적는 가짜 프레임."""
+
+    def __init__(self, died):
+        self.died = died
+
+    def __del__(self):
+        self.died.append(threading.current_thread().name)
+
+
+def _dispose_threads():
+    from yesoncheck import mac_native_source
+
+    return [thread.name for thread in threading.enumerate() if thread.name.startswith(mac_native_source.NATIVE_DISPOSE_THREAD)]
+
+
+def test_dispose_hands_a_big_batch_to_a_tracked_thread(monkeypatch):
+    """보관이 뺀 프레임이 문턱보다 많으면 부른 스레드가 아니라 짧은 데몬 스레드 native-vt-dispose-<장수>에서 놓임 — 스레드는 등록부
+    (_track)에 올라 앱이 끝날 때 기다려지고(join_background_threads), 다 놓으면 끝남. PyObjC 없이: 본문 앞에 문을 둬 '부른 스레드에서는
+    하나도 놓지 않음'을 봄. 깨지는 변경: 그 자리에서 놓음(4K 540장이면 GUI 스레드에서 1.1초) / 등록부에 올리지 않음(종료 충돌)."""
+    from yesoncheck import mac_native_source
+
+    died = []
+    gate = threading.Event()
+    real_main = mac_native_source._dispose_main
+
+    def gated(frames):
+        gate.wait(5)
+        real_main(frames)
+
+    monkeypatch.setattr(mac_native_source, "_dispose_main", gated)
+    frames = [_Handle(died) for _ in range(10)]
+    mac_native_source._dispose_frames(frames)
+    del frames
+    name = f"{mac_native_source.NATIVE_DISPOSE_THREAD}-10"
+    try:
+        assert died == []
+        assert name in mac_native_source.join_background_threads(0.05)
+    finally:
+        gate.set()
+    assert name not in mac_native_source.join_background_threads(5)
+    assert died == [name] * 10
+
+
+def test_dispose_releases_a_small_batch_in_place():
+    """문턱(DISPOSE_INLINE_MAX) 이하의 목록은 스레드를 띄우지 않고 그 자리에서 놓음(스레드를 띄우는 것보다 쌈)."""
+    from yesoncheck import mac_native_source
+
+    died = []
+    frames = [_Handle(died) for _ in range(mac_native_source.DISPOSE_INLINE_MAX)]
+    mac_native_source._dispose_frames(frames)
+    assert frames == [] and died == [threading.current_thread().name] * mac_native_source.DISPOSE_INLINE_MAX
+    assert _dispose_threads() == []
+
+
+def test_dispose_falls_back_in_place_when_the_thread_cannot_start(monkeypatch, capsys):
+    """놓기 스레드를 띄우지 못하면(자원 고갈 — RuntimeError: can't start new thread) 예외를 내지 않고 그 자리에서 놓고 기록(stderr)
+    한 줄 + 트레이스백. 깨지는 변경: 예외가 read·release 밖으로 나감 / 프레임을 쥔 채 남음 / 조용히 넘어감."""
+    from yesoncheck import mac_native_source
+
+    class Unstartable:
+        name = "native-vt-dispose-5"
+
+        def start(self):
+            raise RuntimeError("시험: can't start new thread")
+
+        def is_alive(self):
+            return False
+
+    monkeypatch.setattr(mac_native_source, "_track", lambda _thread: Unstartable())
+    died = []
+    frames = [_Handle(died) for _ in range(5)]
+    mac_native_source._dispose_frames(frames)
+    assert frames == [] and died == [threading.current_thread().name] * 5
+    err = capsys.readouterr().err
+    assert err.count("[H.264 메모리] 보관에서 뺀 프레임 5장을 놓을 스레드를 시작하지 못해 그 자리에서 놓음") == 1, err
+    assert "Traceback" in err and "RuntimeError: 시험: can't start new thread" in err
+
+
+def test_dispose_in_place_and_quiet_when_interpreter_is_ending(monkeypatch, capsys):
+    """인터프리터가 끝나는 중(_interpreter_ending — atexit의 GC 길)이면 스레드를 띄우지 않고 그 자리에서, 기록 없이 — 그때 띄운 스레드는
+    아무도 기다리지 않음(종료 충돌)."""
+    from yesoncheck import mac_native_source
+
+    monkeypatch.setattr(mac_native_source, "_interpreter_ending", lambda: True)
+    died = []
+    frames = [_Handle(died) for _ in range(8)]
+    mac_native_source._dispose_frames(frames)
+    assert frames == [] and died == [threading.current_thread().name] * 8
+    assert _dispose_threads() == []
+    captured = capsys.readouterr()
+    assert captured.err == "" and captured.out == ""
+
+
+# 인터프리터가 끝날 때(weakref.finalize의 atexit 길 — release 없이 남은 캡처의 보관이 닫히는 길)에 불린 _dispose_frames가 스레드를
+# 띄우지 않고 그 자리에서 놓는지: 놓인 스레드 이름·놓기 스레드 수를 찍음
+ATEXIT_DISPOSE_CHILD = r'''
+import sys, threading, weakref
+sys.path.insert(0, sys.argv[1])
+from yesoncheck import mac_native_source
+
+died = []
+
+
+class Handle:
+    def __del__(self):
+        died.append(threading.current_thread().name)
+
+
+class Owner:
+    pass
+
+
+def close(batch):
+    ending = mac_native_source._interpreter_ending()
+    mac_native_source._dispose_frames(batch)
+    threads = [t.name for t in threading.enumerate() if t.name.startswith(mac_native_source.NATIVE_DISPOSE_THREAD)]
+    print(f"CHILD: ending={ending} died={sorted(set(died))}x{len(died)} threads={threads}", flush=True)
+
+
+assert mac_native_source._interpreter_ending() is False
+owner = Owner()
+frames = [Handle() for _ in range(10)]
+weakref.finalize(owner, close, frames)
+del frames
+'''
+
+
+def test_dispose_at_interpreter_exit_runs_in_place(tmp_path):
+    """새 프로세스: 끝날 때의 finalizer 길에서 _interpreter_ending()이 참이고 10장이 스레드 없이 그 자리(MainThread)에서 놓임. 돌아가는
+    동안에는 거짓(위 시험들이 스레드 길을 탐). 세 플랫폼."""
+    code, out, report = run_child(tmp_path, "-", child=ATEXIT_DISPOSE_CHILD)
+    assert "CHILD: ending=True died=['MainThread']x10 threads=[]" in out, report
+    assert code == 0, report
+
+
+# 앱을 GL 창으로 띄워 sys.argv[2]의 H.264를 네이티브로 열고 보관을 끝까지 채운 뒤(상태 full — 200장) 창을 닫음. 보관의 프레임은 놓기
+# 스레드가 놓고(본문을 감싸 시작·끝을 찍음), launch가 그 스레드를 기다린 뒤 돌아가야 함('놓기 끝'이 'launch 끝'보다 앞)
+FULL_STORE_CHILD = r'''
+import faulthandler, os, sys, threading, time
+faulthandler.enable()
+sys.path.insert(0, sys.argv[1])
+os.environ["YESONCHECK_MAC_H264_CACHE"] = "50"
+os.environ["YESONCHECK_VIEWPORT"] = "gl"  # H.264는 색이 걸린 GL 스트림 아이템 창에서만 네이티브 (mac_native_gate ⑦′) — 화면 없는 Qt라 강제
+clip = sys.argv[2]
+from PyQt5.QtCore import QTimer
+from yesoncheck import app as app_module, h264_cache_rules, mac_native_source
+
+h264_cache_rules.TARGET_MIN_WIDTH = 1
+real_dispose_main = mac_native_source._dispose_main
+
+
+def logged_dispose_main(frames):
+    count = len(frames)
+    print(f"CHILD: 놓기 시작 {count}장 {threading.current_thread().name}", flush=True)
+    real_dispose_main(frames)
+    print(f"CHILD: 놓기 끝 {count}장", flush=True)
+
+
+mac_native_source._dispose_main = logged_dispose_main
+real_player = app_module.VideoPlayer
+keep = []
+
+
+def player_factory(**kwargs):
+    player = real_player(**kwargs)
+    timer = QTimer(player)
+    timer.setInterval(5)
+    state = {"started": False}
+
+    def poll():
+        cap = player.cap_a
+        if cap is None:
+            return
+        if not state["started"]:
+            if not hasattr(cap, "start_memory_cache"):
+                print(f"CHILD: 네이티브가 아님 {type(cap).__name__}", flush=True)
+                timer.stop()
+                player.close()
+                return
+            cap.start_memory_cache()
+            state["started"] = True
+            return
+        filler, store = cap.memory_filler, cap.memory_cache
+        if filler is not None and filler.state == "full":
+            timer.stop()
+            print(f"CHILD: 꽉 찬 보관을 쥔 채 닫기 {len(store)}장", flush=True)
+            player.close()
+
+    timer.timeout.connect(poll)
+    timer.start()
+    keep.append(timer)
+    QTimer.singleShot(30000, player.close)
+    return player
+
+
+app_module.VideoPlayer = player_factory
+code = app_module.launch([sys.argv[0], clip])
+print(f"CHILD: launch 끝 {code}", flush=True)
+sys.exit(code)
+'''
+
+
+@mac_only
+def test_exit_with_full_store_is_clean(tmp_path):
+    """꽉 찬 보관(200장)을 쥔 채 창을 닫아도 종료 코드 0·'강제로 종료' 없음 — 보관의 프레임은 놓기 스레드(native-vt-dispose-…)가 놓고,
+    launch는 그 스레드가 끝난 뒤에 돌아감(등록부로 기다림 — 인터프리터 정리 전에 PyObjC의 잠금 풀기가 끝나 있어야 함)."""
+    pytest.importorskip("AVFoundation")
+    from tests import prores_clips
+
+    clip = str(tmp_path / "full.mp4")
+    prores_clips.make_numbered_h264(clip, count=200, gop=48)
+    code, out, report = run_child(tmp_path, clip, child=FULL_STORE_CHILD)
+    assert "CHILD: 꽉 찬 보관을 쥔 채 닫기 200장" in out, report
+    assert "CHILD: 놓기 시작 200장 native-vt-dispose-200" in out, report
+    assert "CHILD: launch 끝 0" in out, report
+    assert out.index("CHILD: 놓기 끝 200장") < out.index("CHILD: launch 끝 0"), report
+    assert "강제로 종료" not in out, report
+    assert code == 0, report

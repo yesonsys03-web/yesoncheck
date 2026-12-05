@@ -8,6 +8,12 @@ Qt·PyObjC·mac_native_source 없음 — 세 플랫폼에서 import·시험(순�
   메뉴·다른 캡처의 열고 닫음이 장부의 refresh를 거쳐 set_share.
 - 손잡이(프레임)는 보관의 잠금 안에서 놓지 않는다: 놓을 프레임을 목록으로 꺼내 잠금을 푼 뒤에 버린다 — 손잡이가 죽을 때 도는 해제 코드
   (읽기 잠금 풀기 등)가 보관의 잠금 안에서 돌지 않게.
+- 놓기(dispose — 생성자 인자, 기본 None): close·clear·set_share·rewindow_if_needed·release_farthest가 뺀 프레임 목록을 잠금 밖에서
+  dispose(목록)에 넘긴다 — **부른 스레드에서 놓지 않게**. 왜(진짜 앱 측정 2026-12-05 — Intel Mac·합성 4K H.264): 4K 한 장을 놓는 데 약
+  2ms라 꽉 찬 보관(540장)을 GUI 스레드에서 닫으면 파일 넘기기·종료가 1.1초 늘고, 재생 중 창을 다시 잡는 틱이 100ms를 넘었음. 캡처
+  (mac_native_source._dispose_frames)가 넘기는 함수는 목록을 짧은 뒤 스레드에서 한 장씩 놓는다. 이 모듈은 스레드·PyObjC를 모른다 —
+  dispose가 None이면 지금처럼 그 자리에서 놓인다(목록이 사라질 때). dispose는 예외를 내지 않아야 한다(read 안에서도 불림). 넘긴
+  프레임은 장수·held_bytes에 없다(이미 뺐음) — 놓이기까지의 겹침은 남은 메모리 안전장치(시스템 값)가 본다.
 - 잠금 차례는 장부 → 보관(반대 없음): 장부의 refresh·register·unregister가 장부 잠금을 쥔 채 보관의 set_share를 부르고, 보관은 장부를
   부를 때(close의 unregister) 자기 잠금을 이미 푼 뒤다.
 
@@ -28,10 +34,11 @@ from yesoncheck import frame_cache_budget, h264_cache_rules, mac_h264_cache
 class NativeFrameStore:
     """한 캡처의 프레임 보관. 몫(share)이 정하는 장수(capacity)만큼, pos 둘레의 창(window) 안 번호만 쥔다."""
 
-    def __init__(self, frame_bytes, count, name):
+    def __init__(self, frame_bytes, count, name, dispose=None):
         self.frame_bytes = frame_bytes
         self.count = count
         self.name = name
+        self._dispose = dispose
         self.wake = threading.Event()
         self._lock = threading.Lock()
         self._frames = {}
@@ -136,9 +143,15 @@ class NativeFrameStore:
 
     # --- 몫·창 ---
     def _drop_outside_locked(self):
-        """창 밖 프레임을 사전에서 빼 목록으로 돌려준다(놓는 것은 잠금 밖에서 — 부른 쪽이 목록을 버림)."""
+        """창 밖 프레임을 사전에서 빼 목록으로 돌려준다(놓는 것은 잠금 밖에서 — 부른 쪽이 _discard에 넘김)."""
         outside = [n for n in self._frames if not self._window.start <= n < self._window.end]
         return [self._frames.pop(n) for n in outside]
+
+    def _discard(self, dropped):
+        """(잠금 밖) 보관에서 뺀 프레임 목록을 넘긴다 — dispose가 있으면 그 함수에(목록째: 부른 스레드에서 놓지 않게 — 모듈 설명의
+        '놓기'), 없으면 아무것도 안 함(부른 쪽이 목록을 버리는 그 자리에서 놓임). 빈 목록은 넘기지 않는다."""
+        if dropped and self._dispose is not None:
+            self._dispose(dropped)
 
     def set_share(self, share):
         """몫을 바꾸고 capacity·창을 다시 잡아 창 밖을 놓는다. 놓은 장수(늘었으면 0). 창·capacity가 바뀌면 wake.set()."""
@@ -152,7 +165,8 @@ class NativeFrameStore:
             dropped = self._drop_outside_locked()
             changed = old != (self._capacity, self._window)
         released = len(dropped)
-        del dropped  # 잠금 밖에서 손잡이가 놓임
+        self._discard(dropped)
+        del dropped
         if changed:
             self.wake.set()
         return released
@@ -167,6 +181,7 @@ class NativeFrameStore:
                 return False
             self._window = window
             dropped = self._drop_outside_locked()
+        self._discard(dropped)
         del dropped
         self.wake.set()
         return True
@@ -177,6 +192,7 @@ class NativeFrameStore:
             order = h264_cache_rules.farthest_first(self._frames, self._position)[:max(k, 0)]
             dropped = [self._frames.pop(n) for n in order]
         released = len(dropped)
+        self._discard(dropped)
         del dropped
         return released
 
@@ -186,6 +202,7 @@ class NativeFrameStore:
         with self._lock:
             dropped = list(self._frames.values())
             self._frames.clear()
+        self._discard(dropped)
         del dropped
 
     def close(self):
@@ -194,6 +211,7 @@ class NativeFrameStore:
             self._closed = True
             dropped = list(self._frames.values())
             self._frames.clear()
+        self._discard(dropped)
         del dropped
         self.wake.set()
         REGISTRY.unregister(self)
