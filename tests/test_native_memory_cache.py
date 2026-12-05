@@ -391,30 +391,32 @@ def put_range(store, frames, numbers):
 
 
 def test_playing_from_store_parks_reader_at_frontier(h264_clip, caps, cache_on):
-    """0..99를 넣고 set(0) + 이어 읽기 1번 → 뒤에서 리더가 보관 끝(100)으로 옮겨지고 재시작 한 번, pos는 그대로(1).
-    깨지는 변경: 보관에서 내줄 때 옮겨 두지 않음(_stream_pos가 0에 남음)."""
+    """0..99를 넣고 set(5) + read 1번(리더는 0에 서 있음 — 그 자리가 아니라 보관에서) → 뒤에서 리더가 보관 끝(100)으로 옮겨지고 재시작
+    한 번, pos는 그대로(6). 깨지는 변경: 보관에서 내줄 때 옮겨 두지 않음(_stream_pos가 0에 남음).
+    (끝 검토 I-3 전에는 set(0) — 리더가 서 있는 그 자리도 보관에서 내줬음; 이제 그 자리는 리더가 내주므로 서 있지 않은 5로.)"""
     frames = source_frames(caps, h264_clip, 100)
     cap, store = store_cap(caps, h264_clip)
     put_range(store, frames, range(100))
     before = cap.restart_count
-    assert seek_read(cap, 0) == 0
+    assert seek_read(cap, 5) == 5
     assert wait_for(lambda: cap._stream_pos == 100)
     assert wait_for(lambda: not park_threads())
     assert cap.restart_count == before + 1
-    assert cap.get(POS) == 1
+    assert cap.get(POS) == 6
 
 
 def test_play_through_frontier_without_extra_restart(h264_clip, caps, cache_on):
-    """그 뒤 이어 읽기 150번 → 번호 0..150 빈틈 없음, 재시작은 옮겨 두기 한 번뿐(보관 끝 100에서 스트림으로 이어짐).
-    깨지는 변경: 옮겨 두지 않음(100에서 재시작) — 재시작 수는 같지만 첫 단언(옮겨짐)에서 / 옮긴 자리가 틀림(번호가 어긋남)."""
+    """그 뒤 이어 읽기 150번 → 번호 5..155 빈틈 없음, 재시작은 옮겨 두기 한 번뿐(보관 끝 100에서 스트림으로 이어짐).
+    깨지는 변경: 옮겨 두지 않음(100에서 재시작) — 재시작 수는 같지만 첫 단언(옮겨짐)에서 / 옮긴 자리가 틀림(번호가 어긋남).
+    (끝 검토 I-3: 리더가 서 있는 0이 아니라 5에서 시작 — 0에서 시작하면 리더가 그대로 내줘 옮겨 두기가 없음.)"""
     frames = source_frames(caps, h264_clip, 100)
     cap, store = store_cap(caps, h264_clip)
     put_range(store, frames, range(100))
     before = cap.restart_count
-    got = [seek_read(cap, 0)]
+    got = [seek_read(cap, 5)]
     assert wait_for(lambda: cap._stream_pos == 100)
     got += [plain_read(cap) for _ in range(150)]
-    assert got == list(range(151))
+    assert got == list(range(5, 156))
     assert cap.restart_count == before + 1
 
 
@@ -433,15 +435,16 @@ def test_no_park_when_whole_file_stored(h264_clip, caps, cache_on):
 
 def test_no_repark_when_stream_already_inside(h264_clip, caps, cache_on):
     """0..99 보관 → 옮겨 둠(100). 그 뒤 보관이 120까지 늘어도(채움기 흉내) →를 천천히 30번 하는 동안 스트림(100)이 보관 구간 안이라
-    다시 옮기지 않음 — 재시작 합 1. 깨지는 변경: 스트림이 구간 안이어도 보관 끝으로 옮김(→마다 리더를 다시 세움)."""
+    다시 옮기지 않음 — 재시작 합 1. 깨지는 변경: 스트림이 구간 안이어도 보관 끝으로 옮김(→마다 리더를 다시 세움).
+    (끝 검토 I-3: 리더가 서 있는 0이 아니라 5에서 시작해 옮겨 두기를 만들고, →는 6..35.)"""
     frames = source_frames(caps, h264_clip, 120)
     cap, store = store_cap(caps, h264_clip)
     put_range(store, frames, range(100))
     before = cap.restart_count
-    assert seek_read(cap, 0) == 0
+    assert seek_read(cap, 5) == 5
     assert wait_for(lambda: cap._stream_pos == 100)
     put_range(store, frames, range(100, 120))
-    for n in range(1, 31):
+    for n in range(6, 36):
         assert seek_read(cap, n) == n
         time.sleep(0.01)
         assert wait_for(lambda: not park_threads())
@@ -468,7 +471,7 @@ def test_park_waits_for_seek_mutex(h264_clip, caps, cache_on):
     holder.start()
     try:
         assert held.wait(5)
-        assert seek_read(cap, 0) == 0  # 보관에서 — 잠금을 기다리지 않음
+        assert seek_read(cap, 5) == 5  # 보관에서 — 잠금을 기다리지 않음 (I-3: 리더가 서 있는 0은 리더 길이라 잠금을 기다림 → 5로)
         assert wait_for(lambda: bool(park_threads()))
         time.sleep(0.3)
         assert cap.restart_count == before and cap._stream_pos == 0
@@ -497,7 +500,8 @@ def test_release_cancels_park_thread(h264_clip, caps, cache_on):
     holder.start()
     try:
         assert held.wait(5)
-        assert seek_read(cap, 0) == 0
+        assert seek_read(cap, 5) == 5  # I-3: 리더가 서 있는 0이 아니라 5 (보관에서 — 잠금을 기다리지 않음)
+        assert plain_read(cap) == 6  # 이어 읽기의 적중 — 조용한 시간 없이 곧바로 옮겨 두기(잠금을 기다리는 중)
         assert wait_for(lambda: bool(park_threads()))
         cap.release()
     finally:
@@ -526,7 +530,8 @@ def test_explicit_fetch_cancels_pending_park(h264_clip, caps, cache_on, monkeypa
     fake = started(cap, FakeFetcher())
     assert wait_for(cap.fast_seek_ready)
     before = cap.restart_count
-    assert seek_read(cap, 0) == 0  # 보관 — 옮겨 두기 예약(100), 문 앞에서 기다림
+    assert seek_read(cap, 5) == 5  # 보관 (I-3: 리더가 서 있는 0이 아니라 5) — 명시 이동이라 조용한 시간을 기다리는 예약
+    assert plain_read(cap) == 6  # 이어 읽기의 적중 — 곧바로 옮겨 두기 예약(100), 문 앞에서 기다림
     assert wait_for(lambda: bool(park_threads()))
     assert seek_read(cap, 150) == 150  # 보관에 없음 — 부품
     assert fake.calls == [150]
@@ -663,3 +668,175 @@ def test_file_changed_while_holding_empties_store_and_reads_go_to_reader(h264_cl
     assert wait_for(lambda: not store.wake.is_set())
     lines = [line for line in capsys.readouterr().out.splitlines() if "파일이 바뀌어 보관을 비움" in line]
     assert len(lines) == 1 and lines[0].startswith(f"{PREFIX} 파일이 바뀌어 보관을 비움(고친 때 ") and lines[0].endswith(" — rewritten.mp4")
+
+
+# ---------------------------------------------------------------- 스트림이 그 자리에 서 있으면 스트림이 먼저 (끝 검토 I-3)
+
+def test_play_right_after_open_uses_standing_reader_without_restart(h264_clip, caps, cache_on):
+    """연 직후 재생: 채움기가 앞쪽 0..99를 채워 둔 채(파일 끝까지는 아님) 이어 읽기 150번 — 리더가 이미 그 자리(0)에 서 있으므로 리더가
+    내줌: 번호 0..149, 리더 재시작 0번·옮겨 두기 없음(2.3.0과 같은 디코드). 내준 프레임은 보관의 것이 아니라 리더가 푼 것.
+    깨지는 변경: 리더가 n에 서 있어도 보관에서 내주고 리더를 보관 끝으로 다시 세움(흔한 흐름에 키프레임부터의 재시작 한 번)."""
+    frames = source_frames(caps, h264_clip, 100)
+    cap, store = store_cap(caps, h264_clip)
+    put_range(store, frames, range(100))
+    before = cap.restart_count
+    got = []
+    for _ in range(150):
+        ok, frame = cap.read()
+        assert ok
+        n = number_of(frame)
+        if n < 100:
+            assert frame is not store.get(n)  # 보관의 객체가 아님 — 리더가 푼 프레임
+        got.append(n)
+        assert not park_threads()
+    assert got == list(range(150))
+    assert cap.restart_count == before
+    assert cap._stream_pos == 150
+
+
+def test_resume_after_pause_does_not_restart_reader(h264_clip, caps, cache_on):
+    """멈췄다 다시 재생: 0..39를 재생한 뒤 멈춘 사이 채움기가 40..119를 채움 — 다시 재생하면 리더가 40에 서 있으므로 리더가 이어 줌:
+    재시작 0번, 번호 40..159 빈틈 없음. 깨지는 변경: 40을 보관에서 내주고 리더를 120으로 다시 세움(2.3.0에 없던 재시작)."""
+    frames = source_frames(caps, h264_clip, 120)
+    cap, store = store_cap(caps, h264_clip)
+    assert [plain_read(cap) for _ in range(40)] == list(range(40))
+    put_range(store, frames, range(40, 120))
+    before = cap.restart_count
+    assert [plain_read(cap) for _ in range(120)] == list(range(40, 160))
+    assert cap.restart_count == before and not park_threads()
+
+
+def test_standing_read_comes_from_store_when_stored_to_file_end(h264_clip, caps, cache_on):
+    """리더가 그 자리에 서 있어도 보관이 그 번호부터 파일 끝까지 다 있으면 보관에서(같은 객체 — 디코드 0, 리더는 그대로):
+    파일 전체가 보관인 연 직후의 0번, 그리고 리더를 150에 세운 뒤 150..199가 찬 경우의 150번."""
+    frames = source_frames(caps, h264_clip)
+    cap, store = store_cap(caps, h264_clip)
+    put_range(store, frames, range(COUNT))
+    ok, frame = cap.read()
+    assert ok and frame is store.get(0) and cap._stream_pos == 0
+    tail, tail_store = store_cap(caps, h264_clip)
+    assert seek_read(tail, 149) == 149  # 보관이 비어 있음 — 리더가 149를 내주고 150에 섬
+    assert tail._stream_pos == 150
+    put_range(tail_store, frames, range(150, COUNT))
+    before = tail.restart_count
+    ok, frame = tail.read()
+    assert ok and frame is tail_store.get(150)
+    assert tail._stream_pos == 150 and tail.restart_count == before and not park_threads()
+
+
+def test_explicit_hits_do_not_park_while_reads_keep_coming(h264_clip, caps, cache_on, monkeypatch):
+    """끄는 중(명시 이동의 보관 적중이 이어짐): 옮겨 두기는 PREP_QUIET_S 동안 다음 읽기가 없을 때만 — 그 전에 다음 읽기가 오면 버림.
+    조용한 시간은 시험이 쥠(조용한 시간을 기다리는 스레드 본문을 '취소될 때까지 기다림'으로 바꿔 끼움): 보관 적중 넷(옮길 자리는 모두
+    100)마다 새 예약이 서고 앞 예약은 그 read가 취소, 리더가 서 있는 자리의 read(리더 길 — 스스로는 예약을 건드리지 않는 길)도 취소 —
+    그동안 리더 재시작 0번·스트림은 리더가 내준 만큼만. 깨지는 변경: 명시 이동의 적중마다 곧바로 리더를 다시 세움(조각에 닿을 때마다
+    _seek_mutex를 쥔 재시작) / 다음 읽기가 와도 앞 예약의 시계가 그대로 감(끄는 도중 0.25초 뒤에 재시작)."""
+    reserved = []
+
+    def held_quiet(_capture_ref, t, cancel):
+        reserved.append((t, cancel))
+        cancel.wait(30)
+
+    monkeypatch.setattr(mac_native_source, "_park_quiet_main", held_quiet)
+    frames = source_frames(caps, h264_clip, 100)
+    cap, store = store_cap(caps, h264_clip)
+    put_range(store, frames, range(100))
+    before = cap.restart_count
+    for k, n in enumerate((50, 40, 60, 30), start=1):
+        assert cap.set(POS, n)
+        ok, frame = cap.read()
+        assert ok and frame is store.get(n)
+        assert wait_for(lambda: len(reserved) == k)  # 읽을 때마다 새 예약(조용한 시간을 새로 셈)
+        assert [cancel.is_set() for _t, cancel in reserved] == [True] * (k - 1) + [False]  # 앞 예약은 이 read가 취소
+    assert [t for t, _cancel in reserved] == [100] * 4
+    assert cap.restart_count == before and cap._stream_pos == 0
+    assert seek_read(cap, 0) == 0  # 리더가 서 있는 자리 — 리더가 내줌; 이것도 '다음 읽기'라 마지막 예약을 버림
+    assert reserved[-1][1].is_set() and len(reserved) == 4
+    assert cap.restart_count == before and cap._stream_pos == 1
+    assert wait_for(lambda: not park_threads())
+
+
+def test_explicit_hit_parks_after_quiet_time(h264_clip, caps, cache_on, monkeypatch):
+    """끌다 멈춤: 명시 이동의 보관 적중 뒤 PREP_QUIET_S 동안 읽기가 없으면 리더를 보관 끝(100)으로 옮겨 둠 — 재시작 한 번, pos 그대로."""
+    monkeypatch.setattr(mac_fast_seek, "PREP_QUIET_S", 0.05)
+    frames = source_frames(caps, h264_clip, 100)
+    cap, store = store_cap(caps, h264_clip)
+    put_range(store, frames, range(100))
+    before = cap.restart_count
+    assert seek_read(cap, 30) == 30
+    assert wait_for(lambda: cap._stream_pos == 100)
+    assert wait_for(lambda: not park_threads())
+    assert cap.restart_count == before + 1 and cap.get(POS) == 31
+
+
+def test_continuing_hit_parks_at_once_even_with_long_quiet(h264_clip, caps, cache_on, monkeypatch):
+    """보관에서 재생(이어 읽기의 적중)은 조용한 시간을 기다리지 않고 곧바로 옮겨 둠 — 재생이 보관 끝에 닿기 전에 리더가 준비되게.
+    조용한 시간 60초: 명시 적중(5 — 예약만) 뒤 이어 읽기(6)가 곧바로 100으로 옮김, 그 뒤 150장 빈틈 없이·재시작은 그 한 번.
+    깨지는 변경: 이어 읽기의 적중도 조용한 시간을 기다림(재생 중에는 읽기가 이어져 끝내 옮기지 못하고 보관 끝에서 멎음)."""
+    monkeypatch.setattr(mac_fast_seek, "PREP_QUIET_S", 60.0)
+    frames = source_frames(caps, h264_clip, 100)
+    cap, store = store_cap(caps, h264_clip)
+    put_range(store, frames, range(100))
+    before = cap.restart_count
+    got = [seek_read(cap, 5), plain_read(cap)]
+    assert wait_for(lambda: cap._stream_pos == 100)
+    got += [plain_read(cap) for _ in range(150)]
+    assert got == list(range(5, 157))
+    assert cap.restart_count == before + 1
+
+
+# ---------------------------------------------------------------- 창이 재생을 따라감 (끝 검토 I-4)
+
+def small_window_cap(caps, path, monkeypatch, frames=60):
+    """몫을 작게 — 창 frames장(10% = frames장이 되게 물리 RAM을 바꿔 끼움)."""
+    cap = caps(path)
+    mac_h264_cache.set_preferred(10, mac_h264_cache.SOURCE_PREFS)
+    small = frames * cap.frame_bytes * 10
+    monkeypatch.setattr(frame_cache_budget, "memory_snapshot", lambda: (small, small))
+    cap.start_memory_cache()
+    store = cap.memory_cache
+    assert store.window == h264_cache_rules.Window(0, frames)
+    return cap, store
+
+
+def test_window_follows_playback_past_first_window(h264_clip, caps, cache_on, monkeypatch):
+    """창 모드(창 60장)에서 첫 창을 지나 0..119를 재생 — 창이 재생을 따라가(60 → (15,75) → … → (60,120)) 방금 본 60..119가 모두 보관에
+    있고(그린 번호 = 번호) 먼 뒤 0..59는 놓임, 장수는 몫(60)을 넘지 않음, 리더 재시작 0번.
+    깨지는 변경: 이어 읽기가 창을 다시 잡지 않음(창이 (0, 60)에 머물러 60번부터는 하나도 안 들어감 — 멈추면 방금 본 구간을 다시 풂)."""
+    cap, store = small_window_cap(caps, h264_clip, monkeypatch)
+    for want in range(120):
+        assert plain_read(cap) == want
+        assert len(store) <= 60
+    assert store.window == h264_cache_rules.Window(60, 120)
+    assert store.indices() == list(range(60, 120))
+    assert all(number_of(store.get(n)) == n for n in store.indices())
+    assert cap.restart_count == 0
+
+
+def test_explicit_moves_keep_window_and_playback_from_store_follows(h264_clip, caps, cache_on, monkeypatch):
+    """명시 이동은 창을 다시 잡지 않음(멀리 끌었다 돌아와도 창이 남게 — 쉬는 때 채움기의 몫), 그 자리에서 재생하면(보관 적중의 이어 읽기)
+    창이 따라감: 창 (60,120)이 찬 뒤 62로 이동(창 그대로) → 이어 읽기 한 번(63 — 뒤쪽 여유 3 < 15)에 새 창 (18,78), 창 밖 78..119를 놓음.
+    깨지는 변경: 보관 적중 길의 이어 읽기는 창을 따라가지 않음 / 명시 이동이 창을 옮김."""
+    cap, store = small_window_cap(caps, h264_clip, monkeypatch)
+    for want in range(120):
+        assert plain_read(cap) == want
+    assert store.window == h264_cache_rules.Window(60, 120)
+    assert cap.set(POS, 62)
+    ok, frame = cap.read()
+    assert ok and frame is store.get(62)
+    assert store.window == h264_cache_rules.Window(60, 120) and len(store) == 60  # 명시 이동 — 창 그대로
+    ok, frame = cap.read()
+    assert ok and number_of(frame) == 63 and frame is store.get(63)
+    assert store.window == h264_cache_rules.Window(18, 78)
+    assert store.indices() == list(range(60, 78))
+
+
+def test_window_follows_playback_while_guard_stopped_without_new_frames(h264_clip, caps, cache_on, monkeypatch):
+    """안전장치로 멈춘 보관: 재생하면 창은 따라가되(창 밖을 놓음) 새 프레임은 들어가지 않음."""
+    cap, store = small_window_cap(caps, h264_clip, monkeypatch)
+    for want in range(50):
+        assert plain_read(cap) == want
+    store.stop_by_guard()
+    for want in range(50, 100):
+        assert plain_read(cap) == want
+    assert store.window == h264_cache_rules.Window(45, 105)
+    assert store.indices() == list(range(45, 50))

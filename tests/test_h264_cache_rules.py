@@ -110,3 +110,38 @@ def test_module_imports_without_qt_or_pyobjc():
 def test_constants_read_at_call_time(monkeypatch):
     monkeypatch.setattr(rules, "BEHIND_FRACTION", 0.5)
     assert window_for(300, 540, 100) == Window(250, 350)
+
+
+# --- 끝 검토 I-3: 스트림이 그 자리에 서 있으면 스트림이 먼저, 보관 끝은 한 번 훑은 값으로 ---
+
+def test_frontier_of_is_first_missing_after_n():
+    have = lambda i: 10 <= i < 50
+    assert rules.frontier_of(20, 540, have) == 50
+    assert rules.frontier_of(49, 540, have) == 50
+    assert rules.frontier_of(5, 540, have) == 6            # n 자신은 보지 않음 — n 다음부터
+    assert rules.frontier_of(20, 30, have) == 30           # 파일 끝(count)에서 멈춤
+    assert rules.frontier_of(539, 540, lambda i: True) == 540
+
+
+def test_serve_from_store_stream_first_only_when_standing_there():
+    serve = rules.serve_from_store
+    assert serve(20, 20, 540, 50) is False     # 스트림이 n에 서 있고 보관이 끝까지 이어지지 않음 → 리더로(재시작 0)
+    assert serve(20, 20, 540, 540) is True     # 서 있어도 n부터 파일 끝까지 다 있으면 보관에서(리더가 필요 없음)
+    assert serve(539, 539, 540, 540) is True   # 마지막 장
+    assert serve(20, 300, 540, 50) is True     # 스트림이 다른 자리(앞)
+    assert serve(20, 0, 540, 50) is True       # 스트림이 다른 자리(뒤)
+    assert serve(20, 21, 540, 50) is True      # 한 장 앞에 서 있어도 '그 자리'가 아님(방금 읽은 장으로 ←)
+    assert serve(20, 19, 540, 50) is True
+
+
+def test_park_at_takes_scanned_frontier_and_matches_park_target():
+    have = lambda i: 10 <= i < 50
+    assert rules.park_at(20, 300, 540, 50) == 50
+    assert rules.park_at(20, 40, 540, 50) is None          # 스트림이 이미 그 구간 안
+    assert rules.park_at(20, 50, 540, 50) is None          # 보관 끝에 서 있음
+    assert rules.park_at(20, 20, 540, 50) == 50            # n에 서 있는 것은 구간 '안'이 아님(n < 스트림이어야)
+    assert rules.park_at(20, 300, 50, 50) is None          # 끝까지 다 있음
+    for n in (10, 20, 49):
+        for stream in (0, 15, 21, 50, 51, 300):
+            for count in (50, 51, 540):
+                assert rules.park_at(n, stream, count, rules.frontier_of(n, count, have)) == park_target(n, stream, count, have)

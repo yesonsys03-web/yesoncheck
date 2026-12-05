@@ -275,3 +275,83 @@ def test_put_refused_while_guard_stopped_and_accepted_after_rearm():
     store.rearm()
     assert store.put(2, make_frame(2)) is True
     assert store.indices() == [1, 2]
+
+
+# --- 끝 검토 I-3: 보관 끝을 한 잠금으로 훑음 ---
+
+class CountingLock:
+    """보관의 잠금을 감싸 잡은 횟수를 셈."""
+
+    def __init__(self, lock):
+        self.lock = lock
+        self.entered = 0
+
+    def __enter__(self):
+        self.entered += 1
+        return self.lock.__enter__()
+
+    def __exit__(self, *exc):
+        return self.lock.__exit__(*exc)
+
+
+def test_frontier_is_first_missing_after_n_in_one_lock():
+    """frontier(n) = n 다음으로 보관에 없는 첫 번호(파일 끝에서 멈춤) — 이어진 구간이 길어도 잠금은 한 번(read마다 has를 장수만큼 부르던
+    것을 대신함). 깨지는 변경: 한 장씩 has로 훑음(보관 2,000장이면 read마다 잠금 2,000번)."""
+    store = new_store(cap=200, pos=100, count=200)
+    fill(store, list(range(10, 50)) + [60])
+    assert store.frontier(20) == 50 and store.frontier(49) == 50
+    assert store.frontier(5) == 6 and store.frontier(59) == 61 and store.frontier(60) == 61
+    fill(store, [n for n in range(200) if not store.has(n)])
+    counting = CountingLock(store._lock)
+    store._lock = counting
+    assert store.frontier(0) == 200 and store.frontier(199) == 200
+    assert counting.entered == 2
+
+
+# --- 끝 검토 I-4: 창이 재생을 따라감 ---
+
+def test_note_position_wakes_only_when_a_new_window_is_needed():
+    """위치가 새 창이 필요한 자리(창 밖·뒤쪽 여유가 창의 1/4 아래)로 가면 note_position이 wake를 세움 — 다 채우고 쥐고 있는 채움기가
+    HOLD_CHECK_S(3초)를 다 기다리지 않게. 창 안의 평범한 이동·닫힌 보관은 깨우지 않음. 깨지는 변경: note_position이 위치만 적음."""
+    store = new_store(cap=100, pos=300)  # 창 225..325
+    store.wake.clear()
+    store.note_position(301)
+    assert not store.wake.is_set()
+    store.note_position(240)  # 뒤쪽 여유 15 < 25
+    assert store.wake.is_set() and store.position == 240
+    store.wake.clear()
+    store.note_position(400)  # 창 밖
+    assert store.wake.is_set()
+    store.close()
+    store.wake.clear()
+    store.note_position(10)
+    assert not store.wake.is_set()
+
+
+def test_rewindow_follows_position_while_guard_stopped_but_put_stays_refused():
+    """안전장치로 멈춘 보관도 창은 위치를 따라감(창 밖을 놓음) — put은 여전히 거절(rearm까지)."""
+    store = new_store(cap=100, pos=300)
+    fill(store, range(225, 325))
+    store.stop_by_guard()
+    store.note_position(330)
+    assert store.rewindow_if_needed() is True
+    assert store.window == window_for(330, COUNT, 100)
+    assert store.indices() == list(range(255, 325))
+    assert store.put(330, make_frame(330)) is False
+
+
+def test_window_follows_playback_when_reads_rewindow():
+    """몫 96장인 보관에 0..299를 재생처럼 — 캡처의 이어 읽기와 같은 차례(put → note_position → rewindow_if_needed → 창이 바뀌었으면 그
+    프레임을 다시 put): 창이 재생을 따라가 방금 지난 프레임이 보관에 있고(뒤쪽 3/4) 먼 뒤는 놓임, 장수는 몫을 넘지 않음.
+    (read가 창을 다시 잡지 않던 때는 창이 (0, 96)에 머물러 96번부터 모두 거절됐음.)"""
+    store = new_store(cap=96, pos=0)
+    assert store.window == (0, 96)
+    for n in range(300):
+        frame = make_frame(n)
+        store.put(n, frame)
+        store.note_position(n)
+        if store.rewindow_if_needed():
+            store.put(n, frame)
+        assert len(store) <= 96
+    assert store.window == (216, 312)
+    assert store.indices() == list(range(216, 300))

@@ -26,7 +26,10 @@ CMTime의 value/timescale을 Fraction으로 그대로(_frame_index — 프레임
 탐색은 지연(lazy): set은 목표만 기록하고(0~count로 자르고 소수 버림, NaN·무한은 0), 다음 read()가 목표 n으로 — ⓪ 4K H.264 보관
 (start_memory_cache로 켬 — 아래 '메모리'; 없으면 이 단계가 없음)에 n이 있으면 맨 앞에서 그 프레임(같은 객체)을 내주고 pos만 한 칸 옮김
 (_read_from_store — _seek_mutex 밖, _lock만: 미리 띄우기가 4K H.264 리더를 세우는 0.2~1.2초 동안에도 보관의 프레임은 기다림 없이; 리더·링·
-빠른 탐색 상태는 건드리지 않아 보관 밖의 다음 read는 아래 규칙이 고름), 아니면 스트림 우선(파이프와
+빠른 탐색 상태는 건드리지 않아 보관 밖의 다음 read는 아래 규칙이 고름) — 단 리더가 바로 그 번호에 서 있고(스트림 위치 == n) 보관이
+n부터 파일 끝까지 이어지지 않으면 보관에 있어도 ①로 리더가 내줌(h264_cache_rules.serve_from_store — 멈췄다 다시 재생·연 직후 재생에
+2.3.0에 없던 리더 재시작을 넣지 않게: 보관에서 내주면 리더를 보관 끝으로 다시 세워야 함; 파일 끝까지 다 있으면 리더가 필요 없으므로
+보관에서), 아니면 스트림 우선(파이프와
 같은 순서): ① n == 스트림 위치(리더가 다음에 줄 번호) → 리더에서 꺼내 내줌 ② 링(최근 리더에서 꺼낸 keep_behind장 — keep_behind_for)에 있음 → 그
 프레임 ③ 스트림 위치 < n ≤ 스트림 위치 + NATIVE_SEEK_FORWARD_MAX → 큐·리더에서 꺼내 버린 뒤 ①(버린 것도 링에) ④ 그 밖 → 리더 재시작:
 그 프레임 시각부터 timeRange로 새 AVAssetReader. 재시작 시작 번호 = n − K — 앞으로(n > 스트림 위치)는 K = 0(목표에서 바로 — 앞으로
@@ -77,10 +80,14 @@ NATIVE_READAHEAD 4장 + 링 keep_behind장(ProRes 8 — H.264는 keep_behind_for
 4K H.264 보관(native_frame_store.NativeFrameStore — 대상은 h264_cache_rules.target_reason, 켬은 mac_h264_cache.active())은 번호 → 프레임을
 손잡이째 쥐고(장당 frame_bytes = bytesPerRow × 높이, 행 패딩 포함) 몫(물리 RAM × 비율 ÷ 살아 있는 보관 수 — 장부 REGISTRY)만큼만 둠.
 그 표면도 VideoToolbox 쪽(wired)이라 앱 RSS에 잡히지 않으므로 보관이 스스로 셈(held_bytes). 리더에서 꺼낸 프레임도 창·몫 안이면
-보관에 들어감(STORE_READER_FRAMES — _pull). 링·선읽기 몫과 ffmpeg 방식 캐시의 예산과는 따로 셈. 창의 빈 곳은 채움기
+보관에 들어감(STORE_READER_FRAMES — _pull), 창은 이어 읽기(재생)가 내준 자리를 따라감(read — store.rewindow_if_needed: 창 모드에서
+방금 본 프레임이 보관에 남고 먼 뒤는 놓임 — 한 번에 창의 1/4 안팎을 GUI 스레드에서 잠금 밖으로; 명시 이동의 새 창은 쉬는 때 채움기가).
+링·선읽기 몫과 ffmpeg 방식 캐시의 예산과는 따로 셈. 창의 빈 곳은 채움기
 (native_cache_filler.CacheFiller — 보관마다 하나, 스레드 native-vt-fill-<이름>, _track)가 이 프로세스의 네이티브 read가 쉬는 동안에만 재생과
 따로 연 자기 애셋·리더(_fill_session_factory)로 가까운 뒤쪽부터 채움 — _seek_mutex·_lock을 잡지 않고 캡처를 쥐지 않음(그 모듈 설명).
-채움 리더의 선읽기 4장·손에 든 1장(4K 약 166MB)이 쉬는 동안 더해짐(VideoToolbox 쪽).
+채움 리더의 선읽기 4장·손에 든 1장(4K 약 166MB)이 쉬는 동안 더해짐(VideoToolbox 쪽). 연 뒤 파일이 바뀌면(다시 렌더링 — 캡처가 연 때의
+모습 self._opened와 견줌): 채움 공장은 세션을 띄우지 않고(_FillSessions — 보관에 두 판이 섞이지 않게), 쥐는 동안의 감시(채움 스레드 —
+_change_probe)가 보관을 비우고 멈춤 → 그 뒤 읽기는 리더 길이라 아래 '실패 처리'의 '다시 쓰였습니다' 알림 길을 탐(끝 검토 I-6).
 
 실패 처리 (B 방식 — 스펙 §5.3, 파이프와 같은 모양): NativeCaptureError(원인·파일)는 열 때만(생성자·open_native_capture) — AVFoundation이
 못 읽는 파일, 크기가 probe와 다름, 리더를 시작하지 못함, 첫 프레임이 NATIVE_READ_TIMEOUT_S 안에 안 옴·번호가 0이 아님, PyObjC 없음.
@@ -111,14 +118,18 @@ _close_memory_cache — 채움기 stop + store.close(캡처를 쥐지 않음 —
 끝날 때: 읽기·미리 띄우기 스레드는 만들 때 모듈 등록부(_track — 약한 참조, 끝난 것은 저절로 빠짐)에 들어가고, 앱이 끝날 때만
 app.finish_native_threads가 join_background_threads로 한도까지 기다림(release()는 그대로 기다리지 않음) — 인터프리터 정리 중에 이 스레드가
 PyObjC 호출 안에서 파이썬으로 되돌아오면 프로세스가 죽으므로(2026-12-04).
-옮겨 두기(4K H.264 보관): 보관에서 n을 내주면(_read_from_store) h264_cache_rules.park_target이 고른 자리(n 다음으로 보관에 없는 첫 번호 —
-스트림이 이미 그 구간 안이거나 파일 끝까지 다 있으면 없음)로 리더를 옮겨 두는 짧은 데몬(native-vt-park-<t> — 캡처를 weakref로만, _track,
-본문 전체를 막아 예외는 기록 + 트레이스백)을 곧바로 띄움 — 재생이 보관 끝에 닿을 때 스트림(①)으로 이어져 멎지 않게(ffmpeg 방식의
-_store_frontier·park와 같은 생각). 리더는 _seek_mutex 아래에서만 세움(미리 띄우기와 같은 규칙): 그 잠금을 쥐는 시간은 옛 리더의 한 장 +
-새 리더 시작이고, 그동안 보관의 read는 기다리지 않음(_seek_mutex 밖). 잡은 뒤 _lock으로 다시 봄 — 취소·닫힘·보관 없음·set만 한 목표·
-park_target이 이제 없음·스트림이 이미 t면 아무것도 안 함, 아니면 _restart_stream(K = 0, pos는 건드리지 않음 — 내주는 자리는 보관이 정함;
-실패는 그 함수의 죽음 길). 같은 t가 예약·진행 중이면 다시 띄우지 않고, 보관이 아닌 길의 명시 이동(부품 꺼내기·리더 재시작)·
-stop_memory_cache(release·죽음)는 예약을 취소. 미리 띄우기와 뼈대(띄우기·스레드 본문)를 같은 도우미(_start_background·_run_background)로 씀.
+옮겨 두기(4K H.264 보관): 보관에서 n을 내주면(_read_from_store) h264_cache_rules.park_at이 고른 자리(보관 끝 = n 다음으로 보관에 없는
+첫 번호 — 보관이 한 잠금으로 훑음(frontier); 스트림이 이미 그 구간 안이거나 파일 끝까지 다 있으면 없음)로 리더를 옮겨 두는 짧은 데몬
+(native-vt-park-<t> — 캡처를 weakref로만, _track, 본문 전체를 막아 예외는 기록 + 트레이스백)을 띄움 — 재생이 보관 끝에 닿을 때 스트림(①)
+으로 이어져 멎지 않게(ffmpeg 방식의 _store_frontier·park와 같은 생각). 언제 옮기나(끝 검토 I-3): 이어 읽기(목표 없는 read = 재생)의 적중은
+곧바로(재생이 보관 끝에 닿기 전에 리더가 준비되어야 함), 명시 이동(set 뒤의 read — 끌기·←→)의 적중은 PREP_QUIET_S(미리 띄우기와 같은
+값) 동안 다음 read가 없을 때만 — 그 전에 오는 어느 read든 그 예약을 취소(끄는 동안에는 리더를 다시 세우지 않음: 채우는 도중이나 흩어진
+조각에 닿을 때마다 _seek_mutex를 쥔 재시작이 나지 않게). 리더는 _seek_mutex 아래에서만 세움(미리 띄우기와 같은 규칙): 그 잠금을 쥐는
+시간은 옛 리더의 한 장 + 새 리더 시작이고, 그동안 보관의 read는 기다리지 않음(_seek_mutex 밖). 잡은 뒤 _lock으로 다시 봄 — 취소·닫힘·
+보관 없음·set만 한 목표·옮길 자리가 이제 없음·스트림이 이미 t면 아무것도 안 함, 아니면 _restart_stream(K = 0, pos는 건드리지 않음 —
+내주는 자리는 보관이 정함; 실패는 그 함수의 죽음 길). 같은 t가 예약·진행 중이면 다시 띄우지 않고, 보관이 아닌 길의 명시 이동(부품
+꺼내기·리더 재시작)·stop_memory_cache(release·죽음)는 예약을 취소. 미리 띄우기와 뼈대(띄우기·스레드 본문)를 같은 도우미
+(_start_background·_run_background)로 씀.
 """
 
 import collections
@@ -667,6 +678,7 @@ class NativeVTCapture:
         self._store_reason_noted = False  # '쓰지 않음 — 사유' 줄을 이 캡처에서 찍었는가 (캡처마다 한 번)
         self._park_cancel = None  # 예약·진행 중인 옮겨 두기의 취소 표지 (threading.Event) — _lock이 지킴
         self._park_target = None  # 그 옮겨 두기가 리더를 세울 번호 (같은 t를 두 번 띄우지 않게)
+        self._park_quiet = False  # 그 옮겨 두기가 조용한 시간(PREP_QUIET_S)을 기다리는 예약인가 — 다음 read가 취소 (명시 이동의 보관 적중)
         self.frame_bytes = 0  # 한 장의 표면 바이트(행 패딩 포함) — 첫 프레임에서 정함
         self.restart_count = 0
         self.is_dead = False
@@ -888,10 +900,11 @@ class NativeVTCapture:
         if cancel is not None:
             cancel.set()
 
-    def _schedule_park(self, t):
+    def _schedule_park(self, t, quiet=False):
         """(read 안, _lock 밖) 옮겨 두기 예약 (모듈 설명의 '옮겨 두기'): 같은 t가 이미 예약·진행 중이면 아무것도 안 함, 앞 예약은 취소하고
-        리더를 t로 옮기는 짧은 데몬 스레드를 곧바로 띄움(캡처를 weakref로만). 스레드를 띄우지 못하면 read 밖으로 내지 않고 기록 + 트레이스백,
-        예약을 지움 — 옮겨 두기 없이 계속(보관 끝에서는 지금 길의 재시작)."""
+        리더를 t로 옮기는 짧은 데몬 스레드를 띄움(캡처를 weakref로만) — quiet가 거짓(이어 읽기의 보관 적중 = 재생)이면 곧바로 옮기고,
+        참(명시 이동의 보관 적중 = 끄는 중)이면 PREP_QUIET_S 동안 다음 읽기가 없을 때만(그 전의 다음 read가 취소 — _read_from_store).
+        스레드를 띄우지 못하면 read 밖으로 내지 않고 기록 + 트레이스백, 예약을 지움 — 옮겨 두기 없이 계속(보관 끝에서는 지금 길의 재시작)."""
         cancel = threading.Event()
         with self._lock:
             if self._session is None or self._store is None:
@@ -899,14 +912,16 @@ class NativeVTCapture:
             if self._park_cancel is not None and self._park_target == t:
                 return
             old, self._park_cancel, self._park_target = self._park_cancel, cancel, t
+            self._park_quiet = quiet
         if old is not None:
             old.set()
-        _start_background(self, _park_main, "_park_cancel", t, cancel, NATIVE_PARK_THREAD,
+        _start_background(self, _park_quiet_main if quiet else _park_main, "_park_cancel", t, cancel, NATIVE_PARK_THREAD,
                           f"{mac_h264_cache.LOG_PREFIX} 리더를 보관 끝({t}번)으로 옮겨 둘 스레드를 시작하지 못했습니다(옮겨 두기 없이 계속)")
 
     def _park(self, t, cancel):
-        """(옮겨 두기 스레드) _seek_mutex 아래에서 _lock으로 다시 봄 — 취소·세션 없음·보관 없음·set만 한 목표·park_target이 이제 None·
-        스트림이 이미 t면 아무것도 안 함, 아니면 리더를 t에서 K = 0으로(_restart_stream — pos 무변화, 실패는 그 함수의 죽음 길 그대로).
+        """(옮겨 두기 스레드) _seek_mutex 아래에서 _lock으로 다시 봄 — 취소·세션 없음·보관 없음·set만 한 목표·옮길 자리가 이제 없음
+        (park_at — 보관 끝은 한 잠금으로 훑음)·스트림이 이미 t면 아무것도 안 함, 아니면 리더를 t에서 K = 0으로(_restart_stream — pos 무변화,
+        실패는 그 함수의 죽음 길 그대로). 세우기로 한 뒤에는 '조용한 시간' 예약이 아님(다음 read가 취소하지 않음 — 이미 세우는 중).
         예약 표지는 끝난 뒤에 지움(세우는 동안 보관의 read가 같은 t를 다시 띄우지 않게)."""
         try:
             with self._seek_mutex:
@@ -916,8 +931,11 @@ class NativeVTCapture:
                         return
                     if self._stream_pos == t:
                         return
-                    if h264_cache_rules.park_target(self._pos - 1, self._stream_pos, self._count, store.has) is None:
+                    shown = self._pos - 1
+                    if h264_cache_rules.park_at(shown, self._stream_pos, self._count, store.frontier(shown)) is None:
                         return
+                    if self._park_cancel is cancel:
+                        self._park_quiet = False
                 # 시간은 재지 않음(앞으로 고르기를 흐리지 않게) — 미리 띄우기의 _prep과 같음
                 self._restart_stream(session, t, t)
         finally:
@@ -993,14 +1011,20 @@ class NativeVTCapture:
 
     def _read_from_store(self):
         """(read 안, _seek_mutex 밖 — _lock만) ⓪ 보관: 세션이 있고 보관이 있고 이번 번호(목표가 있으면 목표 — 0이어도, 없으면 pos)가 보관에
-        있으면 위치를 한 칸 옮기고 (True, 그 프레임 — 같은 객체). 아니면 None(지금 길). 리더·링·빠른 탐색 상태는 건드리지 않음 — 보관 밖의
-        다음 read는 지금 규칙이 고름. 내줄 때 park_target이 자리를 고르면 _lock 밖에서 옮겨 두기를 예약(_schedule_park)."""
+        있고 h264_cache_rules.serve_from_store가 참이면 위치를 한 칸 옮기고 (True, 그 프레임 — 같은 객체). 아니면 None(지금 길) —
+        리더가 바로 그 번호에 서 있고(_stream_pos == n) 보관이 n부터 파일 끝까지 이어지지 않으면 보관에 있어도 None: 그 읽기는 리더가
+        함(2.3.0과 같은 디코드 — 재시작 0; 판단은 _lock만으로 하므로 그사이 뒤 스레드가 리더를 옮기면 _read가 지금 규칙으로 다시 고름 —
+        어느 쪽이든 번호를 확인한 n번 프레임). 리더·링·빠른 탐색 상태는 건드리지 않음 — 보관 밖의 다음 read는 지금 규칙이 고름.
+        내줄 때 park_at이 자리를 고르면 _lock 밖에서 옮겨 두기를 예약(_schedule_park — 이어 읽기면 곧바로, 명시 이동이면 조용한 시간 뒤).
+        어느 read든 맨 앞에서 '조용한 시간'을 기다리던 앞 예약을 취소(다음 읽기가 왔음 — 끄는 중에는 리더를 다시 세우지 않음)."""
         if self._store is None:  # 보관이 없는 캡처는 잠금도 잡지 않음 (지금 길 그대로)
             return None
         with self._lock:
             store = self._store
             if self._session is None or store is None:
                 return None
+            if self._park_cancel is not None and self._park_quiet:
+                self._cancel_park_locked()
             target = self._target
             n = self._pos if target is None else target
             if n >= self._count:
@@ -1008,10 +1032,13 @@ class NativeVTCapture:
             frame = store.get(n)
             if frame is None:
                 return None
+            frontier = store.frontier(n)  # 보관 끝 — 한 잠금으로 훑음
+            if not h264_cache_rules.serve_from_store(n, self._stream_pos, self._count, frontier):
+                return None  # 리더가 그 자리에 서 있음 — 스트림이 먼저 (재시작 0)
             self._arrive(n + 1, target)
-            park = h264_cache_rules.park_target(n, self._stream_pos, self._count, store.has)
+            park = h264_cache_rules.park_at(n, self._stream_pos, self._count, frontier)
         if park is not None:  # 보관 끝으로 리더를 옮겨 둠 (모듈 설명의 '옮겨 두기' — _lock 밖)
-            self._schedule_park(park)
+            self._schedule_park(park, quiet=target is not None)
         return True, frame
 
     # ------------------------------------------------------------ cv2 계약
@@ -1020,10 +1047,14 @@ class NativeVTCapture:
         return self._session is not None
 
     def read(self):
-        """다음 프레임 (계약은 모듈 설명). ⓪ 보관에 있으면 _seek_mutex 없이 그것, 아니면 길은 mac_fast_seek.route — 부품이 없거나 준비
-        전·실패면 지금 길 그대로. 내준 프레임의 번호를 보관의 위치로 (두 길 모두). 예외를 내지 않음."""
+        """다음 프레임 (계약은 모듈 설명). ⓪ 보관에 있으면(리더가 그 자리에 서 있지 않으면 — _read_from_store) _seek_mutex 없이 그것,
+        아니면 길은 mac_fast_seek.route — 부품이 없거나 준비 전·실패면 지금 길 그대로. 내준 프레임의 번호를 보관의 위치로 (두 길 모두),
+        이어 읽기(목표 없는 read = 재생)면 그 자리에서 창도 따라감(store.rewindow_if_needed — 창 모드에서 방금 본 프레임이 보관에 남게;
+        창 밖은 잠금 밖에서 놓음, 창이 바뀌었으면 방금 내준 프레임을 새 창에 넣음). 명시 이동은 창을 다시 잡지 않음(쉬는 때 채움기의 몫 —
+        멀리 끌었다 돌아와도 창이 남게). 보관이 없는 캡처는 is None 확인뿐. 예외를 내지 않음."""
         NATIVE_READS.enter()
         try:
+            plain = self._store is not None and self._target is None  # 이어 읽기인가 — 보관이 있을 때만 봄 (창 따라가기)
             result = self._read_from_store()
             if result is None:
                 with self._seek_mutex:
@@ -1035,7 +1066,11 @@ class NativeVTCapture:
                 self._close_stashed_fetchers()
             store = self._store
             if store is not None and result[0]:
-                store.note_position(result[1].native.index)
+                frame = result[1]
+                index = frame.native.index
+                store.note_position(index)
+                if plain and store.rewindow_if_needed() and STORE_READER_FRAMES:
+                    store.put(index, frame)  # 새 창의 그 자리 — 옛 창 밖이라 _pull의 put이 거절한 프레임(번호는 _pull이 확인; 이미 있으면 그대로)
             return result
         finally:
             NATIVE_READS.leave()
@@ -1442,8 +1477,15 @@ def _prep_main(capture_ref, n, cancel):
 
 
 def _park_main(capture_ref, t, cancel):
-    """옮겨 두기 스레드 본문: 곧바로 캡처(살아 있으면)의 _park (_run_background — 기다림 없음)."""
+    """옮겨 두기 스레드 본문(이어 읽기의 보관 적중 — 재생): 곧바로 캡처(살아 있으면)의 _park (_run_background — 기다림 없음)."""
     _run_background(capture_ref, t, cancel, 0, "_park", mac_h264_cache.LOG_PREFIX,
+                    f"리더를 보관 끝({t}번)으로 옮겨 두다")
+
+
+def _park_quiet_main(capture_ref, t, cancel):
+    """옮겨 두기 스레드 본문(명시 이동의 보관 적중 — 끄는 중): PREP_QUIET_S(부를 때의 모듈 값 — 미리 띄우기와 같은 값) 동안 취소(다음
+    read·release·죽음)가 없을 때만 캡처(살아 있으면)의 _park — 끄는 동안에는 리더를 다시 세우지 않음."""
+    _run_background(capture_ref, t, cancel, mac_fast_seek.PREP_QUIET_S, "_park", mac_h264_cache.LOG_PREFIX,
                     f"리더를 보관 끝({t}번)으로 옮겨 두다")
 
 

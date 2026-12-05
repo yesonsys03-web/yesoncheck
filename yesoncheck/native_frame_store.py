@@ -2,19 +2,22 @@
 Qt·PyObjC·mac_native_source 없음 — 세 플랫폼에서 import·시험(순수 파이썬, 여러 스레드가 함께 씀).
 
 스레드 규칙:
-- NativeFrameStore의 모든 메서드는 어느 스레드에서나 안전하다(자기 threading.Lock). 쓰는 쪽: GUI 스레드의 read()가 get·note_position,
-  채움 스레드가 put·has·rewindow_if_needed, 메뉴·다른 캡처의 열고 닫음이 장부의 refresh를 거쳐 set_share.
+- NativeFrameStore의 모든 메서드는 어느 스레드에서나 안전하다(자기 threading.Lock). 쓰는 쪽: GUI 스레드의 read()가 get·frontier·
+  note_position·(리더에서 꺼낸 프레임의) put, 이어 읽기(재생)면 rewindow_if_needed도(창이 재생을 따라감 — 명시 이동은 창을 다시 잡지
+  않음: 멀리 끌었다 돌아와도 창이 남게), 채움 스레드가 put·has·rewindow_if_needed(쉬는 때 — 명시 이동으로 옮긴 위치의 새 창),
+  메뉴·다른 캡처의 열고 닫음이 장부의 refresh를 거쳐 set_share.
 - 손잡이(프레임)는 보관의 잠금 안에서 놓지 않는다: 놓을 프레임을 목록으로 꺼내 잠금을 푼 뒤에 버린다 — 손잡이가 죽을 때 도는 해제 코드
   (읽기 잠금 풀기 등)가 보관의 잠금 안에서 돌지 않게.
 - 잠금 차례는 장부 → 보관(반대 없음): 장부의 refresh·register·unregister가 장부 잠금을 쥔 채 보관의 set_share를 부르고, 보관은 장부를
   부를 때(close의 unregister) 자기 잠금을 이미 푼 뒤다.
 
-wake 계약: 몫·창이 바뀌거나 닫히거나 안전장치 표지가 바뀌면 보관이 wake.set()만 한다. 기다리던 쪽(채움기)이 깨어난 직후 wake.clear()를
-부른다 — 보관은 clear하지 않는다.
+wake 계약: 몫·창이 바뀌거나 닫히거나 안전장치 표지가 바뀌거나 위치가 새 창이 필요한 자리로 가면(note_position) 보관이 wake.set()만
+한다. 기다리던 쪽(채움기)이 깨어난 직후 wake.clear()를 부른다 — 보관은 clear하지 않는다.
 
-guard_stopped: 남은 메모리 안전장치가 채움을 멈췄다는 표지(stop_by_guard) — 저절로는 풀리지 않고 rearm()(메뉴에서 비율을 고를 때)만 푼다.
-표지가 선 동안 put은 거절한다(채움기뿐 아니라 재생 리더가 꺼낸 프레임도 — 아니면 재생 중 리더가 넣고 안전장치가 놓기를 되풀이). 이미 쥔
-프레임은 그대로 get으로 내준다.
+guard_stopped: 안전장치(남은 메모리가 모자람·연 뒤 파일이 바뀜·감시할 수 없음 — native_cache_filler)가 채움을 멈췄다는 표지
+(stop_by_guard) — 저절로는 풀리지 않고 rearm()(메뉴에서 비율을 고를 때)만 푼다. 표지가 선 동안 put은 거절한다(채움기뿐 아니라 재생
+리더가 꺼낸 프레임도 — 아니면 재생 중 리더가 넣고 안전장치가 놓기를 되풀이). 이미 쥔 프레임은 그대로 get으로 내주고, 창은 위치를
+따라간다(rewindow_if_needed — 창 밖을 놓음).
 """
 import threading
 import weakref
@@ -90,6 +93,16 @@ class NativeFrameStore:
         with self._lock:
             return sorted(self._frames)
 
+    def frontier(self, n):
+        """보관 끝 — n 다음으로 보관에 없는 첫 번호(n 자신은 보지 않음), 파일 끝(count)에서 멈춤. 한 잠금 안에서 훑는다
+        (h264_cache_rules.frontier_of와 같은 값 — read마다 부르므로 has를 장수만큼 부르지 않게)."""
+        with self._lock:
+            frames, count = self._frames, self.count
+            i = n + 1
+            while i < count and i in frames:
+                i += 1
+            return i
+
     # --- 넣기·위치 ---
     def put(self, n, frame):
         """넣었으면 True. 닫힘·안전장치로 멈춤(guard_stopped)·창 밖·이미 있음·장수가 capacity면 False(넣지 않음). 같은 객체를 그대로 쥔다(복사 없음)."""
@@ -102,8 +115,13 @@ class NativeFrameStore:
             return True
 
     def note_position(self, n):
+        """위치를 적음. 그 자리에서 새 창이 필요해지면(needs_new_window — 창 밖·뒤쪽 여유가 창의 1/4 아래) wake.set(): 다 채우고 쥐고
+        있는 채움기가 HOLD_CHECK_S를 다 기다리지 않고 쉬는 때에 곧 새 창을 잡게. 창은 여기서 다시 잡지 않음(rewindow_if_needed의 몫)."""
         with self._lock:
             self._position = n
+            wake = not self._closed and h264_cache_rules.needs_new_window(n, self._window, self.count)
+        if wake:
+            self.wake.set()
 
     # --- 안전장치 표지 ---
     def stop_by_guard(self):
