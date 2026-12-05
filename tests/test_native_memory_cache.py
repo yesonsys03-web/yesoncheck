@@ -47,6 +47,14 @@ def _fresh_registry():
 
 
 @pytest.fixture(autouse=True)
+def _no_memory_guard(monkeypatch):
+    """(Task 7에서 더함) 이 파일의 시험은 몫을 정하려 frame_cache_budget.memory_snapshot을 작게 바꾼다(남은 메모리도 함께 작아짐) —
+    채움기의 남은 메모리 안전장치(부를 때 여유를 읽음)가 그 값에 걸리지 않게 여유를 0으로. 안전장치는 tests/test_native_cache_filler.py가
+    가짜 available로 본다."""
+    monkeypatch.setattr(frame_cache_budget, "FULL_CACHE_HEADROOM_BYTES", 0)
+
+
+@pytest.fixture(autouse=True)
 def _hold_filler(monkeypatch):
     """(Task 6에서 더함) 이 파일의 시험은 보관을 시험이 직접 채우거나 리더 프레임으로 채운다 — start_memory_cache가 띄우는 채움기가 쉬는
     사이 끼어들어 보관의 내용·옮겨 두기 자리를 바꾸지 않게 붙잡아 둠(쉬는 때 기준을 크게 — 채움기는 부를 때 모듈 값을 읽음).
@@ -605,3 +613,22 @@ def test_real_store_numbers_across_drag_play_and_rewindow(h264_clip, caps, cache
             assert prores_clips.frame_number(frame[..., :3]) == want == native_surface_of(frame).index, step
         refill()
     assert wait_for(lambda: not park_threads())
+
+
+# ---------------------------------------------------------------- 안전장치로 멈춘 보관 (Task 7)
+
+def test_guarded_store_refuses_reader_frames_but_serves_held(h264_clip, caps, cache_on):
+    """보관이 안전장치로 멈추면(stop_by_guard) 재생 리더가 꺼낸 프레임은 들어가지 않음 — 읽기 자체는 정상(번호 그대로). 이미 쥔 장은 그대로
+    보관에서 내줌(같은 객체). 깨지는 변경: put이 guard_stopped를 보지 않음(재생 중 리더가 넣고 감시가 놓기를 되풀이)."""
+    cap, store = store_cap(caps, h264_clip)
+    read_all(cap, 10)
+    assert store.indices() == list(range(10))
+    store.stop_by_guard()
+    got = [plain_read(cap) for _ in range(10)]
+    assert got == list(range(10, 20))
+    assert store.indices() == list(range(10))
+    before = cap.restart_count
+    assert cap.set(POS, 5)
+    ok, frame = cap.read()
+    assert ok and number_of(frame) == 5 and frame is store.get(5)
+    assert cap.restart_count == before

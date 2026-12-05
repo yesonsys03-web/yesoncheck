@@ -13,6 +13,8 @@ wake 계약: 몫·창이 바뀌거나 닫히거나 안전장치 표지가 바뀌
 부른다 — 보관은 clear하지 않는다.
 
 guard_stopped: 남은 메모리 안전장치가 채움을 멈췄다는 표지(stop_by_guard) — 저절로는 풀리지 않고 rearm()(메뉴에서 비율을 고를 때)만 푼다.
+표지가 선 동안 put은 거절한다(채움기뿐 아니라 재생 리더가 꺼낸 프레임도 — 아니면 재생 중 리더가 넣고 안전장치가 놓기를 되풀이). 이미 쥔
+프레임은 그대로 get으로 내준다.
 """
 import threading
 import weakref
@@ -90,9 +92,9 @@ class NativeFrameStore:
 
     # --- 넣기·위치 ---
     def put(self, n, frame):
-        """넣었으면 True. 닫힘·창 밖·이미 있음·장수가 capacity면 False(넣지 않음). 같은 객체를 그대로 쥔다(복사 없음)."""
+        """넣었으면 True. 닫힘·안전장치로 멈춤(guard_stopped)·창 밖·이미 있음·장수가 capacity면 False(넣지 않음). 같은 객체를 그대로 쥔다(복사 없음)."""
         with self._lock:
-            if self._closed or not self._window.start <= n < self._window.end:
+            if self._closed or self._guard_stopped or not self._window.start <= n < self._window.end:
                 return False
             if n in self._frames or len(self._frames) >= self._capacity:
                 return False

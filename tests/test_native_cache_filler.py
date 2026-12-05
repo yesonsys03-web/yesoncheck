@@ -131,6 +131,14 @@ def wait_for(condition, timeout=WAIT_S):
     return True
 
 
+@pytest.fixture(autouse=True)
+def _fixed_memory(monkeypatch):
+    """(Task 7에서 더함) available을 넘기지 않는 시험의 기본(부를 때마다 memory_snapshot의 남은 메모리)이 이 기계의 메모리에 흔들리지
+    않게 넉넉한 값으로 — 남은 메모리 안전장치를 보는 시험은 가짜 available(Memory)을 넘김."""
+    from yesoncheck import frame_cache_budget
+    monkeypatch.setattr(frame_cache_budget, "memory_snapshot", lambda: (128 << 30, 100 << 30))
+
+
 @pytest.fixture
 def fillers():
     """만든 채움기를 시험 끝에 모두 멈추고 스레드가 끝나기를 기다림."""
@@ -514,3 +522,258 @@ def test_plain_cut_after_stop_stays_silent(fillers, capsys):
     filler.thread.join(WAIT_S)
     err = capsys.readouterr().err
     assert AFTER_STOP not in err and HEADLINE not in err
+
+
+# ---------------------------------------------------------------- 남은 메모리 안전장치 (Task 7)
+
+GIB = 1 << 30
+MEMORY_FILL_STOP = "채우기를 멈춤"
+MEMORY_RELEASE = "을 놓음: clip.mp4"
+MEMORY_READ_FAILED = f"{native_cache_filler.LOG_PREFIX} 남은 메모리를 읽지 못해 채우기를 멈추고 쥔 프레임을 놓음 — clip.mp4"
+
+
+class Memory:
+    """available 자리 — value(바이트)를 돌려주고 부른 수를 셈. queue가 있으면 그것부터 한 번씩(뒤엔 value). error면 그 예외."""
+
+    def __init__(self, value=100 * GIB):
+        self.value = value
+        self.queue = []
+        self.error = None
+        self.calls = 0
+
+    def __call__(self):
+        self.calls += 1
+        if self.error is not None:
+            raise self.error
+        if self.queue:
+            return self.queue.pop(0)
+        return self.value
+
+
+def headroom():
+    from yesoncheck import frame_cache_budget
+    return frame_cache_budget.FULL_CACHE_HEADROOM_BYTES
+
+
+def gb(n):
+    from yesoncheck import frame_cache_budget
+    return frame_cache_budget.gb(n)
+
+
+def lines_with(text, out):
+    return [line for line in out.splitlines() if text in line]
+
+
+def wait_more_calls(memory, extra=5):
+    """감시가 extra번 더 남은 메모리를 볼 때까지(고리가 여러 바퀴 돌았다는 증거 — 시간 단언 없음)."""
+    target = memory.calls + extra
+    assert wait_for(lambda: memory.calls >= target)
+
+
+def test_low_memory_while_filling_stops_and_never_refills(fillers, monkeypatch, capsys):
+    """30장째(29번)를 넣은 뒤 남은 메모리 1GiB(한 번) — 다음 확인(넣은 장 48 = MEMORY_CHECK_EVERY의 배수)에서 멈춤: 넣은 장 0..47, 기록 한 줄,
+    guard_stopped·상태 guarded. 그 뒤 메모리가 돌아오고 몫이 늘어도(창이 커짐) 세션을 다시 열지 않음(rearm 없이는).
+    깨지는 변경: 채우는 동안 보지 않음 / 멈춘 뒤 저절로 다시 채움."""
+    monkeypatch.setattr(native_cache_filler, "HOLD_CHECK_S", 0.01)
+    assert native_cache_filler.MEMORY_CHECK_EVERY == 24
+    memory = Memory()
+    store, opener = RecordingStore(position=0, share=100), Opener()
+
+    def hook(n):
+        if n == 29:
+            memory.queue.append(GIB)  # 다음 확인(48장째) 한 번만 모자람 — 그 뒤 쥐는 동안의 감시는 놓지 않게
+    store.hook = hook
+    filler = fillers(store, opener, FakeClock(), available=memory)
+    filler.start()
+    assert wait_for(lambda: filler.state == "guarded")
+    assert store.order == list(range(48))
+    assert store.guard_stopped
+    assert wait_for(lambda: opener.sessions[0].stop_calls >= 1)
+    store.set_share(COUNT)
+    wait_more_calls(memory)
+    assert opener.starts == [0]
+    assert store.indices() == list(range(48))
+    assert filler.state == "guarded"
+    stops = lines_with(MEMORY_FILL_STOP, capsys.readouterr().out)
+    assert stops == [f"{native_cache_filler.LOG_PREFIX} 남은 메모리 {gb(GIB)} < 여유 {gb(headroom())} — 채우기를 멈춤(쥔 48장 "
+                     f"{gb(48)}): clip.mp4"], stops
+
+
+def test_guard_checks_before_opening_session(fillers, capsys):
+    """남은 메모리가 처음부터 모자람 — 세션을 열지 않음(공장 호출 0)·넣은 장 0·기록 한 줄·guard_stopped·상태 guarded.
+    깨지는 변경: 세션을 열기 전에는 보지 않음(첫 확인이 24장 뒤)."""
+    memory = Memory(GIB)
+    store, opener = RecordingStore(position=0), Opener()
+    filler = fillers(store, opener, FakeClock(), available=memory)
+    filler.start()
+    assert wait_for(lambda: filler.state == "guarded")
+    assert opener.starts == []
+    assert store.order == []
+    assert store.guard_stopped
+    stops = lines_with(MEMORY_FILL_STOP, capsys.readouterr().out)
+    assert stops == [f"{native_cache_filler.LOG_PREFIX} 남은 메모리 {gb(GIB)} < 여유 {gb(headroom())} — 채우기를 멈춤(쥔 0장 "
+                     f"{gb(0)}): clip.mp4"], stops
+
+
+def test_headroom_is_read_from_module_each_time(fillers, monkeypatch, capsys):
+    """여유는 부를 때의 frame_cache_budget.FULL_CACHE_HEADROOM_BYTES — 남은 메모리 1GiB여도 여유를 0.5GiB로 바꾸면 끝까지 채움."""
+    from yesoncheck import frame_cache_budget
+    monkeypatch.setattr(frame_cache_budget, "FULL_CACHE_HEADROOM_BYTES", GIB // 2)
+    store, opener = RecordingStore(position=0), Opener()
+    filler = fillers(store, opener, FakeClock(), available=Memory(GIB))
+    filler.start()
+    assert wait_for(lambda: filler.state == "full")
+    assert store.indices() == list(range(COUNT))
+    assert lines_with(MEMORY_FILL_STOP, capsys.readouterr().out) == []
+
+
+def test_rearm_after_memory_guard_refills_when_memory_is_back(fillers, capsys):
+    """모자라서 멈춤(기록 1) → 여전히 모자란 채 rearm → 세션 열기 전에 다시 보고 다시 멈춤(기록 2) → 메모리가 돌아온 뒤 rearm → 끝까지 채움."""
+    memory = Memory(GIB)
+    store, opener = RecordingStore(position=0), Opener()
+    filler = fillers(store, opener, FakeClock(), available=memory)
+    filler.start()
+    assert wait_for(lambda: filler.state == "guarded" and memory.calls == 1)
+    store.rearm()
+    assert wait_for(lambda: memory.calls >= 2 and store.guard_stopped and filler.state == "guarded")
+    assert opener.starts == []
+    memory.value = 100 * GIB
+    store.rearm()
+    assert wait_for(lambda: filler.state == "full")
+    assert store.indices() == list(range(COUNT))
+    assert opener.starts == [0]
+    assert not store.guard_stopped
+    assert len(lines_with(MEMORY_FILL_STOP, capsys.readouterr().out)) == 2
+
+
+def test_low_memory_while_holding_releases_farthest(fillers, monkeypatch, capsys):
+    """다 채운 뒤(pos 100) 남은 메모리가 여유보다 30바이트 모자람(장당 1바이트 → 30장) — farthest_first의 앞 30장을 놓고 기록 한 줄,
+    guard_stopped·상태 guarded, 놓인 자리를 다시 채우지 않음(메모리가 돌아와도). 깨지는 변경: 쥐는 동안 보지 않음 / 가까운 것부터 놓음 /
+    놓은 뒤 guard를 세우지 않음(채움기가 빈 자리를 다시 채움)."""
+    monkeypatch.setattr(native_cache_filler, "HOLD_CHECK_S", 0.01)
+    memory = Memory()
+    store, opener = RecordingStore(position=100), Opener()
+    filler = fillers(store, opener, FakeClock(), available=memory)
+    filler.start()
+    assert wait_for(lambda: filler.state == "full")
+    low = headroom() - 30
+    memory.queue.append(low)
+    assert wait_for(lambda: len(store) == COUNT - 30)
+    released = set(h264_cache_rules.farthest_first(range(COUNT), 100)[:30])
+    assert store.indices() == sorted(set(range(COUNT)) - released)
+    assert store.guard_stopped
+    assert wait_for(lambda: filler.state == "guarded")
+    starts = list(opener.starts)
+    wait_more_calls(memory)
+    assert len(store) == COUNT - 30
+    assert opener.starts == starts
+    out = capsys.readouterr().out
+    assert lines_with(MEMORY_RELEASE, out) == [
+        f"{native_cache_filler.LOG_PREFIX} 남은 메모리 {gb(low)} < 여유 — 먼 프레임 30장({gb(30)})을 놓음: clip.mp4"], out
+
+
+def test_enough_memory_never_releases(fillers, monkeypatch, capsys):
+    """남은 메모리 = 여유(모자라지 않음) — 쥐는 동안 여러 번 보아도 놓지 않고 guard도 세우지 않음, 기록 없음."""
+    monkeypatch.setattr(native_cache_filler, "HOLD_CHECK_S", 0.01)
+    memory = Memory(headroom())
+    store = RecordingStore(position=100)
+    filler = fillers(store, Opener(), FakeClock(), available=memory)
+    filler.start()
+    assert wait_for(lambda: filler.state == "full")
+    wait_more_calls(memory, 10)
+    assert len(store) == COUNT
+    assert not store.guard_stopped
+    assert filler.state == "full"
+    out = capsys.readouterr().out
+    assert lines_with(MEMORY_RELEASE, out) == [] and lines_with(MEMORY_FILL_STOP, out) == []
+
+
+def test_monitor_ends_when_store_closes(fillers, monkeypatch):
+    """쥐는 동안 감시가 돌다가 보관이 닫히면 스레드가 끝나고(stopped) 그 뒤로는 남은 메모리를 보지 않음."""
+    monkeypatch.setattr(native_cache_filler, "HOLD_CHECK_S", 0.01)
+    memory = Memory()
+    store = RecordingStore(position=0)
+    filler = fillers(store, Opener(), FakeClock(), available=memory)
+    filler.start()
+    assert wait_for(lambda: filler.state == "full")
+    wait_more_calls(memory)
+    store.close()
+    filler.thread.join(WAIT_S)
+    assert not filler.thread.is_alive()
+    assert filler.state == "stopped"
+    calls = memory.calls
+    time.sleep(0.05)
+    assert memory.calls == calls
+
+
+def test_hold_check_runs_while_waiting_for_idle(fillers, monkeypatch):
+    """시계가 바쁨(재생 중 — 쉬지 않음)인 채 보관에 50장(재생 리더가 넣은 것)이 있고 남은 메모리가 10장만큼 모자람 — 재생 중에도 감시가
+    먼 10장을 놓고 guard를 세움(채움 세션은 열지 않음). 깨지는 변경: 다 채운 뒤(full)에만 봄."""
+    monkeypatch.setattr(native_cache_filler, "HOLD_CHECK_S", 0.01)
+    memory = Memory()
+    store, opener = RecordingStore(position=49), Opener()
+    for n in range(50):
+        NativeFrameStore.put(store, n, FakeFrame(n))
+    clock = FakeClock(idle=0.0)
+    filler = fillers(store, opener, clock, available=memory)
+    filler.start()
+    memory.queue.append(headroom() - 10)
+    assert wait_for(lambda: len(store) == 40)
+    assert store.indices() == list(range(10, 50))
+    assert store.guard_stopped
+    assert opener.starts == []
+
+
+def test_hold_check_is_time_gated_while_waiting(fillers):
+    """쉬는 때를 기다리는 동안(FILL_POLL_S 바퀴마다 시계를 봄) 남은 메모리는 HOLD_CHECK_S(3초) 간격으로만 — 바퀴마다 psutil을 부르지 않음."""
+    memory = Memory()
+    store = RecordingStore(position=0)
+    NativeFrameStore.put(store, 0, FakeFrame(0))
+    clock = FakeClock(idle=0.0)
+    filler = fillers(store, Opener(), clock, available=memory)
+    filler.start()
+    assert wait_for(lambda: clock.calls >= 10)
+    assert memory.calls <= 1
+
+
+def test_available_failure_releases_everything_and_guards(fillers, monkeypatch, capsys):
+    """다 채운 뒤 available이 RuntimeError — '모자람'으로: stderr에 머리 한 번 + 트레이스백, 보관 0장, guard_stopped, 상태 guarded,
+    스레드는 살아 있고 스레드 예외 훅은 안 불림. rearm 뒤 다시 실패하면(세션 열기 전 확인) 한 번 더 기록. 깨지는 변경: 예외를 삼키고 쥔 채 둠."""
+    monkeypatch.setattr(native_cache_filler, "HOLD_CHECK_S", 0.01)
+    hooks = []
+    monkeypatch.setattr(threading, "excepthook", hooks.append)
+    memory = Memory()
+    store, opener = RecordingStore(position=0), Opener()
+    filler = fillers(store, opener, FakeClock(), available=memory)
+    filler.start()
+    assert wait_for(lambda: filler.state == "full")
+    memory.error = RuntimeError("시험: psutil 실패")
+    assert wait_for(lambda: len(store) == 0 and filler.state == "guarded")
+    assert store.guard_stopped
+    assert filler.thread.is_alive()
+    calls = memory.calls
+    store.rearm()
+    assert wait_for(lambda: memory.calls > calls and store.guard_stopped and filler.state == "guarded")
+    assert filler.thread.is_alive()
+    assert len(store) == 0
+    assert hooks == []
+    assert filler.failure is None
+    err = capsys.readouterr().err
+    assert err.count(MEMORY_READ_FAILED) == 2, err
+    assert err.count("Traceback") == 2 and "RuntimeError: 시험: psutil 실패" in err
+    assert HEADLINE not in err
+
+
+def test_default_available_reads_memory_snapshot_each_time(fillers, monkeypatch):
+    """available을 넘기지 않으면 부를 때마다 frame_cache_budget.memory_snapshot()의 남은 메모리 — 모자라면 멈추고, 바꿔 낀 뒤 rearm하면 채움."""
+    from yesoncheck import frame_cache_budget
+    monkeypatch.setattr(frame_cache_budget, "memory_snapshot", lambda: (128 * GIB, GIB))
+    store, opener = RecordingStore(position=0), Opener()
+    filler = fillers(store, opener, FakeClock())
+    filler.start()
+    assert wait_for(lambda: filler.state == "guarded")
+    assert opener.starts == []
+    monkeypatch.setattr(frame_cache_budget, "memory_snapshot", lambda: (128 * GIB, 100 * GIB))
+    store.rearm()
+    assert wait_for(lambda: filler.state == "full")
+    assert store.indices() == list(range(COUNT))

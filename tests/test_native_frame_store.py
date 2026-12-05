@@ -261,3 +261,17 @@ def test_module_has_no_qt_or_native_imports():
     source = open(native_frame_store.__file__, encoding="utf-8").read()
     for name in ("PyQt5", "objc", "mac_native_source", "AVFoundation"):
         assert f"import {name}" not in source and f"from {name}" not in source and f"yesoncheck.{name}" not in source
+
+
+def test_put_refused_while_guard_stopped_and_accepted_after_rearm():
+    """(Task 7) 안전장치로 멈춘 보관은 put을 거절(False·넣지 않음) — 채움기와 재생 리더 모두. 이미 쥔 프레임은 그대로 get. rearm 뒤엔 다시 받음."""
+    store = new_store(cap=10, pos=0, count=20)
+    held = make_frame(1)
+    assert store.put(1, held)
+    store.stop_by_guard()
+    assert store.put(2, make_frame(2)) is False
+    assert not store.has(2) and len(store) == 1
+    assert store.get(1) is held
+    store.rearm()
+    assert store.put(2, make_frame(2)) is True
+    assert store.indices() == [1, 2]

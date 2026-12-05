@@ -21,11 +21,24 @@ IDLE_FILL_DELAY_S 동안 read 없음. ffmpeg 방식 채움기와 같은 뜻(프�
 차례(본문 — 스레드): ① 쉬는 때까지 기다림(멈춤·보관 닫힘이면 끝, 안전장치로 멈춘 보관(guard_stopped)이면 세션을 닫고 rearm()까지 기다림)
 ② store.rewindow_if_needed() ③ h264_cache_rules.fill_chunks(위치, 창, store.has, FILL_CHUNK)의 첫 덩어리 — 위치는 창 안으로 자른 값
 (그사이 GUI가 위치를 옮겨 창 밖이어도 창 범위를 벗어난 덩어리를 만들지 않게); 없으면 세션을 닫고 '채움 끝' 한 줄(창마다 한 번) 뒤
-store.wake를 HOLD_CHECK_S까지 기다림(Task 7의 안전장치 자리) ④ 세션이 다음에 줄 번호가 덩어리 시작이 아니면 옛 세션을 멈추고 닫히기를
+store.wake를 HOLD_CHECK_S까지 기다림 ④ 세션이 다음에 줄 번호가 덩어리 시작이 아니면 옛 세션을 멈추고 닫히기를
 FILL_TIMEOUT_S까지 기다린 뒤(같은 애셋의 리더 둘이 겹치지 않게 — 넘으면 실패) 덩어리 시작에서 새 세션; 이어진 덩어리는 세션을 다시 열지
 않고 이어 풂 ⑤ 덩어리 끝까지 한 장씩: 꺼내기 전마다 쉬는 때인지 봄(아니면 ①로), take(FILL_TIMEOUT_S) → 번호가 기대와 다르면 넣지 않고
-보관을 비우고 실패, 끝·실패·시간 한도도 실패, 이미 있는 번호(재생 리더가 넣은 것)는 건너뜀, 넣기가 거절되면(창이 바뀜·꽉 참) 그 덩어리를
-그만두고 ②로. wake 계약(native_frame_store): 기다리던 이 스레드가 깨어난 직후 wake.clear() — 보관은 set만.
+보관을 비우고 실패, 끝·실패·시간 한도도 실패, 이미 있는 번호(재생 리더가 넣은 것)는 건너뜀, 넣기가 거절되면(창이 바뀜·꽉 참·안전장치로
+멈춤) 그 덩어리를 그만두고 ②로. wake 계약(native_frame_store): 기다리던 이 스레드가 깨어난 직후 wake.clear() — 보관은 set만.
+
+남은 메모리 안전장치(스펙 — 쥔 프레임은 IOSurface라 wired 메모리, macOS가 스스로 되찾지 못함; 여유 = 부를 때 읽은
+frame_cache_budget.FULL_CACHE_HEADROOM_BYTES):
+- 채우는 동안: 채움 세션을 열기 전마다 한 번, 그 뒤 넣은 장(fill_count)이 MEMORY_CHECK_EVERY의 배수가 될 때마다 available()을 봄 —
+  여유보다 적으면 store.stop_by_guard() + 상태 guarded + 기록 한 줄(stdout) `[H.264 메모리] 남은 메모리 <GB> < 여유 <GB> — 채우기를
+  멈춤(쥔 <장수>장 <GB>): <이름>`; 세션은 ①이 닫음. 저절로는 다시 채우지 않음(몫이 늘어도·메모리가 돌아와도) — store.rearm()만(메뉴).
+- 쥐고 있는 동안(상태와 상관없이 — 다 채움·안전장치로 멈춤·재생 중이라 기다림): 보관이 비어 있지 않으면 시각으로 HOLD_CHECK_S마다(기다림
+  고리가 FILL_POLL_S마다 돌아도 psutil은 그 간격으로만) available()을 봄 — 모자라면 store.stop_by_guard()(놓은 자리를 다시 채우지 않게) +
+  store.release_farthest(frames_to_free(...)) + 상태 guarded + 놓을 때마다 기록 한 줄 `[H.264 메모리] 남은 메모리 <GB> < 여유 — 먼 프레임
+  <k>장(<GB>)을 놓음: <이름>`(0장이면 기록 없음). 감시는 이 채움 스레드가 함(새 스레드 없음 — 보관이 닫히면 함께 끝남).
+- available()이 예외면 '모자람'으로: stderr에 `[H.264 메모리] 남은 메모리를 읽지 못해 채우기를 멈추고 쥔 프레임을 놓음 — <이름>` +
+  트레이스백, store.stop_by_guard() + store.clear() + 상태 guarded(남은 메모리를 모르는 채 wired 메모리를 쥐지 않음 — 조용히 삼키지도
+  않음). 스레드는 살아 있고 예외를 밖으로 내지 않음. 창·배지 같은 알림은 없음(기록만).
 
 실패 규칙(스펙 §5.4 — 최적화일 뿐): 기록(stderr)에 한 번 `[H.264 메모리] 채우기를 멈췄습니다 — <이름>: 원인 <사유>` + 트레이스백(있으면),
 세션 멈춤, state "failed", 다시 채우지 않음(스레드가 끝남). 이미 넣은 장은 그대로 쓰고(번호 어긋남이면 믿을 수 없어 비움), 재생·탐색은
@@ -48,7 +61,8 @@ from yesoncheck import frame_cache_budget, h264_cache_rules, mac_h264_cache
 
 IDLE_FILL_DELAY_S = 0.3  # 이 프로세스의 네이티브 read가 이만큼 없어야 꺼냄 (ffmpeg 방식 채움기와 같은 값)
 FILL_POLL_S = 0.05  # 쉬는 때가 아닐 때 다시 보는 간격
-HOLD_CHECK_S = 3.0  # 다 채운 뒤·안전장치로 멈춘 동안 보관의 wake를 기다리는 한도 (Task 7의 안전장치가 이 간격으로 봄)
+HOLD_CHECK_S = 3.0  # 쥐고 있는 동안 남은 메모리를 보는 간격 — 다 채운 뒤·안전장치로 멈춘 동안 보관의 wake를 기다리는 한도이기도 함
+MEMORY_CHECK_EVERY = 24  # 채우는 동안 남은 메모리를 보는 간격(넣은 장수)
 FILL_THREAD_NAME = "native-vt-fill"  # 채움 스레드 이름의 머리 (뒤에 파일 이름)
 FILL_TIMEOUT_S = 30.0  # take·옛 세션 닫힘의 한도 — mac_native_source.NATIVE_READ_TIMEOUT_S와 같은 값 (넘으면 멈춘 저장소로 보고 실패)
 LOG_PREFIX = mac_h264_cache.LOG_PREFIX
@@ -75,7 +89,7 @@ class _Stopped(Exception):
 class CacheFiller:
     """한 캡처의 채움기 (모듈 설명). store: NativeFrameStore, open_session(시작 번호) → 세션(take(timeout)·stop()·closed(Event)·start),
     clock: idle_for()가 있는 시계, name: 기록·스레드 이름의 파일 이름, tags: SessionTags.
-    available: 남은 메모리(바이트)를 주는 함수 — 기본 frame_cache_budget.memory_snapshot()[1] (Task 7의 안전장치가 씀),
+    available: 남은 메모리(바이트)를 주는 함수 — 기본은 부를 때마다 frame_cache_budget.memory_snapshot()[1] (남은 메모리 안전장치),
     track: 스레드를 시작 전에 넘기는 함수(캡처가 mac_native_source._track을 넘김 — 끝날 때 기다림), 기본은 그대로 돌려줌.
     시험용: state(STATES), failure(사유 글|None), fill_count(이 채움기가 넣은 장수), thread, open_session."""
 
@@ -98,6 +112,7 @@ class CacheFiller:
         self._window = None  # '채움 시작'·'채움 끝'을 셈하는 창
         self._window_started = None  # 그 창의 첫 세션을 연 때 (time.monotonic)
         self._full_logged = None  # '채움 끝'을 찍은 창
+        self._held_checked = None  # 쥐고 있는 동안 남은 메모리를 마지막으로 본 때 (time.monotonic)
 
     # ------------------------------------------------------------ 밖에서
 
@@ -162,11 +177,13 @@ class CacheFiller:
             if store.guard_stopped:
                 self._set_state("guarded")
                 self._drop_session(wait=True)
+                self._watch_held()
                 store.wake.wait(HOLD_CHECK_S)
                 store.wake.clear()
                 continue
             if self._idle():
                 return
+            self._watch_held()  # 재생 중에도 감시 (시각으로 HOLD_CHECK_S마다)
             store.wake.wait(FILL_POLL_S)
             store.wake.clear()
 
@@ -192,7 +209,9 @@ class CacheFiller:
                 self._hold()
                 continue
             lo, hi = chunks[0]
-            session = self._session_at(lo, window)  # ④
+            session = self._session_at(lo, window)  # ④ (열기 전 안전장치에 걸리면 None)
+            if session is None:
+                continue
             while self._next < hi:  # ⑤
                 self._check()
                 if store.guard_stopped or not self._idle():
@@ -217,6 +236,8 @@ class CacheFiller:
                     del value
                     if kept:
                         self.fill_count += 1
+                        if self.fill_count % MEMORY_CHECK_EVERY == 0 and self._guard_filling():
+                            break  # ①이 세션을 닫고 rearm까지 기다림
                         continue
                     if store.has(expected):  # 넣는 사이 재생 리더가 넣음
                         continue
@@ -228,19 +249,23 @@ class CacheFiller:
                 raise _Failure(self._outcome_reason(outcome, value, session, timeout))
 
     def _hold(self):
-        """다 채움·채울 곳 없음 — store.wake를 HOLD_CHECK_S까지 기다리고 깨어난 직후 clear (wake 계약)."""
+        """다 채움·채울 곳 없음 — 쥔 프레임을 감시하고 store.wake를 HOLD_CHECK_S까지 기다린 뒤 깨어난 직후 clear (wake 계약)."""
+        self._watch_held()
         self.store.wake.wait(HOLD_CHECK_S)
         self.store.wake.clear()
         self._check()
 
     def _session_at(self, lo, window):
-        """④ 다음 번호가 lo인 세션 — 지금 세션이 이어지면 그것, 아니면 옛 세션을 닫고(닫힘까지 기다림) lo에서 새로."""
+        """④ 다음 번호가 lo인 세션 — 지금 세션이 이어지면 그것, 아니면 옛 세션을 닫고(닫힘까지 기다림) 남은 메모리를 본 뒤 lo에서 새로.
+        남은 메모리가 모자라면(안전장치에 걸림) 열지 않고 None."""
         with self._lock:
             session = self._session
         if session is not None and self._next == lo:
             return session
         self._drop_session(wait=True)
         self._check()
+        if self._guard_filling():
+            return None
         session = self.open_session(lo)
         with self._lock:
             stopping = self._stopping
@@ -254,6 +279,63 @@ class CacheFiller:
             self._window_started = time.monotonic()
             print(f"{LOG_PREFIX} 채움 시작: 창 {window.start}–{window.end - 1}번, {lo}번부터 — {self.name}", flush=True)
         return session
+
+    # ------------------------------------------------------------ 남은 메모리 안전장치
+
+    def _available(self):
+        """available() — 예외면 '모자람'으로 다룸: 기록(stderr, 트레이스백) + 안전장치로 멈춤 + 보관 비움 + 상태 guarded, None을 돌려줌."""
+        try:
+            return self.available()
+        except Exception:
+            trace = _format_exc()
+            store = self.store
+            store.stop_by_guard()
+            store.clear()
+            self._set_state("guarded")
+            try:
+                print(f"{LOG_PREFIX} 남은 메모리를 읽지 못해 채우기를 멈추고 쥔 프레임을 놓음 — {self.name}\n{trace.rstrip()}",
+                      file=sys.stderr, flush=True)
+            except BaseException:
+                _last_resort(f"남은 메모리를 읽지 못해 채우기를 멈추고 쥔 프레임을 놓음 — {self.name}")
+            return None
+
+    def _guard_filling(self):
+        """채우는 동안의 안전장치 — 남은 메모리 < 여유면 안전장치로 멈추고(상태 guarded) 기록 한 줄. 멈췄으면 True."""
+        available = self._available()
+        if available is None:
+            return True
+        headroom = frame_cache_budget.FULL_CACHE_HEADROOM_BYTES
+        if available >= headroom:
+            return False
+        store = self.store
+        store.stop_by_guard()
+        self._set_state("guarded")
+        print(f"{LOG_PREFIX} 남은 메모리 {frame_cache_budget.gb(available)} < 여유 {frame_cache_budget.gb(headroom)} — 채우기를 멈춤"
+              f"(쥔 {len(store)}장 {frame_cache_budget.gb(store.held_bytes())}): {self.name}", flush=True)
+        return True
+
+    def _watch_held(self):
+        """쥐고 있는 동안의 안전장치 — 보관이 비어 있지 않으면 시각으로 HOLD_CHECK_S마다 남은 메모리를 보고, 모자라면 안전장치로 멈춘 뒤
+        먼 프레임부터 모자란 만큼 놓음(놓았으면 기록 한 줄)."""
+        now = time.monotonic()
+        if self._held_checked is not None and now - self._held_checked < HOLD_CHECK_S:
+            return
+        self._held_checked = now
+        store = self.store
+        if len(store) == 0:
+            return
+        available = self._available()
+        if available is None:
+            return
+        wanted = h264_cache_rules.frames_to_free(available, frame_cache_budget.FULL_CACHE_HEADROOM_BYTES, store.frame_bytes)
+        if wanted <= 0:
+            return
+        store.stop_by_guard()  # 놓은 자리를 채움기가 다시 채우지 않게
+        released = store.release_farthest(wanted)
+        self._set_state("guarded")
+        if released:
+            print(f"{LOG_PREFIX} 남은 메모리 {frame_cache_budget.gb(available)} < 여유 — 먼 프레임 {released}장"
+                  f"({frame_cache_budget.gb(released * store.frame_bytes)})을 놓음: {self.name}", flush=True)
 
     def _drop_session(self, wait):
         """지금 세션을 멈춤. wait면 닫히기를 FILL_TIMEOUT_S까지 기다림(같은 애셋의 리더 둘이 겹치지 않게) — 넘으면(멈춤이 아니면) 실패."""

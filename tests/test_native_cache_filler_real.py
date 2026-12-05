@@ -38,6 +38,14 @@ def _fresh_registry():
     REGISTRY.reset_for_tests()
 
 
+@pytest.fixture(autouse=True)
+def _no_memory_guard(monkeypatch):
+    """(Task 7에서 더함) 이 파일의 시험은 몫을 정하려 frame_cache_budget.memory_snapshot을 작게 바꾼다(남은 메모리도 함께 작아짐) —
+    채움기의 남은 메모리 안전장치(부를 때 여유를 읽음)가 그 값에 걸리지 않게 여유를 0으로. 안전장치는 tests/test_native_cache_filler.py가
+    가짜 available로 본다."""
+    monkeypatch.setattr(frame_cache_budget, "FULL_CACHE_HEADROOM_BYTES", 0)
+
+
 @pytest.fixture
 def cache_on(h264_cache_auto, monkeypatch):
     """이 320 클립을 대상으로 하고 비율 50%(이 기계에서 200장 전체가 몫에 듦)."""
