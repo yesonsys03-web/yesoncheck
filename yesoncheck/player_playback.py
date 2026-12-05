@@ -557,6 +557,7 @@ class PlayerPlaybackMixin:
                                      f"이유: {type(e).__name__}: {e}\n\n{details}\n{mac_native_source.native_escape_hint(probe.codec)}")
             else:
                 self._fast_seek_attach(cap)  # (Mac) 빠른 탐색 부품은 열기 길 밖, 첫 그림 뒤 Qt 차례에서 (PlayerFastSeekMixin)
+                self._h264_cache_attach(cap)  # (Mac) 4K H.264 보관도 같은 때 — 첫 그림 뒤 Qt 차례에서 (PlayerH264CacheMixin)
                 return cap
         return maybe_pipe_capture(file_path, full_cache=True, probe=probe)
 

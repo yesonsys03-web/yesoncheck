@@ -241,7 +241,8 @@ def test_menu_item_under_decoder_after_separator(make_player, fast_auto, native_
     player = make_player()
     items = decoder_submenu(player).actions()
     assert [a.text() for a in items[:2]] == ["VideoToolbox (기본)", "ffmpeg (예전 방식)"]
-    assert items[2].isSeparator() and items[3].text() == ITEM and len(items) == 4
+    assert items[2].isSeparator() and items[3].text() == ITEM and len(items) == 5
+    assert items[4].menu() is player.h264_cache_menu  # 빠른 탐색 다음은 하위 메뉴 '4K H.264 메모리' (PlayerH264CacheMixin)
     action = items[3]
     assert action is player.fast_seek_action and action.isCheckable() and action.isChecked() and action.isEnabled()
     assert action.toolTip() == ui_text.text("settings.decoder.fast_seek.tip")

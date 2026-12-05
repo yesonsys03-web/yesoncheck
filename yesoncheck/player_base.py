@@ -56,6 +56,7 @@ from yesoncheck.main_window_styles import (
 )
 from yesoncheck.player_color import PlayerColorMixin
 from yesoncheck.player_fast_seek import PlayerFastSeekMixin
+from yesoncheck.player_h264_cache import PlayerH264CacheMixin
 from yesoncheck.player_hover_thumbs import PlayerHoverThumbsMixin
 from yesoncheck.player_language import PlayerLanguageMixin
 from yesoncheck.player_menus import PlayerMenusMixin
@@ -118,7 +119,7 @@ def korean_date(day):
     return f"{day.year}년 {day.month:02d}월 {day.day:02d}일"
 
 
-class VideoPlayerBase(PlayerHoverThumbsMixin, PlayerColorMixin, PlayerFastSeekMixin, PlayerTransportMixin, PlayerToolsMixin, PlayerMenusMixin, PlayerLanguageMixin, PlayerOcrMixin,
+class VideoPlayerBase(PlayerHoverThumbsMixin, PlayerColorMixin, PlayerFastSeekMixin, PlayerH264CacheMixin, PlayerTransportMixin, PlayerToolsMixin, PlayerMenusMixin, PlayerLanguageMixin, PlayerOcrMixin,
                       PlayerOverlayMixin, QMainWindow):
     # 창을 닫을 때 실행 중인 공유 설정 불러오기를 기다리는 최대 시간 (그 뒤에는 로그만 남기고 닫음)
     SHARED_CONFIG_CLOSE_WAIT_MS = 5000
@@ -1040,6 +1041,7 @@ class VideoPlayerBase(PlayerHoverThumbsMixin, PlayerColorMixin, PlayerFastSeekMi
         self.decoder_action_group = []  # 항목 차례(mac_native_gate.DECODERS) — Mac이 아니면 빈 채
         self.decoder_actions = {}  # 디코더 이름 → 항목
         self.fast_seek_action = None  # (Mac) 재생 디코더 아래 '빠른 탐색' — Mac이 아니면 None (PlayerFastSeekMixin)
+        self.h264_cache_menu, self.h264_cache_actions = None, {}  # (Mac) 그 아래 '4K H.264 메모리 ▸' — Mac이 아니면 None·{} (PlayerH264CacheMixin)
         if sys.platform == "darwin":
             decoder_menu = settings_menu.addMenu("")
             self._menu_text(decoder_menu.menuAction(), DECODER_MENU_KEY)
@@ -1051,6 +1053,7 @@ class VideoPlayerBase(PlayerHoverThumbsMixin, PlayerColorMixin, PlayerFastSeekMi
                 self.decoder_action_group.append(action)
                 self.decoder_actions[name] = action
             self._add_fast_seek_item(decoder_menu)  # (Mac) 구분선 + '빠른 탐색' 체크 항목 (PlayerFastSeekMixin)
+            self._add_h264_cache_menu(decoder_menu)  # (Mac) 하위 메뉴 '4K H.264 메모리 ▸' 끔·10~50% (PlayerH264CacheMixin)
             self._sync_decoder_menu()
         self._add_quicktime_color_menu(settings_menu)  # (Mac) QuickTime과 같은 색 — 재생 디코더 바로 아래 (PlayerColorMixin)
         self._add_display_menu(settings_menu)
@@ -1372,6 +1375,7 @@ class VideoPlayerBase(PlayerHoverThumbsMixin, PlayerColorMixin, PlayerFastSeekMi
             action.setEnabled(enabled)
             action.setToolTip(tips[name])
         self._sync_fast_seek_item()  # 아래 '빠른 탐색' — 유효 디코더를 따름 (PlayerFastSeekMixin)
+        self._sync_h264_cache_menu()  # 그 아래 '4K H.264 메모리' — 유효 디코더·언어를 따름 (PlayerH264CacheMixin)
 
     def show_help(self):
         """Help → 사용법(F1)·Help 단추: 사용법 매뉴얼을 엶 — 기능별 쪽·화면 그림·단축키 표·업데이트 내역이 든 HTML 한 파일을
