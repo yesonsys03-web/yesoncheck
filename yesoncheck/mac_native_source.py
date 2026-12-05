@@ -682,6 +682,16 @@ class NativeVTCapture:
         self.frame_bytes = 0  # 한 장의 표면 바이트(행 패딩 포함) — 첫 프레임에서 정함
         self.restart_count = 0
         self.is_dead = False
+        # 여는 동안(애셋 열기 ~ 첫 프레임 기다림)도 프로세스 시계에는 '읽는 중' — 채우는 도중 ↑↓로 넘길 때 옛 파일의 채움기
+        # (쉬는 때 = 이 시계)가 새 파일의 열기·첫 디코드와 다투지 않게 (끝 검토 I-5). 실패해도 내림.
+        NATIVE_READS.enter()
+        try:
+            self._open_reader(path, probe)
+        finally:
+            NATIVE_READS.leave()
+
+    def _open_reader(self, path, probe):
+        """(생성자) 애셋을 열고 리더를 띄워 첫 프레임을 기다림 — 못 열면 NativeCaptureError (클래스 설명)."""
         try:
             fw = _pyobjc()
             movie = _Movie(fw, path, probe.r, probe=probe)

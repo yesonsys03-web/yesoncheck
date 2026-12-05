@@ -14,6 +14,9 @@
 - _sync_color_menu 끝: _sync_h264_cache_menu (색이 꺼지면 H.264가 예전 방식으로 열려 쓰이지 않음 — 활성·툴팁이 색을 따름).
 - _native_or_pipe_capture의 네이티브 성공 길: _h264_cache_attach — 보관은 열기 길 밖(Qt 차례 — 첫 그림 뒤)에서 만듦. 바꿔 끼우기(디코더·색)와
   B 열기도 _native_or_pipe_capture를 지나므로 이 한 자리로 덮음.
+- open_file 맨 앞(_hover_thumbs_pause 곁, 새 캡처를 열기 전): _h264_cache_pause — 열린 A·B에 살아 있는 보관이 있으면 프로세스 시계를 한 번
+  건드려 옛 파일의 채움기를 0.3초 쉬게(끝 검토 I-5 — 채우는 도중 ↑↓로 넘길 때 ffprobe·새 캡처 열기와 채움 디코드가 겹치지 않게; 네이티브
+  캡처를 여는 구간 자체는 그 생성자가 시계를 올려 둠). 보관이 없으면 아무것도 안 함.
 
 보관을 닫는 것은 캡처의 몫 — 플레이어가 캡처를 놓는 길(B 닫기·파일 바꿈·바꿔 끼우기·창 닫기)은 모두 release()를 부르고, release가 보관을
 닫으면 장부가 남은 보관의 몫을 다시 나눈다(그래서 플레이어 쪽에 닫는 줄이 없음). 상태 변화(켬·끔·붙임·안전장치)는 기록 줄만 — 창은 저장
@@ -131,6 +134,25 @@ class PlayerH264CacheMixin:
             self._sync_h264_cache_menu()
         except BaseException:
             error_window.report_from_handler(LOG_PREFIX, "4K H.264 메모리 설정을 바꾸다 오류가 났습니다")
+
+    def _h264_cache_pause(self) -> None:
+        """(open_file 맨 앞 — 새 캡처를 열기 전) 열린 cap_a·cap_b 중 살아 있는(닫히지 않은) 보관이 있으면 프로세스의 네이티브 read 시계
+        (mac_native_source.NATIVE_READS — 채움기의 '쉬는 때')를 한 번 건드림(enter + leave): 그때부터 0.3초 동안 옛 파일의 채움기가 꺼내지
+        않아, 넘기는 파일의 ffprobe·열기 앞부분(다음 파일이 네이티브가 아닐 때의 열기 포함)과 4K 채움 디코드가 겹치지 않음(슬라이더 썸네일의
+        _hover_thumbs_pause와 같은 까닭). 보관이 없으면 아무것도 안 함 — 그 모듈을 새로 불러오지 않음(보관이 있다는 것은 이미 불러왔다는 뜻이라
+        sys.modules에서만 찾음: Windows·네이티브를 쓰지 않는 창은 그대로). 알림 없음. 예외는 열기를 막지 않게 밖으로 내지 않음 — 기록 + 오류 창
+        (report_from_handler)."""
+        try:
+            for cap in (self.cap_a, self.cap_b):
+                store = getattr(cap, "memory_cache", None)
+                if store is not None and not store.closed:
+                    module = sys.modules.get("yesoncheck.mac_native_source")
+                    if module is not None:
+                        module.NATIVE_READS.enter()
+                        module.NATIVE_READS.leave()
+                    return
+        except BaseException:
+            error_window.report_from_handler(LOG_PREFIX, "파일을 열기 전에 4K H.264 채움기를 쉬게 하다 오류가 났습니다")
 
     def _h264_cache_attach(self, cap) -> None:
         """(_native_or_pipe_capture의 네이티브 성공 길) 설정이 켜져 있고(macOS·mac_h264_cache.active()) 보관을 아는 캡처면 Qt 차례에 붙이기를

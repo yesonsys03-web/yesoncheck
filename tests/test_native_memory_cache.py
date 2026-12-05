@@ -371,6 +371,48 @@ def test_read_clock_counts_reads(h264_clip, caps):
     assert clock.idle_for() > 0
 
 
+def test_read_clock_is_busy_while_native_capture_opens(h264_clip, monkeypatch):
+    """(끝 검토 I-5) 네이티브 캡처를 여는 동안(애셋 열기 ~ 첫 프레임 기다림) 프로세스 시계 NATIVE_READS는 '읽는 중'(busy·idle_for 0) —
+    채우는 도중 ↑↓로 넘길 때 옛 파일의 채움기가 새 파일의 열기·첫 디코드와 다투지 않게. 연 뒤에는 내려가고, 열다 실패해도 내려감.
+    깨지는 변경: 생성자의 첫 프레임 기다림을 시계가 모름(read만 셈) / 실패 길에서 올린 채 남음(채움기가 영영 쉬지 못함)."""
+    clock = mac_native_source.NATIVE_READS
+    seen = {}
+    real_movie = mac_native_source._Movie
+    real_take = mac_native_source._ReaderSession.take
+
+    def movie(*args, **kwargs):
+        seen["asset"] = (clock.busy, clock.idle_for())
+        return real_movie(*args, **kwargs)
+
+    def take(self, timeout, remove=True):
+        seen.setdefault("first_frame", (clock.busy, clock.idle_for()))
+        return real_take(self, timeout, remove)
+
+    monkeypatch.setattr(mac_native_source, "_Movie", movie)
+    monkeypatch.setattr(mac_native_source._ReaderSession, "take", take)
+    base = clock.busy
+    cap = NativeVTCapture(h264_clip, probe_movie(h264_clip))
+    try:
+        assert seen == {"asset": (base + 1, 0.0), "first_frame": (base + 1, 0.0)}
+        assert clock.busy == base
+    finally:
+        cap.release()
+
+    def broken(*_args, **_kwargs):
+        raise RuntimeError("시험: 애셋을 열지 못함")
+
+    monkeypatch.setattr(mac_native_source, "_Movie", broken)
+    with pytest.raises(mac_native_source.NativeCaptureError):
+        NativeVTCapture(h264_clip, probe_movie(h264_clip))
+    assert clock.busy == base
+    monkeypatch.setattr(mac_native_source, "_Movie", real_movie)
+    monkeypatch.setattr(mac_native_source._ReaderSession, "take",
+                        lambda self, timeout, remove=True: (mac_native_source._TIMEOUT, None))
+    with pytest.raises(mac_native_source.NativeCaptureError):  # 첫 프레임이 오지 않음
+        NativeVTCapture(h264_clip, probe_movie(h264_clip))
+    assert clock.busy == base
+
+
 # ---------------------------------------------------------------- 옮겨 두기 (Task 5 — 보관에서 내주는 동안 리더를 보관 끝으로)
 
 PARK_THREAD = mac_native_source.NATIVE_PARK_THREAD

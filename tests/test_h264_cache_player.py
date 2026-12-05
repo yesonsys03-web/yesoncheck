@@ -378,6 +378,112 @@ def test_menu_change_rearms_after_guard_stop(h264_cache_auto, native_auto, color
     assert a.memory_cache is store and not store.guard_stopped and store.wake.is_set()
 
 
+# ---------------------------------------------------------------- 파일을 넘길 때 옛 파일의 채움기를 쉬게 (끝 검토 I-5)
+
+class CountingClock:
+    """NATIVE_READS 자리 — enter·leave를 log에 ("clock", 일)로 적음."""
+
+    def __init__(self, log):
+        self.log = log
+        self.busy = 0
+
+    def enter(self):
+        self.busy += 1
+        self.log.append(("clock", "enter"))
+
+    def leave(self):
+        self.busy -= 1
+        self.log.append(("clock", "leave"))
+
+    def idle_for(self):
+        return 0.0
+
+
+def clock_events(log):
+    return [event for event in log if event[0] == "clock"]
+
+
+@mac_only
+def test_open_file_touches_read_clock_only_when_a_live_store_exists(h264_cache_auto, cache_world, monkeypatch, qapp):
+    """open_file 맨 앞(새 캡처를 열기 전): 열린 A·B 중 살아 있는 보관이 있으면 프로세스 시계 NATIVE_READS를 한 번 건드림(enter + leave —
+    그때부터 0.3초 동안 옛 파일의 채움기가 쉼: ffprobe·새 캡처 열기와 채움 디코드가 겹치지 않게). 보관이 없으면(첫 열기·끈 뒤·닫힌
+    보관) 건드리지 않음. 둘 다 있어도 한 번. 깨지는 변경: 넘길 때 채움기를 쉬게 하지 않음 / 보관이 없는 창에서도 시계를 건드림."""
+    from yesoncheck import mac_native_source
+
+    log, caps = cache_world.log, cache_world.caps
+    monkeypatch.setattr(mac_native_source, "NATIVE_READS", CountingClock(log))
+    real_open = mac_native_source.open_native_capture
+
+    def logged_open(path, probe):
+        log.append(("open", os.path.splitext(os.path.basename(path))[0]))
+        return real_open(path, probe)
+
+    monkeypatch.setattr(mac_native_source, "open_native_capture", logged_open)
+
+    cache_world.open("A", "a1")
+    assert clock_events(log) == []  # 첫 열기 — 보관이 아직 없음
+    wait_until(lambda: starts(log) == ["a1"])
+
+    log.clear()
+    cache_world.open("A", "a2")  # a1에 살아 있는 보관
+    assert clock_events(log) == [("clock", "enter"), ("clock", "leave")]
+    assert log.index(("clock", "leave")) < log.index(("open", "a2")) < log.index(("release", "a1"))
+    wait_until(lambda: starts(log) == ["a2"])
+
+    caps["a2"].stop_memory_cache()  # 끔 — 보관 없음
+    log.clear()
+    cache_world.open("A", "a3")
+    assert clock_events(log) == []
+    wait_until(lambda: starts(log) == ["a3"])
+
+    caps["a3"].memory_cache.close()  # 닫힌 보관(참조만 남음)은 살아 있는 보관이 아님
+    log.clear()
+    cache_world.open("A", "a4")
+    assert clock_events(log) == []
+    wait_until(lambda: starts(log) == ["a4"])
+
+    log.clear()
+    cache_world.open("B", "b1")  # A에 보관 — B를 열 때도
+    assert clock_events(log) == [("clock", "enter"), ("clock", "leave")]
+    wait_until(lambda: starts(log) == ["b1"])
+
+    log.clear()
+    cache_world.open("A", "a5")  # A·B 둘 다 보관 — 한 번만
+    assert clock_events(log) == [("clock", "enter"), ("clock", "leave")]
+    wait_until(lambda: starts(log) == ["a5"])
+
+    caps["a5"].stop_memory_cache()
+    log.clear()
+    cache_world.open("A", "a6")  # B에만 보관
+    assert clock_events(log) == [("clock", "enter"), ("clock", "leave")]
+
+
+def test_cache_pause_without_any_store_does_not_touch_or_import(make_player, monkeypatch):
+    """보관을 모르는 캡처(cv2·파이프 — Windows와 네이티브를 쓰지 않는 창)·빈 창에서는 아무것도 안 함: 시계를 건드리지 않고
+    mac_native_source를 새로 불러오지도 않음(sys.modules에서만 찾음). 세 플랫폼에서 돎."""
+    import types
+
+    player = make_player()
+    touched = []
+    fake_module = types.SimpleNamespace(NATIVE_READS=types.SimpleNamespace(enter=lambda: touched.append("enter"),
+                                                                             leave=lambda: touched.append("leave")))
+    monkeypatch.setitem(sys.modules, "yesoncheck.mac_native_source", fake_module)
+    player.cap_a = player.cap_b = None
+    player._h264_cache_pause()
+    player.cap_a = types.SimpleNamespace()  # 보관을 모르는 캡처 (memory_cache 없음)
+    player.cap_b = types.SimpleNamespace(memory_cache=None)
+    player._h264_cache_pause()
+    assert touched == []
+    import yesoncheck
+
+    monkeypatch.delitem(sys.modules, "yesoncheck.mac_native_source")
+    monkeypatch.delattr(yesoncheck, "mac_native_source", raising=False)  # 다른 시험이 이미 불러왔어도 '불러오지 않은 프로세스'처럼
+    player.cap_b = types.SimpleNamespace(memory_cache=types.SimpleNamespace(closed=False))  # (있을 수 없는 조합 — 모듈 없이 보관)
+    player._h264_cache_pause()
+    assert "yesoncheck.mac_native_source" not in sys.modules
+    player.cap_a = player.cap_b = None
+
+
 # ---------------------------------------------------------------- B를 닫으면 A의 몫이 두 배 (진짜 NativeVTCapture, 플레이어의 길)
 
 @pytest.fixture(scope="module")
