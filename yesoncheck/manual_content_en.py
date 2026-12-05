@@ -1004,7 +1004,9 @@ PAGES = (
              ("h", "4K H.264 memory (Mac)", "h264mem"),
              ("p", "In a window where {{settings.qt_color}} is on (the default), **H.264 at least 3840 wide** (4K) opened with the Mac "
                    "decoder is loaded into memory frame by frame while you are idle. Loaded frames show at once wherever you drag the "
-                   "slider (backwards too) without being read again, and playback uses them as well. It is always **the exact frame**, "
+                   "slider (backwards too) without being read again. Playback uses the loaded frames when the whole file is loaded; "
+                   "when only part of it is loaded, the playback decoder keeps decoding as before while it already stands at that "
+                   "frame (so that resuming after a pause does not stall). It is always **the exact frame**, "
                    "with the same colors. ProRes, H.264 narrower than 3840, image sequences, videos opened with the ffmpeg method or the "
                    "earlier method, and Windows have not changed. (The 4K H.264 dragging values under ‘Known limits’ above were "
                    "measured before this feature.)"),
@@ -1017,10 +1019,15 @@ PAGES = (
                  "not used when {{settings.decoder.ffmpeg}} is chosen or {{settings.qt_color}} is off (the item is grayed out).",
                  "**How much and when** — the whole file if it fits, otherwise only the part around where you are (3/4 behind, 1/4 "
                  "ahead). When A and B are both 4K H.264 they split it in half. Filling happens only after 0.3 seconds without playback "
-                 "or dragging, starting right behind where you are. Switching to another file, closing B or closing the window frees it.",
+                 "or dragging, starting right behind where you are. When only a part is loaded, that part follows playback (what you "
+                 "just watched stays, frames far behind are released); after dragging far away it is chosen again once you are idle. "
+                 "Switching to another file, closing B or closing the window frees it. It is also freed when the file changes on disk "
+                 "after it was opened (re-rendered under the same name) — after that the file is read as it is without this feature, "
+                 "so the notice that it was written again after opening appears; opening the file again fills it anew.",
                  "**Memory** — one 4K frame is about 33 MB. macOS cannot give this memory to other apps, so other apps get that much "
                  "less. When free memory drops below 2 GB (2 GiB) filling stops, and while frames are held it is checked every 3 "
-                 "seconds and the farthest frames are released if it is short. A file stopped this way is not filled again by itself — "
+                 "seconds (during playback also each time 24 more frames are loaded) and the farthest frames are released if it is "
+                 "short. A file stopped this way is not filled again by itself — "
                  "choose the percentage in the menu again or open the file again. The limit is counted per window (several windows "
                  "that each open 4K H.264 use that much more). The percentage counts only the loaded frames — memory used for playback "
                  "(up to about 2 GB for 4K) is separate.",
