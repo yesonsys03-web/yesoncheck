@@ -451,3 +451,66 @@ def test_filler_module_does_not_import_native_source():
     done = subprocess.run([sys.executable, "-c", code], cwd=root, capture_output=True, text=True, timeout=120)
     assert done.returncode == 0, done.stderr
     assert done.stdout.strip() == "False"
+
+
+# ---------------------------------------------------------------- 멈춘 뒤의 예상 못 한 예외 (고침 1회차)
+
+AFTER_STOP = f"{native_cache_filler.LOG_PREFIX} 멈춘 채움기에서 예상 못 한 오류가 났습니다 (stop 뒤라 상태는 그대로) — clip.mp4"
+
+
+def test_unexpected_error_after_stop_is_logged_with_traceback(fillers, capsys):
+    """stop이 온 뒤 open_session(자기 애셋 열기 중)이 RuntimeError — 상태는 stopped 그대로, 기록에 stop 뒤 머리 + 트레이스백
+    (조용히 사라지지 않음), 실패 머리는 없음. 깨지는 변경: _fail이 멈춤이면 무엇이든 돌려보냄."""
+    entered, gate = threading.Event(), threading.Event()
+
+    def open_session(_start):
+        entered.set()
+        assert gate.wait(WAIT_S)
+        raise RuntimeError("시험: 멈춘 뒤 애셋 열기 실패")
+    filler = fillers(RecordingStore(), open_session, FakeClock())
+    filler.start()
+    assert entered.wait(WAIT_S)
+    filler.stop()
+    gate.set()
+    filler.thread.join(WAIT_S)
+    assert not filler.thread.is_alive()
+    assert filler.state == "stopped" and filler.failure is None
+    err = capsys.readouterr().err
+    assert err.count(AFTER_STOP) == 1, err
+    assert "Traceback" in err and "RuntimeError: 시험: 멈춘 뒤 애셋 열기 실패" in err
+    assert HEADLINE not in err
+
+
+def test_thread_start_failure_after_stop_is_logged(fillers, capsys):
+    """stop 뒤 start()에서 스레드를 띄우지 못함 — 같은 _fail 길: 상태 stopped 그대로, stop 뒤 머리 + 트레이스백."""
+    class Unstartable:
+        name = "native-vt-fill-clip.mp4"
+
+        def start(self):
+            raise RuntimeError("시험: can't start new thread")
+
+        def is_alive(self):
+            return False
+
+        def join(self, _timeout=None):
+            return None
+    filler = fillers(RecordingStore(), Opener(), FakeClock(), track=lambda _thread: Unstartable())
+    filler.stop()
+    filler.start()
+    assert filler.state == "stopped" and filler.failure is None
+    err = capsys.readouterr().err
+    assert err.count(AFTER_STOP) == 1, err
+    assert "RuntimeError: 시험: can't start new thread" in err
+
+
+def test_plain_cut_after_stop_stays_silent(fillers, capsys):
+    """트레이스백 없는 끊김(멈춘 세션이 준 stopped 결과 등)은 stop 뒤 조용히 — 어떤 기록 줄도 없음."""
+    gate = threading.Event()
+    opener = Opener(gate=gate)
+    filler = fillers(RecordingStore(), opener, FakeClock())
+    filler.start()
+    assert wait_for(lambda: filler.state == "filling")
+    filler.stop()
+    filler.thread.join(WAIT_S)
+    err = capsys.readouterr().err
+    assert AFTER_STOP not in err and HEADLINE not in err

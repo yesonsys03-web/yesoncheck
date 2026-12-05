@@ -30,7 +30,9 @@ FILL_TIMEOUT_S까지 기다린 뒤(같은 애셋의 리더 둘이 겹치지 않�
 실패 규칙(스펙 §5.4 — 최적화일 뿐): 기록(stderr)에 한 번 `[H.264 메모리] 채우기를 멈췄습니다 — <이름>: 원인 <사유>` + 트레이스백(있으면),
 세션 멈춤, state "failed", 다시 채우지 않음(스레드가 끝남). 이미 넣은 장은 그대로 쓰고(번호 어긋남이면 믿을 수 없어 비움), 재생·탐색은
 지금 방식으로 계속. 오류 창 없음. 본문 전체를 막아 어떤 예외도 스레드 밖으로 내지 않는다(기록마저 실패하면 원래 stderr — 알림 사슬의 끝).
-멈춘 뒤(stop·보관 닫힘)의 끊김은 실패가 아니다.
+멈춘 뒤(stop·보관 닫힘)의 끊김은 실패가 아니다(상태 stopped, 기록 없음) — 단 트레이스백이 있는 예상 못 한 예외는 멈춘 뒤라도
+`[H.264 메모리] 멈춘 채움기에서 예상 못 한 오류가 났습니다 (stop 뒤라 상태는 그대로) — <이름>` + 트레이스백으로 기록한다(조용히 삼키지
+않음 — hover_strip_builder의 _log_after_stop 선례).
 
 상수는 부를 때마다 모듈 값으로 읽는다(시험이 바꿔 끼움). 스레드 이름·시간 한도는 이 모듈의 상수(mac_native_source를 불러오지 않음 —
 FILL_TIMEOUT_S는 mac_native_source.NATIVE_READ_TIMEOUT_S와 같은 값), 세션 결과 꼬리표는 부른 쪽이 tags로 넘긴다.
@@ -284,13 +286,20 @@ class CacheFiller:
               flush=True)
 
     def _fail(self, reason, trace=None):
-        """채움 실패 (처음 한 번만, 멈춘 뒤면 아무것도 안 함): state failed·failure → 세션 멈춤 → 기록 한 번. 예외를 내지 않음."""
+        """채움 실패 (처음 한 번만): state failed·failure → 세션 멈춤 → 기록 한 번. 예외를 내지 않음.
+        멈춘 뒤(stop·보관 닫힘)면 실패가 아님 — 상태는 그대로이고, 트레이스백이 없는 끊김(멈춘 세션의 결과 등)은 조용히, 트레이스백이 있는
+        예상 못 한 예외(멈춘 뒤 애셋 열기·스레드 띄우기 등)는 사라지지 않게 기록에 한 줄 + 트레이스백 (_log_after_stop)."""
         with self._lock:
-            if self._stopping or self.state == "failed":
-                return
-            self.state = "failed"
-            self.failure = reason
-            session, self._session = self._session, None
+            stopping = self._stopping
+            skip = stopping or self.state == "failed"
+            if not skip:
+                self.state = "failed"
+                self.failure = reason
+                session, self._session = self._session, None
+        if skip:
+            if stopping and trace:  # 잠금 밖에서 기록
+                self._log_after_stop(reason, trace)
+            return
         try:
             if session is not None:
                 session.stop()
@@ -303,6 +312,14 @@ class CacheFiller:
             print(text, file=sys.stderr, flush=True)
         except BaseException:
             _last_resort(f"채우기를 멈췄습니다 — {self.name}: 원인 {reason}")
+
+    def _log_after_stop(self, reason, trace):
+        """멈춘 뒤의 예상 못 한 예외를 기록(stderr)에 — 머리에 stop 뒤임을 드러냄. 예외를 내지 않음."""
+        try:
+            print(f"{LOG_PREFIX} 멈춘 채움기에서 예상 못 한 오류가 났습니다 (stop 뒤라 상태는 그대로) — {self.name}: {reason}\n{trace.rstrip()}",
+                  file=sys.stderr, flush=True)
+        except BaseException:
+            _last_resort(f"멈춘 채움기에서 예상 못 한 오류가 났습니다 — {self.name}: {reason}")
 
 
 def _format_exc():
