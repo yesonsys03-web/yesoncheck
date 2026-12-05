@@ -383,9 +383,11 @@ class CacheFiller:
         return True
 
     def _watch(self):
-        """쥐고 있는 동안의 감시 한 바퀴 — 파일이 바뀌었는지(_watch_file) 먼저, 그다음 남은 메모리(_watch_held)."""
-        self._watch_file()
+        """쥐고 있는 동안의 감시 한 바퀴 — 남은 메모리(_watch_held) 먼저, 그다음 파일이 바뀌었는지(_watch_file). 메모리가 먼저인 까닭:
+        파일 확인은 저장소의 stat이라 멈춘 저장소(NFS hard mount)에서는 돌아오지 않을 수 있음 — 그 앞에서 메모리는 보고 들어가게
+        (stat에 묶여 있는 동안은 이 스레드의 감시가 모두 멈춤 — 알려진 한계)."""
         self._watch_held()
+        self._watch_file()
 
     def _watch_file(self):
         """쥐고 있는 동안 연 뒤 파일이 바뀌었는지 — changed가 있고 보관이 비어 있지 않으면 시각으로 HOLD_CHECK_S마다 changed()를 부름
