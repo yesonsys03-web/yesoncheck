@@ -20,8 +20,11 @@ IDLE_FILL_DELAY_S 동안 read 없음. ffmpeg 방식 채움기와 같은 뜻(프�
 
 차례(본문 — 스레드): ① 쉬는 때까지 기다림(멈춤·보관 닫힘이면 끝, 안전장치로 멈춘 보관(guard_stopped)이면 세션을 닫고 rearm()까지 기다림)
 ② store.rewindow_if_needed() ③ h264_cache_rules.fill_chunks(위치, 창, store.has, FILL_CHUNK)의 첫 덩어리 — 위치는 창 안으로 자른 값
-(그사이 GUI가 위치를 옮겨 창 밖이어도 창 범위를 벗어난 덩어리를 만들지 않게); 없으면 세션을 닫고 '채움 끝' 한 줄(창마다 한 번) 뒤
-store.wake를 HOLD_CHECK_S까지 기다림 ④ 세션이 다음에 줄 번호가 덩어리 시작이 아니면 옛 세션을 멈추고 닫히기를
+(그사이 GUI가 위치를 옮겨 창 밖이어도 창 범위를 벗어난 덩어리를 만들지 않게); 없으면 세션을 닫고 '채움 끝' 한 줄 뒤 store.wake를
+HOLD_CHECK_S까지 기다림. 기록 줄은 한 번의 채움에 한 줄씩: 채움 = 세션을 처음 연 때(`채움 시작: 창 a–b번, n번부터`)부터 빈 곳이 없어질
+때(`채움 끝: <장>장 <GB> (<초>초)`)까지 — 같은 창을 다시 채워도(안전장치가 놓은 뒤 rearm·재생으로 창이 돌아옴) 다시 찍고, 채운 것이 없으면
+(이미 다 차 있음) 찍지 않음; 창이 바뀌거나 안전장치로 멈추면 그 채움은 끝 줄 없이 끝나고 다음은 새 채움 ④ 세션이 다음에 줄 번호가
+덩어리 시작이 아니면 옛 세션을 멈추고 닫히기를
 FILL_TIMEOUT_S까지 기다린 뒤(같은 애셋의 리더 둘이 겹치지 않게 — 넘으면 실패) 덩어리 시작에서 새 세션; 이어진 덩어리는 세션을 다시 열지
 않고 이어 풂 ⑤ 덩어리 끝까지 한 장씩: 꺼내기 전마다 쉬는 때인지 봄(아니면 ①로), take(FILL_TIMEOUT_S) → 번호가 기대와 다르면 넣지 않고
 보관을 비우고 실패, 끝·실패·시간 한도도 실패, 이미 있는 번호(재생 리더가 넣은 것)는 건너뜀, 넣기가 거절되면(창이 바뀜·꽉 참·안전장치로
@@ -130,9 +133,8 @@ class CacheFiller:
         self.fill_count = 0
         self.thread = None
         self._next = None  # 지금 세션이 다음에 줄 번호
-        self._window = None  # '채움 시작'·'채움 끝'을 셈하는 창
-        self._window_started = None  # 그 창의 첫 세션을 연 때 (time.monotonic)
-        self._full_logged = None  # '채움 끝'을 찍은 창
+        self._window = None  # 지금 채우는 창 — 바뀌면 새 채움('채움 시작'을 다시 찍음)
+        self._run_started = None  # 지금 채움('채움 시작'을 찍은 뒤 '채움 끝' 전)의 첫 세션을 연 때 (time.monotonic) — 채우는 중이 아니면 None
         self._held_checked = None  # 쥐고 있는 동안 남은 메모리를 마지막으로 본 때 (time.monotonic) — 빈 보관을 본 때는 적지 않음
         self._held_count = 0  # 그때의 장수 — 그 뒤 줄면 줄어든 값으로(가장 낮은 자리에서 늘어난 장수를 셈)
         self._file_checked = None  # 쥐고 있는 동안 파일이 바뀌었는지 마지막으로 본 때 (time.monotonic)
@@ -204,6 +206,7 @@ class CacheFiller:
             self._check()
             if store.guard_stopped:
                 self._set_state("guarded")
+                self._run_started = None  # 안전장치가 그 채움을 끝냄 — rearm 뒤 다시 채우면 새 채움('채움 시작'부터)
                 self._drop_session(wait=True)
                 self._watch()
                 store.wake.wait(HOLD_CHECK_S)
@@ -222,7 +225,7 @@ class CacheFiller:
             store.rewindow_if_needed()  # ②
             window = store.window
             if window != self._window:
-                self._window, self._window_started = window, None
+                self._window, self._run_started = window, None
             if window.end <= window.start:  # 몫이 0장 — 채울 곳 없음
                 self._hold()
                 continue
@@ -230,9 +233,9 @@ class CacheFiller:
             chunks = h264_cache_rules.fill_chunks(pos, window, store.has, h264_cache_rules.FILL_CHUNK)
             if not chunks:
                 self._drop_session(wait=True)
-                if self._full_logged != window:
-                    self._full_logged = window
+                if self._run_started is not None:  # 이번 채움이 끝남 — 한 번의 채움에 한 줄(채운 것이 없으면 줄도 없음)
                     self._log_full()
+                    self._run_started = None
                 self._set_state("full")
                 self._hold()
                 continue
@@ -355,8 +358,8 @@ class CacheFiller:
             session.stop()
             raise _Stopped()
         self._next = lo
-        if self._window_started is None:
-            self._window_started = time.monotonic()
+        if self._run_started is None:
+            self._run_started = time.monotonic()
             print(f"{LOG_PREFIX} 채움 시작: 창 {window.start}–{window.end - 1}번, {lo}번부터 — {self.name}", flush=True)
         return session
 
@@ -495,7 +498,7 @@ class CacheFiller:
 
     def _log_full(self):
         store = self.store
-        elapsed = 0.0 if self._window_started is None else time.monotonic() - self._window_started
+        elapsed = 0.0 if self._run_started is None else time.monotonic() - self._run_started
         print(f"{LOG_PREFIX} 채움 끝: {len(store)}장 {frame_cache_budget.gb(store.held_bytes())} ({elapsed:.1f}초) — {self.name}",
               flush=True)
 

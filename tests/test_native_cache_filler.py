@@ -1032,6 +1032,73 @@ def test_share_growth_after_full_fills_the_new_window(fillers, capsys):
                                                       f"{native_cache_filler.LOG_PREFIX} 채움 끝: 200장 {gb(200)}"], ends
 
 
+# ---------------------------------------------------------------- 같은 창을 다시 채울 때의 기록 줄 (측정 뒤 F2)
+
+def test_refill_of_same_window_logs_start_and_end_again(fillers, monkeypatch, capsys):
+    """다 채운 뒤(채움 시작·채움 끝 한 줄씩) 안전장치가 먼 30장(170..199)을 놓음 → 메뉴에서 다시 고름(rearm) → 같은 창의 빈 곳을 다시
+    채워 full: '채움 시작'·'채움 끝'이 한 줄씩 더(한 번의 채움에 한 줄씩 — 창이 같아도). 그 뒤 빈 곳 없이 rearm만 하면(아무것도 안 채움)
+    줄 없음. 깨지는 변경: 줄을 창마다 한 번만 찍음(같은 창을 다시 채울 때 기록에 아무것도 없음) / 채운 것이 없어도 '채움 끝'을 찍음."""
+    monkeypatch.setattr(native_cache_filler, "HOLD_CHECK_S", 0.01)
+    prefix = native_cache_filler.LOG_PREFIX
+    memory = Memory()
+    store, opener = RecordingStore(position=100), Opener()
+    filler = fillers(store, opener, FakeClock(), available=memory)
+    filler.start()
+    assert wait_for(lambda: filler.state == "full")
+    memory.queue.append(headroom() - 30)
+    assert wait_for(lambda: len(store) == COUNT - 30 and filler.state == "guarded")
+    assert store.indices() == list(range(170))
+    store.rearm()
+    assert wait_for(lambda: len(store) == COUNT and filler.state == "full")
+    store.stop_by_guard()  # 빈 곳이 없는 채 멈췄다 다시 고름 — 채울 것이 없음
+    assert wait_for(lambda: filler.state == "guarded")
+    store.rearm()
+    assert wait_for(lambda: filler.state == "full")
+    wake_turns(store)
+    out = capsys.readouterr().out
+    assert lines_with("채움 시작", out) == [f"{prefix} 채움 시작: 창 0–199번, 53번부터 — clip.mp4",
+                                         f"{prefix} 채움 시작: 창 0–199번, 170번부터 — clip.mp4"], out
+    ends = lines_with("채움 끝", out)
+    assert [line.split(" (")[0] for line in ends] == [f"{prefix} 채움 끝: 200장 {gb(200)}"] * 2, out
+
+
+def test_fill_resumed_after_guard_stop_logs_a_new_start(fillers, capsys):
+    """채우는 도중 안전장치가 멈춤(48장 — 끝 줄 없이 그 채움은 끝) → rearm 뒤 이어 채우면 새 채움: '채움 시작'이 다시(48번부터),
+    '채움 끝'은 다 찼을 때 한 번. 깨지는 변경: 멈췄다 다시 채울 때 시작 줄이 없음(기록에 '멈춤' 다음이 곧바로 '끝')."""
+    prefix = native_cache_filler.LOG_PREFIX
+    memory = Memory()
+    store, opener = RecordingStore(position=0), Opener()
+
+    def hook(n):
+        if n == 29:
+            memory.queue.append(GIB)  # 다음 확인(48장째) 한 번만 모자람
+    store.hook = hook
+    filler = fillers(store, opener, FakeClock(), available=memory)
+    filler.start()
+    assert wait_for(lambda: filler.state == "guarded" and store.order == list(range(48)))
+    store.hook = None
+    store.rearm()
+    assert wait_for(lambda: len(store) == COUNT and filler.state == "full")
+    out = capsys.readouterr().out
+    assert lines_with("채움 시작", out) == [f"{prefix} 채움 시작: 창 0–199번, 0번부터 — clip.mp4",
+                                         f"{prefix} 채움 시작: 창 0–199번, 48번부터 — clip.mp4"], out
+    assert [line.split(" (")[0] for line in lines_with("채움 끝", out)] == [f"{prefix} 채움 끝: 200장 {gb(200)}"], out
+
+
+def test_fill_end_is_not_logged_when_filler_filled_nothing(fillers, capsys):
+    """창이 이미 다 차 있어(재생 리더가 다 넣음) 채움기가 세션을 열지 않았으면 '채움 시작'도 '채움 끝'도 없음 — 헛도는 줄 없음."""
+    store = RecordingStore(position=0)
+    for n in range(COUNT):
+        NativeFrameStore.put(store, n, FakeFrame(n))
+    opener = Opener()
+    filler = fillers(store, opener, FakeClock())
+    filler.start()
+    assert wait_for(lambda: filler.state == "full")
+    wake_turns(store)
+    out = capsys.readouterr().out
+    assert opener.starts == [] and lines_with("채움 시작", out) == [] and lines_with("채움 끝", out) == [], out
+
+
 # ---------------------------------------------------------------- 연 뒤 파일이 바뀌면 (끝 검토 I-6)
 
 FILE_CHANGED = "파일이 바뀌어 보관을 비움"
