@@ -27,6 +27,9 @@ os.environ["YESONCHECK_MAC_COLOR"] = "off"
 # 빠른 탐색 토글도 off로 고정 (YESONCHECK_MAC_NATIVE와 같은 까닭): 기본이 켬이라 지우기만 하면 Mac에서 네이티브로 연 기존 시험의 캡처에 영상을
 # 열 때마다 부품(AVPlayer)이 붙어 탐색 길·스레드가 바뀐다. 빠른 탐색 설정을 보는 시험(tests/test_mac_fast_seek_settings.py)이 지우거나 on·off를 명시한다
 os.environ["YESONCHECK_MAC_FAST_SEEK"] = "off"
+# 4K H.264 메모리 토글도 off로 고정 (빠른 탐색과 같은 까닭): 기본이 켬(20%)이라 지우기만 하면 Mac에서 네이티브로 연 기존 시험의 클립에 보관·채움
+# 스레드가 붙는다. 설정을 보는 시험은 픽스처 h264_cache_auto로 auto를 풀고 mac_h264_cache.set_preferred로 비율을 정한다
+os.environ["YESONCHECK_MAC_H264_CACHE"] = "off"
 # 소리 재생기 토글도 qt로 고정: auto(= macOS면 AVPlayer 소리 재생기)면 기존 시험(QMediaPlayer의 상태·media()·findChildren을 봄)이 Mac에서
 # 새 재생기를 만난다. 새 재생기를 보는 시험(tests/test_mac_sound_player.py)이 YESONCHECK_MAC_SOUND를 명시하거나 재생기를 직접 만든다
 os.environ["YESONCHECK_MAC_SOUND"] = "qt"
@@ -244,6 +247,22 @@ def _fresh_fast_seek_state():
     mac_fast_seek.set_preferred(mac_fast_seek.DEFAULT_ENABLED, mac_fast_seek.SOURCE_DEFAULT)
     mac_fast_seek.clear_failed()
     mac_fast_seek.clear_costs()
+
+
+@pytest.fixture(autouse=True)
+def _fresh_h264_cache_state():
+    """4K H.264 메모리의 프로세스 캐시(app.load_h264_cache·메뉴가 바꿈)를 시험 앞뒤로 처음으로 — 다른 시험에 남지 않게."""
+    from yesoncheck import mac_h264_cache
+
+    mac_h264_cache.set_preferred(mac_h264_cache.DEFAULT_PERCENT, mac_h264_cache.SOURCE_DEFAULT)
+    yield
+    mac_h264_cache.set_preferred(mac_h264_cache.DEFAULT_PERCENT, mac_h264_cache.SOURCE_DEFAULT)
+
+
+@pytest.fixture
+def h264_cache_auto(monkeypatch):
+    """4K H.264 메모리 토글 auto — conftest의 YESONCHECK_MAC_H264_CACHE=off 고정을 풂 (prefs·기본값·set_preferred를 따르게). autouse 아님."""
+    monkeypatch.setenv("YESONCHECK_MAC_H264_CACHE", "auto")
 
 
 @pytest.fixture(autouse=True)

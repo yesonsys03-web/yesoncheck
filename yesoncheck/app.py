@@ -18,7 +18,7 @@ if __package__ in (None, ""):
     from yesoncheck.main_window import VideoPlayer  # type: ignore  # pylint: disable=import-error
     from yesoncheck import (  # type: ignore  # pylint: disable=import-error
         build_info, default_app, downscale_filter, error_window, file_associations, gl_video_item, hover_strip, launch_args, mac_app_events,
-        mac_color, mac_fast_seek, mac_mounts, mac_native_gate, mac_prefs, mac_sound_player, movie_pipe_source, new_window, paths, qt_messages, timing_log, ui_language, ui_text,
+        mac_color, mac_fast_seek, mac_h264_cache, mac_mounts, mac_native_gate, mac_prefs, mac_sound_player, movie_pipe_source, new_window, paths, qt_messages, timing_log, ui_language, ui_text,
         update_install, user_files, video_list, windows_display,
     )
     from yesoncheck.player_base import EXIT_WAIT_S, wait_for_released_workers  # type: ignore  # pylint: disable=import-error
@@ -27,7 +27,7 @@ else:
     from .main_window import VideoPlayer
     from . import (
         build_info, default_app, downscale_filter, error_window, file_associations, gl_video_item, hover_strip, launch_args, mac_app_events,
-        mac_color, mac_fast_seek, mac_mounts, mac_native_gate, mac_prefs, mac_sound_player, movie_pipe_source, new_window, paths, qt_messages, timing_log, ui_language, ui_text,
+        mac_color, mac_fast_seek, mac_h264_cache, mac_mounts, mac_native_gate, mac_prefs, mac_sound_player, movie_pipe_source, new_window, paths, qt_messages, timing_log, ui_language, ui_text,
         update_install, user_files, video_list, windows_display,
     )
     from .player_base import EXIT_WAIT_S, wait_for_released_workers
@@ -339,6 +339,35 @@ def load_fast_seek():
     print(f"{mac_fast_seek.LOG_PREFIX} 빠른 탐색 설정: {'켬' if enabled else '끔'} ({source})", flush=True)
 
 
+def load_h264_cache():
+    """(Mac) 4K H.264 메모리 설정(prefs.json의 "h264_memory_cache" — 물리 RAM 대비 %)을 시작 때 한 번 읽어 mac_h264_cache의 캐시에 둠.
+    load_fast_seek와 같은 규칙: 키가 없으면(파일이 없는 것 포함) 기본 20%(출처 "기본값"), 있으면 그 값(출처 "prefs.json"). 환경 변수
+    YESONCHECK_MAC_H264_CACHE가 auto가 아니면(off·숫자) 파일을 읽지 않음(덮음). 끝에 한 줄: `[H.264 메모리] 설정: 끔|n% (<출처>)`.
+    나쁜 환경 변수 값은 ValueError 그대로 — 파일 읽기의 try 밖에서 먼저. 깨진 prefs.json(UserFileError)·허용 밖의 값(ValueError)은 기본값으로
+    치지 않고 트레이스백·창 한 번 뒤 이 세션은 끔(SOURCE_READ_FAILED). 파일은 건드리지 않는다. 창의 끝 글은 둘: 나쁜 값은 메뉴로 고르면
+    고쳐 쓰므로 '다시 고를 수 있습니다', 깨진 JSON은 메뉴도 덮지 않아 '설정 파일을 고치거나 지운 뒤'. macOS가 아니면 아무것도 안 함."""
+    if sys.platform != "darwin":
+        return
+    if mac_h264_cache.cache_mode(os.environ) == "auto":
+        try:
+            prefs = mac_prefs.read_prefs()
+            mac_h264_cache.set_preferred(mac_h264_cache.read_percent(),
+                                         mac_h264_cache.SOURCE_PREFS if mac_h264_cache.PREF_KEY in prefs else mac_h264_cache.SOURCE_DEFAULT)
+        except (user_files.UserFileError, ValueError) as exc:
+            traceback.print_exc()
+            menu = f"{ui_text.text('settings.decoder')} → {ui_text.text(mac_h264_cache.MENU_KEY)}"
+            if isinstance(exc, user_files.UserFileError):
+                note = (f"이 세션은 4K H.264 메모리를 쓰지 않습니다.\n설정 파일을 고치거나 지운 뒤 다시 켜면 적용됩니다 — Settings → "
+                        f"{ui_text.with_particle(menu, '은')} 파일을 덮지 않습니다")
+            else:
+                note = f"이 세션은 4K H.264 메모리를 쓰지 않습니다 — Settings → {menu}에서 다시 고를 수 있습니다"
+            QMessageBox.warning(None, mac_h264_cache.SETTINGS_TITLE, f"{exc}\n\n{note}")
+            mac_h264_cache.set_preferred(0, mac_h264_cache.SOURCE_READ_FAILED)
+    percent, source = mac_h264_cache.effective()
+    shown = "끔" if percent == 0 else f"{percent:g}%"
+    print(f"{mac_h264_cache.LOG_PREFIX} 설정: {shown} ({source})", flush=True)
+
+
 def start_color_prebuild():
     """(Mac) 색 변환이 켜져 있으면 기본 기준의 LUT를 뒤 스레드에서 미리 만들기 시작 — launch가 창을 보인 뒤 Qt 루프에 줄 세워(run_color_prebuild_queued)
     시작 일 다음, 받은 첫 파일 열기 바로 앞에서 부름(첫 그리기는 끝나기를 기다림). 시작한 스레드를 돌려주고,
@@ -633,6 +662,7 @@ def launch(argv=None):
     load_slider_thumbnails()  # 슬라이더 썸네일 켬/끔 — 창(Settings 메뉴 체크)을 만들기 전에
     load_quicktime_color()  # (Mac) QuickTime과 같은 색 — 메뉴 이름을 인용하므로 load_language 뒤, 창을 만들기 전에
     load_fast_seek()  # (Mac) 빠른 탐색 — 같은 까닭으로 같은 자리
+    load_h264_cache()  # (Mac) 4K H.264 메모리 — 같은 까닭으로 같은 자리
     load_downscale_filter()  # (Windows) 축소 필터 — 창(Settings 메뉴 체크·영상 아이템)을 만들기 전에
     # 네이티브 재생 토글(YESONCHECK_MAC_NATIVE)도 같은 이유로 여기서 — 값(native_mode)과 함께 on이 macOS 밖이면 ValueError (native_wanted가
     # 열 때마다 늦게 실패하지 않게)
@@ -643,6 +673,7 @@ def launch(argv=None):
     # (LUT 미리 만들기는 여기가 아니라 창을 보인 뒤 — 아래 router.ready 바로 앞)
     mac_color.color_mode(os.environ)
     mac_fast_seek.fast_seek_mode(os.environ)  # 빠른 탐색 토글(YESONCHECK_MAC_FAST_SEEK)도 — 나쁜 값·macOS 밖의 on은 여기서 ValueError
+    mac_h264_cache.cache_mode(os.environ)  # 4K H.264 메모리 토글(YESONCHECK_MAC_H264_CACHE)도 — 나쁜 값·macOS 밖의 숫자는 여기서 ValueError
 
     # 스플래시 스크린 생성 (즉시 표시)
     pixmap = QPixmap(500, 300)
