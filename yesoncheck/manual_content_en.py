@@ -1031,9 +1031,12 @@ PAGES = (
                  "choose the percentage in the menu again or open the file again. The limit is counted per window (several windows "
                  "that each open 4K H.264 use that much more). The percentage counts only the loaded frames — memory used for playback "
                  "(up to about 2 GB for 4K) is separate.",
-                 "**Filling time** — in an experiment outside the app on one Intel Mac used for development (128 GB) with 240 frames "
-                 "of synthetic 4K H.264, it was about 45 frames a second. Filling time inside the app, dragging speed and the effect on "
-                 "playback **have not been measured yet** (nor Apple Silicon or real files on the NAS).",
+                 "**Filling time and the effect on playback** — measured once each on one Intel Mac used for development (128 GB) with "
+                 "540 frames of synthetic 4K H.264 (running from source, with other work running at the same time): loading all 540 "
+                 "frames (17.9 GB) took 12.7 seconds; playback was 23.9–24.0 fps with it on and 23.8 fps with it off; opening a file "
+                 "differed by 8 ms, and switching to another file while it was filling differed by 2 ms. Dragging speed and the time "
+                 "to switch to another file after everything is loaded **have not been measured yet** (nor Apple Silicon or real files "
+                 "on the NAS).",
                  "If filling fails, it is only written to the app log (`[H.264 메모리] …`); there is no error dialog. To turn it off "
                  "for one run only, use the environment variable `YESONCHECK_MAC_H264_CACHE=off`.",
              )),
