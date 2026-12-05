@@ -23,7 +23,10 @@ CMTime의 value/timescale을 Fraction으로 그대로(_frame_index — 프레임
 죽음 — 번호를 믿을 수 없는 프레임을 내주지 않는다. EOF 불변식: 정상 끝은 '받은 장 수 == nb_frames'에서 리더가 끝났을 때뿐이다 — 일찍
 끝나면(파일이 probe보다 짧음·잘림) 조용한 EOF가 아니라 죽음 + 기록, 넘쳐도 죽음 (재시작한 리더는 시작 번호부터 세므로 기준이 저절로 맞음).
 
-탐색은 지연(lazy): set은 목표만 기록하고(0~count로 자르고 소수 버림, NaN·무한은 0), 다음 read()가 목표 n으로 — 스트림 우선(파이프와
+탐색은 지연(lazy): set은 목표만 기록하고(0~count로 자르고 소수 버림, NaN·무한은 0), 다음 read()가 목표 n으로 — ⓪ 4K H.264 보관
+(start_memory_cache로 켬 — 아래 '메모리'; 없으면 이 단계가 없음)에 n이 있으면 맨 앞에서 그 프레임(같은 객체)을 내주고 pos만 한 칸 옮김
+(_read_from_store — _seek_mutex 밖, _lock만: 미리 띄우기가 4K H.264 리더를 세우는 0.2~1.2초 동안에도 보관의 프레임은 기다림 없이; 리더·링·
+빠른 탐색 상태는 건드리지 않아 보관 밖의 다음 read는 아래 규칙이 고름), 아니면 스트림 우선(파이프와
 같은 순서): ① n == 스트림 위치(리더가 다음에 줄 번호) → 리더에서 꺼내 내줌 ② 링(최근 리더에서 꺼낸 keep_behind장 — keep_behind_for)에 있음 → 그
 프레임 ③ 스트림 위치 < n ≤ 스트림 위치 + NATIVE_SEEK_FORWARD_MAX → 큐·리더에서 꺼내 버린 뒤 ①(버린 것도 링에) ④ 그 밖 → 리더 재시작:
 그 프레임 시각부터 timeRange로 새 AVAssetReader. 재시작 시작 번호 = n − K — 앞으로(n > 스트림 위치)는 K = 0(목표에서 바로 — 앞으로
@@ -71,6 +74,10 @@ keepalive와 수명: 손잡이의 keepalive는 _LockedBuffer(CVPixelBuffer 하�
 NATIVE_READAHEAD 4장 + 링 keep_behind장(ProRes 8 — H.264는 keep_behind_for: 1080p 24·4K 16) + 읽기 스레드가 손에 든 1장 ≈ 4K ProRes 13장 ≈ 430MB,
 호출자가 쥔 프레임(플레이어의 frame_a·드래그 미리보기 캐시 — native_drag_cache)은 따로. 빠른 탐색 부품을 켜면 AVPlayer 하나(디코더를
 열어 둔 채)와 부품이 쥔 마지막 한 장(출력은 표면 2~3개를 돌려 씀 — 4K 33.2MB/장)이 더해짐 — 이것도 VideoToolbox 쪽.
+4K H.264 보관(native_frame_store.NativeFrameStore — 대상은 h264_cache_rules.target_reason, 켬은 mac_h264_cache.active())은 번호 → 프레임을
+손잡이째 쥐고(장당 frame_bytes = bytesPerRow × 높이, 행 패딩 포함) 몫(물리 RAM × 비율 ÷ 살아 있는 보관 수 — 장부 REGISTRY)만큼만 둠.
+그 표면도 VideoToolbox 쪽(wired)이라 앱 RSS에 잡히지 않으므로 보관이 스스로 셈(held_bytes). 리더에서 꺼낸 프레임도 창·몫 안이면
+보관에 들어감(STORE_READER_FRAMES — _pull). 링·선읽기 몫과 ffmpeg 방식 캐시의 예산과는 따로 셈.
 
 실패 처리 (B 방식 — 스펙 §5.3, 파이프와 같은 모양): NativeCaptureError(원인·파일)는 열 때만(생성자·open_native_capture) — AVFoundation이
 못 읽는 파일, 크기가 probe와 다름, 리더를 시작하지 못함, 첫 프레임이 NATIVE_READ_TIMEOUT_S 안에 안 옴·번호가 0이 아님, PyObjC 없음.
@@ -94,7 +101,10 @@ NATIVE_READAHEAD 4장 + 링 keep_behind장(ProRes 8 — H.264는 keep_behind_for
 자리(pos == n)이고 스트림이 n이 아닐 때만 재시작(_restart_stream — K = 0, pos는 건드리지 않음). 새 부품 이동·멈춤·release·죽음은 예약을
 취소. 부품(AVPlayer)은 만든 스레드(GUI)에서만 닫는다: 다른 스레드의 stop_fast_seek(죽음은 읽기·미리 띄우기 스레드에서도 옴, release는
 다른 스레드에서도 됨)는 부품을 떼어 놓기만 하고(그 뒤로 쓰지 않음) 만든 스레드의 다음 호출(read·get·set·release·stop_fast_seek·
-fast_seek_state)이 닫는다. 놓는 차례(release·죽음): 세션 → 부품 → 링.
+fast_seek_state)이 닫는다. 놓는 차례(release·죽음): 세션 → 부품 → 보관(stop_memory_cache — _lock 안에서는 참조만 떼고 닫기는
+_lock 밖: 손잡이가 놓일 때의 해제 코드가 캡처의 잠금 안에서 돌지 않게) → 링. release 없이 버려진 캡처의 보관은 weakref.finalize가
+store.close(캡처를 쥐지 않음 — 장부에서 빠져 남은 보관의 몫이 다시 나뉨). 보관 조회는 read 안이지만 _seek_mutex 밖(_lock → 보관의 잠금
+차례 — 보관은 캡처를 부르지 않음). 모든 read는 프로세스 시계 NATIVE_READS(movie_pipe_source._ReadClock)를 enter/leave.
 끝날 때: 읽기·미리 띄우기 스레드는 만들 때 모듈 등록부(_track — 약한 참조, 끝난 것은 저절로 빠짐)에 들어가고, 앱이 끝날 때만
 app.finish_native_threads가 join_background_threads로 한도까지 기다림(release()는 그대로 기다리지 않음) — 인터프리터 정리 중에 이 스레드가
 PyObjC 호출 안에서 파이썬으로 되돌아오면 프로세스가 죽으므로(2026-12-04).
@@ -113,11 +123,12 @@ from fractions import Fraction
 
 import cv2
 
-from yesoncheck import file_change, h264_gain, mac_fast_seek, ui_text
+from yesoncheck import file_change, frame_cache_budget, h264_cache_rules, h264_gain, mac_fast_seek, mac_h264_cache, movie_pipe_source, ui_text
 from yesoncheck.mac_pyobjc import _IMPORT_LOCK, PYOBJC_NAMES, _prefetch_names, cf_values  # noqa: F401 — 잠금·이름 묶음은 mac_pyobjc 한 곳(옛 이름으로도 읽힘)
 from yesoncheck.frame_handles import NativeHandle, wrap_native
 from yesoncheck.mac_native_gate import NATIVE_MODE_ENV
 from yesoncheck.movie_pipe_source import PLAY_LOG_PREFIX
+from yesoncheck.native_frame_store import REGISTRY, NativeFrameStore
 
 NATIVE_READAHEAD = 4  # 읽기 스레드가 미리 받아 두는 프레임 수 (4K BGRA 33.2MB/장 — 캡처당 총량은 모듈 설명)
 NATIVE_KEEP_BEHIND = 8  # 링: 리더에서 최근 꺼낸 프레임 보관 수 = 뒤로 재시작이 미리 채우는 장수 (Ruling 8·11 ①)
@@ -129,6 +140,9 @@ NATIVE_LOG_PREFIX = f"{PLAY_LOG_PREFIX} 네이티브(VideoToolbox):"  # 열기 �
 NATIVE_FAILURE_HEADLINE = "VideoToolbox로 영상을 읽다가 도중에 실패해 이 영상을 더 읽을 수 없습니다"  # 도중 실패의 기록·오류 창 첫 줄
 NATIVE_READER_THREAD = "native-vt-reader"  # 읽기 스레드 이름의 머리 (뒤에 리더 시작 번호)
 NATIVE_PREP_THREAD = "native-vt-prep"  # 빠른 탐색 뒤 리더를 미리 띄우는 짧은 스레드 이름의 머리 (뒤에 띄울 번호)
+NATIVE_PARK_THREAD = "native-vt-park"  # 보관에서 내주는 동안 리더를 보관 끝으로 옮겨 두는 짧은 스레드 이름의 머리 (Task 5 — 옮겨 두기)
+STORE_READER_FRAMES = True  # 리더에서 꺼낸 프레임도 보관(창 안·몫 안이면)에 넣음 — _pull이 부를 때마다 읽음 (잠정 — 재생 fps 켬/끔 측정으로 정함)
+NATIVE_READS = movie_pipe_source._ReadClock()  # 이 프로세스의 모든 네이티브 캡처의 read (빠른 탐색 부품의 꺼내기도 read 안이라 함께 셈) — 채움기의 쉬는 때
 READER_STATUS = {0: "unknown", 1: "reading", 2: "completed", 3: "failed", 4: "cancelled"}  # AVAssetReaderStatus
 _STACK_HEADER = "읽던 곳 (가장 최근 호출이 마지막):\n"
 _BACKGROUND_LOCK = threading.Lock()
@@ -634,6 +648,11 @@ class NativeVTCapture:
         self._restart_ms = None  # 리더 K = 0 재시작(앞으로·reader_k0 — 미리 채우기 없는 것; 첫 장까지)에 걸린 ms의 이동 평균
         self._fwd_reader = None  # 섞기의 앞으로를 리더로 고름 (reader_choice — True·False·None)
         self.fetch_count = 0  # 부품에서 꺼낸 수 (같은 n을 다시 준 것은 세지 않음)
+        # 4K H.264 보관 (모듈 설명의 '탐색' ⓪·'메모리') — _store·_store_finalizer는 _lock이 지킴
+        self._store = None  # NativeFrameStore — start_memory_cache가 만들고 stop_memory_cache(release·죽음)·GC가 닫음
+        self._store_finalizer = None  # release 없이 버려진 캡처의 보관을 닫는 GC 길 (weakref.finalize(self, store.close))
+        self._store_reason_noted = False  # '쓰지 않음 — 사유' 줄을 이 캡처에서 찍었는가 (캡처마다 한 번)
+        self.frame_bytes = 0  # 한 장의 표면 바이트(행 패딩 포함) — 첫 프레임에서 정함
         self.restart_count = 0
         self.is_dead = False
         try:
@@ -665,6 +684,7 @@ class NativeVTCapture:
             else:
                 reason = f"리더가 {timeout:g}초 안에 첫 프레임을 주지 않았습니다"
             raise NativeCaptureError(f"VideoToolbox로 첫 프레임을 받지 못했습니다 — {reason}", path)
+        self.frame_bytes = value.strides[0] * value.shape[0]  # bytesPerRow × 높이 — 행 패딩까지 (보관의 몫 셈)
         self._session = session
 
     def color_basis(self):
@@ -854,18 +874,101 @@ class NativeVTCapture:
             # 새 리더를 시작만 함; 새 리더의 첫 장 디코드는 읽기 스레드에서, 그 첫 장을 기다리는 일은 다음 스트림·버리기 read가 함
             self._restart_stream(session, n, n)
 
+    # ------------------------------------------------------------ 4K H.264 보관 (모듈 설명의 '탐색' ⓪·'메모리')
+
+    @property
+    def memory_cache(self):
+        """이 캡처의 보관(NativeFrameStore) — 없으면 None. 읽기 전용(시험·기록용)."""
+        return self._store
+
+    def start_memory_cache(self):
+        """(GUI 스레드, 여러 번 불러도 됨) 보관을 만듦 — 닫힘·죽음·이미 있음이면 아무것도 안 함, 설정이 끔(mac_h264_cache.active() 거짓)이면
+        아무것도 안 함, 대상이 아니면(h264_cache_rules.target_reason) 기록 한 줄만(캡처마다 한 번). 만들면 장부에 올리고(몫·창이 정해짐)
+        GC 길(weakref.finalize — 캡처를 쥐지 않고 store.close)을 건 뒤 기록 한 줄."""
+        with self._lock:
+            if self._session is None or self._store is not None:
+                return
+        if not mac_h264_cache.active():
+            return
+        name = os.path.basename(self._path)
+        reason = h264_cache_rules.target_reason(self.codec, self._width)
+        if reason is not None:
+            if not self._store_reason_noted:
+                self._store_reason_noted = True
+                print(f"{mac_h264_cache.LOG_PREFIX} 쓰지 않음 — {reason}: {name}", flush=True)
+            return
+        store = NativeFrameStore(self.frame_bytes, self._count, name)
+        REGISTRY.register(store)  # 내놓기 전에 몫·창을 받음 (read가 빈 창을 보지 않게)
+        with self._lock:
+            lost = self._session is None or self._store is not None  # 만드는 사이 다른 스레드가 닫음·다른 보관이 생김
+            if not lost:
+                self._store = store
+                self._store_finalizer = weakref.finalize(self, store.close)
+        if lost:
+            store.close()
+            return
+        percent = mac_h264_cache.effective()[0]
+        window, share = store.window, store.share
+        frames = window.end - window.start
+        kind = "전체" if window.whole(self._count) else "창"
+        gb = frame_cache_budget.gb
+        print(f"{mac_h264_cache.LOG_PREFIX} {kind} {frames}장 {gb(frames * self.frame_bytes)} (한도 {percent:g}% = {gb(REGISTRY.limit())}, "
+              f"몫 {gb(share)}) — {name}", flush=True)
+
+    def stop_memory_cache(self):
+        """(어느 스레드에서나, 여러 번) 보관을 떼어(_lock 안에서는 참조만) _lock 밖에서 닫음 — 손잡이를 놓고 장부에서 빠져 남은 보관이 몫을
+        다시 받음. GC 길도 이것으로 끝남(finalize를 부르면 store.close가 한 번 돌고 다시 돌지 않음)."""
+        with self._lock:
+            finalizer, self._store_finalizer = self._store_finalizer, None
+            self._store = None
+        if finalizer is not None:
+            finalizer()
+
+    def _read_from_store(self):
+        """(read 안, _seek_mutex 밖 — _lock만) ⓪ 보관: 세션이 있고 보관이 있고 이번 번호(목표가 있으면 목표 — 0이어도, 없으면 pos)가 보관에
+        있으면 위치를 한 칸 옮기고 (True, 그 프레임 — 같은 객체). 아니면 None(지금 길). 리더·링·빠른 탐색 상태는 건드리지 않음 — 보관 밖의
+        다음 read는 지금 규칙이 고름."""
+        if self._store is None:  # 보관이 없는 캡처는 잠금도 잡지 않음 (지금 길 그대로)
+            return None
+        with self._lock:
+            store = self._store
+            if self._session is None or store is None:
+                return None
+            target = self._target
+            n = self._pos if target is None else target
+            if n >= self._count:
+                return None
+            frame = store.get(n)
+            if frame is None:
+                return None
+            self._arrive(n + 1, target)
+            return True, frame
+
     # ------------------------------------------------------------ cv2 계약
 
     def isOpened(self):  # noqa: N802 (cv2 이름)
         return self._session is not None
 
     def read(self):
-        """다음 프레임 (계약은 모듈 설명). 길은 mac_fast_seek.route — 부품이 없거나 준비 전·실패면 지금 길 그대로. 예외를 내지 않음."""
-        with self._seek_mutex:
-            try:
-                return self._read()
-            finally:
+        """다음 프레임 (계약은 모듈 설명). ⓪ 보관에 있으면 _seek_mutex 없이 그것, 아니면 길은 mac_fast_seek.route — 부품이 없거나 준비
+        전·실패면 지금 길 그대로. 내준 프레임의 번호를 보관의 위치로 (두 길 모두). 예외를 내지 않음."""
+        NATIVE_READS.enter()
+        try:
+            result = self._read_from_store()
+            if result is None:
+                with self._seek_mutex:
+                    try:
+                        result = self._read()
+                    finally:
+                        self._close_stashed_fetchers()
+            else:
                 self._close_stashed_fetchers()
+            store = self._store
+            if store is not None and result[0]:
+                store.note_position(result[1].native.index)
+            return result
+        finally:
+            NATIVE_READS.leave()
 
     def _read(self):
         """(read 안, _seek_mutex 아래)"""
@@ -971,7 +1074,8 @@ class NativeVTCapture:
             return True
 
     def release(self):
-        """닫기 (여러 번 불러도 됨): 세션을 떼고 → 빠른 탐색 부품을 멈추고(stop_fast_seek — 다른 스레드면 떼어 놓기만) → 링을 비운 뒤 세션
+        """닫기 (여러 번 불러도 됨): 세션을 떼고 → 빠른 탐색 부품을 멈추고(stop_fast_seek — 다른 스레드면 떼어 놓기만) → 보관을 닫고
+        (stop_memory_cache) → 링을 비운 뒤 세션
         stop(정지 표지·큐 비움 — 읽기 스레드가 스스로 cancelReading하고 끝남, 기다리지 않음). 호출자가 쥔 프레임은 그대로 읽힌다(자기
         keepalive가 버퍼를 쥠)."""
         with self._lock:
@@ -980,6 +1084,7 @@ class NativeVTCapture:
             self._set_from, self._forward_run = None, 0
             finalizer = self._finalizer
         self.stop_fast_seek()
+        self.stop_memory_cache()
         with self._lock:
             self._ring.clear()
         if session is not None:
@@ -1076,6 +1181,9 @@ class NativeVTCapture:
             expected = self._stream_pos
             if outcome == _FRAME and expected < self._count and value.native.index == expected:
                 self._ring[expected] = value
+                store = self._store
+                if store is not None and STORE_READER_FRAMES:  # 창·몫 검사는 보관이 (밖이면 넣지 않음)
+                    store.put(expected, value)
                 while len(self._ring) > self.keep_behind:
                     self._ring.popitem(last=False)
                 self._stream_pos = expected + 1
@@ -1114,11 +1222,15 @@ class NativeVTCapture:
         """죽음 전이 뒤의 뒤처리 (read가 _lock 밖에서 한 번): 링 비움 → 세션 stop(큐 비움 — 읽기 스레드가 cancelReading) → 기록 한 번 → 오류 창은 Qt
         루프에서 한 번. _lock을 스스로 잡으므로 _lock을 쥔 채 부르면 안 된다. 예외를 내지 않음 (read 안 — B 방식).
         연 뒤 파일이 다시 쓰였으면(다시 렌더링 — file_change) 오류 창 대신 쉬운 말의 알림 창(파이프의 _report_rewritten) — 탈출구
-        안내는 없음(디코더를 바꿔도 같은 일 — 다시 열어야 함). 놓는 차례는 세션(부른 쪽이 뗌) → 빠른 탐색 부품 → 링."""
+        안내는 없음(디코더를 바꿔도 같은 일 — 다시 열어야 함). 놓는 차례는 세션(부른 쪽이 뗌) → 빠른 탐색 부품 → 보관 → 링."""
         try:
             self.stop_fast_seek()
         except Exception:
             _last_resort(f"빠른 탐색 부품을 멈추지 못했습니다: {self._path}")
+        try:
+            self.stop_memory_cache()
+        except Exception:
+            _last_resort(f"H.264 보관을 닫지 못했습니다: {self._path}")
         with self._lock:
             self._ring.clear()  # 죽은 캡처는 더 읽지 않음 — 잠긴 버퍼(4K 8장 ~266MB)를 붙들지 않게
             self._target = None
@@ -1141,8 +1253,6 @@ class NativeVTCapture:
         if note is None:
             _report_failure(context, details, self.codec)
             return
-        from yesoncheck import movie_pipe_source  # (이 모듈은 PLAY_LOG_PREFIX만 모듈 수준에서 가져옴)
-
         movie_pipe_source._report_rewritten(NATIVE_LOG_PREFIX, note, technical)
 
 
