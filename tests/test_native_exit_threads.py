@@ -542,7 +542,7 @@ def test_dispose_falls_back_in_place_when_the_thread_cannot_start(monkeypatch, c
         def is_alive(self):
             return False
 
-    monkeypatch.setattr(mac_native_source, "_track", lambda _thread: Unstartable())
+    monkeypatch.setattr(mac_native_source, "_track", lambda _thread, **_kwargs: Unstartable())
     died = []
     frames = [_Handle(died) for _ in range(5)]
     mac_native_source._dispose_frames(frames)
@@ -550,6 +550,28 @@ def test_dispose_falls_back_in_place_when_the_thread_cannot_start(monkeypatch, c
     err = capsys.readouterr().err
     assert err.count("[H.264 메모리] 보관에서 뺀 프레임 5장을 놓을 스레드를 시작하지 못해 그 자리에서 놓음") == 1, err
     assert "Traceback" in err and "RuntimeError: 시험: can't start new thread" in err
+
+
+def test_dispose_does_not_wait_forever_for_the_registry_lock(capsys):
+    """등록부 잠금이 잡힌 채여도 놓기는 끝없이 기다리지 않음 — 잠깐(DISPOSE_TRACK_WAIT_S) 기다린 뒤 그 자리에서 놓고 기록 한 줄.
+    왜: 놓기는 버려진 캡처의 GC finalizer에서도 불리는데, 순환 GC는 아무 할당에서나 돌므로 이 스레드가 등록부 잠금을 쥔 채(다른 뒤
+    스레드를 등록하는 도중) 그 finalizer가 불릴 수 있음 — 다시 들어갈 수 없는 잠금이라 그대로 기다리면 영영 멈춤. 다른 스레드가 쥔
+    것으로 흉내 냄(기다리는 쪽에서 보면 같음). 깨지는 변경: 놓기 스레드를 등록할 때 잠금을 한도 없이 기다림."""
+    from yesoncheck import mac_native_source
+
+    died = []
+    frames = [_Handle(died) for _ in range(6)]
+    worker = threading.Thread(target=mac_native_source._dispose_frames, args=(frames,), name="dispose-caller", daemon=True)
+    with mac_native_source._BACKGROUND_LOCK:
+        worker.start()
+        worker.join(5)
+        stuck = worker.is_alive()
+    worker.join(5)
+    assert not stuck, "놓기가 등록부 잠금을 한도 없이 기다림"
+    assert frames == [] and died == ["dispose-caller"] * 6
+    err = capsys.readouterr().err
+    assert err.count("[H.264 메모리] 보관에서 뺀 프레임 6장을 놓을 스레드를 시작하지 못해 그 자리에서 놓음") == 1, err
+    assert "등록부의 잠금" in err
 
 
 def test_dispose_in_place_and_quiet_when_interpreter_is_ending(monkeypatch, capsys):

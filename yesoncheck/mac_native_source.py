@@ -171,6 +171,7 @@ NATIVE_PREP_THREAD = "native-vt-prep"  # 빠른 탐색 뒤 리더를 미리 띄�
 NATIVE_PARK_THREAD = "native-vt-park"  # 보관에서 내주는 동안 리더를 보관 끝으로 옮겨 두는 짧은 스레드 이름의 머리 (Task 5 — 옮겨 두기)
 NATIVE_DISPOSE_THREAD = "native-vt-dispose"  # 보관이 뺀 프레임을 놓는 짧은 스레드 이름의 머리 (뒤에 장수 — _dispose_frames)
 DISPOSE_INLINE_MAX = 2  # 보관이 뺀 프레임이 이만큼까지면 스레드를 띄우지 않고 그 자리에서 놓음 (한 장 약 2ms — 스레드를 띄우는 것보다 쌈)
+DISPOSE_TRACK_WAIT_S = 0.05  # 놓기 스레드를 등록부에 올릴 때 그 잠금을 기다리는 한도 — 넘으면 그 자리에서 놓음 (_dispose_frames: GC finalizer 길의 재진입)
 STORE_READER_FRAMES = True  # 리더에서 꺼낸 프레임도 보관(창 안·몫 안이면)에 넣음 — _pull이 부를 때마다 읽음 (잠정 — 재생 fps 켬/끔 측정으로 정함)
 NATIVE_READS = movie_pipe_source._ReadClock()  # 이 프로세스의 모든 네이티브 캡처의 read (빠른 탐색 부품의 꺼내기도 read 안이라 함께 셈) — 채움기의 쉬는 때
 READER_STATUS = {0: "unknown", 1: "reading", 2: "completed", 3: "failed", 4: "cancelled"}  # AVAssetReaderStatus
@@ -179,10 +180,19 @@ _BACKGROUND_LOCK = threading.Lock()
 _BACKGROUND = weakref.WeakSet()  # 읽기·미리 띄우기 스레드 등록부 — 약한 참조라 끝나고 놓인 스레드는 저절로 빠짐 (join_background_threads)
 
 
-def _track(thread):
-    """(스레드를 만드는 곳 — 시작 전) 등록부에 넣고 그대로 돌려줌."""
-    with _BACKGROUND_LOCK:
+def _track(thread, wait_s=None):
+    """(스레드를 만드는 곳 — 시작 전) 등록부에 넣고 그대로 돌려줌. wait_s를 주면 등록부 잠금을 그만큼만 기다리고 못 잡으면 RuntimeError
+    (넣지 않음) — 이 스레드가 이미 그 잠금을 쥔 채일 수 있는 곳(_dispose_frames: GC가 부른 finalizer 길)에서 끝없이 기다리지 않게."""
+    if wait_s is None:
+        with _BACKGROUND_LOCK:
+            _BACKGROUND.add(thread)
+        return thread
+    if not _BACKGROUND_LOCK.acquire(timeout=wait_s):
+        raise RuntimeError(f"뒤 스레드 등록부의 잠금을 {wait_s:g}초 안에 잡지 못했습니다")
+    try:
         _BACKGROUND.add(thread)
+    finally:
+        _BACKGROUND_LOCK.release()
     return thread
 
 
@@ -1404,8 +1414,9 @@ def _dispose_frames(frames):
     기다려짐)에 목록째 넘김: 4K 한 장을 놓는 데 약 2ms(진짜 앱 측정 2026-12-05 — Intel Mac·합성 4K H.264: 꽉 찬 540장을 GUI 스레드에서
     닫으면 넘기기·종료가 1.1초 늘고, 재생 중 창을 다시 잡는 틱이 100ms를 넘었음)라 GUI 스레드의 일이 장수만큼 늘지 않게. 오래 사는 일꾼
     스레드는 두지 않음(끝나지 않는 스레드는 종료 때의 기다림을 한도까지 끌어 강제 종료를 부름). 그 자리에서 놓는 경우: DISPOSE_INLINE_MAX
-    이하(스레드보다 쌈) · 인터프리터가 끝나는 중(_interpreter_ending — 기다려 줄 쪽이 없음) · 스레드를 띄우지 못함(자원 고갈 — 이때만
-    기록(stderr) 한 줄 + 트레이스백). 예외를 내지 않음(read·release·죽음·finalizer 안). 넘긴 프레임은 보관의 장수·held_bytes에 이미
+    이하(스레드보다 쌈) · 인터프리터가 끝나는 중(_interpreter_ending — 기다려 줄 쪽이 없음) · 스레드를 띄우지 못함(자원 고갈, 또는
+    등록부 잠금을 DISPOSE_TRACK_WAIT_S 안에 잡지 못함 — 이때만 기록(stderr) 한 줄 + 트레이스백). 예외를 내지 않음(read·release·죽음·
+    finalizer 안). 넘긴 프레임은 보관의 장수·held_bytes에 이미
     없음 — 놓이기까지의 겹침은 남은 메모리 안전장치(시스템 값)가 봄. 놓는 일은 참조를 버리는 것뿐(손잡이의 keepalive가 풀리며 읽기 잠금을
     풀고 버퍼를 돌려줌 — 지금까지 부른 스레드에서 하던 그 일; 리더·AVFoundation은 건드리지 않음)."""
     count = len(frames)
@@ -1413,7 +1424,10 @@ def _dispose_frames(frames):
         frames.clear()
         return
     try:
-        _track(threading.Thread(target=_dispose_main, args=(frames,), name=f"{NATIVE_DISPOSE_THREAD}-{count}", daemon=True)).start()
+        # 등록부 잠금은 잠깐만 기다림: 이 함수는 버려진 캡처의 GC finalizer에서도 불리고, 순환 GC는 아무 할당에서나 돌아 이 스레드가
+        # 그 잠금을 쥔 채(다른 뒤 스레드를 등록하는 도중)일 수 있음 — 다시 들어갈 수 없는 잠금이라 한도 없이 기다리면 영영 멈춤
+        thread = threading.Thread(target=_dispose_main, args=(frames,), name=f"{NATIVE_DISPOSE_THREAD}-{count}", daemon=True)
+        _track(thread, wait_s=DISPOSE_TRACK_WAIT_S).start()
     except BaseException:
         try:
             trace = traceback.format_exc().rstrip()
