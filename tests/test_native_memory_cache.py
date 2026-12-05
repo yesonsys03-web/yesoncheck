@@ -8,7 +8,9 @@
 기다리지 않음' 하나(0.2초 안).
 """
 import gc
+import os
 import random
+import shutil
 import threading
 import time
 import types
@@ -632,3 +634,32 @@ def test_guarded_store_refuses_reader_frames_but_serves_held(h264_clip, caps, ca
     ok, frame = cap.read()
     assert ok and number_of(frame) == 5 and frame is store.get(5)
     assert cap.restart_count == before
+
+
+# ---------------------------------------------------------------- 연 뒤 파일이 바뀌면 (끝 검토 I-6)
+
+def test_file_changed_while_holding_empties_store_and_reads_go_to_reader(h264_clip, caps, cache_on, monkeypatch, tmp_path, capsys):
+    """보관을 쥔 동안 연 뒤 파일이 바뀌면(고친 때 — 다시 렌더링 흉내, 내용은 그대로) 쥐는 동안의 감시가 보관을 비우고 안전장치로 멈춤 —
+    그 뒤 읽기는 리더 길(번호 그대로)이고 더 넣지 않음, 기록 한 줄. 바뀌기 전에는 그대로 쥠.
+    깨지는 변경: 캡처가 채움기에 '바뀌었는지' 함수를 넘기지 않음(다 찬 보관이 다시 쓰인 파일의 옛 그림을 계속 내줌)."""
+    from yesoncheck import native_cache_filler
+
+    monkeypatch.setattr(native_cache_filler, "HOLD_CHECK_S", 0.01)
+    path = str(tmp_path / "rewritten.mp4")
+    shutil.copyfile(h264_clip, path)
+    cap, store = store_cap(caps, path)
+    read_all(cap, 10)
+    filler = cap.memory_filler
+    assert wait_for(lambda: filler._file_checked is not None)  # 그대로인 파일을 한 번은 봄
+    assert store.indices() == list(range(10)) and not store.guard_stopped
+    status = os.stat(path)
+    os.utime(path, ns=(status.st_atime_ns, status.st_mtime_ns + 5_000_000_000))
+    assert wait_for(lambda: len(store) == 0 and store.guard_stopped)
+    before = cap.restart_count
+    assert [plain_read(cap) for _ in range(5)] == list(range(10, 15))
+    assert len(store) == 0 and cap.restart_count == before
+    assert wait_for(lambda: filler.state == "guarded")
+    store.wake.set()  # 감시 고리를 한 바퀴 더 — 기록 줄은 그 앞에 찍힘
+    assert wait_for(lambda: not store.wake.is_set())
+    lines = [line for line in capsys.readouterr().out.splitlines() if "파일이 바뀌어 보관을 비움" in line]
+    assert len(lines) == 1 and lines[0].startswith(f"{PREFIX} 파일이 바뀌어 보관을 비움(고친 때 ") and lines[0].endswith(" — rewritten.mp4")

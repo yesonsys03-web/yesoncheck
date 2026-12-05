@@ -5,6 +5,8 @@ _fill_session_factory의 자기 애셋·리더).
 채움기를 붙잡아 둘 때는 IDLE_FILL_DELAY_S를 크게(부를 때 모듈 값을 읽음), 채우는 도중을 만들 때는 보관의 put을 느리게 — 기다림은 조건으로.
 """
 import gc
+import os
+import shutil
 import threading
 import time
 
@@ -250,3 +252,34 @@ def test_real_shrink_off_on_while_filling(h264_clip, caps, cache_on, monkeypatch
     assert again is not store and cap.memory_filler is not filler
     assert wait_for(lambda: filled(cap) and again.indices() == list(range(40)), FILL_WAIT_S)
     assert_store_numbers(again)
+
+
+# ---------------------------------------------------------------- 연 뒤 파일이 바뀌면 (끝 검토 I-6)
+
+def touch_later(path, seconds=5):
+    """파일의 고친 때를 seconds초 뒤로 — 내용은 그대로(재생 캡처는 계속 읽힘), 연 때의 모습과는 달라짐(다시 렌더링 흉내)."""
+    status = os.stat(path)
+    os.utime(path, ns=(status.st_atime_ns, status.st_mtime_ns + seconds * 1_000_000_000))
+
+
+def test_real_filler_refuses_file_changed_before_its_first_open(h264_clip, caps, cache_on, hold, tmp_path, capsys):
+    """캡처가 연 뒤, 채움기가 자기 애셋을 처음 열기 전에 파일이 바뀜 → 채움기는 열지 않고 실패(사유 기록 한 번·트레이스백 없음), 한 장도
+    넣지 않음. 재생 캡처는 그대로 읽힘. 깨지는 변경: 공장이 캡처가 연 때의 모습과 견주지 않고 같은 경로를 새로 엶."""
+    path = str(tmp_path / "rewritten.mp4")
+    shutil.copyfile(h264_clip, path)
+    cap = caps(path)
+    cap.start_memory_cache()
+    filler, store = cap.memory_filler, cap.memory_cache
+    assert filler.changed is not None and filler.changed() is None
+    touch_later(path)
+    hold()  # 쉬게 둠 — 채움기가 첫 세션을 열려고 함
+    assert wait_for(lambda: filler.state == "failed", FILL_WAIT_S)
+    assert filler.open_session.movie is None
+    assert filler.fill_count == 0 and len(store) == 0
+    assert filler.failure.startswith("연 뒤 파일이 바뀌어 채움 리더를 열지 않습니다 (고친 때 ")
+    assert seek_read(cap, 30) == 30
+    store.wake.set()  # 실패 뒤의 감시 고리가 한 바퀴 — 실패 기록은 그 앞에 찍힘
+    assert wait_for(lambda: not store.wake.is_set())
+    err = capsys.readouterr().err
+    assert err.count(f"{PREFIX} 채우기를 멈췄습니다 — rewritten.mp4: 원인 연 뒤 파일이 바뀌어 채움 리더를 열지 않습니다") == 1, err
+    assert "Traceback" not in err

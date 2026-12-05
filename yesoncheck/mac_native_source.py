@@ -957,8 +957,9 @@ class NativeVTCapture:
         store = NativeFrameStore(self.frame_bytes, self._count, name)
         REGISTRY.register(store)  # 내놓기 전에 몫·창을 받음 (read가 빈 창을 보지 않게)
         tags = native_cache_filler.SessionTags(frame=_FRAME, end=_END, failed=_FAILED, timeout=_TIMEOUT, stopped=_STOPPED)
-        filler = native_cache_filler.CacheFiller(store, _fill_session_factory(self._fw, self._path, self._probe, self._movie.color),
-                                                 NATIVE_READS, name, tags=tags, track=_track)
+        sessions = _fill_session_factory(self._fw, self._path, self._probe, self._movie.color, self._opened, self._stamp_problem)
+        filler = native_cache_filler.CacheFiller(store, sessions, NATIVE_READS, name, tags=tags,
+                                                 changed=_change_probe(self._opened, self._stamp_problem, self._path), track=_track)
         with self._lock:
             lost = self._session is None or self._store is not None  # 만드는 사이 다른 스레드가 닫음·다른 보관이 생김
             if not lost:
@@ -1338,27 +1339,71 @@ def _close_memory_cache(filler, store):
 class _FillSessions:
     """채움기의 세션 공장 (_fill_session_factory가 만듦) — 처음 부를 때(채움 스레드에서) 재생 캡처와 따로 자기 _Movie(자기 애셋)를 열고
     그 색 칸을 캡처의 ColorSlot으로 바꿔 끼움(손잡이의 색 칸이 재생 프레임과 같은 객체 — 와이프·색 기준이 같음), 그 뒤 부를 때마다
-    _ReaderSession(fw, movie, start). 재생 캡처의 애셋·리더를 쓰지 않고 캡처도 쥐지 않음(fw·경로·probe·색 칸만). movie: 연 애셋(시험용 —
-    열기 전 None). 리더(cancelReading)는 세션의 읽기 스레드만 만짐 — 이 공장은 띄우기만."""
+    _ReaderSession(fw, movie, start). 재생 캡처의 애셋·리더를 쓰지 않고 캡처도 쥐지 않음(fw·경로·probe·색 칸·연 때의 파일 모습만).
+    movie: 연 애셋(시험용 — 열기 전 None). 리더(cancelReading)는 세션의 읽기 스레드만 만짐 — 이 공장은 띄우기만.
 
-    def __init__(self, fw, path, probe, color):
+    같은 파일인가(끝 검토 I-6): 이 애셋은 캡처보다 늦게(첫 쉬는 때·끔 → 켬 뒤) 같은 경로를 새로 여므로, 그사이 파일이 다시 쓰였으면
+    (다시 렌더링) 캡처가 연 판과 다른 판을 열게 됨 — 보관에 두 판이 섞이지 않게 세션을 띄우기 전마다 캡처가 연 때의 모습(opened —
+    file_change.stamp_at_open)과 견줌(file_change.change_since): 바뀌었으면 열지 않고 native_cache_filler.FillFailure(사유 — 채움기가 기록
+    한 번, 트레이스백 없음). 견주지 못하면(열 때 모습을 적어 두지 못함 — problem, 지금 stat 실패) 첫 열기는 거절(확인하지 못한 채 다른
+    판을 섞지 않음), 이미 연 애셋의 다음 세션은 그대로 띄움(확인하지 못함은 '바뀜'이 아님 — 쥐는 동안의 감시가 따로 봄). 연 애셋의
+    크기가 probe와 다르면 그것도 거절(캡처의 생성자와 같은 확인)."""
+
+    def __init__(self, fw, path, probe, color, opened, problem):
         self._fw = fw
         self._path = path
         self._probe = probe
         self._color = color
+        self._opened = opened
+        self._problem = problem
         self.movie = None
 
     def __call__(self, start):
-        if self.movie is None:
+        first = self.movie is None
+        self._refuse_changed_file(first)
+        if first:
             movie = _Movie(self._fw, self._path, self._probe.r, probe=self._probe)
+            if (movie.width, movie.height) != (self._probe.width, self._probe.height):
+                raise native_cache_filler.FillFailure(
+                    f"채움 리더가 연 영상의 크기 {movie.width}×{movie.height}가 ffprobe의 {self._probe.width}×{self._probe.height}와 "
+                    "다릅니다 — 열지 않습니다")
             movie.color = self._color
             self.movie = movie
         return _ReaderSession(self._fw, self.movie, start)
 
+    def _refuse_changed_file(self, first):
+        """캡처가 연 뒤 파일이 바뀌었으면 FillFailure (클래스 설명). first: 아직 자기 애셋을 열지 않음 — 견주지 못해도 거절."""
+        if self._opened is None:
+            if first:
+                raise native_cache_filler.FillFailure(
+                    f"캡처가 연 파일과 같은 파일인지 확인할 수 없어 채움 리더를 열지 않습니다 — {self._problem}")
+            return
+        try:
+            change = file_change.change_since(self._opened, self._path)
+        except Exception as exc:  # 지금 확인하지 못함 (저장소 끊김·권한)
+            if first:
+                raise native_cache_filler.FillFailure(
+                    f"연 뒤 파일이 그대로인지 확인하지 못해 채움 리더를 열지 않습니다 — {type(exc).__name__}: {exc}") from exc
+            return
+        if change is not None:
+            raise native_cache_filler.FillFailure(f"연 뒤 파일이 바뀌어 채움 리더를 열지 않습니다 ({change})")
 
-def _fill_session_factory(fw, path, probe, color):
-    """채움기에 넘기는 세션 공장 — 부르면(시작 번호) 자기 애셋 위의 _ReaderSession (_FillSessions)."""
-    return _FillSessions(fw, path, probe, color)
+
+def _fill_session_factory(fw, path, probe, color, opened, problem):
+    """채움기에 넘기는 세션 공장 — 부르면(시작 번호) 자기 애셋 위의 _ReaderSession (_FillSessions). opened·problem: 캡처가 연 때의 파일
+    모습과 적어 두지 못한 사유(file_change.stamp_at_open이 준 둘)."""
+    return _FillSessions(fw, path, probe, color, opened, problem)
+
+
+def _change_probe(opened, problem, path):
+    """채움기에 넘기는 '연 뒤 파일이 바뀌었는지' 함수 (CacheFiller의 changed — 쥐는 동안의 감시가 채움 스레드에서 부름): 그대로면 None,
+    바뀌었으면 바뀐 것의 글(file_change.change_since), 확인하지 못하면 예외(지금 stat 실패는 그 OSError, 열 때 모습을 적어 두지 못했으면
+    그 사유의 RuntimeError — 채움기가 '확인하지 못함'으로 한 번 기록하고 보관은 그대로 둠). 캡처를 쥐지 않음(모습·사유·경로만)."""
+    def changed():
+        if opened is None:
+            raise RuntimeError(problem)
+        return file_change.change_since(opened, path)
+    return changed
 
 
 def _start_background(capture, main, slot, n, cancel, thread_name, failure):

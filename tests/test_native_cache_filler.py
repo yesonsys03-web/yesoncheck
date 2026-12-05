@@ -249,14 +249,14 @@ def test_stops_taking_when_read_arrives(fillers):
 # ---------------------------------------------------------------- 실패
 
 def test_wrong_number_clears_store_and_fails_once(fillers, capsys):
-    """10번 차례에 11번 — 넣지 않고 보관을 비우고 실패: 기록 한 줄, 상태 failed, 그 뒤 쉬어도 다시 열지 않음(스레드가 끝남).
-    깨지는 변경: 번호를 확인하지 않음 / 실패 뒤 다시 채움."""
+    """10번 차례에 11번 — 넣지 않고 보관을 비우고 실패: 기록 한 줄, 상태 failed, 그 뒤 쉬어도 다시 열지 않음(스레드는 채우지 않고 쥔
+    프레임의 감시만 이어 감 — 끝 검토 I-1; 그 전에는 '스레드가 끝남'). 깨지는 변경: 번호를 확인하지 않음 / 실패 뒤 다시 채움."""
     store = RecordingStore(position=0)
     opener = Opener(override={10: (TAGS.frame, FakeFrame(11))})
     filler = fillers(store, opener, FakeClock())
     filler.start()
-    filler.thread.join(WAIT_S)
-    assert not filler.thread.is_alive()
+    wait_failed(filler)
+    assert filler.thread.is_alive()
     assert filler.state == "failed"
     assert len(store) == 0
     assert "11" in filler.failure and "10" in filler.failure
@@ -272,7 +272,7 @@ def test_reader_failure_keeps_filled_frames(fillers, capsys):
     opener = Opener(override={20: (TAGS.failed, "AVAssetReader가 정상 끝이 아닙니다: status=failed")})
     filler = fillers(store, opener, FakeClock())
     filler.start()
-    filler.thread.join(WAIT_S)
+    wait_failed(filler)
     assert filler.state == "failed"
     assert store.indices() == list(range(20))
     err = capsys.readouterr().err
@@ -285,7 +285,7 @@ def test_end_before_chunk_end_is_failure(fillers, capsys):
     store = RecordingStore(position=0)
     filler = fillers(store, Opener(override={30: (TAGS.end, None)}), FakeClock())
     filler.start()
-    filler.thread.join(WAIT_S)
+    wait_failed(filler)
     assert filler.state == "failed"
     assert store.indices() == list(range(30))
     assert capsys.readouterr().err.count(HEADLINE) == 1
@@ -298,7 +298,7 @@ def test_timeout_is_failure(fillers, monkeypatch, capsys):
     opener = Opener(override={5: (TAGS.timeout, None)})
     filler = fillers(store, opener, FakeClock())
     filler.start()
-    filler.thread.join(WAIT_S)
+    wait_failed(filler)
     assert filler.state == "failed"
     assert set(opener.sessions[0].timeouts) == {0.25}
     assert store.indices() == list(range(5))
@@ -312,7 +312,7 @@ def test_exception_in_body_never_escapes(fillers, monkeypatch, capsys):
     monkeypatch.setattr(threading, "excepthook", hooks.append)
     filler = fillers(RecordingStore(), Opener(error=RuntimeError("애셋을 열지 못함")), FakeClock())
     filler.start()
-    filler.thread.join(WAIT_S)
+    wait_failed(filler)
     assert filler.state == "failed"
     assert hooks == []
     err = capsys.readouterr().err
@@ -777,3 +777,406 @@ def test_default_available_reads_memory_snapshot_each_time(fillers, monkeypatch)
     store.rearm()
     assert wait_for(lambda: filler.state == "full")
     assert store.indices() == list(range(COUNT))
+
+
+# ---------------------------------------------------------------- 실패 뒤에도 쥔 프레임의 감시는 남음 (끝 검토 I-1)
+
+WATCH_BROKE = f"{native_cache_filler.LOG_PREFIX} 실패한 채움기의 감시에서 예상 못 한 오류가 나 쥔 프레임을 놓음 — clip.mp4"
+
+
+def wait_failed(filler):
+    """실패 처리(기록까지)가 끝나고 실패 뒤의 감시 고리가 한 바퀴 돌 때까지 기다림 — 실패한 채움 스레드는 끝나지 않고 보관이 닫힐 때까지
+    감시만 이어 감(I-1). 깨운 wake를 감시 고리가 지우면(wake 계약) 실패 기록 뒤의 한 바퀴가 지난 것 — 시간 단언 없음."""
+    assert wait_for(lambda: filler.state == "failed")
+    filler.store.wake.set()
+    assert wait_for(lambda: not filler.store.wake.is_set())
+
+
+def test_failed_filler_keeps_watching_held_frames(fillers, monkeypatch, capsys):
+    """리더 실패(30번 차례)로 채움이 끝난 뒤에도 감시는 남음 — 30장을 쥔 채 남은 메모리가 10장만큼 모자라지면 먼 10장을 놓고 guard를 세워
+    새 put을 거절(상태는 failed 그대로, 다시 채우지 않음, 실패 기록은 한 번). 깨지는 변경: 실패하면 채움 스레드가 끝남(감시도 함께 죽어 쥔
+    프레임과 재생 리더의 put을 아무도 보지 않음)."""
+    monkeypatch.setattr(native_cache_filler, "HOLD_CHECK_S", 0.01)
+    memory = Memory()
+    store = RecordingStore(position=0)
+    opener = Opener(override={30: (TAGS.failed, "시험: 리더 실패")})
+    filler = fillers(store, opener, FakeClock(), available=memory)
+    filler.start()
+    wait_failed(filler)
+    assert store.indices() == list(range(30))
+    assert filler.thread.is_alive()
+    low = headroom() - 10
+    memory.queue.append(low)
+    assert wait_for(lambda: len(store) == 20)
+    assert store.indices() == list(range(20))  # pos 0에서 먼 것(앞쪽 20..29)부터
+    assert store.guard_stopped
+    assert store.put(25, FakeFrame(25)) is False  # 재생 리더의 새 put도 거절
+    assert filler.state == "failed" and opener.starts == [0]
+    captured = capsys.readouterr()
+    assert captured.err.count(HEADLINE) == 1, captured.err
+    assert lines_with(MEMORY_RELEASE, captured.out) == [
+        f"{native_cache_filler.LOG_PREFIX} 남은 메모리 {gb(low)} < 여유 — 먼 프레임 10장({gb(10)})을 놓음: clip.mp4"], captured.out
+
+
+def test_failed_filler_thread_ends_when_store_closes_or_stopped(fillers):
+    """실패 뒤의 감시 고리는 보관이 닫히거나(release·GC) stop()이면 끝남 — 상태는 failed 그대로."""
+    for end in ("close", "stop"):
+        store = RecordingStore(position=0)
+        filler = fillers(store, Opener(override={5: (TAGS.failed, "시험: 리더 실패")}), FakeClock())
+        filler.start()
+        wait_failed(filler)
+        assert filler.thread.is_alive()
+        store.close() if end == "close" else filler.stop()
+        filler.thread.join(WAIT_S)
+        assert not filler.thread.is_alive(), end
+        assert filler.state == "failed"
+
+
+def test_watch_error_after_failure_is_logged_and_releases_everything(fillers, monkeypatch, capsys):
+    """실패 뒤의 감시가 예상 못 한 예외를 만나면(먼 프레임을 놓다가 RuntimeError) 삼키지 않고 기록(머리 + 트레이스백), 확인하지 못한 채
+    쥐지 않음 — guard를 세우고 보관을 비움. 스레드는 살아 있고 스레드 예외 훅은 안 불림. 깨지는 변경: 감시의 예외가 스레드를 조용히 끝냄."""
+    monkeypatch.setattr(native_cache_filler, "HOLD_CHECK_S", 0.01)
+    hooks = []
+    monkeypatch.setattr(threading, "excepthook", hooks.append)
+    memory = Memory()
+    store = RecordingStore(position=0)
+    filler = fillers(store, Opener(override={30: (TAGS.failed, "시험: 리더 실패")}), FakeClock(), available=memory)
+    filler.start()
+    wait_failed(filler)
+
+    def broken(_k):
+        raise RuntimeError("시험: 놓다가 실패")
+    store.release_farthest = broken
+    memory.queue.append(headroom() - 10)
+    assert wait_for(lambda: len(store) == 0)
+    assert store.guard_stopped and filler.state == "failed"
+    wait_failed(filler)  # 그 뒤에도 감시 고리는 돎
+    assert filler.thread.is_alive() and hooks == []
+    err = capsys.readouterr().err
+    assert err.count(WATCH_BROKE) == 1, err
+    assert "Traceback" in err and "RuntimeError: 시험: 놓다가 실패" in err
+
+
+def test_guard_log_failure_fails_fill_but_watch_remains(fillers, monkeypatch, capsys):
+    """(Task 7의 미룬 것) 다 채운 뒤 먼 프레임을 놓고 그 기록 줄(stdout)을 쓰다 실패 — 채움은 실패로 끝나지만(기록 한 번 + 트레이스백) 감시는
+    남아, 다음에 모자랄 때도 놓음. 깨지는 변경: 기록 실패가 채움 스레드(감시)를 끝냄."""
+    monkeypatch.setattr(native_cache_filler, "HOLD_CHECK_S", 0.01)
+    memory = Memory()
+    store = RecordingStore(position=100)
+    filler = fillers(store, Opener(), FakeClock(), available=memory)
+    filler.start()
+    assert wait_for(lambda: filler.state == "full")
+    real_print = print
+
+    def closed_stdout(*args, file=None, **kwargs):
+        if file is None:
+            raise OSError("시험: stdout 닫힘")
+        real_print(*args, file=file, **kwargs)
+    monkeypatch.setattr(native_cache_filler, "print", closed_stdout, raising=False)
+    memory.queue.append(headroom() - 30)
+    wait_failed(filler)
+    assert len(store) == COUNT - 30 and store.guard_stopped
+    assert filler.thread.is_alive()
+    monkeypatch.setattr(native_cache_filler, "print", real_print, raising=False)
+    memory.queue.append(headroom() - 5)
+    assert wait_for(lambda: len(store) == COUNT - 35)
+    err = capsys.readouterr().err
+    assert err.count(HEADLINE) == 1, err
+    assert "Traceback" in err and "OSError: 시험: stdout 닫힘" in err
+
+
+def test_thread_start_failure_blocks_puts(fillers, capsys):
+    """채움 스레드를 띄우지 못하면(감시할 스레드가 없음) 실패 기록 + 보관을 안전장치로 멈춤 — 재생 리더의 put도 받지 않음(아무도 남은
+    메모리를 보지 않는 채 쥐지 않음). 깨지는 변경: 스레드 없이 보관이 열린 채 put을 계속 받음."""
+    class Unstartable:
+        name = "native-vt-fill-clip.mp4"
+
+        def start(self):
+            raise RuntimeError("시험: can't start new thread")
+
+        def is_alive(self):
+            return False
+
+        def join(self, _timeout=None):
+            return None
+    store = RecordingStore(position=0)
+    filler = fillers(store, Opener(), FakeClock(), track=lambda _thread: Unstartable())
+    filler.start()
+    assert filler.state == "failed"
+    assert store.guard_stopped
+    assert store.put(3, FakeFrame(3)) is False and len(store) == 0
+    err = capsys.readouterr().err
+    assert err.count(HEADLINE) == 1 and "RuntimeError: 시험: can't start new thread" in err
+
+
+# ---------------------------------------------------------------- 재생 리더가 넣는 프레임도 제때 확인 (끝 검토 I-2)
+
+def loop_turns(clock, turns=5):
+    """감시 고리가 turns바퀴 더 돌 때까지(바퀴마다 시계를 한 번 봄 — 시간 단언 없음)."""
+    target = clock.calls + turns
+    assert wait_for(lambda: clock.calls >= target)
+
+
+def test_reader_puts_trigger_memory_check_before_hold_interval(fillers, monkeypatch):
+    """재생 중(시계가 바쁨) 재생 리더가 넣어 보관이 마지막 확인 때보다 MEMORY_CHECK_EVERY장 늘면 HOLD_CHECK_S를 기다리지 않고 곧바로 남은
+    메모리를 봄(모자라면 놓고 guard) — 그보다 적게 늘었으면 보지 않음(바퀴마다 psutil을 부르지 않음). 깨지는 변경: 재생 리더의 put은
+    HOLD_CHECK_S(3초)에 한 번만 봄(4K 24fps면 72장 2.4GB가 확인 없이 들어감)."""
+    monkeypatch.setattr(native_cache_filler, "HOLD_CHECK_S", 1e9)  # 시각으로는 다시 보지 않음 — 늘어난 장수로만
+    every = native_cache_filler.MEMORY_CHECK_EVERY
+    memory = Memory()
+    store = RecordingStore(position=0)
+    NativeFrameStore.put(store, 0, FakeFrame(0))
+    clock = FakeClock(idle=0.0)
+    filler = fillers(store, Opener(), clock, available=memory)
+    filler.start()
+    assert wait_for(lambda: memory.calls == 1)  # 비어 있지 않은 보관의 첫 확인
+    for n in range(1, every):  # 23장 더 — 늘어난 장수 23
+        NativeFrameStore.put(store, n, FakeFrame(n))
+    loop_turns(clock)
+    assert memory.calls == 1
+    memory.value = headroom() - 4  # 네 장만큼 모자람
+    NativeFrameStore.put(store, every, FakeFrame(every))  # 늘어난 장수 24
+    assert wait_for(lambda: len(store) == every + 1 - 4)
+    assert store.guard_stopped and memory.calls == 2
+    for _ in range(2):  # 안전장치로 멈춘 채 깨워 감시를 두 바퀴 더 — 늘지 않았으므로 다시 보지 않음
+        store.wake.set()
+        assert wait_for(lambda: not store.wake.is_set())
+    assert memory.calls == 2
+
+
+def test_first_frame_is_checked_at_once_after_empty_turns(fillers, monkeypatch):
+    """보관이 빈 채 감시 고리가 여러 바퀴 돈 뒤(연 직후) 첫 프레임이 들어오면 곧바로 남은 메모리를 봄 — 빈 보관을 본 때를 '확인한 때'로
+    적지 않음. 깨지는 변경: 빈 보관의 첫 바퀴가 확인한 때를 적어 연 직후 HOLD_CHECK_S 동안 확인이 없음."""
+    monkeypatch.setattr(native_cache_filler, "HOLD_CHECK_S", 1e9)
+    memory = Memory(headroom() - 1)  # 한 장만큼 모자람
+    store = RecordingStore(position=0)
+    clock = FakeClock(idle=0.0)
+    filler = fillers(store, Opener(), clock, available=memory)
+    filler.start()
+    loop_turns(clock)
+    assert memory.calls == 0  # 빈 보관은 볼 것이 없음
+    NativeFrameStore.put(store, 0, FakeFrame(0))
+    assert wait_for(lambda: store.guard_stopped and len(store) == 0)
+    assert memory.calls == 1
+
+
+def test_growth_is_counted_from_lowest_since_last_check(fillers, monkeypatch):
+    """확인 뒤 보관이 줄었다가(창을 다시 잡아 놓음) 다시 늘면, 줄어든 자리에서 MEMORY_CHECK_EVERY장 늘었을 때 확인 — 마지막 확인 때의
+    장수(더 많았음)부터 세지 않음. 깨지는 변경: 줄어든 뒤 들어온 24장을 '늘지 않음'으로 봄."""
+    monkeypatch.setattr(native_cache_filler, "HOLD_CHECK_S", 1e9)
+    every = native_cache_filler.MEMORY_CHECK_EVERY
+    memory = Memory()
+    store = RecordingStore(position=0)
+    for n in range(40):
+        NativeFrameStore.put(store, n, FakeFrame(n))
+    clock = FakeClock(idle=0.0)
+    filler = fillers(store, Opener(), clock, available=memory)
+    filler.start()
+    assert wait_for(lambda: memory.calls == 1)  # 40장에서 확인
+    assert store.release_farthest(30) == 30  # 10장으로 줆 (0..9)
+    loop_turns(clock)
+    assert memory.calls == 1
+    for n in range(10, 10 + every):  # 10 → 34장 (40 + 24에는 못 미침)
+        NativeFrameStore.put(store, n, FakeFrame(n))
+    assert wait_for(lambda: memory.calls == 2)
+
+
+# ---------------------------------------------------------------- 다 채운 뒤 몫이 늘면 이어 채움 (끝 검토 I-7)
+
+def test_share_growth_after_full_fills_the_new_window(fillers, capsys):
+    """몫 60장(창 0..59)을 다 채워 full → 몫이 늘어 창이 파일 전체로(B를 닫음·메뉴에서 비율을 올림 — set_share가 wake) → 나머지 60..199를
+    이어 채우고 다시 full, '채움 끝'은 창마다 한 줄씩. 깨지는 변경: full 뒤에는 창이 커져도 다시 고르지 않음(쥐기만 함)."""
+    store = RecordingStore(position=0, share=60)
+    assert store.window == h264_cache_rules.Window(0, 60)
+    opener = Opener()
+    filler = fillers(store, opener, FakeClock())
+    filler.start()
+    assert wait_for(lambda: filler.state == "full")
+    assert store.indices() == list(range(60)) and opener.starts == [0]
+    store.set_share(COUNT)
+    assert store.window == h264_cache_rules.Window(0, COUNT)
+    assert wait_for(lambda: len(store) == COUNT and filler.state == "full")
+    assert store.order == list(range(COUNT))
+    assert opener.starts == [0, 60]
+    assert filler.fill_count == COUNT and filler.failure is None
+    ends = lines_with("채움 끝", capsys.readouterr().out)  # 상태 full은 그 줄을 찍은 뒤에 섬
+    assert [line.split(" (")[0] for line in ends] == [f"{native_cache_filler.LOG_PREFIX} 채움 끝: 60장 {gb(60)}",
+                                                      f"{native_cache_filler.LOG_PREFIX} 채움 끝: 200장 {gb(200)}"], ends
+
+
+# ---------------------------------------------------------------- 연 뒤 파일이 바뀌면 (끝 검토 I-6)
+
+FILE_CHANGED = "파일이 바뀌어 보관을 비움"
+FILE_UNCHECKED = f"{native_cache_filler.LOG_PREFIX} 파일이 바뀌었는지 확인하지 못했습니다(보관은 그대로) — clip.mp4"
+
+
+class Changed:
+    """changed 자리 — result(None = 그대로, 글 = 바뀐 것)를 돌려주고 부른 수를 셈. error면 그 예외(확인하지 못함)."""
+
+    def __init__(self):
+        self.result = None
+        self.error = None
+        self.calls = 0
+
+    def __call__(self):
+        self.calls += 1
+        if self.error is not None:
+            raise self.error
+        return self.result
+
+
+def wake_turns(store, turns=2):
+    """보관의 wake를 기다리는 감시 고리를 turns바퀴 깨움(깨운 wake를 고리가 지울 때까지 — 시간 단언 없음)."""
+    for _ in range(turns):
+        store.wake.set()
+        assert wait_for(lambda: not store.wake.is_set())
+
+
+def test_open_refused_with_reason_fails_without_traceback_and_puts_nothing(fillers, capsys):
+    """세션 공장이 FillFailure(연 뒤 파일이 바뀌어 열지 않음 — mac_native_source._FillSessions)를 올리면 한 장도 넣지 않고 실패 —
+    기록은 사유 한 줄(예상된 실패라 트레이스백 없음). 깨지는 변경: 사유 있는 거절을 '예상 못 한 오류'로 찍음 / 거절을 삼킴."""
+    store = RecordingStore(position=0)
+    opener = Opener(error=native_cache_filler.FillFailure("연 뒤 파일이 바뀌어 채움 리더를 열지 않습니다 (크기 1.0MB → 2.0MB)"))
+    filler = fillers(store, opener, FakeClock())
+    filler.start()
+    wait_failed(filler)
+    assert store.order == [] and len(store) == 0
+    assert filler.failure == "연 뒤 파일이 바뀌어 채움 리더를 열지 않습니다 (크기 1.0MB → 2.0MB)"
+    err = capsys.readouterr().err
+    assert err.count(HEADLINE + "연 뒤 파일이 바뀌어 채움 리더를 열지 않습니다 (크기 1.0MB → 2.0MB)") == 1, err
+    assert "Traceback" not in err
+
+
+def test_file_changed_while_holding_clears_and_guards_once(fillers, monkeypatch, capsys):
+    """다 채워 쥐는 동안의 감시(HOLD_CHECK_S마다)가 연 뒤 파일이 바뀐 것을 보면 보관을 비우고 안전장치로 멈춤(재생 리더의 put도 거절 —
+    그 뒤 읽기는 리더 길), 기록 한 줄(비운 뒤에는 다시 보지 않아 되풀이 없음), 다시 채우지 않음. 그대로인 동안은 아무 일 없음.
+    깨지는 변경: 쥐는 동안 파일을 보지 않음(다 찬 보관이 다시 렌더링된 파일의 옛 그림을 알림 없이 계속 내줌)."""
+    monkeypatch.setattr(native_cache_filler, "HOLD_CHECK_S", 0.01)
+    changed = Changed()
+    store, opener = RecordingStore(position=0), Opener()
+    filler = fillers(store, opener, FakeClock(), changed=changed)
+    filler.start()
+    assert wait_for(lambda: filler.state == "full")
+    assert wait_for(lambda: changed.calls >= 3)
+    assert len(store) == COUNT and not store.guard_stopped
+    changed.result = "크기 1.0MB → 2.0MB"
+    assert wait_for(lambda: len(store) == 0 and store.guard_stopped and filler.state == "guarded")
+    assert store.put(5, FakeFrame(5)) is False
+    wake_turns(store)
+    calls = changed.calls
+    wake_turns(store, 3)
+    assert changed.calls == calls  # 빈 보관은 볼 것이 없음
+    assert opener.starts == [0]
+    lines = lines_with(FILE_CHANGED, capsys.readouterr().out)
+    assert lines == [f"{native_cache_filler.LOG_PREFIX} 파일이 바뀌어 보관을 비움(크기 1.0MB → 2.0MB) — clip.mp4"], lines
+
+
+def test_file_check_failure_keeps_store_and_logs_once(fillers, monkeypatch, capsys):
+    """확인하지 못함(stat 실패 — 저장소 끊김)은 '바뀜'이 아님: 보관은 그대로·guard 없음·상태 full, stderr에 한 번만(여러 바퀴 실패해도).
+    그 뒤 확인이 되고 바뀌었으면 비움. 깨지는 변경: 확인 실패를 바뀐 것으로 봄 / 삼킴 / 바퀴마다 기록."""
+    monkeypatch.setattr(native_cache_filler, "HOLD_CHECK_S", 0.01)
+    changed = Changed()
+    changed.error = OSError("시험: 저장소가 응답하지 않음")
+    store = RecordingStore(position=0)
+    filler = fillers(store, Opener(), FakeClock(), changed=changed)
+    filler.start()
+    assert wait_for(lambda: filler.state == "full")
+    assert wait_for(lambda: changed.calls >= 5)
+    assert len(store) == COUNT and not store.guard_stopped and filler.state == "full"
+    err = capsys.readouterr().err
+    assert err.count(FILE_UNCHECKED) == 1, err
+    assert "OSError: 시험: 저장소가 응답하지 않음" in err and HEADLINE not in err
+    changed.error, changed.result = None, "고친 때 12-05 10:00:00 → 12-05 10:05:00"
+    assert wait_for(lambda: len(store) == 0 and store.guard_stopped)
+    assert FILE_UNCHECKED not in capsys.readouterr().err
+
+
+def test_file_change_seen_while_filling_stops_the_fill(fillers, monkeypatch):
+    """채우는 도중에도 같은 간격으로 봄 — 31장째(30번)를 넣은 뒤 파일이 바뀌면 다 채울 때까지 미루지 않고 비우고 멈춤.
+    깨지는 변경: 파일은 쉬는 바퀴에서만 봄(채우는 몇 초 동안 다시 쓰인 파일을 옛 애셋으로 계속 풀어 넣음)."""
+    monkeypatch.setattr(native_cache_filler, "HOLD_CHECK_S", 0.001)
+    changed = Changed()
+    store, opener = RecordingStore(position=0), Opener()
+
+    def hook(n):
+        if n == 30:
+            changed.result = "크기 1.0MB → 2.0MB"
+            time.sleep(0.01)  # 확인 간격(0.001초)이 지나게
+    store.hook = hook
+    filler = fillers(store, opener, FakeClock(), changed=changed)
+    filler.start()
+    assert wait_for(lambda: len(store) == 0 and store.guard_stopped and filler.state == "guarded")
+    assert store.order == list(range(31))
+    assert opener.starts == [0]
+
+
+def test_changed_is_optional(fillers):
+    """changed를 넘기지 않으면 파일은 보지 않음(가짜 세션 시험·옛 부르는 쪽 그대로) — 끝까지 채움."""
+    store = RecordingStore(position=0)
+    filler = fillers(store, Opener(), FakeClock())
+    filler.start()
+    assert wait_for(lambda: filler.state == "full")
+    assert filler.changed is None and len(store) == COUNT
+
+
+# 캡처가 넘기는 세션 공장·'바뀌었는지' 함수 (mac_native_source — PyObjC 없이: 같은 파일인지는 애셋을 열기 전에 봄)
+
+def stamped_file(tmp_path):
+    """작은 파일과 그 '연 때의 모습' — 다시 쓰는 것은 시험이."""
+    from yesoncheck import file_change
+
+    path = tmp_path / "clip.mp4"
+    path.write_bytes(b"x" * 10)
+    return path, file_change.stamp(str(path))
+
+
+def test_fill_session_factory_refuses_file_changed_since_open(tmp_path):
+    """캡처가 연 뒤 파일이 바뀌었으면(다시 쓰임 — 크기) 채움 공장은 자기 애셋을 열지 않고 FillFailure(사유에 바뀐 것). 없어져도 같음.
+    깨지는 변경: 공장이 같은 경로를 견주지 않고 새로 엶(보관에 옛 판·새 판이 섞임)."""
+    from yesoncheck import mac_native_source
+
+    path, opened = stamped_file(tmp_path)
+    factory = mac_native_source._fill_session_factory(None, str(path), None, None, opened, None)
+    path.write_bytes(b"y" * 20)
+    with pytest.raises(native_cache_filler.FillFailure) as refused:
+        factory(0)
+    assert str(refused.value).startswith("연 뒤 파일이 바뀌어 채움 리더를 열지 않습니다 (크기 10바이트 → 20바이트")
+    assert factory.movie is None
+    path.unlink()
+    with pytest.raises(native_cache_filler.FillFailure) as gone:
+        factory(0)
+    assert "지금은 파일이 없습니다" in str(gone.value) and factory.movie is None
+
+
+def test_fill_session_factory_refuses_first_open_when_it_cannot_compare(tmp_path, monkeypatch):
+    """같은 파일인지 확인하지 못하면(열 때 모습을 적어 두지 못함 / 지금 stat 실패) 첫 열기를 거절 — 확인하지 못한 채 다른 판을 섞지 않음.
+    사유에 까닭이 실림."""
+    from yesoncheck import file_change, mac_native_source
+
+    path, opened = stamped_file(tmp_path)
+    unstamped = mac_native_source._fill_session_factory(None, str(path), None, None, None, "열 때 파일 모습을 적어 두지 못함 — 시험")
+    with pytest.raises(native_cache_filler.FillFailure) as no_stamp:
+        unstamped(0)
+    assert "열 때 파일 모습을 적어 두지 못함 — 시험" in str(no_stamp.value) and unstamped.movie is None
+
+    def offline(_opened, _path):
+        raise PermissionError("시험: 저장소가 응답하지 않음")
+    monkeypatch.setattr(file_change, "change_since", offline)
+    factory = mac_native_source._fill_session_factory(None, str(path), None, None, opened, None)
+    with pytest.raises(native_cache_filler.FillFailure) as unchecked:
+        factory(0)
+    assert "PermissionError: 시험: 저장소가 응답하지 않음" in str(unchecked.value) and factory.movie is None
+
+
+def test_change_probe_reports_change_none_or_raises(tmp_path):
+    """캡처가 채움기에 넘기는 '바뀌었는지' 함수: 그대로면 None, 바뀌면 바뀐 것의 글, 열 때 모습을 적어 두지 못했으면 예외(확인하지 못함 —
+    채움기가 한 번 기록하고 보관은 그대로)."""
+    from yesoncheck import mac_native_source
+
+    path, opened = stamped_file(tmp_path)
+    changed = mac_native_source._change_probe(opened, None, str(path))
+    assert changed() is None
+    path.write_bytes(b"y" * 20)
+    assert changed().startswith("크기 10바이트 → 20바이트")
+    with pytest.raises(RuntimeError, match="적어 두지 못함 — 시험"):
+        mac_native_source._change_probe(None, "열 때 파일 모습을 적어 두지 못함 — 시험", str(path))()
