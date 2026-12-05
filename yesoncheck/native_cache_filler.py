@@ -1,0 +1,327 @@
+"""(Mac) 4K H.264 메모리 캐시의 채움기 — 사용자가 쉬는 동안에만, 보관 창의 빈 곳을 지금 위치에서 가까운 뒤쪽부터 자기 리더로 풀어
+보관(native_frame_store.NativeFrameStore)에 넣는다. 캡처마다 하나, 데몬 스레드 하나(native-vt-fill-<이름>).
+Qt·PyObjC·mac_native_source 없음 — 세 플랫폼에서 import·시험(세션·시계는 부른 쪽이 넘김).
+
+왜 따로 연 애셋·리더인가(스펙 §3·§5.4): 재생 캡처의 애셋·리더를 함께 쓰면 '같은 애셋의 리더 둘이 겹치지 않게'(한 캡처 안의 재시작
+규칙)를 지키려고 재생과 채움이 서로를 기다려야 한다. 같은 파일을 둘째 캡처로 여는 것은 제품이 이미 하는 일이고, §3의 실험에서 같은 파일을
+캡처 둘이 동시에 디코드해도 재생 쪽 read가 밀리지 않았다(재생 쪽 read 95% 0.3ms, 채움은 4K 초당 약 45장). 그래서 부른 쪽
+(mac_native_source._fill_session_factory)이 처음 열 때 자기 애셋(_Movie)을 만들고 리더 세션(_ReaderSession)을 그 위에 띄운다.
+
+왜 캡처의 _seek_mutex를 잡지 않나: 채움 리더는 재생 리더와 다른 애셋이라 겹쳐도 되고, 창 가운데에서 시작한 첫 장이 키프레임부터 풀리느라
+오래 걸려도 그것은 이 스레드 안의 일이어야 한다 — GUI의 read가 채움기를 기다리는 일이 없게. 보관에 넣는 순간만 보관의 잠금(짧음).
+캡처를 쥐지 않는다(약한 참조도 없음): 보관·세션 공장·시계만 받는다 — release 없이 버려진 캡처의 GC(채움기 stop + 보관 close가 든
+weakref.finalize)가 늘 돌게.
+
+쉬는 때: 시계(clock — 부른 쪽은 mac_native_source.NATIVE_READS, 이 프로세스의 모든 네이티브 캡처의 read와 빠른 탐색 부품의 꺼내기)가
+IDLE_FILL_DELAY_S 동안 read 없음. ffmpeg 방식 채움기와 같은 뜻(프로세스 전체 기준 — A/B에서 A만 재생해도 B는 채우지 않음). 쉬는 때가
+아니면 FILL_POLL_S마다 다시 볼 뿐 세션을 열지 않는다(↑↓로 0.3초 안에 넘기는 파일은 채움 리더를 열지도 않음). 꺼내는 도중 read가 오면
+꺼내던 한 장을 마치고 꺼내기만 멈춘다 — 세션은 열어 둔다. 리더가 안에서 앞서 푸는 몇 장(NATIVE_READAHEAD 4장)까지는 막지 않는다:
+§3의 실험에서 쉬지 않고 도는 채움기도 재생 쪽을 밀지 않았다.
+
+차례(본문 — 스레드): ① 쉬는 때까지 기다림(멈춤·보관 닫힘이면 끝, 안전장치로 멈춘 보관(guard_stopped)이면 세션을 닫고 rearm()까지 기다림)
+② store.rewindow_if_needed() ③ h264_cache_rules.fill_chunks(위치, 창, store.has, FILL_CHUNK)의 첫 덩어리 — 위치는 창 안으로 자른 값
+(그사이 GUI가 위치를 옮겨 창 밖이어도 창 범위를 벗어난 덩어리를 만들지 않게); 없으면 세션을 닫고 '채움 끝' 한 줄(창마다 한 번) 뒤
+store.wake를 HOLD_CHECK_S까지 기다림(Task 7의 안전장치 자리) ④ 세션이 다음에 줄 번호가 덩어리 시작이 아니면 옛 세션을 멈추고 닫히기를
+FILL_TIMEOUT_S까지 기다린 뒤(같은 애셋의 리더 둘이 겹치지 않게 — 넘으면 실패) 덩어리 시작에서 새 세션; 이어진 덩어리는 세션을 다시 열지
+않고 이어 풂 ⑤ 덩어리 끝까지 한 장씩: 꺼내기 전마다 쉬는 때인지 봄(아니면 ①로), take(FILL_TIMEOUT_S) → 번호가 기대와 다르면 넣지 않고
+보관을 비우고 실패, 끝·실패·시간 한도도 실패, 이미 있는 번호(재생 리더가 넣은 것)는 건너뜀, 넣기가 거절되면(창이 바뀜·꽉 참) 그 덩어리를
+그만두고 ②로. wake 계약(native_frame_store): 기다리던 이 스레드가 깨어난 직후 wake.clear() — 보관은 set만.
+
+실패 규칙(스펙 §5.4 — 최적화일 뿐): 기록(stderr)에 한 번 `[H.264 메모리] 채우기를 멈췄습니다 — <이름>: 원인 <사유>` + 트레이스백(있으면),
+세션 멈춤, state "failed", 다시 채우지 않음(스레드가 끝남). 이미 넣은 장은 그대로 쓰고(번호 어긋남이면 믿을 수 없어 비움), 재생·탐색은
+지금 방식으로 계속. 오류 창 없음. 본문 전체를 막아 어떤 예외도 스레드 밖으로 내지 않는다(기록마저 실패하면 원래 stderr — 알림 사슬의 끝).
+멈춘 뒤(stop·보관 닫힘)의 끊김은 실패가 아니다.
+
+상수는 부를 때마다 모듈 값으로 읽는다(시험이 바꿔 끼움). 스레드 이름·시간 한도는 이 모듈의 상수(mac_native_source를 불러오지 않음 —
+FILL_TIMEOUT_S는 mac_native_source.NATIVE_READ_TIMEOUT_S와 같은 값), 세션 결과 꼬리표는 부른 쪽이 tags로 넘긴다.
+"""
+
+import sys
+import threading
+import time
+import traceback
+from typing import NamedTuple
+
+from yesoncheck import frame_cache_budget, h264_cache_rules, mac_h264_cache
+
+IDLE_FILL_DELAY_S = 0.3  # 이 프로세스의 네이티브 read가 이만큼 없어야 꺼냄 (ffmpeg 방식 채움기와 같은 값)
+FILL_POLL_S = 0.05  # 쉬는 때가 아닐 때 다시 보는 간격
+HOLD_CHECK_S = 3.0  # 다 채운 뒤·안전장치로 멈춘 동안 보관의 wake를 기다리는 한도 (Task 7의 안전장치가 이 간격으로 봄)
+FILL_THREAD_NAME = "native-vt-fill"  # 채움 스레드 이름의 머리 (뒤에 파일 이름)
+FILL_TIMEOUT_S = 30.0  # take·옛 세션 닫힘의 한도 — mac_native_source.NATIVE_READ_TIMEOUT_S와 같은 값 (넘으면 멈춘 저장소로 보고 실패)
+LOG_PREFIX = mac_h264_cache.LOG_PREFIX
+STATES = ("waiting", "filling", "full", "guarded", "failed", "stopped")
+
+
+class SessionTags(NamedTuple):
+    """세션 take의 결과 꼬리표 — 부른 쪽(mac_native_source의 _FRAME·_END·_FAILED·_TIMEOUT·_STOPPED)이 넘김."""
+    frame: object
+    end: object
+    failed: object
+    timeout: object
+    stopped: object
+
+
+class _Failure(Exception):
+    """본문 안의 채움 실패 — 사유 글만(트레이스백 없이 기록)."""
+
+
+class _Stopped(Exception):
+    """본문 안에서 멈춤(stop·보관 닫힘)을 봄 — 조용히 끝."""
+
+
+class CacheFiller:
+    """한 캡처의 채움기 (모듈 설명). store: NativeFrameStore, open_session(시작 번호) → 세션(take(timeout)·stop()·closed(Event)·start),
+    clock: idle_for()가 있는 시계, name: 기록·스레드 이름의 파일 이름, tags: SessionTags.
+    available: 남은 메모리(바이트)를 주는 함수 — 기본 frame_cache_budget.memory_snapshot()[1] (Task 7의 안전장치가 씀),
+    track: 스레드를 시작 전에 넘기는 함수(캡처가 mac_native_source._track을 넘김 — 끝날 때 기다림), 기본은 그대로 돌려줌.
+    시험용: state(STATES), failure(사유 글|None), fill_count(이 채움기가 넣은 장수), thread, open_session."""
+
+    def __init__(self, store, open_session, clock, name, *, tags, available=None, track=None):
+        self.store = store
+        self.open_session = open_session
+        self.clock = clock
+        self.name = name
+        self.tags = tags
+        self.available = available if available is not None else (lambda: frame_cache_budget.memory_snapshot()[1])
+        self._track = track if track is not None else (lambda thread: thread)
+        self._lock = threading.Lock()  # _stopping·_session·state·failure
+        self._stopping = False
+        self._session = None  # 지금 채움 세션 (stop()이 멈출 것)
+        self.state = "waiting"
+        self.failure = None
+        self.fill_count = 0
+        self.thread = None
+        self._next = None  # 지금 세션이 다음에 줄 번호
+        self._window = None  # '채움 시작'·'채움 끝'을 셈하는 창
+        self._window_started = None  # 그 창의 첫 세션을 연 때 (time.monotonic)
+        self._full_logged = None  # '채움 끝'을 찍은 창
+
+    # ------------------------------------------------------------ 밖에서
+
+    def start(self):
+        """채움 스레드를 띄움(데몬, track을 거쳐). 띄우지 못하면 예외를 내지 않고 실패로 기록."""
+        try:
+            self.thread = self._track(threading.Thread(target=self._run, name=f"{FILL_THREAD_NAME}-{self.name}", daemon=True))
+            self.thread.start()
+        except Exception:
+            self._fail("채움 스레드를 띄우지 못했습니다", traceback.format_exc())
+
+    def stop(self):
+        """멈춤 (어느 스레드에서나, 여러 번, 기다리지 않음): 표지 → store.wake.set() → 세션 stop."""
+        with self._lock:
+            self._stopping = True
+            session = self._session
+            if self.thread is None or not self.thread.is_alive():
+                if self.state not in ("failed",):
+                    self.state = "stopped"
+        self.store.wake.set()
+        if session is not None:
+            session.stop()
+
+    # ------------------------------------------------------------ 스레드
+
+    def _run(self):
+        try:
+            self._fill()
+        except _Stopped:
+            pass
+        except _Failure as failure:
+            self._fail(str(failure))
+        except BaseException:  # 어떤 예외도 스레드 밖으로 내지 않음 — 트레이스백째 실패로
+            self._fail("채움기에서 예상 못 한 오류가 났습니다", _format_exc())
+        finally:
+            try:
+                self._drop_session(wait=False)
+            except BaseException:
+                _last_resort(f"채움 세션을 멈추지 못했습니다 — {self.name}")
+            with self._lock:
+                if self.state != "failed":
+                    self.state = "stopped"
+
+    def _check(self):
+        """멈춤·보관 닫힘이면 _Stopped."""
+        if self._stopping or self.store.closed:
+            raise _Stopped()
+
+    def _set_state(self, state):
+        with self._lock:
+            if not self._stopping and self.state != "failed":
+                self.state = state
+
+    def _idle(self):
+        return self.clock.idle_for() >= IDLE_FILL_DELAY_S
+
+    def _wait_ready(self):
+        """① 쉬는 때까지(안전장치로 멈춘 동안은 rearm까지) 기다림. 멈춤이면 _Stopped."""
+        store = self.store
+        while True:
+            self._check()
+            if store.guard_stopped:
+                self._set_state("guarded")
+                self._drop_session(wait=True)
+                store.wake.wait(HOLD_CHECK_S)
+                store.wake.clear()
+                continue
+            if self._idle():
+                return
+            store.wake.wait(FILL_POLL_S)
+            store.wake.clear()
+
+    def _fill(self):
+        store, tags = self.store, self.tags
+        while True:
+            self._wait_ready()
+            store.rewindow_if_needed()  # ②
+            window = store.window
+            if window != self._window:
+                self._window, self._window_started = window, None
+            if window.end <= window.start:  # 몫이 0장 — 채울 곳 없음
+                self._hold()
+                continue
+            pos = min(max(store.position, window.start), window.end - 1)  # 그사이 옮긴 위치가 창 밖이어도 창 안 덩어리만 (모듈 설명 ③)
+            chunks = h264_cache_rules.fill_chunks(pos, window, store.has, h264_cache_rules.FILL_CHUNK)
+            if not chunks:
+                self._drop_session(wait=True)
+                if self._full_logged != window:
+                    self._full_logged = window
+                    self._log_full()
+                self._set_state("full")
+                self._hold()
+                continue
+            lo, hi = chunks[0]
+            session = self._session_at(lo, window)  # ④
+            while self._next < hi:  # ⑤
+                self._check()
+                if store.guard_stopped or not self._idle():
+                    self._set_state("waiting")
+                    break
+                self._set_state("filling")
+                timeout = FILL_TIMEOUT_S
+                outcome, value = session.take(timeout)
+                if outcome == tags.frame:
+                    expected = self._next
+                    index = value.native.index
+                    if index != expected:
+                        del value
+                        store.clear()
+                        raise _Failure(f"리더가 준 번호 {index}가 기대 번호 {expected}와 다릅니다 — 번호를 믿을 수 없어 보관을 비웁니다 "
+                                       f"({session.start}번부터 연 채움 리더)")
+                    self._next = expected + 1
+                    if store.has(expected):  # 재생 리더가 이미 넣음 — 건너뜀
+                        del value
+                        continue
+                    kept = store.put(expected, value)
+                    del value
+                    if kept:
+                        self.fill_count += 1
+                        continue
+                    if store.has(expected):  # 넣는 사이 재생 리더가 넣음
+                        continue
+                    self._set_state("waiting")
+                    break  # 창이 바뀜·꽉 참 — 그 덩어리를 그만두고 ②로
+                self._check()
+                if outcome == tags.stopped:
+                    raise _Stopped()
+                raise _Failure(self._outcome_reason(outcome, value, session, timeout))
+
+    def _hold(self):
+        """다 채움·채울 곳 없음 — store.wake를 HOLD_CHECK_S까지 기다리고 깨어난 직후 clear (wake 계약)."""
+        self.store.wake.wait(HOLD_CHECK_S)
+        self.store.wake.clear()
+        self._check()
+
+    def _session_at(self, lo, window):
+        """④ 다음 번호가 lo인 세션 — 지금 세션이 이어지면 그것, 아니면 옛 세션을 닫고(닫힘까지 기다림) lo에서 새로."""
+        with self._lock:
+            session = self._session
+        if session is not None and self._next == lo:
+            return session
+        self._drop_session(wait=True)
+        self._check()
+        session = self.open_session(lo)
+        with self._lock:
+            stopping = self._stopping
+            if not stopping:
+                self._session = session
+        if stopping:  # 여는 사이 stop() — 연 세션은 여기서 멈춤
+            session.stop()
+            raise _Stopped()
+        self._next = lo
+        if self._window_started is None:
+            self._window_started = time.monotonic()
+            print(f"{LOG_PREFIX} 채움 시작: 창 {window.start}–{window.end - 1}번, {lo}번부터 — {self.name}", flush=True)
+        return session
+
+    def _drop_session(self, wait):
+        """지금 세션을 멈춤. wait면 닫히기를 FILL_TIMEOUT_S까지 기다림(같은 애셋의 리더 둘이 겹치지 않게) — 넘으면(멈춤이 아니면) 실패."""
+        with self._lock:
+            session, self._session = self._session, None
+        self._next = None
+        if session is None:
+            return
+        session.stop()
+        if wait:
+            timeout = FILL_TIMEOUT_S
+            if not session.closed.wait(timeout) and not self._stopping:
+                raise _Failure(f"채움 리더({session.start}번부터)가 {timeout:g}초 안에 멈추지 않았습니다 (저장소가 멈췄을 수 있음)")
+
+    def _outcome_reason(self, outcome, value, session, timeout):
+        got = f"{session.start}번부터 연 채움 리더가 {self._next - session.start}장을 준 뒤"
+        tags = self.tags
+        if outcome == tags.end:
+            return f"리더가 {self._next}번 프레임 앞에서 끝났습니다 — 파일이 probe보다 짧거나 잘림 ({got})"
+        if outcome == tags.failed:
+            return f"{value}\n({got})"
+        if outcome == tags.timeout:
+            return f"리더가 {timeout:g}초 동안 다음 프레임을 주지 않았습니다 ({got})"
+        return f"리더 세션의 결과를 알 수 없습니다: {outcome!r} ({got})"
+
+    def _log_full(self):
+        store = self.store
+        elapsed = 0.0 if self._window_started is None else time.monotonic() - self._window_started
+        print(f"{LOG_PREFIX} 채움 끝: {len(store)}장 {frame_cache_budget.gb(store.held_bytes())} ({elapsed:.1f}초) — {self.name}",
+              flush=True)
+
+    def _fail(self, reason, trace=None):
+        """채움 실패 (처음 한 번만, 멈춘 뒤면 아무것도 안 함): state failed·failure → 세션 멈춤 → 기록 한 번. 예외를 내지 않음."""
+        with self._lock:
+            if self._stopping or self.state == "failed":
+                return
+            self.state = "failed"
+            self.failure = reason
+            session, self._session = self._session, None
+        try:
+            if session is not None:
+                session.stop()
+        except BaseException:
+            _last_resort(f"채움 세션을 멈추지 못했습니다 — {self.name}")
+        try:
+            text = f"{LOG_PREFIX} 채우기를 멈췄습니다 — {self.name}: 원인 {reason}"
+            if trace:
+                text += f"\n{trace.rstrip()}"
+            print(text, file=sys.stderr, flush=True)
+        except BaseException:
+            _last_resort(f"채우기를 멈췄습니다 — {self.name}: 원인 {reason}")
+
+
+def _format_exc():
+    """(except 블록 안에서) 트레이스백 글 — 만들다 실패하면 예외 한 줄."""
+    try:
+        return traceback.format_exc()
+    except BaseException:
+        error = sys.exc_info()[1]
+        return f"{type(error).__name__} (트레이스백을 만들지 못함)"
+
+
+def _last_resort(message):
+    """(except 블록 안에서) 알리다 또 실패함: 원래 stderr(sys.__stderr__)에 message와 그 예외의 트레이스백 — 거기마저 실패하면 남길 곳이
+    없다(스레드 밖으로 내지 않음). mac_native_source._last_resort와 같은 사슬의 끝."""
+    stream = sys.__stderr__
+    if stream is None:
+        return
+    try:
+        stream.write(f"{LOG_PREFIX} 오류를 알리지 못했습니다 — {message}\n{traceback.format_exc()}\n")
+        stream.flush()
+    except BaseException:  # 남길 곳이 없음
+        pass

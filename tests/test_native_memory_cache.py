@@ -46,6 +46,16 @@ def _fresh_registry():
     REGISTRY.reset_for_tests()
 
 
+@pytest.fixture(autouse=True)
+def _hold_filler(monkeypatch):
+    """(Task 6에서 더함) 이 파일의 시험은 보관을 시험이 직접 채우거나 리더 프레임으로 채운다 — start_memory_cache가 띄우는 채움기가 쉬는
+    사이 끼어들어 보관의 내용·옮겨 두기 자리를 바꾸지 않게 붙잡아 둠(쉬는 때 기준을 크게 — 채움기는 부를 때 모듈 값을 읽음).
+    채움기와 함께 도는 동작은 tests/test_native_cache_filler_real.py."""
+    from yesoncheck import native_cache_filler
+
+    monkeypatch.setattr(native_cache_filler, "IDLE_FILL_DELAY_S", 1e9)
+
+
 @pytest.fixture
 def cache_on(h264_cache_auto, monkeypatch):
     """이 320 클립을 대상으로 하고 비율 50%(이 기계에서 200장 전체가 몫에 듦)."""

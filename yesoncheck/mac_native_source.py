@@ -77,7 +77,10 @@ NATIVE_READAHEAD 4장 + 링 keep_behind장(ProRes 8 — H.264는 keep_behind_for
 4K H.264 보관(native_frame_store.NativeFrameStore — 대상은 h264_cache_rules.target_reason, 켬은 mac_h264_cache.active())은 번호 → 프레임을
 손잡이째 쥐고(장당 frame_bytes = bytesPerRow × 높이, 행 패딩 포함) 몫(물리 RAM × 비율 ÷ 살아 있는 보관 수 — 장부 REGISTRY)만큼만 둠.
 그 표면도 VideoToolbox 쪽(wired)이라 앱 RSS에 잡히지 않으므로 보관이 스스로 셈(held_bytes). 리더에서 꺼낸 프레임도 창·몫 안이면
-보관에 들어감(STORE_READER_FRAMES — _pull). 링·선읽기 몫과 ffmpeg 방식 캐시의 예산과는 따로 셈.
+보관에 들어감(STORE_READER_FRAMES — _pull). 링·선읽기 몫과 ffmpeg 방식 캐시의 예산과는 따로 셈. 창의 빈 곳은 채움기
+(native_cache_filler.CacheFiller — 보관마다 하나, 스레드 native-vt-fill-<이름>, _track)가 이 프로세스의 네이티브 read가 쉬는 동안에만 재생과
+따로 연 자기 애셋·리더(_fill_session_factory)로 가까운 뒤쪽부터 채움 — _seek_mutex·_lock을 잡지 않고 캡처를 쥐지 않음(그 모듈 설명).
+채움 리더의 선읽기 4장·손에 든 1장(4K 약 166MB)이 쉬는 동안 더해짐(VideoToolbox 쪽).
 
 실패 처리 (B 방식 — 스펙 §5.3, 파이프와 같은 모양): NativeCaptureError(원인·파일)는 열 때만(생성자·open_native_capture) — AVFoundation이
 못 읽는 파일, 크기가 probe와 다름, 리더를 시작하지 못함, 첫 프레임이 NATIVE_READ_TIMEOUT_S 안에 안 옴·번호가 0이 아님, PyObjC 없음.
@@ -103,7 +106,7 @@ NATIVE_READAHEAD 4장 + 링 keep_behind장(ProRes 8 — H.264는 keep_behind_for
 다른 스레드에서도 됨)는 부품을 떼어 놓기만 하고(그 뒤로 쓰지 않음) 만든 스레드의 다음 호출(read·get·set·release·stop_fast_seek·
 fast_seek_state)이 닫는다. 놓는 차례(release·죽음): 세션 → 부품 → 보관(stop_memory_cache — _lock 안에서는 참조만 떼고 닫기는
 _lock 밖: 손잡이가 놓일 때의 해제 코드가 캡처의 잠금 안에서 돌지 않게) → 링. release 없이 버려진 캡처의 보관은 weakref.finalize가
-store.close(캡처를 쥐지 않음 — 장부에서 빠져 남은 보관의 몫이 다시 나뉨). 보관 조회는 read 안이지만 _seek_mutex 밖(_lock → 보관의 잠금
+_close_memory_cache — 채움기 stop + store.close(캡처를 쥐지 않음 — 장부에서 빠져 남은 보관의 몫이 다시 나뉨; atexit은 세션의 GC 길과 같은 기본). 보관 조회는 read 안이지만 _seek_mutex 밖(_lock → 보관의 잠금
 차례 — 보관은 캡처를 부르지 않음). 모든 read는 프로세스 시계 NATIVE_READS(movie_pipe_source._ReadClock)를 enter/leave.
 끝날 때: 읽기·미리 띄우기 스레드는 만들 때 모듈 등록부(_track — 약한 참조, 끝난 것은 저절로 빠짐)에 들어가고, 앱이 끝날 때만
 app.finish_native_threads가 join_background_threads로 한도까지 기다림(release()는 그대로 기다리지 않음) — 인터프리터 정리 중에 이 스레드가
@@ -131,7 +134,8 @@ from fractions import Fraction
 
 import cv2
 
-from yesoncheck import file_change, frame_cache_budget, h264_cache_rules, h264_gain, mac_fast_seek, mac_h264_cache, movie_pipe_source, ui_text
+from yesoncheck import (file_change, frame_cache_budget, h264_cache_rules, h264_gain, mac_fast_seek, mac_h264_cache, movie_pipe_source,
+                        native_cache_filler, ui_text)
 from yesoncheck.mac_pyobjc import _IMPORT_LOCK, PYOBJC_NAMES, _prefetch_names, cf_values  # noqa: F401 — 잠금·이름 묶음은 mac_pyobjc 한 곳(옛 이름으로도 읽힘)
 from yesoncheck.frame_handles import NativeHandle, wrap_native
 from yesoncheck.mac_native_gate import NATIVE_MODE_ENV
@@ -658,7 +662,8 @@ class NativeVTCapture:
         self.fetch_count = 0  # 부품에서 꺼낸 수 (같은 n을 다시 준 것은 세지 않음)
         # 4K H.264 보관 (모듈 설명의 '탐색' ⓪·'메모리') — _store·_store_finalizer는 _lock이 지킴
         self._store = None  # NativeFrameStore — start_memory_cache가 만들고 stop_memory_cache(release·죽음)·GC가 닫음
-        self._store_finalizer = None  # release 없이 버려진 캡처의 보관을 닫는 GC 길 (weakref.finalize(self, store.close))
+        self._store_finalizer = None  # release 없이 버려진 캡처의 보관을 닫는 GC 길 (weakref.finalize(self, _close_memory_cache, 채움기, 보관))
+        self._filler = None  # 그 보관의 채움기 (native_cache_filler.CacheFiller) — 보관과 함께 만들고 함께 멈춤
         self._store_reason_noted = False  # '쓰지 않음 — 사유' 줄을 이 캡처에서 찍었는가 (캡처마다 한 번)
         self._park_cancel = None  # 예약·진행 중인 옮겨 두기의 취소 표지 (threading.Event) — _lock이 지킴
         self._park_target = None  # 그 옮겨 두기가 리더를 세울 번호 (같은 t를 두 번 띄우지 않게)
@@ -927,10 +932,16 @@ class NativeVTCapture:
         """이 캡처의 보관(NativeFrameStore) — 없으면 None. 읽기 전용(시험·기록용)."""
         return self._store
 
+    @property
+    def memory_filler(self):
+        """이 캡처의 채움기(native_cache_filler.CacheFiller) — 보관이 없으면 None. 읽기 전용(시험·기록용)."""
+        return self._filler
+
     def start_memory_cache(self):
         """(GUI 스레드, 여러 번 불러도 됨) 보관을 만듦 — 닫힘·죽음·이미 있음이면 아무것도 안 함, 설정이 끔(mac_h264_cache.active() 거짓)이면
         아무것도 안 함, 대상이 아니면(h264_cache_rules.target_reason) 기록 한 줄만(캡처마다 한 번). 만들면 장부에 올리고(몫·창이 정해짐)
-        GC 길(weakref.finalize — 캡처를 쥐지 않고 store.close)을 건 뒤 기록 한 줄."""
+        채움기(native_cache_filler.CacheFiller — 자기 애셋·리더는 _fill_session_factory, 쉬는 때는 NATIVE_READS, 스레드는 _track)를 만들고
+        GC 길(weakref.finalize — 캡처를 쥐지 않는 _close_memory_cache: 채움기 stop + store.close)을 건 뒤 기록 한 줄, 그다음 채움기를 띄움."""
         with self._lock:
             if self._session is None or self._store is not None:
                 return
@@ -945,11 +956,16 @@ class NativeVTCapture:
             return
         store = NativeFrameStore(self.frame_bytes, self._count, name)
         REGISTRY.register(store)  # 내놓기 전에 몫·창을 받음 (read가 빈 창을 보지 않게)
+        tags = native_cache_filler.SessionTags(frame=_FRAME, end=_END, failed=_FAILED, timeout=_TIMEOUT, stopped=_STOPPED)
+        filler = native_cache_filler.CacheFiller(store, _fill_session_factory(self._fw, self._path, self._probe, self._movie.color),
+                                                 NATIVE_READS, name, tags=tags, track=_track)
         with self._lock:
             lost = self._session is None or self._store is not None  # 만드는 사이 다른 스레드가 닫음·다른 보관이 생김
             if not lost:
                 self._store = store
-                self._store_finalizer = weakref.finalize(self, store.close)
+                self._filler = filler
+                # atexit은 기본(True) 그대로 — 세션의 GC 길(weakref.finalize(self, session.stop))과 같은 정책 (task-6 보고)
+                self._store_finalizer = weakref.finalize(self, _close_memory_cache, filler, store)
         if lost:
             store.close()
             return
@@ -960,13 +976,16 @@ class NativeVTCapture:
         gb = frame_cache_budget.gb
         print(f"{mac_h264_cache.LOG_PREFIX} {kind} {frames}장 {gb(frames * self.frame_bytes)} (한도 {percent:g}% = {gb(REGISTRY.limit())}, "
               f"몫 {gb(share)}) — {name}", flush=True)
+        filler.start()  # _lock 밖 — 그사이 stop_memory_cache가 돌았으면 채움기가 멈춤 표지를 보고 곧바로 끝남
 
     def stop_memory_cache(self):
-        """(어느 스레드에서나, 여러 번) 보관을 떼어(_lock 안에서는 참조만) _lock 밖에서 닫음 — 손잡이를 놓고 장부에서 빠져 남은 보관이 몫을
-        다시 받음. GC 길도 이것으로 끝남(finalize를 부르면 store.close가 한 번 돌고 다시 돌지 않음). 옮겨 두기 예약도 취소(release·죽음도 이 길)."""
+        """(어느 스레드에서나, 여러 번) 보관·채움기를 떼어(_lock 안에서는 참조만) _lock 밖에서 채움기를 멈추고(기다리지 않음 — 채움 스레드와
+        그 리더는 스스로 끝남, 앱이 끝날 때는 등록부가 기다림) 보관을 닫음 — 손잡이를 놓고 장부에서 빠져 남은 보관이 몫을 다시 받음. GC 길도
+        이것으로 끝남(finalize를 부르면 _close_memory_cache가 한 번 돌고 다시 돌지 않음). 옮겨 두기 예약도 취소(release·죽음도 이 길)."""
         with self._lock:
             finalizer, self._store_finalizer = self._store_finalizer, None
             self._store = None
+            self._filler = None
             self._cancel_park_locked()
         if finalizer is not None:
             finalizer()
@@ -1307,6 +1326,39 @@ class NativeVTCapture:
             _report_failure(context, details, self.codec)
             return
         movie_pipe_source._report_rewritten(NATIVE_LOG_PREFIX, note, technical)
+
+
+def _close_memory_cache(filler, store):
+    """보관의 끝 길 (stop_memory_cache·GC — weakref.finalize가 부름): 채움기 stop(기다리지 않음) → store.close. 캡처를 쥐지 않음
+    (모듈 함수 — 인자는 채움기·보관뿐)."""
+    filler.stop()
+    store.close()
+
+
+class _FillSessions:
+    """채움기의 세션 공장 (_fill_session_factory가 만듦) — 처음 부를 때(채움 스레드에서) 재생 캡처와 따로 자기 _Movie(자기 애셋)를 열고
+    그 색 칸을 캡처의 ColorSlot으로 바꿔 끼움(손잡이의 색 칸이 재생 프레임과 같은 객체 — 와이프·색 기준이 같음), 그 뒤 부를 때마다
+    _ReaderSession(fw, movie, start). 재생 캡처의 애셋·리더를 쓰지 않고 캡처도 쥐지 않음(fw·경로·probe·색 칸만). movie: 연 애셋(시험용 —
+    열기 전 None). 리더(cancelReading)는 세션의 읽기 스레드만 만짐 — 이 공장은 띄우기만."""
+
+    def __init__(self, fw, path, probe, color):
+        self._fw = fw
+        self._path = path
+        self._probe = probe
+        self._color = color
+        self.movie = None
+
+    def __call__(self, start):
+        if self.movie is None:
+            movie = _Movie(self._fw, self._path, self._probe.r, probe=self._probe)
+            movie.color = self._color
+            self.movie = movie
+        return _ReaderSession(self._fw, self.movie, start)
+
+
+def _fill_session_factory(fw, path, probe, color):
+    """채움기에 넘기는 세션 공장 — 부르면(시작 번호) 자기 애셋 위의 _ReaderSession (_FillSessions)."""
+    return _FillSessions(fw, path, probe, color)
 
 
 def _start_background(capture, main, slot, n, cancel, thread_name, failure):

@@ -354,3 +354,117 @@ def test_finish_native_threads_waits_for_the_prebuild_thread(monkeypatch):
     app_module.finish_native_threads(app_module.NATIVE_EXIT_WAIT_S)
     assert not thread.is_alive()
     assert calls == []
+
+
+# --- 4K H.264 메모리 캐시의 채움 스레드 (Task 6) ---------------------------------------------------------------------------------
+
+
+def test_fill_thread_is_registered():
+    """채움 스레드(CacheFiller — 캡처가 track=_track을 넘김)가 등록부에 들어감 — PyObjC 없이: 세션 공장이 Event를 기다림."""
+    from yesoncheck import mac_native_source, native_cache_filler
+    from yesoncheck.native_frame_store import NativeFrameStore
+
+    release = threading.Event()
+    opened = threading.Event()
+
+    def open_session(_start):
+        opened.set()
+        release.wait(5)
+        raise RuntimeError("시험: 세션을 열지 않음")
+
+    store = NativeFrameStore(1, 10, "x.mp4")
+    store.set_share(10)
+    tags = native_cache_filler.SessionTags("frame", "end", "failed", "timeout", "stopped")
+    filler = native_cache_filler.CacheFiller(store, open_session, types.SimpleNamespace(idle_for=lambda: 10.0), "x.mp4",
+                                             tags=tags, track=mac_native_source._track)
+    filler.start()
+    name = f"{native_cache_filler.FILL_THREAD_NAME}-x.mp4"
+    try:
+        assert opened.wait(5)
+        assert name in mac_native_source.join_background_threads(0.05)
+    finally:
+        filler.stop()
+        release.set()
+    assert name not in mac_native_source.join_background_threads(5)
+
+
+# 앱을 GL 창으로 띄워 sys.argv[2]의 (4K 아닌) H.264를 네이티브로 열고, 기준 폭 1·YESONCHECK_MAC_H264_CACHE=50으로 A의 보관을 켬 — 채움 스레드의 put을 느리게 해
+# '채우는 중'을 만든 뒤 창을 닫음. 채움 스레드와 그 리더 스레드가 끝나기 전에 인터프리터 정리에 들어가면 종료 충돌(2026-12-04)
+FILLING_CHILD = r'''
+import faulthandler, os, sys, threading, time
+faulthandler.enable()
+sys.path.insert(0, sys.argv[1])
+os.environ["YESONCHECK_MAC_H264_CACHE"] = "50"
+os.environ["YESONCHECK_VIEWPORT"] = "gl"  # H.264는 색이 걸린 GL 스트림 아이템 창에서만 네이티브 (mac_native_gate ⑦′) — 화면 없는 Qt라 강제
+clip = sys.argv[2]
+from PyQt5.QtCore import QTimer
+from yesoncheck import app as app_module, h264_cache_rules, native_frame_store
+
+h264_cache_rules.TARGET_MIN_WIDTH = 1
+real_put = native_frame_store.NativeFrameStore.put
+
+
+def slow_put(self, n, frame):
+    if threading.current_thread().name.startswith("native-vt-fill"):
+        time.sleep(0.02)
+    return real_put(self, n, frame)
+
+
+native_frame_store.NativeFrameStore.put = slow_put
+real_player = app_module.VideoPlayer
+keep = []
+
+
+def player_factory(**kwargs):
+    player = real_player(**kwargs)
+    timer = QTimer(player)
+    timer.setInterval(5)
+    state = {"started": False}
+
+    def poll():
+        cap = player.cap_a
+        if cap is None:
+            return
+        if not state["started"]:
+            if not hasattr(cap, "start_memory_cache"):
+                print(f"CHILD: 네이티브가 아님 {type(cap).__name__}", flush=True)
+                timer.stop()
+                player.close()
+                return
+            cap.start_memory_cache()
+            state["started"] = True
+            return
+        filler = cap.memory_filler
+        if filler is not None and filler.state == "filling" and filler.fill_count >= 3:
+            timer.stop()
+            print(f"CHILD: 채우는 중 닫기 {filler.fill_count}", flush=True)
+            player.close()
+
+    timer.timeout.connect(poll)
+    timer.start()
+    keep.append(timer)
+    QTimer.singleShot(30000, player.close)
+    return player
+
+
+app_module.VideoPlayer = player_factory
+code = app_module.launch([sys.argv[0], clip])
+print(f"CHILD: launch 끝 {code}", flush=True)
+sys.exit(code)
+'''
+
+
+@mac_only
+def test_exit_while_filling_is_clean(tmp_path):
+    """채우는 도중 창을 닫아도 종료 코드 0, 채움 시작 줄이 있고 '[닫기] … 강제로 종료' 줄 없음(채움 스레드가 등록부로 기다려짐)."""
+    pytest.importorskip("AVFoundation")
+    from tests import prores_clips
+
+    clip = str(tmp_path / "fill.mp4")
+    prores_clips.make_numbered_h264(clip, count=200, gop=48)
+    code, out, report = run_child(tmp_path, clip, child=FILLING_CHILD)
+    assert "[H.264 메모리] 채움 시작: " in out, report
+    assert "CHILD: 채우는 중 닫기" in out, report
+    assert "CHILD: launch 끝 0" in out, report
+    assert "강제로 종료" not in out, report
+    assert code == 0, report
