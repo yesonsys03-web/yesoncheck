@@ -1031,12 +1031,19 @@ PAGES = (
                  "choose the percentage in the menu again or open the file again. The limit is counted per window (several windows "
                  "that each open 4K H.264 use that much more). The percentage counts only the loaded frames — memory used for playback "
                  "(up to about 2 GB for 4K) is separate.",
-                 "**Filling time and the effect on playback** — measured once each on one Intel Mac used for development (128 GB) with "
-                 "540 frames of synthetic 4K H.264 (running from source, with other work running at the same time): loading all 540 "
-                 "frames (17.9 GB) took 12.7 seconds; playback was 23.9–24.0 fps with it on and 23.8 fps with it off; opening a file "
-                 "differed by 8 ms, and switching to another file while it was filling differed by 2 ms. Dragging speed and the time "
-                 "to switch to another file after everything is loaded **have not been measured yet** (nor Apple Silicon or real files "
-                 "on the NAS).",
+                 "**Measured values** — on one Intel Mac used for development (128 GB) with 540 frames of synthetic 4K H.264 (keyframes "
+                 "75–250 frames apart), running from source with other work running at the same time, driven by commands inside the "
+                 "app, once each (switching files twice). Loading all 540 frames (17.9 GB) took 12.7 seconds (from frame 0 — 18.0 "
+                 "seconds from frame 250, 26.4 seconds from frame 450). Playback was 23.9–24.0 fps with it on and 23.8 fps with it "
+                 "off. Switching to another file after everything is loaded (open → first draw) took 129–140 ms with it on and "
+                 "108–112 ms with it off (medians), and the memory came back 1.1–1.6 seconds after switching. Closing the window with frames "
+                 "loaded finished in 0.3–1.5 seconds.",
+                 "**Known limit** — when only part of the file is loaded and keyframes are far apart (250 frames), moving backwards "
+                 "into the loaded part and then playing stalls once for 1.2–2.3 seconds at the end of the loaded part (with it off, "
+                 "the same action waits 1.9 seconds to move plus 1.7 seconds to start playing — the total wait is shorter with it "
+                 "on). This does not happen when the whole file is loaded. **Not measured yet**: dragging speed with a real mouse "
+                 "(the purpose of this feature), on-screen comparison of frame numbers and colors, Apple Silicon and other Macs, real "
+                 "files on the NAS, the built app, real memory shortage, a Mac that actually has little memory.",
                  "If filling fails, it is only written to the app log (`[H.264 메모리] …`); there is no error dialog. To turn it off "
                  "for one run only, use the environment variable `YESONCHECK_MAC_H264_CACHE=off`.",
              )),

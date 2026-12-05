@@ -81,7 +81,7 @@ NATIVE_READAHEAD 4장 + 링 keep_behind장(ProRes 8 — H.264는 keep_behind_for
 손잡이째 쥐고(장당 frame_bytes = bytesPerRow × 높이, 행 패딩 포함) 몫(물리 RAM × 비율 ÷ 살아 있는 보관 수 — 장부 REGISTRY)만큼만 둠.
 그 표면도 VideoToolbox 쪽(wired)이라 앱 RSS에 잡히지 않으므로 보관이 스스로 셈(held_bytes). 리더에서 꺼낸 프레임도 창·몫 안이면
 보관에 들어감(STORE_READER_FRAMES — _pull), 창은 이어 읽기(재생)가 내준 자리를 따라감(read — store.rewindow_if_needed: 창 모드에서
-방금 본 프레임이 보관에 남고 먼 뒤는 놓임 — 한 번에 창의 1/4 안팎을 GUI 스레드에서 잠금 밖으로; 명시 이동의 새 창은 쉬는 때 채움기가).
+방금 본 프레임이 보관에 남고 먼 뒤는 놓임 — 한 번에 창의 1/4 안팎, 놓는 일은 놓기 스레드가(아래 '놓기'); 명시 이동의 새 창은 쉬는 때 채움기가).
 링·선읽기 몫과 ffmpeg 방식 캐시의 예산과는 따로 셈. 창의 빈 곳은 채움기
 (native_cache_filler.CacheFiller — 보관마다 하나, 스레드 native-vt-fill-<이름>, _track)가 이 프로세스의 네이티브 read가 쉬는 동안에만 재생과
 따로 연 자기 애셋·리더(_fill_session_factory)로 가까운 뒤쪽부터 채움 — _seek_mutex·_lock을 잡지 않고 캡처를 쥐지 않음(그 모듈 설명).
@@ -1366,7 +1366,7 @@ class NativeVTCapture:
         except Exception:
             _last_resort(f"빠른 탐색 부품을 멈추지 못했습니다: {self._path}")
         with self._lock:
-            self._ring.clear()  # 죽은 캡처는 더 읽지 않음 — 잠긴 버퍼(4K 8장 ~266MB)를 붙들지 않게
+            self._ring.clear()  # 죽은 캡처는 더 읽지 않음 — 잠긴 버퍼(4K ProRes 8장 ~266MB, 4K H.264 16장 ~531MB)를 붙들지 않게
             self._target = None
             finalizer = self._finalizer
         try:
