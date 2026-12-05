@@ -921,7 +921,8 @@ def test_reader_puts_trigger_memory_check_before_hold_interval(fillers, monkeypa
     """재생 중(시계가 바쁨) 재생 리더가 넣어 보관이 마지막 확인 때보다 MEMORY_CHECK_EVERY장 늘면 HOLD_CHECK_S를 기다리지 않고 곧바로 남은
     메모리를 봄(모자라면 놓고 guard) — 그보다 적게 늘었으면 보지 않음(바퀴마다 psutil을 부르지 않음). 깨지는 변경: 재생 리더의 put은
     HOLD_CHECK_S(3초)에 한 번만 봄(4K 24fps면 72장 2.4GB가 확인 없이 들어감)."""
-    monkeypatch.setattr(native_cache_filler, "HOLD_CHECK_S", 1e9)  # 시각으로는 다시 보지 않음 — 늘어난 장수로만
+    # 시각으로는 다시 보지 않음 — 늘어난 장수로만. 1e6초: Windows의 threading.TIMEOUT_MAX(약 4.29e6초)보다 작게 (Event.wait가 OverflowError)
+    monkeypatch.setattr(native_cache_filler, "HOLD_CHECK_S", 1e6)
     every = native_cache_filler.MEMORY_CHECK_EVERY
     memory = Memory()
     store = RecordingStore(position=0)
@@ -947,7 +948,7 @@ def test_reader_puts_trigger_memory_check_before_hold_interval(fillers, monkeypa
 def test_first_frame_is_checked_at_once_after_empty_turns(fillers, monkeypatch):
     """보관이 빈 채 감시 고리가 여러 바퀴 돈 뒤(연 직후) 첫 프레임이 들어오면 곧바로 남은 메모리를 봄 — 빈 보관을 본 때를 '확인한 때'로
     적지 않음. 깨지는 변경: 빈 보관의 첫 바퀴가 확인한 때를 적어 연 직후 HOLD_CHECK_S 동안 확인이 없음."""
-    monkeypatch.setattr(native_cache_filler, "HOLD_CHECK_S", 1e9)
+    monkeypatch.setattr(native_cache_filler, "HOLD_CHECK_S", 1e6)
     memory = Memory(headroom() - 1)  # 한 장만큼 모자람
     store = RecordingStore(position=0)
     clock = FakeClock(idle=0.0)
@@ -963,7 +964,7 @@ def test_first_frame_is_checked_at_once_after_empty_turns(fillers, monkeypatch):
 def test_growth_is_counted_from_lowest_since_last_check(fillers, monkeypatch):
     """확인 뒤 보관이 줄었다가(창을 다시 잡아 놓음) 다시 늘면, 줄어든 자리에서 MEMORY_CHECK_EVERY장 늘었을 때 확인 — 마지막 확인 때의
     장수(더 많았음)부터 세지 않음. 깨지는 변경: 줄어든 뒤 들어온 24장을 '늘지 않음'으로 봄."""
-    monkeypatch.setattr(native_cache_filler, "HOLD_CHECK_S", 1e9)
+    monkeypatch.setattr(native_cache_filler, "HOLD_CHECK_S", 1e6)
     every = native_cache_filler.MEMORY_CHECK_EVERY
     memory = Memory()
     store = RecordingStore(position=0)
@@ -985,7 +986,7 @@ def test_failed_filler_checks_reader_puts_without_waiting_hold_interval(fillers,
     """(I-1 + I-2) 실패 뒤의 감시도 재생 리더가 넣는 프레임을 HOLD_CHECK_S(3초)씩 미루지 않음 — 보관이 put을 받는 동안은 짧은 간격으로
     장수를 보아(재생 중 FILL_POLL_S, 쉬는 때 IDLE_FILL_DELAY_S) 24장 늘면 곧바로 남은 메모리를 봄. 시각으로는 다시 보지 않게
     HOLD_CHECK_S를 크게 둠. 깨지는 변경: 실패 뒤의 감시 고리가 HOLD_CHECK_S마다만 돎(실패한 파일의 재생이 3초 72장을 확인 없이 넣음)."""
-    monkeypatch.setattr(native_cache_filler, "HOLD_CHECK_S", 1e9)
+    monkeypatch.setattr(native_cache_filler, "HOLD_CHECK_S", 1e6)
     every = native_cache_filler.MEMORY_CHECK_EVERY
     memory = Memory()
     store = RecordingStore(position=0)

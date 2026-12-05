@@ -514,6 +514,7 @@ def test_park_waits_for_seek_mutex(h264_clip, caps, cache_on):
     try:
         assert held.wait(5)
         assert seek_read(cap, 5) == 5  # 보관에서 — 잠금을 기다리지 않음 (I-3: 리더가 서 있는 0은 리더 길이라 잠금을 기다림 → 5로)
+        assert plain_read(cap) == 6  # 이어 읽기의 적중 — 조용한 시간 없이 곧바로 옮겨 두기(잠금을 기다리는 중)
         assert wait_for(lambda: bool(park_threads()))
         time.sleep(0.3)
         assert cap.restart_count == before and cap._stream_pos == 0
