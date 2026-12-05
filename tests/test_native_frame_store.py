@@ -125,6 +125,14 @@ def test_set_share_shrink_evicts_outside_new_window_far_first():
     assert store.indices() == list(range(new_window.start, new_window.end))
 
 
+def test_set_share_on_closed_store_is_noop():
+    store = new_store(cap=10, pos=5, count=20)
+    store.close()
+    store.wake.clear()
+    assert store.set_share(50 * MB) == 0
+    assert store.share == 10 * MB + MB // 2 and store.capacity == 10 and not store.wake.is_set()
+
+
 def test_set_share_grow_sets_wake():
     store = new_store(cap=50, pos=300)
     store.wake.clear()
@@ -181,7 +189,8 @@ def test_store_threads_safe_basic():
                     store.release_farthest(2)
                 if i % 11 == 0:
                     store.set_share((20 + i % 40) * MB + MB // 2)
-                assert len(store) <= store.capacity
+                with store._lock:  # 장수와 몫을 한 잠금 안에서 함께 읽음(따로 읽으면 사이에 몫이 줄 수 있음)
+                    assert len(store._frames) <= store._capacity
         except BaseException as exc:  # noqa: BLE001 - 시험: 어떤 예외든 모아 보임
             errors.append(exc)
 

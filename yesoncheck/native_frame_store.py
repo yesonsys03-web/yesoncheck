@@ -123,6 +123,8 @@ class NativeFrameStore:
     def set_share(self, share):
         """몫을 바꾸고 capacity·창을 다시 잡아 창 밖을 놓는다. 놓은 장수(늘었으면 0). 창·capacity가 바뀌면 wake.set()."""
         with self._lock:
+            if self._closed:  # 닫힌 보관의 몫·창은 다시 잡지 않음
+                return 0
             old = (self._capacity, self._window)
             self._share = share
             self._capacity = h264_cache_rules.capacity(share, self.frame_bytes)
