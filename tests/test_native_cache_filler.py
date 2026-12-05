@@ -981,6 +981,33 @@ def test_growth_is_counted_from_lowest_since_last_check(fillers, monkeypatch):
     assert wait_for(lambda: memory.calls == 2)
 
 
+def test_failed_filler_checks_reader_puts_without_waiting_hold_interval(fillers, monkeypatch):
+    """(I-1 + I-2) 실패 뒤의 감시도 재생 리더가 넣는 프레임을 HOLD_CHECK_S(3초)씩 미루지 않음 — 보관이 put을 받는 동안은 짧은 간격으로
+    장수를 보아(재생 중 FILL_POLL_S, 쉬는 때 IDLE_FILL_DELAY_S) 24장 늘면 곧바로 남은 메모리를 봄. 시각으로는 다시 보지 않게
+    HOLD_CHECK_S를 크게 둠. 깨지는 변경: 실패 뒤의 감시 고리가 HOLD_CHECK_S마다만 돎(실패한 파일의 재생이 3초 72장을 확인 없이 넣음)."""
+    monkeypatch.setattr(native_cache_filler, "HOLD_CHECK_S", 1e9)
+    every = native_cache_filler.MEMORY_CHECK_EVERY
+    memory = Memory()
+    store = RecordingStore(position=0)
+    clock = FakeClock()
+    filler = fillers(store, Opener(override={5: (TAGS.failed, "시험: 리더 실패")}), clock, available=memory)
+    filler.start()
+    assert wait_for(lambda: filler.state == "failed" and memory.calls == 2)  # 세션 열기 전 한 번 + 실패 뒤 쥔 5장의 첫 확인
+    assert store.indices() == list(range(5))
+    for busy in (True, False):  # 재생 중(시계가 바쁨)·쉬는 때 모두
+        clock.idle = 0.0 if busy else 10.0
+        calls, held = memory.calls, len(store)
+        for n in range(held, held + every):
+            NativeFrameStore.put(store, n, FakeFrame(n))
+        assert wait_for(lambda: memory.calls == calls + 1), busy
+    memory.value = headroom() - 3
+    held = len(store)
+    for n in range(held, held + every):
+        NativeFrameStore.put(store, n, FakeFrame(n))
+    assert wait_for(lambda: store.guard_stopped and len(store) == held + every - 3)
+    assert filler.state == "failed" and filler.thread.is_alive()
+
+
 # ---------------------------------------------------------------- 다 채운 뒤 몫이 늘면 이어 채움 (끝 검토 I-7)
 
 def test_share_growth_after_full_fills_the_new_window(fillers, capsys):

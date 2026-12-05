@@ -55,7 +55,8 @@ frame_cache_budget.FULL_CACHE_HEADROOM_BYTES):
 FillFailure는 사유만), 세션 멈춤, state "failed", 다시 채우지 않음. 이미 넣은 장은 그대로 쓰고(번호 어긋남이면 믿을 수 없어 비움), 재생·
 탐색은 지금 방식으로 계속. 오류 창 없음. 본문 전체를 막아 어떤 예외도 스레드 밖으로 내지 않는다(기록마저 실패하면 원래 stderr — 알림
 사슬의 끝). 실패해도 스레드는 끝나지 않는다(끝 검토 I-1): 보관은 열린 채 쥔 프레임을 내주고 재생 리더의 put도 받으므로, 보관이 닫히거나
-stop()일 때까지 감시 고리(_watch_after_failure — 파일·남은 메모리, wake를 HOLD_CHECK_S까지 기다림)만 이어 감. 그 감시가 예상 못 한
+stop()일 때까지 감시 고리(_watch_after_failure — 남은 메모리·파일; 바퀴 사이는 보관이 put을 받는 동안 읽는 중이면 FILL_POLL_S·쉬는
+때면 IDLE_FILL_DELAY_S, 안전장치로 멈춘 보관이면 HOLD_CHECK_S — 재생 리더가 넣어 24장 늘어난 것을 실패 뒤에도 제때 보게)만 이어 감. 그 감시가 예상 못 한
 예외를 만나면 stderr에 `[H.264 메모리] 실패한 채움기의 감시에서 예상 못 한 오류가 나 쥔 프레임을 놓음 — <이름>` + 트레이스백,
 store.stop_by_guard() + store.clear()(확인하지 못한 채 쥐지 않음), 고리는 이어 감. 채움 스레드를 띄우지 못하면(start — 감시할 스레드가
 없음) 실패 기록 + store.stop_by_guard() + store.clear().
@@ -277,25 +278,36 @@ class CacheFiller:
                 raise FillFailure(self._outcome_reason(outcome, value, session, timeout))
 
     def _watch_after_failure(self):
-        """(스레드 — 채움이 실패로 끝난 뒤) 다시 채우지 않고 감시 고리만: 멈춤·보관 닫힘을 봄(_check) → 쥔 프레임 감시(_watch — 파일·남은
-        메모리) → store.wake를 HOLD_CHECK_S까지 기다림(깨어난 직후 clear) — 보관이 닫히거나 stop()이면 끝. 실패해도 보관은 열린 채 쥔 프레임을
-        내주고 재생 리더의 put도 받으므로 남은 메모리를 볼 스레드가 있어야 함(스펙 §5.3 '보관이 비어 있지 않은 동안'). 상태는 failed 그대로.
-        감시 한 바퀴가 예상 못 한 예외를 내면 삼키지 않고 기록(stderr, 트레이스백) + 확인하지 못한 채 쥐지 않음(_release_unwatched —
-        안전장치로 멈춤 + 보관 비움; 비운 보관은 그 뒤 볼 것이 없어 같은 기록을 되풀이하지 않음), 고리는 이어 감(메뉴의 rearm 뒤에도 봄).
-        고리 자체가 죽으면(여기서도 막지 못한 예외) 같은 뒤처리 뒤 끝. 예외를 내지 않음."""
+        """(스레드 — 채움이 실패로 끝난 뒤) 다시 채우지 않고 감시 고리만: 멈춤·보관 닫힘을 봄(_check) → 쥔 프레임 감시(_watch — 남은
+        메모리·파일) → store.wake를 기다림(_failed_watch_wait — 깨어난 직후 clear) — 보관이 닫히거나 stop()이면 끝. 실패해도 보관은 열린 채
+        쥔 프레임을 내주고 재생 리더의 put도 받으므로 남은 메모리를 볼 스레드가 있어야 함(스펙 §5.3 '보관이 비어 있지 않은 동안'). 상태는
+        failed 그대로. 감시 한 바퀴가 예상 못 한 예외를 내면 삼키지 않고 기록(stderr, 트레이스백) + 확인하지 못한 채 쥐지 않음
+        (_release_unwatched — 안전장치로 멈춤 + 보관 비움; 비운 보관은 그 뒤 볼 것이 없어 같은 기록을 되풀이하지 않음), 고리는 이어 감
+        (메뉴의 rearm 뒤에도 봄). 고리 자체가 죽으면(여기서도 막지 못한 예외) 같은 뒤처리 뒤 끝. 예외를 내지 않음."""
         try:
             while True:
                 self._check()
+                wait = HOLD_CHECK_S
                 try:
                     self._watch()
+                    wait = self._failed_watch_wait()
                 except BaseException:
                     self._watch_broke(_format_exc())
-                self.store.wake.wait(HOLD_CHECK_S)
+                self.store.wake.wait(wait)
                 self.store.wake.clear()
         except _Stopped:
             return
         except BaseException:  # 감시 고리까지 죽음 — 볼 스레드가 없는 채 쥐지 않음
             self._watch_broke(_format_exc())
+
+    def _failed_watch_wait(self):
+        """실패 뒤 감시 고리가 다음 바퀴까지 기다릴 초. 안전장치로 멈춘 보관은 put을 받지 않으므로 HOLD_CHECK_S(시각으로만 봄 — 다 채운
+        채움기의 _hold와 같음). 그 밖에는 재생 리더가 계속 넣을 수 있으므로 장수가 늘어난 것을 제때 보게(I-2 — _watch_held의 '24장 늘면
+        곧바로'는 바퀴가 돌아야 봄): 읽는 중(쉬는 때가 아님)이면 FILL_POLL_S(_wait_ready의 바퀴와 같은 간격), 쉬는 때면 IDLE_FILL_DELAY_S
+        (읽기가 다시 시작돼도 그 안에 알아챔 — 실패한 파일을 열어 둔 채 쉬는 동안 초당 몇 번만 깸). 바퀴는 장수만 읽음(psutil은 그 규칙대로)."""
+        if self.store.guard_stopped:
+            return HOLD_CHECK_S
+        return max(IDLE_FILL_DELAY_S, FILL_POLL_S) if self._idle() else FILL_POLL_S
 
     def _watch_broke(self, trace):
         """실패 뒤의 감시가 예상 못 한 예외를 만남: 쥔 프레임을 놓고 put을 막은 뒤(_release_unwatched) 기록(stderr) + 트레이스백. 예외를 내지 않음."""
