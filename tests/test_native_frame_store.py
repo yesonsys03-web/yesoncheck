@@ -1,0 +1,254 @@
+"""native_frame_store 시험 — 보관(번호 → 네이티브 프레임, 손잡이째)과 프로세스 몫 장부. 세 플랫폼에서 돈다(가짜 프레임·바꿔 끼운 설정).
+
+시간에 기대지 않는다: 스레드 안전은 잠금 상태·이벤트로 단언."""
+
+import gc
+import weakref
+
+import numpy as np
+import pytest
+
+from yesoncheck import frame_cache_budget, mac_h264_cache, native_frame_store
+from yesoncheck.frame_handles import NativeHandle, wrap_native
+from yesoncheck.h264_cache_rules import window_for
+from yesoncheck.native_frame_store import REGISTRY, NativeFrameStore
+
+MB = 1 << 20
+GIB = 1 << 30
+RAM = 128 * GIB
+COUNT = 540
+
+
+class Tracker:
+    """keepalive 대역 — 죽을 때 on_del을 부른다(없으면 아무 일 없음)."""
+
+    def __init__(self, on_del=None):
+        self.on_del = on_del
+
+    def __del__(self):
+        if self.on_del is not None:
+            self.on_del()
+
+
+def make_frame(n, keepalive=None):
+    handle = NativeHandle(iosurface=1, width=4, height=2, index=n, keepalive=keepalive or Tracker())
+    return wrap_native(np.zeros((2, 16), np.uint8), handle)
+
+
+@pytest.fixture(autouse=True)
+def fixed_memory(monkeypatch):
+    monkeypatch.setattr(frame_cache_budget, "memory_snapshot", lambda: (RAM, 100 * GIB))
+
+
+def set_cap(monkeypatch, cap, stores=1):
+    """장부의 한도를 '보관마다 cap장(1MB 프레임)'이 되게 — 약간의 여유(MB의 절반)로 내림 오차를 피함."""
+    limit = (cap * stores * MB) + MB // 2
+    monkeypatch.setattr(mac_h264_cache, "effective", lambda env=None: (limit * 100 / RAM, "시험"))
+
+
+def new_store(cap=None, pos=0, count=COUNT, frame_bytes=MB):
+    store = NativeFrameStore(frame_bytes, count, "시험")
+    store.note_position(pos)
+    if cap is not None:
+        store.set_share(cap * frame_bytes + frame_bytes // 2)
+    return store
+
+
+def fill(store, indices):
+    for n in indices:
+        assert store.put(n, make_frame(n)), n
+
+
+def test_put_get_same_object_and_window_gate():
+    store = new_store(cap=100, pos=300)  # 창 225..325
+    assert store.window == window_for(300, COUNT, 100)
+    frame = make_frame(300)
+    assert store.put(300, frame) is True
+    assert store.get(300) is frame and store.has(300) and len(store) == 1
+    assert store.put(224, make_frame(224)) is False and store.put(325, make_frame(325)) is False
+    assert store.get(224) is None and not store.has(325)
+    assert store.put(300, make_frame(300)) is False and store.get(300) is frame  # 이미 있음
+    assert store.held_bytes() == MB and store.indices() == [300]
+
+
+def test_capacity_never_exceeded():
+    store = new_store(cap=5, pos=10, count=20)
+    accepted = [n for n in range(20) if store.put(n, make_frame(n))]
+    assert len(store) == store.capacity == 5 and accepted == store.indices()
+    assert all(store.window.start <= n < store.window.end for n in accepted)
+
+
+def test_put_after_close_is_refused():
+    store = new_store(cap=10, pos=5, count=20)
+    store.close()
+    assert store.closed and store.put(5, make_frame(5)) is False and len(store) == 0
+    store.close()  # 여러 번 불러도 됨
+
+
+def test_close_drops_all_handles():
+    refs = []
+    store = new_store(cap=10, pos=5, count=20)
+    for n in range(5):
+        keep = Tracker()
+        refs.append(weakref.ref(keep))
+        store.put(n, make_frame(n, keep))
+        del keep
+    assert all(r() is not None for r in refs)
+    store.close()
+    assert all(r() is None for r in refs)
+
+
+def test_handles_released_outside_store_lock():
+    store = new_store(cap=100, pos=300)
+    seen = []
+    store_ref = []
+    for n in range(280, 320):
+        store.put(n, make_frame(n, Tracker(lambda: seen.append(store_ref[0]._lock.locked()))))
+    store_ref.append(store)
+    store.set_share(10 * MB + MB // 2)  # 줄여서 창 밖을 놓음
+    assert len(seen) > 0
+    store.release_farthest(2)
+    store.rewindow_if_needed()
+    store.clear()
+    store.close()
+    assert len(seen) == 40 and not any(seen)
+
+
+def test_set_share_shrink_evicts_outside_new_window_far_first():
+    store = new_store(cap=100, pos=300)
+    assert store.window == (225, 325)
+    fill(store, range(225, 325))
+    dropped = store.set_share(50 * MB + MB // 2)
+    assert dropped == 50 and store.capacity == 50
+    new_window = window_for(300, COUNT, 50)
+    assert store.window == new_window
+    assert store.indices() == list(range(new_window.start, new_window.end))
+
+
+def test_set_share_grow_sets_wake():
+    store = new_store(cap=50, pos=300)
+    store.wake.clear()
+    assert store.set_share(100 * MB + MB // 2) == 0
+    assert store.capacity == 100 and store.wake.is_set()
+
+
+def test_rewindow_drops_outside():
+    store = new_store(cap=100, pos=300)
+    fill(store, range(225, 325))
+    assert store.rewindow_if_needed() is False  # 뒤쪽 여유가 충분
+    store.note_position(240)  # 뒤쪽 여유 15 < 25
+    store.wake.clear()
+    assert store.rewindow_if_needed() is True
+    assert store.window == window_for(240, COUNT, 100)
+    assert store.indices() == list(range(225, 265)) and store.wake.is_set()
+
+
+def test_release_farthest_order():
+    store = new_store(cap=200, pos=100, count=200)
+    fill(store, [10, 90, 110, 130])
+    assert store.release_farthest(2) == 2
+    assert store.indices() == [90, 110]  # 130(앞쪽 3배 → 90)과 10(뒤쪽 90)이 빠짐
+    assert store.release_farthest(10) == 2 and len(store) == 0
+
+
+def test_guard_flag_and_rearm_set_wake():
+    store = new_store(cap=10, pos=5, count=20)
+    assert store.guard_stopped is False
+    store.wake.clear()
+    store.stop_by_guard()
+    assert store.guard_stopped is True and store.wake.is_set()
+    store.wake.clear()
+    store.rearm()
+    assert store.guard_stopped is False and store.wake.is_set()
+
+
+def test_store_threads_safe_basic():
+    """여러 스레드가 put·get·release_farthest·set_share를 섞어 불러도 장수가 몫을 넘지 않고 예외가 없다."""
+    import threading
+
+    store = new_store(cap=50, pos=100, count=200)
+    errors = []
+
+    def worker(offset):
+        try:
+            for i in range(300):
+                n = (offset + i) % 200
+                store.put(n, make_frame(n))
+                store.get(n)
+                store.note_position(n)
+                store.rewindow_if_needed()
+                if i % 7 == 0:
+                    store.release_farthest(2)
+                if i % 11 == 0:
+                    store.set_share((20 + i % 40) * MB + MB // 2)
+                assert len(store) <= store.capacity
+        except BaseException as exc:  # noqa: BLE001 - 시험: 어떤 예외든 모아 보임
+            errors.append(exc)
+
+    threads = [threading.Thread(target=worker, args=(k * 37,)) for k in range(4)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert errors == []
+
+
+def test_registry_divides_limit_by_live_stores(monkeypatch):
+    set_cap(monkeypatch, 100)
+    a = new_store(pos=300)
+    REGISTRY.register(a)
+    assert REGISTRY.live() == 1 and a.capacity == 100  # 하나면 한도 전체
+    b = new_store(pos=300)
+    REGISTRY.register(b)
+    assert REGISTRY.live() == 2 and a.capacity == 50 and b.capacity == 50  # 둘이면 반
+
+
+def test_registry_reshares_when_a_store_closes(monkeypatch):
+    set_cap(monkeypatch, 100)
+    a, b = new_store(pos=300), new_store(pos=300)
+    REGISTRY.register(a)
+    REGISTRY.register(b)
+    assert a.capacity == b.capacity == 50
+    a.wake.clear()
+    b.close()
+    assert REGISTRY.live() == 1 and a.capacity == 100 and a.wake.is_set()
+
+
+def test_registry_forgets_garbage_collected_store(monkeypatch):
+    set_cap(monkeypatch, 100)
+    a = new_store(pos=300)
+    REGISTRY.register(a)
+    ghost = new_store(pos=300)
+    REGISTRY.register(ghost)
+    assert REGISTRY.live() == 2 and a.capacity == 50
+    del ghost
+    gc.collect()
+    REGISTRY.refresh()
+    assert REGISTRY.live() == 1 and a.capacity == 100
+
+
+def test_refresh_follows_menu_percent(h264_cache_auto):
+    gib = GIB
+    mac_h264_cache.set_preferred(20, mac_h264_cache.SOURCE_PREFS)  # 한도 25.6GiB → 1GiB 프레임 25장
+    store = new_store(pos=50, count=100, frame_bytes=gib)
+    REGISTRY.register(store)
+    assert store.capacity == 25
+    fill(store, range(store.window.start, store.window.end))
+    mac_h264_cache.set_preferred(10, mac_h264_cache.SOURCE_PREFS)
+    REGISTRY.refresh()
+    assert store.capacity == 12
+    new_window = window_for(50, 100, 12)
+    assert store.indices() == list(range(new_window.start, new_window.end))
+
+
+def test_off_means_zero_share(monkeypatch):
+    monkeypatch.setattr(mac_h264_cache, "effective", lambda env=None: (0, "시험"))
+    store = new_store(pos=5, count=20)
+    REGISTRY.register(store)
+    assert store.share == 0 and store.capacity == 0 and store.put(5, make_frame(5)) is False
+
+
+def test_module_has_no_qt_or_native_imports():
+    source = open(native_frame_store.__file__, encoding="utf-8").read()
+    for name in ("PyQt5", "objc", "mac_native_source", "AVFoundation"):
+        assert f"import {name}" not in source and f"from {name}" not in source and f"yesoncheck.{name}" not in source

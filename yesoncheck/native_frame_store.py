@@ -1,0 +1,221 @@
+"""(Mac) 4K H.264 메모리 캐시의 보관과 몫 장부 — 번호 → 네이티브 프레임(손잡이째)을 몫 안에서 쥐고, 프로세스의 몫을 살아 있는 보관 수로 나눈다.
+Qt·PyObjC·mac_native_source 없음 — 세 플랫폼에서 import·시험(순수 파이썬, 여러 스레드가 함께 씀).
+
+스레드 규칙:
+- NativeFrameStore의 모든 메서드는 어느 스레드에서나 안전하다(자기 threading.Lock). 쓰는 쪽: GUI 스레드의 read()가 get·note_position,
+  채움 스레드가 put·has·rewindow_if_needed, 메뉴·다른 캡처의 열고 닫음이 장부의 refresh를 거쳐 set_share.
+- 손잡이(프레임)는 보관의 잠금 안에서 놓지 않는다: 놓을 프레임을 목록으로 꺼내 잠금을 푼 뒤에 버린다 — 손잡이가 죽을 때 도는 해제 코드
+  (읽기 잠금 풀기 등)가 보관의 잠금 안에서 돌지 않게.
+- 잠금 차례는 장부 → 보관(반대 없음): 장부의 refresh·register·unregister가 장부 잠금을 쥔 채 보관의 set_share를 부르고, 보관은 장부를
+  부를 때(close의 unregister) 자기 잠금을 이미 푼 뒤다.
+
+wake 계약: 몫·창이 바뀌거나 닫히거나 안전장치 표지가 바뀌면 보관이 wake.set()만 한다. 기다리던 쪽(채움기)이 깨어난 직후 wake.clear()를
+부른다 — 보관은 clear하지 않는다.
+
+guard_stopped: 남은 메모리 안전장치가 채움을 멈췄다는 표지(stop_by_guard) — 저절로는 풀리지 않고 rearm()(메뉴에서 비율을 고를 때)만 푼다.
+"""
+import threading
+import weakref
+
+from yesoncheck import frame_cache_budget, h264_cache_rules, mac_h264_cache
+
+
+class NativeFrameStore:
+    """한 캡처의 프레임 보관. 몫(share)이 정하는 장수(capacity)만큼, pos 둘레의 창(window) 안 번호만 쥔다."""
+
+    def __init__(self, frame_bytes, count, name):
+        self.frame_bytes = frame_bytes
+        self.count = count
+        self.name = name
+        self.wake = threading.Event()
+        self._lock = threading.Lock()
+        self._frames = {}
+        self._position = 0
+        self._share = 0
+        self._capacity = 0
+        self._window = h264_cache_rules.Window(0, 0)
+        self._closed = False
+        self._guard_stopped = False
+
+    # --- 읽기 ---
+    @property
+    def position(self):
+        with self._lock:
+            return self._position
+
+    @property
+    def window(self):
+        with self._lock:
+            return self._window
+
+    @property
+    def share(self):
+        with self._lock:
+            return self._share
+
+    @property
+    def capacity(self):
+        with self._lock:
+            return self._capacity
+
+    @property
+    def closed(self):
+        with self._lock:
+            return self._closed
+
+    @property
+    def guard_stopped(self):
+        with self._lock:
+            return self._guard_stopped
+
+    def get(self, n):
+        with self._lock:
+            return self._frames.get(n)
+
+    def has(self, n):
+        with self._lock:
+            return n in self._frames
+
+    def __len__(self):
+        with self._lock:
+            return len(self._frames)
+
+    def held_bytes(self):
+        with self._lock:
+            return len(self._frames) * self.frame_bytes
+
+    def indices(self):
+        with self._lock:
+            return sorted(self._frames)
+
+    # --- 넣기·위치 ---
+    def put(self, n, frame):
+        """넣었으면 True. 닫힘·창 밖·이미 있음·장수가 capacity면 False(넣지 않음). 같은 객체를 그대로 쥔다(복사 없음)."""
+        with self._lock:
+            if self._closed or not self._window.start <= n < self._window.end:
+                return False
+            if n in self._frames or len(self._frames) >= self._capacity:
+                return False
+            self._frames[n] = frame
+            return True
+
+    def note_position(self, n):
+        with self._lock:
+            self._position = n
+
+    # --- 안전장치 표지 ---
+    def stop_by_guard(self):
+        with self._lock:
+            self._guard_stopped = True
+        self.wake.set()
+
+    def rearm(self):
+        with self._lock:
+            self._guard_stopped = False
+        self.wake.set()
+
+    # --- 몫·창 ---
+    def _drop_outside_locked(self):
+        """창 밖 프레임을 사전에서 빼 목록으로 돌려준다(놓는 것은 잠금 밖에서 — 부른 쪽이 목록을 버림)."""
+        outside = [n for n in self._frames if not self._window.start <= n < self._window.end]
+        return [self._frames.pop(n) for n in outside]
+
+    def set_share(self, share):
+        """몫을 바꾸고 capacity·창을 다시 잡아 창 밖을 놓는다. 놓은 장수(늘었으면 0). 창·capacity가 바뀌면 wake.set()."""
+        with self._lock:
+            old = (self._capacity, self._window)
+            self._share = share
+            self._capacity = h264_cache_rules.capacity(share, self.frame_bytes)
+            self._window = h264_cache_rules.window_for(self._position, self.count, self._capacity)
+            dropped = self._drop_outside_locked()
+            changed = old != (self._capacity, self._window)
+        released = len(dropped)
+        del dropped  # 잠금 밖에서 손잡이가 놓임
+        if changed:
+            self.wake.set()
+        return released
+
+    def rewindow_if_needed(self):
+        """needs_new_window면 지금 position으로 창을 다시 잡고 창 밖을 놓는다. 창이 실제로 바뀌었으면 True."""
+        with self._lock:
+            if self._closed or not h264_cache_rules.needs_new_window(self._position, self._window, self.count):
+                return False
+            window = h264_cache_rules.window_for(self._position, self.count, self._capacity)
+            if window == self._window:
+                return False
+            self._window = window
+            dropped = self._drop_outside_locked()
+        del dropped
+        self.wake.set()
+        return True
+
+    def release_farthest(self, k):
+        """farthest_first 차례로 k장 놓는다. 놓은 장수."""
+        with self._lock:
+            order = h264_cache_rules.farthest_first(self._frames, self._position)[:max(k, 0)]
+            dropped = [self._frames.pop(n) for n in order]
+        released = len(dropped)
+        del dropped
+        return released
+
+    # --- 비우기·닫기 ---
+    def clear(self):
+        """비우기만(번호가 어긋났을 때 — 닫지 않음)."""
+        with self._lock:
+            dropped = list(self._frames.values())
+            self._frames.clear()
+        del dropped
+
+    def close(self):
+        """비우고 닫는다(여러 번 불러도 됨). 장부에서 빠지고 남은 보관이 몫을 다시 받는다."""
+        with self._lock:
+            self._closed = True
+            dropped = list(self._frames.values())
+            self._frames.clear()
+        del dropped
+        self.wake.set()
+        REGISTRY.unregister(self)
+
+
+class ShareRegistry:
+    """프로세스의 몫 장부 — 살아 있는(닫히지 않은) 보관마다 한도 ÷ 수를 몫으로 준다(창마다 따로 셈). 보관은 약한 참조로만 쥔다."""
+
+    def __init__(self):
+        self._lock = threading.RLock()
+        self._stores = weakref.WeakSet()
+
+    def _alive(self):
+        return [s for s in list(self._stores) if not s.closed]
+
+    def limit(self):
+        """지금 한도(바이트) — 메뉴 비율과 물리 RAM을 부를 때마다 읽는다."""
+        return h264_cache_rules.limit_bytes(mac_h264_cache.effective()[0], frame_cache_budget.memory_snapshot()[0])
+
+    def live(self):
+        with self._lock:
+            return len(self._alive())
+
+    def register(self, store):
+        with self._lock:
+            self._stores.add(store)
+            self.refresh()
+
+    def unregister(self, store):
+        with self._lock:
+            self._stores.discard(store)
+            self.refresh()
+
+    def refresh(self):
+        """한도를 다시 읽고 살아 있는 보관마다 몫을 다시 준다."""
+        with self._lock:
+            stores = self._alive()
+            share = h264_cache_rules.share_bytes(self.limit(), len(stores))
+            for store in stores:
+                store.set_share(share)
+
+    def reset_for_tests(self):
+        with self._lock:
+            self._stores = weakref.WeakSet()
+
+
+REGISTRY = ShareRegistry()

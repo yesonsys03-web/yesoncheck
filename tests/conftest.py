@@ -252,9 +252,10 @@ def _fresh_fast_seek_state():
 @pytest.fixture(autouse=True)
 def _fresh_h264_cache_state():
     """4K H.264 메모리의 프로세스 캐시(app.load_h264_cache·메뉴가 바꿈)를 시험 앞뒤로 처음으로 — 다른 시험에 남지 않게."""
-    from yesoncheck import mac_h264_cache
+    from yesoncheck import mac_h264_cache, native_frame_store
 
     mac_h264_cache.set_preferred(mac_h264_cache.DEFAULT_PERCENT, mac_h264_cache.SOURCE_DEFAULT)
+    native_frame_store.REGISTRY.reset_for_tests()  # 몫 장부(프로세스에 하나)에 앞 시험의 보관이 남지 않게
     yield
     mac_h264_cache.set_preferred(mac_h264_cache.DEFAULT_PERCENT, mac_h264_cache.SOURCE_DEFAULT)
 
