@@ -524,3 +524,146 @@ def test_closing_b_doubles_a_share_without_player_hook(h264_cache_auto, h264_cli
     assert player.cap_b is None and b.memory_cache is None and b_store.closed
     assert REGISTRY.live() == 1 and a.memory_cache is a_store and a_store.share == limit == 2 * (limit // 2)
     assert windows == [] and dialogs.criticals == []
+
+
+# ---------------------------------------------------------------- 메모리에 올라간 구간을 보이는 얇은 줄 (Task 11 — 사용자 요청 2026-12-08)
+
+def cache_bar_children(player):
+    from yesoncheck.cache_bar import CacheBar
+
+    return player.positionScroll.findChildren(CacheBar)
+
+
+@pytest.mark.parametrize("platform", ["win32", "linux"])
+def test_cache_bar_exists_only_on_mac(make_player, monkeypatch, platform):
+    """macOS가 아니면 줄도 타이머도 없음 — h264_cache_bar·그 타이머는 None, 슬라이더 자식에 CacheBar가 없음. 틱·깨우기·테마는 할 일 없음."""
+    with monkeypatch.context() as m:
+        m.setattr(sys, "platform", platform)
+        player = make_player()
+        assert player.h264_cache_bar is None and player._h264_cache_bar_timer is None
+        assert cache_bar_children(player) == []
+        player._h264_cache_bar_wake()
+        player._h264_cache_bar_tick()
+        player.set_light_theme()
+        player.set_dark_theme()
+        assert player.h264_cache_bar is None and cache_bar_children(player) == []
+
+
+@mac_only
+def test_cache_bar_exists_on_mac_as_hidden_slider_child(make_player):
+    """macOS면 메인 슬라이더(positionScroll)의 자식으로 하나 — 보관이 없으니 숨김, 타이머는 멈춤, 테마를 따름. 레이아웃은 그대로(자식 위젯)."""
+    player = make_player()
+    bar = player.h264_cache_bar
+    assert cache_bar_children(player) == [bar] and bar.parent() is player.positionScroll
+    assert bar.isHidden() and not player._h264_cache_bar_timer.isActive()
+    assert player._h264_cache_bar_timer.interval() == player_h264_cache_module().CACHE_BAR_TICK_MS == 250
+    assert player.positionScroll.layout() is None
+    player.set_light_theme()
+    assert bar.dark is False
+    player.set_dark_theme()
+    assert bar.dark is True
+
+
+def player_h264_cache_module():
+    from yesoncheck import player_h264_cache
+
+    return player_h264_cache
+
+
+@mac_only
+def test_cache_bar_shows_store_ranges_of_a(h264_cache_auto, cache_world, qapp):
+    """A의 진짜 보관에 프레임을 넣고 틱 → 줄의 구간 = 보관의 구간(ranges), 장수 = 보관의 count, 보임. 바뀌면 다음 틱이 따라감."""
+    player, log = cache_world.player, cache_world.log
+    a = cache_world.open("A", "a")
+    wait_until(lambda: starts(log) == ["a"])
+    store = a.memory_cache
+    for n in (0, 1, 2, 3, 10, 11):
+        assert store.put(n, a.frames[n])
+    player._h264_cache_bar_tick()
+    bar = player.h264_cache_bar
+    assert bar.ranges == store.ranges() == [(0, 4), (10, 12)] and bar.count == store.count == COUNT
+    assert not bar.isHidden()
+    assert store.put(4, a.frames[4])
+    player._h264_cache_bar_tick()
+    assert bar.ranges == [(0, 5), (10, 12)]
+
+
+@mac_only
+def test_cache_bar_hides_when_cache_off_or_capture_replaced(h264_cache_auto, cache_world, qapp):
+    """메뉴로 끄면(보관 닫힘) 줄이 숨고 타이머가 멈춤. 다시 켜면 다시 따라감. A를 다른 파일로 바꾸면(옛 보관 닫힘) 숨고, 새 보관이
+    붙으면 새 보관의 구간."""
+    player, log = cache_world.player, cache_world.log
+    a = cache_world.open("A", "a")
+    wait_until(lambda: starts(log) == ["a"])
+    assert a.memory_cache.put(0, a.frames[0])
+    player._h264_cache_bar_tick()
+    bar, timer = player.h264_cache_bar, player._h264_cache_bar_timer
+    assert not bar.isHidden() and timer.isActive()
+
+    player.set_h264_cache(0)
+    assert a.memory_cache is None and bar.isHidden() and not timer.isActive()
+
+    player.set_h264_cache(20)
+    assert a.memory_cache is not None and timer.isActive()
+    assert a.memory_cache.put(5, a.frames[5])
+    player._h264_cache_bar_tick()
+    assert bar.ranges == [(5, 6)] and not bar.isHidden()
+
+    log.clear()
+    old_store = a.memory_cache
+    b = cache_world.open("A", "a2")  # 옛 A 놓음 — 보관 닫힘
+    assert old_store.closed
+    player._h264_cache_bar_tick()
+    assert bar.isHidden() and not timer.isActive()
+    wait_until(lambda: starts(log) == ["a2"])
+    assert timer.isActive()
+    assert b.memory_cache.put(7, b.frames[7])
+    player._h264_cache_bar_tick()
+    assert bar.ranges == [(7, 8)] and not bar.isHidden()
+
+
+@mac_only
+def test_cache_bar_timer_runs_only_with_live_store(h264_cache_auto, cache_world, qapp):
+    """타이머는 A에 살아 있는 보관이 있을 때만 — 끔(0)으로 열면 멈춘 채, 붙인 뒤 돎, 보관을 닫으면 다음 틱에서 스스로 멈춤.
+    창을 닫으면 멈춤."""
+    player, log = cache_world.player, cache_world.log
+    timer = player._h264_cache_bar_timer
+    mac_h264_cache.set_preferred(0, mac_h264_cache.SOURCE_PREFS)
+    cache_world.open("A", "off")
+    pump(qapp)
+    assert starts(log) == [] and not timer.isActive()
+    mac_h264_cache.set_preferred(20, mac_h264_cache.SOURCE_PREFS)
+    a = cache_world.open("A", "on")
+    assert not timer.isActive()  # 붙이기는 Qt 차례 — 아직 보관 없음
+    wait_until(lambda: starts(log) == ["on"])
+    assert timer.isActive()
+    a.memory_cache.close()  # 보관만 닫힘(플레이어를 거치지 않음)
+    wait_until(lambda: not timer.isActive())  # 진짜 타이머의 틱이 스스로 멈춤
+    assert player.h264_cache_bar.isHidden()
+    player._h264_cache_bar_wake()  # 살아 있는 보관이 없으면 깨워도 돌지 않음
+    assert not timer.isActive()
+
+    a.memory_cache = None
+    a.start_memory_cache()
+    player._h264_cache_bar_wake()
+    assert timer.isActive()
+    player.close()
+    assert not timer.isActive()
+
+
+@mac_only
+def test_cache_bar_ignores_b_store(h264_cache_auto, cache_world, qapp):
+    """줄은 메인 슬라이더 = A의 시간줄이라 A의 보관만 — A에 보관이 없고 B에만 있으면 숨김·타이머 멈춤, B의 구간은 그리지 않음."""
+    player, log = cache_world.player, cache_world.log
+    a = cache_world.open("A", "a")
+    b = cache_world.open("B", "b")
+    wait_until(lambda: sorted(starts(log)) == ["a", "b"])
+    for n in range(6):
+        assert b.memory_cache.put(n, b.frames[n])
+    player._h264_cache_bar_tick()
+    assert player.h264_cache_bar.ranges == [] and player.h264_cache_bar.isHidden()  # A의 보관은 비어 있음
+    a.stop_memory_cache()
+    player._h264_cache_bar_tick()
+    assert player.h264_cache_bar.isHidden() and not player._h264_cache_bar_timer.isActive()
+    player._h264_cache_bar_wake()  # B의 보관만 살아 있음 — 돌지 않음
+    assert not player._h264_cache_bar_timer.isActive()

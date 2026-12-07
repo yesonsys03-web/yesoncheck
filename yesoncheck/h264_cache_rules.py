@@ -15,6 +15,7 @@
 - 보관에서 내줄지(serve_from_store): 리더가 바로 그 번호에 서 있으면 리더가 먼저(보관이 파일 끝까지 이어질 때만 보관) —
   보관에서 내주고 리더를 보관 끝으로 다시 세우는 재시작을 흔한 흐름(멈췄다 다시 재생·연 직후 재생)에 넣지 않게.
 - 옮겨 둘 자리(park_at): 보관에서 내줄 때 리더를 보관 끝으로 — 끝까지 다 있거나 리더가 이미 그 구간 안이면 그대로.
+- 줄에 보일 구간(held_ranges): 쥔 번호를 이어진 구간으로 묶음 — 화면의 얇은 줄(cache_bar)이 구간마다 한 번만 칠하게.
 - 메뉴 숫자: 스펙 표와 맞추려고 장당 33.2MB·24fps로 셈(정확한 33,177,600B면 20%가 35초가 되어 표와 어긋남).
 
 모든 상수는 부를 때마다 모듈 값으로 읽는다(기본 인자로 굳히지 않음 — 시험이 바꿔 끼움).
@@ -169,3 +170,15 @@ def menu_numbers(percent: int, ram_total: int) -> tuple:
     """메뉴 글에 쓰는 (GB, 초) — 장당·초당 값은 표시용 상수."""
     limit = limit_bytes(percent, ram_total)
     return (round(limit / 1e9), round(limit / LABEL_FRAME_BYTES / LABEL_FPS))
+
+
+def held_ranges(indices: Iterable[int]) -> list:
+    """번호 모음(차례 없음·겹쳐도 됨) → 이어진 구간 (start, end — end 미포함)의 정렬된 목록. 빈 모음은 [].
+    화면의 얇은 줄(cache_bar)이 칠할 구간 — 줄은 번호마다가 아니라 구간마다 그린다(4K 보관이 수백 장이어도 그리기는 구간 수만큼)."""
+    ranges = []
+    for n in sorted(set(indices)):
+        if ranges and ranges[-1][1] == n:
+            ranges[-1][1] = n + 1
+        else:
+            ranges.append([n, n + 1])
+    return [(start, end) for start, end in ranges]

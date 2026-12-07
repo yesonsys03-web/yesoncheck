@@ -100,6 +100,15 @@ class NativeFrameStore:
         with self._lock:
             return sorted(self._frames)
 
+    def ranges(self):
+        """지금 쥔 번호의 이어진 구간 [(start, end — 미포함)] (h264_cache_rules.held_ranges), 닫힌 보관은 []. 잠금은 한 번 — 안에서는 번호만
+        베끼고 묶기는 밖에서(GUI 스레드의 줄 틱이 부름 — 채움 스레드의 put을 오래 막지 않게)."""
+        with self._lock:
+            if self._closed:
+                return []
+            indices = list(self._frames)
+        return h264_cache_rules.held_ranges(indices)
+
     def frontier(self, n):
         """보관 끝 — n 다음으로 보관에 없는 첫 번호(n 자신은 보지 않음), 파일 끝(count)에서 멈춤. 한 잠금 안에서 훑는다
         (h264_cache_rules.frontier_of와 같은 값 — read마다 부르므로 has를 장수만큼 부르지 않게)."""

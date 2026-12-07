@@ -459,3 +459,15 @@ def test_without_dispose_frames_are_released_in_place_as_before():
     assert len(living(refs)) == 90
     store.close()
     assert living(refs) == []
+
+
+def test_ranges_reports_held_runs_and_empty_when_closed():
+    """ranges() — 지금 쥔 번호의 이어진 구간(h264_cache_rules.held_ranges와 같은 모양), 비었으면 [], 닫힌 보관은 []."""
+    store = new_store(cap=100, pos=300)
+    assert store.ranges() == []
+    fill(store, [240, 241, 242, 250, 251, 299, 300])
+    assert store.ranges() == [(240, 243), (250, 252), (299, 301)]
+    store.release_farthest(3)  # 먼 것부터 — 240·241·242
+    assert store.ranges() == [(250, 252), (299, 301)]
+    store.close()
+    assert store.ranges() == []

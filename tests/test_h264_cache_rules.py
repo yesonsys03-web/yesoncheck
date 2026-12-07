@@ -145,3 +145,13 @@ def test_park_at_takes_scanned_frontier_and_matches_park_target():
         for stream in (0, 15, 21, 50, 51, 300):
             for count in (50, 51, 540):
                 assert rules.park_at(n, stream, count, rules.frontier_of(n, count, have)) == park_target(n, stream, count, have)
+
+
+def test_held_ranges_groups_consecutive_indices():
+    """번호 모음(차례 없음) → 이어진 구간 (start, end — end 미포함)의 정렬된 목록. 빈 모음은 []. 같은 번호·목록·제너레이터도 받음."""
+    assert rules.held_ranges({5, 6, 7, 10, 0, 1}) == [(0, 2), (5, 8), (10, 11)]
+    assert rules.held_ranges(set()) == []
+    assert rules.held_ranges([]) == []
+    assert rules.held_ranges([3]) == [(3, 4)]
+    assert rules.held_ranges(iter([9, 8, 7, 7, 2])) == [(2, 3), (7, 10)]
+    assert rules.held_ranges(range(0, 540)) == [(0, 540)]

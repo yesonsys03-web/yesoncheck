@@ -18,6 +18,15 @@
   건드려 옛 파일의 채움기를 0.3초 쉬게(끝 검토 I-5 — 채우는 도중 ↑↓로 넘길 때 ffprobe·새 캡처 열기와 채움 디코드가 겹치지 않게; 네이티브
   캡처를 여는 구간 자체는 그 생성자가 시계를 올려 둠). 보관이 없으면 아무것도 안 함.
 
+- create_overlay_controls·_init_hover_thumbs 뒤(슬라이더가 창 안에 들어간 뒤): _init_h264_cache_bar — macOS에서만 메인 슬라이더 위의 얇은 줄
+  (cache_bar.CacheBar — A의 보관에 올라간 구간, 2026-12-08 사용자 요청)과 그 타이머(CACHE_BAR_TICK_MS). 그 밖은 h264_cache_bar = None·타이머 None.
+- set_dark_theme·set_light_theme: _h264_cache_bar_theme (줄 색이 테마를 따름), _release_resources_on_close: _h264_cache_bar_stop.
+
+줄의 틱(_h264_cache_bar_tick)은 cap_a의 살아 있는 보관만 봄(메인 슬라이더 = A의 시간줄 — B의 보관·오버레이 슬라이더는 그리지 않음): 보관이 있으면
+store.ranges() 한 번(잠금 한 번)을 줄에 넘기고(줄은 같은 값이면 다시 그리지 않음), 없으면 숨기고 타이머를 멈춤. 타이머는 살아 있는 보관이 있을 때만
+돎 — 붙일 때(_h264_cache_start)·메뉴로 켤 때(set_h264_cache) _h264_cache_bar_wake가 바로 한 번 틱하고 보관이 있으면 시작, 틱에서 보관이 없으면
+스스로 멈춤(파일을 바꾸거나 끄면 다음 틱에서).
+
 보관을 닫는 것은 캡처의 몫 — 플레이어가 캡처를 놓는 길(B 닫기·파일 바꿈·바꿔 끼우기·창 닫기)은 모두 release()를 부르고, release가 보관을
 닫으면 장부가 남은 보관의 몫을 다시 나눈다(그래서 플레이어 쪽에 닫는 줄이 없음). 상태 변화(켬·끔·붙임·안전장치)는 기록 줄만 — 창은 저장
 실패 하나뿐.
@@ -33,6 +42,8 @@ from yesoncheck import error_window, frame_cache_budget, h264_cache_rules, mac_h
 from yesoncheck.mac_h264_cache import LOG_PREFIX
 from yesoncheck.movie_pipe_source import movie_source_mode
 from yesoncheck.native_frame_store import REGISTRY
+
+CACHE_BAR_TICK_MS = 250  # 줄을 맞추는 간격 — 채움 45장/초면 한 번에 약 11장씩 자람(보기에 충분하고 GUI 일은 잠금 한 번)
 
 
 class PlayerH264CacheMixin:
@@ -132,6 +143,7 @@ class PlayerH264CacheMixin:
                 for cap in caps:
                     cap.stop_memory_cache()
             self._sync_h264_cache_menu()
+            self._h264_cache_bar_wake()
         except BaseException:
             error_window.report_from_handler(LOG_PREFIX, "4K H.264 메모리 설정을 바꾸다 오류가 났습니다")
 
@@ -166,5 +178,69 @@ class PlayerH264CacheMixin:
         try:
             if (cap is self.cap_a or cap is self.cap_b) and mac_h264_cache.active():
                 cap.start_memory_cache()
+                self._h264_cache_bar_wake()
         except BaseException:
             error_window.report_from_handler(LOG_PREFIX, "4K H.264 보관을 붙이다 오류가 났습니다")
+
+    # --- 메모리에 올라간 구간을 보이는 얇은 줄 (Mac — 모듈 설명) ---
+
+    def _init_h264_cache_bar(self) -> None:
+        """(창을 만들 때 — positionScroll이 창 안에 들어간 뒤) macOS면 줄(h264_cache_bar — 메인 슬라이더의 자식, 숨김)과 타이머
+        (_h264_cache_bar_timer — 간격 CACHE_BAR_TICK_MS, 멈춘 채). 그 밖(Windows·Linux)은 둘 다 None — 위젯도 타이머도 없음."""
+        self.h264_cache_bar = None
+        self._h264_cache_bar_timer = None
+        if sys.platform != "darwin":
+            return
+        from yesoncheck.cache_bar import CacheBar
+
+        self.h264_cache_bar = CacheBar(self.positionScroll)
+        self.h264_cache_bar.set_dark(getattr(self, "current_theme", "dark") == "dark")
+        timer = QTimer(self)
+        timer.setInterval(CACHE_BAR_TICK_MS)
+        timer.timeout.connect(self._h264_cache_bar_tick)
+        self._h264_cache_bar_timer = timer
+
+    def _h264_cache_bar_store(self):
+        """cap_a의 보관(닫혔어도) 또는 None — B의 보관은 보지 않음."""
+        return getattr(self.cap_a, "memory_cache", None)
+
+    def _h264_cache_bar_tick(self) -> None:
+        """(타이머 슬롯) cap_a에 보관이 있으면 줄에 그 구간(store.ranges() — 잠금 한 번)과 장수를 넘김. 구간이 비었는데 보관이 닫혔거나 보관이
+        없으면 숨기고 타이머를 멈춤(살아 있는 빈 보관이면 숨긴 채 계속 — 곧 채움). 줄이 없으면(macOS 아님) 할 일 없음. 본문의 예외는 슬롯 밖으로
+        내보내지 않음 — 타이머를 멈추고 기록 + 오류 창(report_from_handler; 멈추지 않으면 250ms마다 창이 쌓임)."""
+        bar = getattr(self, "h264_cache_bar", None)
+        if bar is None:
+            return
+        try:
+            store = self._h264_cache_bar_store()
+            ranges = [] if store is None else store.ranges()
+            if store is None or (not ranges and store.closed):
+                bar.set_ranges([], 0)
+                self._h264_cache_bar_timer.stop()
+                return
+            bar.set_ranges(ranges, store.count)
+        except BaseException:
+            self._h264_cache_bar_timer.stop()
+            error_window.report_from_handler(LOG_PREFIX, "메모리 구간 줄을 맞추다 오류가 났습니다")
+
+    def _h264_cache_bar_wake(self) -> None:
+        """(보관을 붙인 뒤·메뉴로 바꾼 뒤) 바로 한 번 틱하고, cap_a에 살아 있는 보관이 있으면 타이머를 시작(이미 돌면 그대로).
+        줄이 없으면(macOS 아님) 할 일 없음. 예외는 부른 쪽(이미 막힌 슬롯 안)이 받음."""
+        if getattr(self, "h264_cache_bar", None) is None:
+            return
+        self._h264_cache_bar_tick()
+        store = self._h264_cache_bar_store()
+        if store is not None and not store.closed and not self._h264_cache_bar_timer.isActive():
+            self._h264_cache_bar_timer.start()
+
+    def _h264_cache_bar_theme(self, dark: bool) -> None:
+        """(set_dark_theme·set_light_theme) 줄 색을 테마에 — 줄이 없으면 할 일 없음."""
+        bar = getattr(self, "h264_cache_bar", None)
+        if bar is not None:
+            bar.set_dark(dark)
+
+    def _h264_cache_bar_stop(self) -> None:
+        """(창을 닫을 때) 타이머를 멈춤 — 없으면 할 일 없음."""
+        timer = getattr(self, "_h264_cache_bar_timer", None)
+        if timer is not None:
+            timer.stop()
