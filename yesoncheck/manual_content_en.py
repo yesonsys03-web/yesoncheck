@@ -1006,7 +1006,9 @@ PAGES = (
                    "decoder is loaded into memory frame by frame while you are idle. Loaded frames show at once wherever you drag the "
                    "slider (backwards too) without being read again. Playback uses the loaded frames when the whole file is loaded; "
                    "when only part of it is loaded, the playback decoder keeps decoding as before while it already stands at that "
-                   "frame (so that resuming after a pause does not stall). It is always **the exact frame**, "
+                   "frame (so that resuming after a pause does not stall). A thin green line along the top edge of the time slider "
+                   "shows which part is in memory now — it grows while filling and, when only part is loaded, moves along with "
+                   "playback. It is always **the exact frame**, "
                    "with the same colors. ProRes, H.264 narrower than 3840, image sequences, videos opened with the ffmpeg method or the "
                    "earlier method, and Windows have not changed. (The 4K H.264 dragging values under ‘Known limits’ above were "
                    "measured before this feature.)"),
