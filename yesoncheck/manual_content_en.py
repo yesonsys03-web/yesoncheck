@@ -1040,12 +1040,21 @@ PAGES = (
                  "off. Switching to another file after everything is loaded (open → first draw) took 129–140 ms with it on and "
                  "108–112 ms with it off (medians), and the memory came back 1.1–1.6 seconds after switching. Closing the window with frames "
                  "loaded finished in 0.3–1.5 seconds.",
+                 "**Dragging speed** — measured by dragging the slider with a real mouse (2026-12-06; the same Mac, one ordinary "
+                 "monitor, a 960×540 video area, 540 frames of synthetic 4K, once per motion with other work running at the same "
+                 "time; screen updates per second · median time behind the hand). "
+                 "With everything loaded, 4K H.264 gave 40.8 updates · 0.056 s dragging backwards at normal "
+                 "speed and 48.8 · 0.046 s moving quickly back and forth; 4K ProRes of the same picture on the same day gave "
+                 "33.6 · 0.086 s and 41.7 · 0.053 s. With the feature off, 4K H.264 gave 0.8 updates · 1.2 s dragging backwards. "
+                 "With only part of the file loaded, dragging inside the loaded part gave 38.4 · 0.056 s, and dragging out of it "
+                 "arrives more than 2 seconds late.",
                  "**Known limit** — when only part of the file is loaded and keyframes are far apart (250 frames), moving backwards "
                  "into the loaded part and then playing stalls once for 1.2–2.3 seconds at the end of the loaded part (with it off, "
                  "the same action waits 1.9 seconds to move plus 1.7 seconds to start playing — the total wait is shorter with it "
-                 "on). This does not happen when the whole file is loaded. **Not measured yet**: dragging speed with a real mouse "
-                 "(the purpose of this feature), on-screen comparison of frame numbers and colors, Apple Silicon and other Macs, real "
-                 "files on the NAS, the built app, real memory shortage, a Mac that actually has little memory.",
+                 "on). This does not happen when the whole file is loaded. **Not measured yet**: dragging right after opening "
+                 "(before filling), dragging back and forth across the edge of the loaded part, comparing the color of a single "
+                 "point, real files on the NAS, Apple Silicon and other Macs, a Mac that actually has little memory, real memory "
+                 "shortage, measurements in the built app.",
                  "If filling fails, it is only written to the app log (`[H.264 메모리] …`); there is no error dialog. To turn it off "
                  "for one run only, use the environment variable `YESONCHECK_MAC_H264_CACHE=off`.",
              )),
