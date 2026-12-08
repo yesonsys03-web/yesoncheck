@@ -794,7 +794,7 @@ PAGES = (
              ("table", ("Item", "What it does"), (
                  ("{{settings.decoder}}",
                   "The submenu with two Mac playback settings ({{settings.decoder.fast_seek}} · {{settings.decoder.h264_cache}}). "
-                  "ProRes always opens with the Mac decoder (VideoToolbox). Mac only. → [[prores]]"),
+                  "There is no decoder choice — on a Mac, ProRes that is not HDR opens with the Mac decoder (VideoToolbox). Mac only. → [[prores]]"),
                  ("{{settings.decoder}} → {{settings.decoder.fast_seek}}",
                   "Makes dragging the slider and long jumps quick, like QuickTime Player — always the exact frame. On by default. "
                   "The choice is applied to this window right away. Mac only. → [[prores/seek]]"),
@@ -825,7 +825,7 @@ PAGES = (
                   "At first it follows the language of the OS. Secondary windows (OCR review, bookmark manager and so on) and "
                   "error messages are in Korean."),
              )),
-             ("note", "The playback decoder, fast seeking, 4K H.264 memory, QuickTime-matching color, display rendering, downscale filter, slider thumbnail and language settings are saved "
+             ("note", "Fast seeking, 4K H.264 memory, QuickTime-matching color, display rendering, downscale filter, slider thumbnail and language settings are saved "
                       "**on this PC only**. Other YesonCheck windows that are already open pick up the change the next time they "
                       "are started."),
          )),
@@ -909,6 +909,9 @@ PAGES = (
                  ("Mac", "Opened with the decoder built into the Mac (VideoToolbox) and drawn straight on the GPU — all ProRes "
                          "that is not HDR."),
                  ("Windows", "Opened with the ffmpeg bundled in the app."),
+                 ("If drawing fails on a Mac", "Only that window switches to the ffmpeg way by itself and keeps playing (there is no decoder "
+                                              "menu). If the window stays blank, close it and open the file in a new window. To watch with the "
+                                              "ffmpeg way from the start, start the app with the environment variable `YESONCHECK_MAC_NATIVE=off` — [[trouble/env]]."),
                  ("Other files", "On a Mac, H.264 opens with the Mac decoder while {{settings.qt_color}} is on (the default) — "
                                  "[[prores/color]]. Other formats open exactly as before. Frame numbers are the same with every method."),
              )),

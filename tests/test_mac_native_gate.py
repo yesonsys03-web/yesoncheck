@@ -175,7 +175,7 @@ def test_conftest_resets_the_cache_between_tests_2():
 
 @pytest.mark.parametrize("bad", ["quicktime", "", "VideoToolbox", "FFMPEG", None, 3])
 def test_set_preferred_decoder_rejects_unknown_value(bad):
-    """DECODERS 밖의 값은 조용히 기본으로 넘기지 않고 설정 키와 받은 값을 든 ValueError — 캐시는 그대로."""
+    """DECODERS 밖의 값은 조용히 기본으로 넘기지 않고 받은 값을 든 ValueError — 캐시는 그대로."""
     set_preferred_decoder("ffmpeg", source="prefs.json")
     with pytest.raises(ValueError, match="재생 디코더") as excinfo:
         set_preferred_decoder(bad)

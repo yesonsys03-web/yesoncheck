@@ -43,7 +43,7 @@ from yesoncheck.gl_bindings import GL_RGB, GL_TEXTURE_2D, GL_UNSIGNED_BYTE
 from yesoncheck.gl_video_item import VIDEO_ITEM_ENV, VideoFrameItem
 from yesoncheck.mac_native_gate import NATIVE_MODE_ENV, SOURCE_DEFAULT, SOURCE_GL_FALLBACK, effective_decoder, preferred_decoder
 
-mac_only = pytest.mark.skipif(sys.platform != "darwin", reason="Mac 전용 폴백(재생 디코더 메뉴·VideoToolbox)")
+mac_only = pytest.mark.skipif(sys.platform != "darwin", reason="Mac 전용 폴백(VideoToolbox)")
 
 RUNTIME_SOURCE = "네이티브 화면 그리기 실패 — 이 창만 ffmpeg"  # mac_native_gate.SOURCE_GL_FALLBACK (Ruling 10)
 NATIVE_FIRST_LINE = "네이티브 화면 그리기에 실패해 이 창은 ffmpeg 방식으로 바꿉니다(설정 파일은 그대로 — 다음 창은 다시 시도)"
@@ -217,7 +217,7 @@ def test_rgb_paint_failure_keeps_old_behaviour(fake_native_player, auto, fake_gl
 
 
 def test_native_paint_failure_off_mac_changes_nothing(auto, player_with_fake_native, fake_gl, dialogs, monkeypatch, capsys, qapp):
-    """macOS가 아니면(VideoToolbox·재생 디코더 메뉴가 없음 — 가짜 플랫폼은 그리기·이벤트 처리 동안만) 네이티브 면 실패도 예전 규칙: 창 1회(예전 첫 줄,
+    """macOS가 아니면(VideoToolbox가 없음 — 가짜 플랫폼은 그리기·이벤트 처리 동안만) 네이티브 면 실패도 예전 규칙: 창 1회(예전 첫 줄,
     메뉴 안내 없음)·걸쇠, 캐시·캡처 그대로. 어느 플랫폼에서나 돎. auto라 환경 변수가 아니라 플랫폼 조건이 막는 것을 봄."""
     rig = player_with_fake_native
     player = rig.player

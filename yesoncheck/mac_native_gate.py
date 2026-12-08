@@ -7,8 +7,8 @@ movie_pipe_source(ineligible_reason·MovieProbe — Qt는 알릴 때만 불러�
 토글 YESONCHECK_MAC_NATIVE (YESONCHECK_MOVIE_SOURCE 선례 — 없거나 비면 auto, 대소문자 무시, 그 밖의 값은 ValueError):
   auto  macOS(darwin)면 칩과 상관없이, 이 창(프로세스)의 재생 디코더 캐시가 videotoolbox(기본)일 때 켬 — Apple Silicon도 Intel Mac(Rosetta 아래
         x86_64 빌드 포함)도. 캐시가 ffmpeg(네이티브 그리기 실패로 이 창만 바꿈)면 꺼짐. macOS가 아니면(Windows·Linux, ARM이어도) 꺼짐 (VideoToolbox가 없음).
-  on    켬 강제 (설정을 덮음). macOS가 아니면 조용히 끄지 않고 ValueError (조용한 폴백 금지).
-  off   끔 (킬 스위치 — 설정을 덮음).
+  on    켬 강제 (재생 디코더 캐시를 덮음). macOS가 아니면 조용히 끄지 않고 ValueError (조용한 폴백 금지).
+  off   끔 (킬 스위치 — 재생 디코더 캐시를 덮음).
 
 재생 디코더 캐시 (videotoolbox | ffmpeg — 고르는 메뉴·저장 설정은 없음: 2026-12-08, prefs.json의 옛 키 playback_decoder는 읽지도 쓰지도 않음) —
 우선순위 환경 변수(on·off) > 캐시: 이 모듈은 파일을 읽지 않는다 (순수 유지 — 파일 I/O·Qt 없음). app.launch가 Mac에서 시작 때 캐시를 기본

@@ -690,7 +690,7 @@ PAGES = (
              ("fig", "settings_menu", "Settings 메뉴 (Mac)", ()),
              ("table", ("항목", "하는 일"), (
                  ("{{settings.decoder}}", "Mac 재생 설정 두 개({{settings.decoder.fast_seek}}·{{settings.decoder.h264_cache}})가 든 하위 메뉴입니다. "
-                                  "ProRes는 늘 Mac 디코더(VideoToolbox)로 엽니다. Mac에만 있습니다. → [[prores]]"),
+                                  "디코더를 고르는 항목은 없습니다 — Mac은 HDR이 아닌 ProRes를 Mac 디코더(VideoToolbox)로 엽니다. Mac에만 있습니다. → [[prores]]"),
                  ("{{settings.decoder}} → {{settings.decoder.fast_seek}}", "슬라이더 끌기·멀리 건너뛰기를 QuickTime Player처럼 빠르게 — 늘 정확한 "
                                                                    "프레임. 기본은 켬. 고르면 이 창에 바로 적용됩니다. Mac에만 있습니다. → [[prores/seek]]"),
                  ("{{settings.decoder}} → {{settings.decoder.h264_cache}}", "4K H.264의 프레임을 쉬는 동안 메모리에 올려 두어 어디로 끌든 바로 — "
@@ -710,7 +710,7 @@ PAGES = (
                  ("언어 (Language)", "메인 창의 글자를 한국어 / English로 바꿉니다. 고르면 이 창에 바로 적용됩니다. 처음에는 OS의 언어를 "
                                    "따릅니다. 딸린 창(OCR 검토·북마크 관리 등)과 오류 글은 한국어입니다."),
              )),
-             ("note", "재생 디코더, 빠른 탐색, 4K H.264 메모리, QuickTime과 같은 색, 화면 그리기, 축소 필터, 슬라이더 썸네일, 언어는 **이 PC에만** 저장됩니다. 이미 열려 있는 다른 YesonCheck 창에는 "
+             ("note", "빠른 탐색, 4K H.264 메모리, QuickTime과 같은 색, 화면 그리기, 축소 필터, 슬라이더 썸네일, 언어는 **이 PC에만** 저장됩니다. 이미 열려 있는 다른 YesonCheck 창에는 "
                       "다음에 켤 때부터 적용됩니다."),
          )),
     Page("windows", "여러 창 · 동영상 기본 앱", "설정과 관리",
@@ -781,6 +781,9 @@ PAGES = (
              ("table", None, (
                  ("Mac", "Mac에 들어 있는 디코더(VideoToolbox)로 열어 GPU에 곧바로 그립니다 — HDR이 아닌 ProRes 전부."),
                  ("Windows", "앱에 들어 있는 ffmpeg로 엽니다."),
+                 ("Mac에서 그리기에 실패하면", "그 창만 저절로 ffmpeg 방식으로 바뀌어 계속 재생합니다(디코더를 고르는 메뉴는 없습니다). "
+                                      "창이 계속 비어 있으면 창을 닫고 새 창에서 다시 여세요. 처음부터 ffmpeg 방식으로 보려면 "
+                                      "환경 변수 `YESONCHECK_MAC_NATIVE=off`로 켭니다 — [[trouble/env]]."),
                  ("그 밖의 파일", "H.264는 Mac에서 {{settings.qt_color}}가 켜져 있으면(기본) Mac 디코더로 엽니다 — [[prores/color]]. 그 밖의 "
                                   "형식은 예전과 똑같이 열립니다. 프레임 번호는 어느 방식에서나 같습니다."),
              )),
