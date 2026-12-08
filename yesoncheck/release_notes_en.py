@@ -24,13 +24,17 @@ RELEASES = (
                     "share of that Mac's physical memory; applies to that window right away, saved on this Mac only). macOS cannot give "
                     "this memory to other apps, so other apps get that much less memory. If free memory runs short, it stops filling by "
                     "itself. Diagnostic environment variable `YESONCHECK_MAC_H264_CACHE=auto|off|<percent>` (that run only).",
-                    "Measured on one Intel Mac used for development (128GB of physical memory), dragging a synthetic 4K H.264 with a "
-                    "real mouse: once fully loaded, the screen updated about 40 times per second while dragging (about 0.8 times with "
-                    "it off). Playback speed and the time to open a file showed no noticeable difference from having it off.",
-                    "If the video is larger than the chosen memory, only the area around the current position is loaded — if you move "
-                    "back inside the loaded part and play, playback may pause once briefly at the end of the loaded part (1.2–2.3 "
-                    "seconds measured on the same Mac). Apple Silicon Macs, Macs with little memory, and the speed with real work files "
-                    "or on the NAS **were not checked**.",
+                    "Measured on one Intel Mac used for development (128GB of physical memory) with the app run from source, dragging "
+                    "a synthetic 4K H.264 (540 frames) with a real mouse: once fully loaded, the screen updated about 40 times per second "
+                    "while dragging (about 0.8 times with it off). Measured on the same Mac with in-app commands, not the mouse: loading "
+                    "all 540 frames (17.9GB) took 12.7–26.4 seconds depending on the current position, and playback speed and the time "
+                    "to open a file showed no noticeable difference from having it off.",
+                    "If the video is larger than the chosen memory, only the area around the current position is loaded. Then, in a "
+                    "part with a long keyframe interval (250 frames), if you move back inside the loaded part and play, playback stops "
+                    "once for 1.2–2.3 seconds at the end of the loaded part (measured with the share lowered to create this condition — "
+                    "it does not happen when the whole file is loaded). Dragging right after opening (before loading), measurement in "
+                    "the built app, Apple Silicon Macs, Macs with little memory, and the speed with real work files or on the NAS "
+                    "**were not checked**.",
                 )),
                 ("Mac — Choosing the playback decoder removed", (
                     "The `VideoToolbox (default)` and `ffmpeg (legacy)` items in Settings → Playback decoder (Mac) are gone. The Mac "
@@ -58,11 +62,12 @@ RELEASES = (
                     "moving the window appeared, and color conversion turned off — fixed. The cause was looking up a system color space "
                     "name that those macOS versions do not have; the app now builds its color reference itself. Checked that these "
                     "error windows no longer appear on an Intel Mac with macOS 12.",
-                    "**External monitor switched to HDR mode**: the installed 2.3.0 app drew brighter than QuickTime Player on that "
+                    "**External monitor switched to HDR mode**: the 2.3.0 notes’ “matches QuickTime Player” (largest difference 1) was measured "
+                    "with the app run from source, and the installed (built) 2.3.0 app drew brighter than QuickTime Player on that "
                     "monitor (up to about 28 levels — measured on the Intel Mac used for development) — fixed. The fixed build was "
                     "within 1 of QuickTime Player on the same monitor (synthetic 4K ProRes, measured from window captures). Colors on "
                     "a regular monitor are unchanged.",
-                    "Apple Silicon Macs, macOS 13 and 14, and other HDR monitors **were not checked**.",
+                    "Apple Silicon Macs, macOS 13 and 14, other HDR monitors, other regular monitors, and MacBook screens or Apple monitors **were not checked**.",
                 )),
                 ("", ("Nothing has changed on Windows.",)),
             )),
