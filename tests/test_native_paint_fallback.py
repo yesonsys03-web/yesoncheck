@@ -5,7 +5,8 @@
   내보내지 않음). 네이티브 면 실패이고 Mac이고 받을 쪽(콜백)이 있으면 창의 첫 줄이 "이 창은 ffmpeg 방식으로 바꿉니다"(나머지 줄은 그대로).
 - 위젯(CustomVideoWidget): 스트림 아이템이면 콜백을 등록해 streamPaintFailed(bool) 신호로 넘김. 플레이어가 그 신호를 _on_stream_paint_failed에 이음.
 - 플레이어: native이고 Mac이면 캐시만 ffmpeg(출처 SOURCE_GL_FALLBACK — prefs.json은 그대로) → 기록 한 줄 → 캡처 바꿔 끼움 → 네이티브 면이 다 빠졌으면
-  걸쇠 풀기 → 메뉴 맞춤. RGB 면 실패·Mac 밖은 아무것도 안 함(예전 걸쇠·창·빈 영역).
+  걸쇠 풀기 → 메뉴 맞춤(재생 디코더 (Mac) 아래 '빠른 탐색'·'4K H.264 메모리'가 비활성 + 'ffmpeg 방식으로 재생 중' 툴팁). RGB 면 실패·Mac 밖은 아무것도
+  안 함(예전 걸쇠·창·빈 영역). 걸쇠가 남은 창을 되살리는 메뉴는 없음(2026-12-08 — VideoToolbox·ffmpeg 고르기를 뺌): 창 글이 새 창에서 다시 열라고 알림.
 
 가짜 GL은 tests/test_gl_video_item의 것(RecordingGL·GL2 페인터 대역·CGL 대역 — CGL 컨텍스트 NULL이면 IOSurface 묶기가 GLBindingError)을 그대로 씀.
 '다음 프레임은 RGB 길'은 리그의 열기 자리(_open_movie_capture)를 디코더를 따르게 바꿔 봄: 지금 유효한 디코더가 네이티브면(native_wanted) 리그의 가짜
@@ -31,35 +32,35 @@ from tests.native_fakes import (  # noqa: F401 (픽스처 — new_player는 nati
     player_with_fake_native,
     spy_frames,
 )
-from tests.test_decoder_menu import checked, forbid_save, paint_on_raster, read_text, write_prefs
+from tests.test_decoder_menu import entries_state, forbid_save, paint_on_raster, read_text, write_prefs
 from tests.test_decoder_swap import fake_probe
 from tests.test_gl_video_item import FakeCGL, FakeGLPainter, gl_contexts, paint_gl, recording_gl  # noqa: F401 (픽스처 둘)
 from yesoncheck import ui_text
-from yesoncheck import app, error_window, gl_bindings, gl_surface, gl_video_item, mac_native_gate, mac_prefs, player_base, \
+from yesoncheck import app, error_window, gl_bindings, gl_surface, gl_video_item, mac_fast_seek, mac_h264_cache, mac_native_gate, mac_prefs, \
     player_playback
 from yesoncheck.frame_handles import native_surface_of
 from yesoncheck.gl_bindings import GL_RGB, GL_TEXTURE_2D, GL_UNSIGNED_BYTE
 from yesoncheck.gl_video_item import VIDEO_ITEM_ENV, VideoFrameItem
-from yesoncheck.mac_native_gate import NATIVE_MODE_ENV, SOURCE_DEFAULT, SOURCE_PREFS, effective_decoder, preferred_decoder
+from yesoncheck.mac_native_gate import NATIVE_MODE_ENV, SOURCE_DEFAULT, SOURCE_GL_FALLBACK, effective_decoder, preferred_decoder
 
 mac_only = pytest.mark.skipif(sys.platform != "darwin", reason="Mac 전용 폴백(재생 디코더 메뉴·VideoToolbox)")
 
 RUNTIME_SOURCE = "네이티브 화면 그리기 실패 — 이 창만 ffmpeg"  # mac_native_gate.SOURCE_GL_FALLBACK (Ruling 10)
 NATIVE_FIRST_LINE = "네이티브 화면 그리기에 실패해 이 창은 ffmpeg 방식으로 바꿉니다(설정 파일은 그대로 — 다음 창은 다시 시도)"
 OLD_FIRST_LINE = "영상 화면(GL 텍스처 스트리밍)을 그리지 못했습니다 — 영상 영역을 비워 둡니다 (재생·다른 기능은 그대로)."
-MENU_HINT = "Settings → 재생 디코더 (Mac) → ffmpeg (예전 방식) 으로 바꾸면 예전 방식으로 재생합니다"
+RECOVER_HINT = "이 창이 계속 비어 있으면 창을 닫고 새 창에서 다시 여세요"  # Mac 실패 창의 킬 스위치 안내 앞 줄 (글자 표 gl.recover_hint)
+OLD_MENU_HINT = "재생 디코더 (Mac) → ffmpeg"  # 2026-12-08 전의 그 줄(메뉴로 ffmpeg를 고르라던 안내) — 더 없음
 ENV_HINT = f"{VIDEO_ITEM_ENV}=pixmap 으로 켜면 예전 방식으로 그립니다"
 SWITCH_LOG = "[표시] GL 텍스처 스트리밍 실패 — 이 창을 ffmpeg 방식으로 바꿉니다"  # 플레이어의 stdout 줄 (스펙 §5.8)
 STDERR_LOG = "[표시] GL 텍스처 스트리밍 실패 — 영상 영역을 비워 둡니다"  # 아이템의 stderr 줄(트레이스백 앞) — 예전 그대로
 KEEP_LOG = "[표시] 네이티브 프레임이 아직 남아 걸쇠를 풀지 않음"  # 바꿔 끼운 뒤에도 네이티브 면이 남았을 때
 SWAP_FALSE_LOG = "[표시] ffmpeg 방식으로 바꾸지 못한 쪽이 있음"
-RETRY_LOG = "[재생] 이 창은 그리기가 멈춰 있어(걸쇠) ffmpeg로 캡처를 다시 바꿔 끼우고 걸쇠를 정리함"  # 메뉴에서 이미 유효한 ffmpeg를 다시 고를 때 (Ruling 11)
 
 
 @pytest.fixture
 def auto(monkeypatch):
     """토글 auto — conftest의 YESONCHECK_MAC_NATIVE=off 고정을 풂 (폴백이 캐시를 따르게; off·on이면 환경 변수가 덮어 바꾸지 않음).
-    창(리그)보다 먼저 요청할 것 — 메뉴는 창을 만들 때의 유효 디코더로 체크를 정함."""
+    창(리그)보다 먼저 요청할 것 — 메뉴는 창을 만들 때의 유효 디코더로 남은 두 항목을 맞춤."""
     monkeypatch.delenv(NATIVE_MODE_ENV, raising=False)
 
 
@@ -112,14 +113,27 @@ def first_line(text):
     return text.split("\n", 1)[0]
 
 
+def greyed_out():
+    """자동 전환 뒤 남은 두 항목의 (활성, 툴팁) — 둘 다 비활성 + '이 창은 ffmpeg 방식으로 재생 중' 툴팁."""
+    return ((False, ui_text.text(mac_fast_seek.NOT_VT_TIP_KEY)), (False, ui_text.text(mac_h264_cache.NOT_NATIVE_TIP_KEY)))
+
+
+def not_greyed_out_by_ffmpeg(player):
+    """유효 디코더가 VideoToolbox인 창 — 남은 두 항목 어느 쪽에도 'ffmpeg 방식으로 재생 중' 툴팁이 없음 (빠른 탐색은 conftest의
+    YESONCHECK_MAC_FAST_SEEK=off라 그 환경 변수 툴팁, 4K H.264 메모리는 색·환경 변수에 따름 — 그 판단은 각자의 시험)."""
+    (_, fast_tip), (_, h264_tip) = entries_state(player)
+    return fast_tip != ui_text.text(mac_fast_seek.NOT_VT_TIP_KEY) and h264_tip != ui_text.text(mac_h264_cache.NOT_NATIVE_TIP_KEY)
+
+
 # ---------------------------------------------------------------- 플레이어: 네이티브 면 실패 → 이 창만 ffmpeg
 
 @mac_only
 def test_native_paint_failure_switches_this_process_to_ffmpeg(auto, player_with_fake_native, fake_gl, prores_probe, dialogs, monkeypatch,
                                                               capsys, qapp):
     """A가 네이티브인 창: IOSurface 묶기가 실패(가짜 CGL — 컨텍스트 NULL) → paint 안에서는 걸쇠만(디코더·캡처 그대로) → Qt 루프에서 오류 창 1회(첫 줄
-    "이 창은 ffmpeg 방식으로 바꿉니다", 예외 줄·메뉴 안내·킬 스위치 안내 그대로) + stderr 기록(트레이스백) + stdout 한 줄 + 캐시 ffmpeg(출처
-    SOURCE_GL_FALLBACK, prefs.json은 쓰지 않음 — 없던 파일은 없는 채) + 바꿔 끼움 1회(걸쇠가 걸린 채로) → 걸쇠 풀림 → 메뉴는 ffmpeg 체크·툴팁에 그 출처.
+    "이 창은 ffmpeg 방식으로 바꿉니다", 예외 줄·새 창 안내·킬 스위치 안내) + stderr 기록(트레이스백) + stdout 한 줄 + 캐시 ffmpeg(출처
+    SOURCE_GL_FALLBACK, prefs.json은 쓰지 않음 — 없던 파일은 없는 채) + 바꿔 끼움 1회(걸쇠가 걸린 채로) → 걸쇠 풀림 → 메뉴의 '빠른 탐색'·'4K H.264
+    메모리'는 비활성 + 'ffmpeg 방식으로 재생 중' 툴팁.
     그 뒤 paint는 파이프(여기서는 cv2) RGB 프레임을 2D 텍스처에 올려 그리고(IOSurface 묶기 없음, 실패·창 더 없음) 다음 재생 틱도 RGB 길(set_sides 아님).
 
     깨지는 변경: 콜백을 예약하지 않으면 캐시 단언; set_preferred_decoder를 swap 뒤로 옮기면 swap 기록의 디코더가 videotoolbox; reset_failure를 swap 앞으로
@@ -146,7 +160,7 @@ def test_native_paint_failure_switches_this_process_to_ffmpeg(auto, player_with_
     [(kind, title, text)] = dialogs.messages
     assert (kind, title) == ("critical", error_window.TITLE)
     assert first_line(text) == NATIVE_FIRST_LINE
-    assert "GLBindingError: CGLGetCurrentContext()가 NULL" in text and text.endswith(f"\n\n{MENU_HINT}\n{ENV_HINT}")
+    assert "GLBindingError: CGLGetCurrentContext()가 NULL" in text and text.endswith(f"\n\n{RECOVER_HINT}\n{ENV_HINT}")
     captured = capsys.readouterr()
     assert captured.out.count(SWITCH_LOG + "\n") == 1
     assert "[재생] 디코더 전환: A 캡처 바꿔 끼움" in captured.out
@@ -156,7 +170,7 @@ def test_native_paint_failure_switches_this_process_to_ffmpeg(auto, player_with_
     assert isinstance(new_cap, cv2.VideoCapture) and player.cap_a is new_cap
     assert item._failed is False and item.failure_count == 1
     assert native_surface_of(player.frame_a) is None and not item.has_native_side()
-    assert checked(player) == ["ffmpeg"] and player.decoder_actions["ffmpeg"].toolTip() == RUNTIME_SOURCE
+    assert entries_state(player) == greyed_out()
 
     fake_gl.gl.calls.clear()
     paint_gl(item, fake_gl.painter)  # 풀린 걸쇠 뒤의 paint — 새 프레임
@@ -177,11 +191,13 @@ def test_native_paint_failure_switches_this_process_to_ffmpeg(auto, player_with_
 @mac_only
 def test_rgb_paint_failure_keeps_old_behaviour(fake_native_player, auto, fake_gl, dialogs, monkeypatch, capsys, qapp):
     """RGB 프레임(네이티브가 아닌 A — h264·파이프)을 그리다 실패(가짜 GL 업로드 실패): 예전 규칙 그대로 — 오류 창 1회(예전 첫 줄)·걸쇠·빈 영역, 캐시는
-    videotoolbox(기본값) 그대로, 바꿔 끼움 0회, 플레이어 기록 줄 없음, 메뉴 그대로."""
+    videotoolbox(기본값) 그대로, 바꿔 끼움 0회, 플레이어 기록 줄 없음, 메뉴 그대로(남은 두 항목의 활성·툴팁). Mac 창 글의 킬 스위치 앞 줄은 새 창 안내."""
     rig = fake_native_player(native="")
     player = rig.player
     item = player.videoWidget.video_item
     assert item.frame() is not None and not item.has_native_side()
+    menu_before = entries_state(player)
+    assert not_greyed_out_by_ffmpeg(player)
     swaps = spy_swap(player, monkeypatch)
     dialogs.messages.clear()
     capsys.readouterr()
@@ -195,9 +211,9 @@ def test_rgb_paint_failure_keeps_old_behaviour(fake_native_player, auto, fake_gl
     assert item._failed is True and item.failure_count == 1
     [(kind, title, text)] = dialogs.messages
     assert (kind, title) == ("critical", error_window.TITLE) and first_line(text) == OLD_FIRST_LINE
-    assert text.endswith(f"\n\n{MENU_HINT}\n{ENV_HINT}")
+    assert text.endswith(f"\n\n{RECOVER_HINT}\n{ENV_HINT}")
     assert SWITCH_LOG not in capsys.readouterr().out
-    assert checked(player) == ["videotoolbox"] and player.decoder_actions["videotoolbox"].toolTip() == ui_text.text("settings.decoder.tip")
+    assert entries_state(player) == menu_before
 
 
 def test_native_paint_failure_off_mac_changes_nothing(auto, player_with_fake_native, fake_gl, dialogs, monkeypatch, capsys, qapp):
@@ -223,31 +239,54 @@ def test_native_paint_failure_off_mac_changes_nothing(auto, player_with_fake_nat
 
 
 @mac_only
-def test_menu_reflects_the_runtime_switch(fake_native_player, auto, fake_gl, prores_probe, dialogs, monkeypatch, qapp):
-    """prefs.json이 videotoolbox인 창(출처 prefs.json)에서 폴백: 메뉴는 'ffmpeg (예전 방식)' 체크 + 그 툴팁이 출처 "… 이 창만 ffmpeg"(두 항목 활성 —
-    다시 VideoToolbox를 고를 수 있음), 파일은 글자 그대로 videotoolbox — 다음 창(시작 때 다시 읽기)은 videotoolbox(출처 prefs.json)로 다시 시도."""
-    text = '{"playback_decoder": "videotoolbox"}'
+def test_gl_fallback_swaps_and_greys_out_decoder_options(fake_native_player, auto, fake_gl, prores_probe, dialogs, monkeypatch, capsys, qapp):
+    """VideoToolbox(기본값)로 연 창에서 네이티브 그리기 실패 → 자동 전환: 유효 디코더 ("ffmpeg", SOURCE_GL_FALLBACK), 바꿔 끼움 기록 한 줄, 메뉴의 남은 두
+    항목('빠른 탐색'·'4K H.264 메모리')은 비활성 + 'ffmpeg 방식으로 재생 중' 툴팁. 옛 버전이 남긴 prefs.json의 playback_decoder는 글자 그대로(읽지도
+    쓰지도 않음) — 다음 창(시작)은 다시 videotoolbox(기본값)로 시도.
+
+    깨지는 변경: 자동 전환이 캐시를 ffmpeg로 두지 않으면 유효 디코더·바꿔 끼운 캡처·두 항목의 상태; 메뉴 맞춤이 남은 두 항목을 맞추지 않으면 두 항목."""
+    text = '{"playback_decoder": "videotoolbox"}'  # 옛 버전이 저장해 둔 값 (2026-12-08부터 읽지 않음)
     path = write_prefs(text)
     app.load_playback_decoder()
     assert effective_decoder() == ("videotoolbox", SOURCE_DEFAULT)
     rig = fake_native_player()
     player = rig.player
-    assert checked(player) == ["videotoolbox"]
-    reopen_by_decoder(rig, monkeypatch)
+    assert not_greyed_out_by_ffmpeg(player)
+    opened = reopen_by_decoder(rig, monkeypatch)
     forbid_save(monkeypatch)
     fake_gl.cgl.context = 0
+    capsys.readouterr()
 
     paint_gl(player.videoWidget.video_item, fake_gl.painter)
     qapp.processEvents()
 
-    assert checked(player) == ["ffmpeg"]
-    tip = player.decoder_actions["ffmpeg"].toolTip()
-    assert tip == RUNTIME_SOURCE and "이 창만" in tip
-    assert player.decoder_actions["videotoolbox"].toolTip() == ui_text.text("settings.decoder.tip")
-    assert all(action.isEnabled() for action in player.decoder_actions.values())
+    assert effective_decoder() == ("ffmpeg", SOURCE_GL_FALLBACK)
+    assert capsys.readouterr().out.count("[재생] 디코더 전환: A 캡처 바꿔 끼움") == 1
+    [new_cap] = opened
+    assert isinstance(new_cap, cv2.VideoCapture) and player.cap_a is new_cap
+    assert entries_state(player) == greyed_out()
+    assert entries_state(player) == ((False, "이 창은 ffmpeg 방식으로 재생 중이라 쓰이지 않습니다 (VideoToolbox로 재생할 때만)"),
+                                     (False, "이 창은 ffmpeg 방식으로 재생 중이라 쓰이지 않습니다"))
     assert read_text(path) == text
     app.load_playback_decoder()  # 다음에 켜는 창의 시작
     assert effective_decoder() == ("videotoolbox", SOURCE_DEFAULT)
+
+
+@mac_only
+def test_failure_window_tells_to_open_a_new_window_on_mac(auto, player_with_fake_native, fake_gl, prores_probe, dialogs, monkeypatch, qapp):
+    """자동 전환이 일어나는 창의 실패 창 글: 첫 줄(이 창은 ffmpeg 방식으로 바꿈)·예외 줄 뒤에 새 창 안내(gl.recover_hint)와 킬 스위치 안내 —
+    메뉴로 ffmpeg를 고르라던 옛 줄('재생 디코더 (Mac) → ffmpeg')은 없음(그 항목이 없음)."""
+    rig = player_with_fake_native
+    reopen_by_decoder(rig, monkeypatch)
+    dialogs.messages.clear()
+    fake_gl.cgl.context = 0
+    paint_gl(rig.player.videoWidget.video_item, fake_gl.painter)
+    qapp.processEvents()
+    [(_, _, text)] = dialogs.messages
+    assert first_line(text) == NATIVE_FIRST_LINE
+    assert f"\n\n{RECOVER_HINT}\n{ENV_HINT}" in text and text.endswith(ENV_HINT)
+    assert OLD_MENU_HINT not in text and "ffmpeg (예전 방식)" not in text
+    assert ui_text.text("gl.recover_hint") == RECOVER_HINT
 
 
 # ---------------------------------------------------------------- 플레이어 처리기를 직접 (자동 폴백은 끄고 걸쇠만 걸어 둔 창)
@@ -268,7 +307,7 @@ def latched(player_with_fake_native, dialogs, qapp):
 @mac_only
 def test_fallback_keeps_the_latch_while_a_native_frame_is_still_shown(auto, latched, monkeypatch, capsys, dialogs):
     """바꿔 끼우지 못해(swap → False — 그 함수가 이미 창을 띄움) 네이티브 프레임이 아직 그려질 그림이면 걸쇠를 풀지 않음: 풀면 다음 paint가 같은 표면을
-    다시 묶다 실패해 창·폴백이 끝없이 되풀이됨. 캐시는 ffmpeg(다음에 열 때부터), 기록 줄, 메뉴 맞춤, 처리기는 창을 띄우지 않음."""
+    다시 묶다 실패해 창·폴백이 끝없이 되풀이됨. 캐시는 ffmpeg(다음에 열 때부터), 기록 줄, 메뉴 맞춤(남은 두 항목 비활성), 처리기는 창을 띄우지 않음."""
     rig, item = latched
     player = rig.player
     calls = []
@@ -282,7 +321,7 @@ def test_fallback_keeps_the_latch_while_a_native_frame_is_still_shown(auto, latc
     assert item._failed is True
     out = capsys.readouterr().out
     assert SWITCH_LOG in out and SWAP_FALSE_LOG in out and KEEP_LOG in out
-    assert checked(player) == ["ffmpeg"] and dialogs.messages == []
+    assert entries_state(player) == greyed_out() and dialogs.messages == []
 
 
 @mac_only
@@ -302,7 +341,7 @@ def test_swap_exception_still_settles_latch_and_menu(auto, latched, monkeypatch,
     with pytest.raises(RuntimeError, match="가짜 바꿔 끼움 오류"):
         player._on_stream_paint_failed(True)
     assert item._failed is (not replaced)
-    assert checked(player) == ["ffmpeg"] and player.decoder_actions["ffmpeg"].toolTip() == RUNTIME_SOURCE
+    assert effective_decoder() == ("ffmpeg", RUNTIME_SOURCE) and entries_state(player) == greyed_out()
 
 
 @mac_only
@@ -327,17 +366,19 @@ def test_env_override_keeps_the_decoder(latched, monkeypatch, capsys):
 
 @mac_only
 def test_rgb_failure_signal_does_nothing(auto, latched, monkeypatch, capsys):
-    """native=False(RGB 면 실패)는 처리기가 아무것도 안 함 — 캐시·캡처·걸쇠·메뉴 그대로, 기록 없음."""
+    """native=False(RGB 면 실패)는 처리기가 아무것도 안 함 — 캐시·캡처·걸쇠·메뉴(남은 두 항목의 활성·툴팁) 그대로, 기록 없음."""
     rig, item = latched
     player = rig.player
+    menu_before = entries_state(player)
+    assert not_greyed_out_by_ffmpeg(player)
     monkeypatch.setattr(player, "swap_movie_captures_for_decoder", lambda: pytest.fail("바꿔 끼우면 안 됩니다"))
     capsys.readouterr()
     player._on_stream_paint_failed(False)
     assert effective_decoder() == ("videotoolbox", SOURCE_DEFAULT) and item._failed is True
-    assert capsys.readouterr().out == "" and checked(player) == ["videotoolbox"]
+    assert capsys.readouterr().out == "" and entries_state(player) == menu_before
 
 
-# ---------------------------------------------------------------- 메뉴: 네이티브 면에 걸린 창에서 고르기 (Ruling 11 — 자동 폴백과 같은 헬퍼)
+# ---------------------------------------------------------------- 자동 전환이 바꾸지 못한 창 (되살리는 메뉴는 없음 — 새 창)
 
 def failing_reopen(rig, monkeypatch):
     """리그의 열기 자리를 늘 None으로(열지 못함 — 진짜 길에서는 _open_movie_capture가 창을 띄운 뒤 None; NAS 끊김 등) → 부른 경로 list."""
@@ -346,141 +387,27 @@ def failing_reopen(rig, monkeypatch):
     return calls
 
 
-@pytest.fixture
-def stuck(auto, player_with_fake_native, fake_gl, prores_probe, dialogs, monkeypatch, capsys, qapp):
-    """자동 폴백의 바꿔 끼움이 실패한 창(다시 열기 → None): 캐시는 ffmpeg(SOURCE_GL_FALLBACK)인데 A는 옛 네이티브 캡처·프레임 그대로라 걸쇠가 걸린 채 →
-    (rig, item). 창·기록은 비워 둠 — 시험이 그 뒤 메뉴를 고름."""
+@mac_only
+def test_failed_reopen_keeps_the_latch_and_the_window_text_points_to_a_new_window(auto, player_with_fake_native, fake_gl, prores_probe, dialogs,
+                                                                                  monkeypatch, capsys, qapp):
+    """자동 전환의 바꿔 끼움이 실패한 창(다시 열기 → None): 캐시는 ffmpeg(SOURCE_GL_FALLBACK)인데 A는 옛 네이티브 캡처·프레임 그대로라 걸쇠가 걸린 채
+    (KEEP_LATCH_LOG — 풀면 같은 표면을 다시 묶다 또 실패해 창이 되풀이됨), 실패 창은 처음 1번뿐이고 그 글이 새 창에서 다시 열라고 알림(이 창을 되살리는
+    메뉴는 없음 — 2026-12-08)."""
     rig = player_with_fake_native
     item = rig.player.videoWidget.video_item
     old_cap = rig.player.cap_a
     tried = failing_reopen(rig, monkeypatch)
+    dialogs.messages.clear()
     fake_gl.cgl.context = 0
     paint_gl(item, fake_gl.painter)
     qapp.processEvents()
     assert len(tried) == 1 and rig.player.cap_a is old_cap
     assert effective_decoder() == ("ffmpeg", RUNTIME_SOURCE)
-    assert item._failed and item.has_native_side()
+    assert item._failed and item.has_native_side() and item.failure_count == 1
     assert KEEP_LOG in capsys.readouterr().out
-    dialogs.messages.clear()
-    return rig, item
-
-
-@mac_only
-def test_choosing_ffmpeg_in_a_window_stuck_on_a_native_frame_swaps_again(stuck, monkeypatch, capsys, dialogs):
-    """자동 폴백이 바꾸지 못해 네이티브 프레임에 걸린 창에서 창 글이 권하는 'ffmpeg (예전 방식)'을 고르면(유효 디코더는 이미 ffmpeg — 그대로인 길) 저장만
-    하지 않고 같은 헬퍼로 다시 바꿔 끼움(이번에는 열림) → 네이티브 면이 빠져 걸쇠가 풀림, 메뉴 맞춤(출처 prefs.json), 기록 한 줄. 창 없음.
-
-    깨지는 변경: 그대로인 길에서 다시 바꿔 끼우지 않으면(Task 4의 지름길) swap·걸쇠 단언."""
-    rig, item = stuck
-    player = rig.player
-    swaps = spy_swap(player, monkeypatch)
-    opened = reopen_by_decoder(rig, monkeypatch)
-    capsys.readouterr()
-
-    player.decoder_actions["ffmpeg"].trigger()
-
-    assert mac_prefs.read_prefs() == {mac_native_gate.PREF_KEY: "ffmpeg"}
-    assert effective_decoder() == ("ffmpeg", SOURCE_PREFS)
-    assert [(call.latched, call.decoder) for call in swaps] == [(True, "ffmpeg")]  # 걸쇠는 바꿔 끼운 뒤 풂(Ruling 9)
-    [new_cap] = opened
-    assert isinstance(new_cap, cv2.VideoCapture) and player.cap_a is new_cap
-    assert item._failed is False and not item.has_native_side() and item.failure_count == 1
-    assert checked(player) == ["ffmpeg"] and player.decoder_actions["ffmpeg"].toolTip() == ui_text.text("settings.decoder.tip")
-    out = capsys.readouterr().out
-    assert out.count(RETRY_LOG + "\n") == 1 and "캡처를 다시 열지 않음" not in out
-    assert dialogs.messages == []
-
-
-@mac_only
-@pytest.mark.parametrize("source", [RUNTIME_SOURCE, SOURCE_PREFS], ids=["runtime-fallback-source", "prefs-source"])
-def test_choosing_ffmpeg_in_a_window_latched_on_an_rgb_picture_swaps_again_and_releases(stuck, monkeypatch, capsys, dialogs, source):
-    """걸쇠가 걸렸는데 지금 그림이 RGB(IOSurface 면 없음)인 창 — 부분 성공 뒤 와이프를 끄거나 파이프 RGB 업로드가 실패한 창 — 에서도 창 글이 권하는
-    'ffmpeg (예전 방식)'은 아무 일도 안 하는 길이 아니어야 함(최종 리뷰 F1): 유효 디코더가 이미 ffmpeg여도 같은 헬퍼로 다시 바꿔 끼우고, 네이티브 면이
-    없으니 걸쇠를 풂(RGB는 다시 그려도 같은 표면을 묶지 않음 — _latched_on_native_under_ffmpeg는 그대로 고리 막기). 기록 줄 RETRY_LOG, 창 없음.
-    source=폴백 출처(RUNTIME_SOURCE — 저장하고 들어온 값과 같아지는 길)·SOURCE_PREFS(저장할 것이 없는 길) 둘 다.
-
-    깨지는 변경: 메뉴 두 길의 판단을 _latched_on_native_under_ffmpeg(네이티브 면이 있어야 참)로 되돌리면 swap·걸쇠·RETRY_LOG 단언."""
-    rig, item = stuck
-    player = rig.player
-    item.set_frame(np.zeros((FAKE_HEIGHT, FAKE_WIDTH, 3), np.uint8))
-    assert item.latched and not item.has_native_side()
-    if source == SOURCE_PREFS:
-        mac_native_gate.set_preferred_decoder("ffmpeg", source=SOURCE_PREFS)
-        monkeypatch.setattr(mac_prefs, "update_pref", lambda *a: pytest.fail("저장할 것이 없는 길 — 쓰면 안 됩니다"))
-    swaps = spy_swap(player, monkeypatch)
-    opened = reopen_by_decoder(rig, monkeypatch)
-    capsys.readouterr()
-
-    player.decoder_actions["ffmpeg"].trigger()
-
-    if source == RUNTIME_SOURCE:
-        assert mac_prefs.read_prefs() == {mac_native_gate.PREF_KEY: "ffmpeg"}
-    assert effective_decoder() == ("ffmpeg", SOURCE_PREFS)
-    assert [(call.latched, call.decoder) for call in swaps] == [(True, "ffmpeg")]  # 걸쇠는 바꿔 끼운 뒤 풂(Ruling 9)
-    [new_cap] = opened
-    assert isinstance(new_cap, cv2.VideoCapture) and player.cap_a is new_cap
-    assert item.latched is False and not item.has_native_side()
-    assert checked(player) == ["ffmpeg"] and player.decoder_actions["ffmpeg"].toolTip() == ui_text.text("settings.decoder.tip")
-    out = capsys.readouterr().out
-    assert out.count(RETRY_LOG + "\n") == 1 and "캡처를 다시 열지 않음" not in out
-    assert dialogs.messages == []
-
-
-@mac_only
-def test_reclicking_ffmpeg_retries_until_the_swap_succeeds(stuck, monkeypatch, capsys):
-    """다시 고른 ffmpeg의 바꿔 끼움도 실패하면(아직 못 엶) 걸쇠를 그대로 둠(다시 그리면 또 실패 — 되풀이 방지), 설정은 저장됨. 체크된 ffmpeg를 또 누르면
-    (이번에는 출처가 prefs.json — 저장할 것이 없는 길) 역시 다시 바꿔 끼우고, 열리면 걸쇠가 풀림."""
-    rig, item = stuck
-    player = rig.player
-    tried = failing_reopen(rig, monkeypatch)
-    player.decoder_actions["ffmpeg"].trigger()
-    assert len(tried) == 1 and item._failed is True and item.has_native_side()
-    assert effective_decoder() == ("ffmpeg", SOURCE_PREFS)
-    out = capsys.readouterr().out
-    assert RETRY_LOG in out and KEEP_LOG in out
-
-    swaps = spy_swap(player, monkeypatch)
-    reopen_by_decoder(rig, monkeypatch)
-    monkeypatch.setattr(mac_prefs, "update_pref", lambda *a: pytest.fail("저장할 것이 없는 길 — 쓰면 안 됩니다"))
-    player.decoder_actions["ffmpeg"].trigger()
-    assert len(swaps) == 1 and item._failed is False and not item.has_native_side()
-    assert checked(player) == ["ffmpeg"]
-    assert capsys.readouterr().out.count(RETRY_LOG + "\n") == 1
-
-
-@mac_only
-def test_choosing_videotoolbox_releases_the_latch_on_the_new_native_frame(stuck, monkeypatch):
-    """걸린 창에서 VideoToolbox를 고르면(유효 디코더가 바뀜) 바꿔 끼운 뒤 네이티브 면이 있어도 걸쇠를 풂 — 네이티브를 다시 그려 보는 것이 그 선택이고
-    (Task 4 §5.4 ④), 다시 실패하면 자동 폴백이 받음. 걸쇠를 남기는 것은 유효 디코더가 ffmpeg인데 네이티브 면이 남았을 때뿐."""
-    rig, item = stuck
-    player = rig.player
-    swaps = spy_swap(player, monkeypatch)
-    reopen_by_decoder(rig, monkeypatch)  # native_wanted() — 리그의 가짜 네이티브 캡처
-    player.decoder_actions["videotoolbox"].trigger()
-    assert effective_decoder() == ("videotoolbox", SOURCE_PREFS)
-    assert len(swaps) == 1 and item.has_native_side()
-    assert item._failed is False
-    assert checked(player) == ["videotoolbox"]
-
-
-@mac_only
-@pytest.mark.parametrize("replaced", [True, False])
-def test_menu_swap_exception_still_settles_latch_and_menu(stuck, monkeypatch, replaced):
-    """메뉴 길도 같은 헬퍼: 바꿔 끼우다 예외가 나도 걸쇠 판단과 메뉴 맞춤 뒤 예외를 그대로 올림(Task 4에서 미뤄 둔 '예외면 걸쇠를 풀지 않음'을 함께 정리) —
-    새 RGB 프레임이 걸렸으면 풀고, 네이티브 프레임 그대로면(ffmpeg) 둠."""
-    rig, item = stuck
-    player = rig.player
-
-    def broken_swap():
-        if replaced:
-            player.videoWidget.updateFrame(np.zeros((FAKE_HEIGHT, FAKE_WIDTH, 3), np.uint8), None)
-        raise RuntimeError("가짜 바꿔 끼움 오류")
-
-    monkeypatch.setattr(player, "swap_movie_captures_for_decoder", broken_swap)
-    with pytest.raises(RuntimeError, match="가짜 바꿔 끼움 오류"):
-        player.set_playback_decoder("ffmpeg")
-    assert item._failed is (not replaced)
-    assert checked(player) == ["ffmpeg"] and effective_decoder() == ("ffmpeg", SOURCE_PREFS)
+    [(_, _, text)] = dialogs.messages
+    assert f"\n\n{RECOVER_HINT}\n{ENV_HINT}" in text
+    assert entries_state(rig.player) == greyed_out()
 
 
 # ---------------------------------------------------------------- 아이템: 실패 콜백·창 글
@@ -532,7 +459,7 @@ def test_failure_callback_gets_native_flag_in_the_qt_loop(qapp, dialogs, picture
     ("win32", True, "native", False),  # Mac 밖에는 바꿀 디코더가 없음
 ])
 def test_native_failure_window_announces_the_switch(qapp, dialogs, monkeypatch, platform, callback, picture, announces):
-    """네이티브 면 실패 + Mac + 콜백이 있으면 창의 첫 줄만 "이 창은 ffmpeg 방식으로 바꿉니다…" — 예외 줄·메뉴 안내(Mac)·킬 스위치 안내는 그대로.
+    """네이티브 면 실패 + Mac + 콜백이 있으면 창의 첫 줄만 "이 창은 ffmpeg 방식으로 바꿉니다…" — 예외 줄·플랫폼 안내(Mac은 새 창)·킬 스위치 안내는 그대로.
     그 밖은 예전 첫 줄."""
     with monkeypatch.context() as m:  # 가짜 플랫폼은 실패·창 띄우기 동안만
         m.setattr(sys, "platform", platform)

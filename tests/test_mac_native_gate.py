@@ -18,7 +18,7 @@ import pytest
 from tests.prores_clips import make_numbered_clip, make_numbered_h264, make_vfr_h264
 from yesoncheck import mac_native_gate, mac_prefs, movie_pipe_source, windows_display
 from yesoncheck.mac_native_gate import (
-    COLOR_CODECS, COLOR_PIX_FMTS, DECODERS, HDR_PRIMARIES, HDR_TRANSFERS, NATIVE_CODEC, NATIVE_MODE_ENV, NATIVE_MODES, PREF_KEY, SOURCE_FALLBACK,
+    COLOR_CODECS, COLOR_PIX_FMTS, DECODERS, HDR_PRIMARIES, HDR_TRANSFERS, NATIVE_CODEC, NATIVE_MODE_ENV, NATIVE_MODES,
     effective_decoder,
     native_eligible, native_ineligible_reason, native_mode, native_wanted, preferred_decoder,
     set_preferred_decoder,
@@ -130,14 +130,14 @@ def test_native_wanted_validates_the_toggle():
 # ---------------------------------------------------------------- 재생 디코더 설정 (프로세스 캐시 · 환경 변수 > prefs > 기본)
 
 def test_preference_constants_match_the_documented_values():
-    assert PREF_KEY == "playback_decoder"
+    """출처는 둘(기본값·실행 중 폴백) + 환경 변수 — 설정 키(playback_decoder)·prefs.json·읽기 실패 출처는 2026-12-08에 지움(시작도 메뉴도 쓰지 않음)."""
     assert DECODERS == ("videotoolbox", "ffmpeg")
-    assert (mac_native_gate.SOURCE_DEFAULT, mac_native_gate.SOURCE_PREFS) == ("기본값", "prefs.json")
-    assert SOURCE_FALLBACK == "prefs.json 읽기 실패 — 이 세션만 ffmpeg"
+    assert mac_native_gate.SOURCE_DEFAULT == "기본값"
     assert mac_native_gate.SOURCE_GL_FALLBACK == "네이티브 화면 그리기 실패 — 이 창만 ffmpeg"  # 실행 중 폴백(Task 5 — 파일은 그대로)
-    # 메뉴(Task 4)가 환경 변수가 덮는 경우를 출처의 머리글로 알아봄 — 다른 출처는 그 머리글로 시작하면 안 됨
-    assert not any(label.startswith("환경 변수") for label in (mac_native_gate.SOURCE_DEFAULT, mac_native_gate.SOURCE_PREFS, SOURCE_FALLBACK,
-                                                              mac_native_gate.SOURCE_GL_FALLBACK))
+    for name in ("PREF_KEY", "SOURCE_PREFS", "SOURCE_FALLBACK"):
+        assert not hasattr(mac_native_gate, name), name
+    # 플레이어(_on_stream_paint_failed)가 환경 변수가 덮는 경우를 출처의 머리글로 알아봄 — 다른 출처는 그 머리글로 시작하면 안 됨
+    assert not any(label.startswith("환경 변수") for label in (mac_native_gate.SOURCE_DEFAULT, mac_native_gate.SOURCE_GL_FALLBACK))
 
 
 def test_preferred_decoder_defaults_to_videotoolbox():
@@ -177,7 +177,7 @@ def test_conftest_resets_the_cache_between_tests_2():
 def test_set_preferred_decoder_rejects_unknown_value(bad):
     """DECODERS 밖의 값은 조용히 기본으로 넘기지 않고 설정 키와 받은 값을 든 ValueError — 캐시는 그대로."""
     set_preferred_decoder("ffmpeg", source="prefs.json")
-    with pytest.raises(ValueError, match=PREF_KEY) as excinfo:
+    with pytest.raises(ValueError, match="재생 디코더") as excinfo:
         set_preferred_decoder(bad)
     assert repr(bad) in str(excinfo.value)
     assert (preferred_decoder(), effective_decoder({})) == ("ffmpeg", ("ffmpeg", "prefs.json"))

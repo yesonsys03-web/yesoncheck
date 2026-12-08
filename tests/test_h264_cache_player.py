@@ -68,14 +68,13 @@ def pump(qapp, times=5):
 
 @mac_only
 def test_submenu_after_fast_seek_with_six_items(make_player, h264_cache_auto, native_auto, color_applies, monkeypatch):
-    """'빠른 탐색' 다음에 하위 메뉴 '4K H.264 메모리' — 항목 여섯(끔·10~50%, 20%에 (기본)), 숫자는 그 Mac의 물리 RAM(128GiB로 바꿔 끼움),
-    20 체크·활성·툴팁 TIP. 한 번에 하나만 체크."""
+    """'빠른 탐색' 다음(재생 디코더 (Mac)의 마지막)에 하위 메뉴 '4K H.264 메모리' — 항목 여섯(끔·10~50%, 20%에 (기본)), 숫자는 그 Mac의 물리 RAM
+    (128GiB로 바꿔 끼움), 20 체크·활성·툴팁 TIP. 한 번에 하나만 체크."""
     monkeypatch.setattr(frame_cache_budget, "memory_snapshot", lambda: (128 * GIB, 64 * GIB))
     player = make_player()
     items = decoder_submenu(player).actions()
-    assert [a.text() for a in items[:2]] == ["VideoToolbox (기본)", "ffmpeg (예전 방식)"]
-    assert items[2].isSeparator() and items[3].text() == "빠른 탐색" and items[4].text() == MENU and len(items) == 5
-    assert items[4].menu() is player.h264_cache_menu
+    assert [a.text() for a in items] == ["빠른 탐색", MENU] and not any(a.isSeparator() for a in items)
+    assert items[1].menu() is player.h264_cache_menu
     actions = player.h264_cache_menu.actions()
     assert actions == [player.h264_cache_actions[p] for p in mac_h264_cache.PERCENTS] and len(actions) == 6
     texts = [a.text() for a in actions]
@@ -86,7 +85,7 @@ def test_submenu_after_fast_seek_with_six_items(make_player, h264_cache_auto, na
     assert [p for p, a in player.h264_cache_actions.items() if a.isChecked()] == [20]
     assert all(a.isCheckable() for a in actions) and actions[0].actionGroup() is actions[5].actionGroup()
     assert actions[0].actionGroup().isExclusive()
-    assert items[4].isEnabled() and items[4].toolTip() == ui_text.text(mac_h264_cache.TIP_KEY)
+    assert items[1].isEnabled() and items[1].toolTip() == ui_text.text(mac_h264_cache.TIP_KEY)
     assert every_action_text(settings_menu(player)).count(MENU) == 1
 
 
@@ -123,8 +122,8 @@ def test_menu_disabled_for_cv2_ffmpeg_color_off_env(make_player, h264_cache_auto
     (체크는 effective — 환경 변수의 소수 비율이면 체크 없음)."""
     if case == "cv2":
         monkeypatch.setenv(SOURCE_MODE_ENV, "cv2")
-    elif case == "ffmpeg":
-        mac_native_gate.set_preferred_decoder("ffmpeg", source=mac_native_gate.SOURCE_PREFS)
+    elif case == "ffmpeg":  # 이 창만 ffmpeg (네이티브 그리기 실패 자동 전환이 두는 출처 — 고르는 메뉴는 없음)
+        mac_native_gate.set_preferred_decoder("ffmpeg", source=mac_native_gate.SOURCE_GL_FALLBACK)
     elif case == "color_off":
         color_applies["v"] = False
     else:
@@ -134,8 +133,9 @@ def test_menu_disabled_for_cv2_ffmpeg_color_off_env(make_player, h264_cache_auto
     expected = (ui_text.text(mac_h264_cache.ENV_TIP_KEY, source=mac_h264_cache.effective()[1]) if tip == "env" else ui_text.text(tip))
     assert not menu_action.isEnabled() and menu_action.toolTip() == expected
     assert [p for p, a in player.h264_cache_actions.items() if a.isChecked()] == ([] if checked is None else [checked])
-    if case == "ffmpeg":  # 메뉴에서 VideoToolbox로 돌아가면 다시 활성 (_sync_decoder_menu 끝에서 맞춤)
-        player.decoder_actions["videotoolbox"].trigger()
+    if case == "ffmpeg":  # 유효 디코더가 VideoToolbox로 돌아오면 다시 활성 (_sync_decoder_menu 끝에서 맞춤)
+        mac_native_gate.set_preferred_decoder("videotoolbox", source=mac_native_gate.SOURCE_DEFAULT)
+        player._sync_decoder_menu()
         assert menu_action.isEnabled() and menu_action.toolTip() == ui_text.text(mac_h264_cache.TIP_KEY)
 
 

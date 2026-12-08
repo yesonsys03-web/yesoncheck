@@ -10,7 +10,7 @@
 붙는 자리(player_base·player_color·player_playback의 한 줄씩):
 - create_menu_bar: 재생 디코더 하위 메뉴의 '빠른 탐색' 다음 _add_h264_cache_menu — macOS에서만(그 밖은 h264_cache_menu = None·
   h264_cache_actions = {}, 메뉴는 그대로).
-- _sync_decoder_menu 끝: _sync_h264_cache_menu (유효 디코더·언어가 바뀌면 다시 맞춤 — 항목 글(숫자)도 여기서 지금 언어로 다시 넣음).
+- _sync_decoder_menu: _sync_h264_cache_menu (유효 디코더·언어가 바뀌면 다시 맞춤 — 항목 글(숫자)도 여기서 지금 언어로 다시 넣음).
 - _sync_color_menu 끝: _sync_h264_cache_menu (색이 꺼지면 H.264가 예전 방식으로 열려 쓰이지 않음 — 활성·툴팁이 색을 따름).
 - _native_or_pipe_capture의 네이티브 성공 길: _h264_cache_attach — 보관은 열기 길 밖(Qt 차례 — 첫 그림 뒤)에서 만듦. 바꿔 끼우기(디코더·색)와
   B 열기도 _native_or_pipe_capture를 지나므로 이 한 자리로 덮음.

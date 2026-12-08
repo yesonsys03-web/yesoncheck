@@ -2,8 +2,8 @@
 
 위치: ~/Library/Application Support/YesonCheck/prefs.json (HOME을 부를 때마다 읽음). 키마다 쓰는 곳이 다르다:
   asked_default_video_app  동영상 기본 앱 질문에 답했는지 (default_app — 처음 켤 때 한 번 묻기)
-  playback_decoder         (옛 키 — 시작은 더 읽지 않음, 앱이 지우지도 않음: 옛 버전 창과 같은 파일을 써도 서로 깨지지 않게. Setting 메뉴가
-                           아직 고쳐 씀 — 메뉴를 빼는 변경이 끝나면 쓰는 곳 없음)
+  playback_decoder         (옛 키 — 읽지도 쓰지도 지우지도 않음: 옛 버전 창과 같은 파일을 써도 서로 깨지지 않게. 2026-12-08에 그 값을
+                           고르던 Setting 메뉴 항목을 뺌 — 쓰는 곳 없음)
   open_with_apps           사이드바 '다른 앱으로 열기'에 등록한 앱 경로 목록 (open_with — Windows는 %LOCALAPPDATA%의 같은 이름 파일)
 이 모듈은 파일만 다룬다: 어떤 키가 무슨 뜻인지, 값이 맞는지는 호출한 쪽이 판단한다 (다른 창·다음 버전이 쓴 모르는 키는 그대로 둠).
 
