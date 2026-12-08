@@ -79,7 +79,7 @@ class PlayerH264CacheMixin:
     def _sync_h264_cache_menu(self) -> None:
         """항목 글·체크·활성·툴팁을 지금 상태에 맞춤. 글: 끔, 그 밖 ITEM_KEY(비율·GB·4K 초 — menu_numbers(비율, 물리 RAM)) + 기본 비율이면
         DEFAULT_SUFFIX_KEY. 체크 = mac_h264_cache.effective()[0]과 같은 항목(환경 변수의 소수 비율이면 체크 없음). 쓰이지 않는 설정이면 하위
-        메뉴 비활성 + 사유(첫째 맞는 것): YESONCHECK_MOVIE_SOURCE=cv2(settings.decoder.cv2_tip) · 유효 디코더 ffmpeg(NOT_NATIVE) · 색이 이
+        메뉴 줄과 안의 항목 모두 비활성(Mac 메뉴 막대는 하위 메뉴 줄만 끄면 다시 켜짐 — 안의 항목이 회색) + 사유(첫째 맞는 것): YESONCHECK_MOVIE_SOURCE=cv2(settings.decoder.cv2_tip) · 유효 디코더 ffmpeg(NOT_NATIVE) · 색이 이
         창에 걸리지 않음(COLOR_OFF — H.264가 예전 방식으로 열림) · 환경 변수가 덮음(ENV_TIP). 그 밖은 활성 + TIP. 하위 메뉴가 없으면(macOS
         아님) 할 일 없음, videoWidget이 아직 없으면(메뉴가 initUI보다 먼저) 글·체크만 — 활성·툴팁은 _color_widget_ready 끝의 _sync_color_menu가
         부를 때."""
@@ -108,9 +108,10 @@ class PlayerH264CacheMixin:
             active, tip = False, ui_text.text(mac_h264_cache.ENV_TIP_KEY, source=source)
         else:
             active, tip = True, ui_text.text(mac_h264_cache.TIP_KEY)
-        menu.menuAction().setEnabled(active)
+        menu.menuAction().setEnabled(active)  # Qt가 그리는 메뉴(영상 영역 우클릭 등)에서 하위 메뉴 줄을 회색으로
         menu.menuAction().setToolTip(tip)
         for action in self.h264_cache_actions.values():
+            action.setEnabled(active)  # Mac 메뉴 막대는 하위 메뉴 줄만 끄면 메뉴 막대를 다시 맞출 때 다시 켜짐 — 안의 항목마다 꺼야 꺼진 채
             action.setToolTip(tip)
 
     def set_h264_cache(self, percent: int) -> None:

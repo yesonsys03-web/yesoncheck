@@ -93,8 +93,10 @@ def every_action_text(menu):
 
 
 def entries_state(player):
-    """남은 두 항목의 (활성, 툴팁) — 빠른 탐색 항목, 4K H.264 메모리 하위 메뉴의 항목."""
+    """남은 두 항목의 (활성, 툴팁) — 빠른 탐색 항목, 4K H.264 메모리 하위 메뉴의 항목.
+    하위 메뉴 안의 여섯 항목도 하위 메뉴 줄과 같은 활성인지 여기서 늘 봄 — Mac 메뉴 막대는 하위 메뉴 줄만 끄면 다시 켜지므로 안 항목도 꺼야 함(F2)."""
     h264 = player.h264_cache_menu.menuAction()
+    assert [a.isEnabled() for a in player.h264_cache_actions.values()] == [h264.isEnabled()] * len(mac_h264_cache.PERCENTS)
     return ((player.fast_seek_action.isEnabled(), player.fast_seek_action.toolTip()), (h264.isEnabled(), h264.toolTip()))
 
 

@@ -59,6 +59,11 @@ def every_action_text(menu):
     return texts
 
 
+def items_enabled(player):
+    """하위 메뉴 안 여섯 항목의 isEnabled — Mac 메뉴 막대는 하위 메뉴 줄(menuAction)만 끄면 다시 켜지므로 안 항목도 따로 끔(F2)."""
+    return [player.h264_cache_actions[p].isEnabled() for p in mac_h264_cache.PERCENTS]
+
+
 def pump(qapp, times=5):
     for _ in range(times):
         qapp.processEvents()
@@ -86,6 +91,7 @@ def test_submenu_after_fast_seek_with_six_items(make_player, h264_cache_auto, na
     assert all(a.isCheckable() for a in actions) and actions[0].actionGroup() is actions[5].actionGroup()
     assert actions[0].actionGroup().isExclusive()
     assert items[1].isEnabled() and items[1].toolTip() == ui_text.text(mac_h264_cache.TIP_KEY)
+    assert items_enabled(player) == [True] * 6
     assert every_action_text(settings_menu(player)).count(MENU) == 1
 
 
@@ -132,11 +138,16 @@ def test_menu_disabled_for_cv2_ffmpeg_color_off_env(make_player, h264_cache_auto
     menu_action = player.h264_cache_menu.menuAction()
     expected = (ui_text.text(mac_h264_cache.ENV_TIP_KEY, source=mac_h264_cache.effective()[1]) if tip == "env" else ui_text.text(tip))
     assert not menu_action.isEnabled() and menu_action.toolTip() == expected
+    assert items_enabled(player) == [False] * 6  # 안 항목도 꺼짐 — Mac 메뉴 막대는 하위 메뉴 줄만 끄면 다시 켜짐
     assert [p for p, a in player.h264_cache_actions.items() if a.isChecked()] == ([] if checked is None else [checked])
+    player.set_ui_language("en")  # 언어를 바꿔 다시 맞춰도 꺼진 채
+    assert not menu_action.isEnabled() and items_enabled(player) == [False] * 6
+    player.set_ui_language("ko")
     if case == "ffmpeg":  # 유효 디코더가 VideoToolbox로 돌아오면 다시 활성 (_sync_decoder_menu 끝에서 맞춤)
         mac_native_gate.set_preferred_decoder("videotoolbox", source=mac_native_gate.SOURCE_DEFAULT)
         player._sync_decoder_menu()
         assert menu_action.isEnabled() and menu_action.toolTip() == ui_text.text(mac_h264_cache.TIP_KEY)
+        assert items_enabled(player) == [True] * 6
 
 
 @mac_only
@@ -145,12 +156,18 @@ def test_color_toggle_resyncs_menu(make_player, h264_cache_auto, native_auto, co
     player = make_player()
     menu_action = player.h264_cache_menu.menuAction()
     assert menu_action.isEnabled()
+    assert items_enabled(player) == [True] * 6
     color_applies["v"] = False
     player._sync_color_menu()
     assert not menu_action.isEnabled() and menu_action.toolTip() == ui_text.text(mac_h264_cache.COLOR_OFF_TIP_KEY)
+    assert items_enabled(player) == [False] * 6
     color_applies["v"] = True
     player._sync_color_menu()
     assert menu_action.isEnabled() and menu_action.toolTip() == ui_text.text(mac_h264_cache.TIP_KEY)
+    assert items_enabled(player) == [True] * 6
+    player.set_ui_language("en")  # 언어를 바꿔 다시 맞춰도 켜진 채
+    assert menu_action.isEnabled() and items_enabled(player) == [True] * 6
+    player.set_ui_language("ko")
 
 
 # ---------------------------------------------------------------- 플레이어: 고르기·열면 붙이기 (가짜 캡처)
