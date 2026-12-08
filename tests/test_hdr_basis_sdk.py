@@ -191,7 +191,8 @@ class _QuartzWithout(types.ModuleType):
 def test_color_works_without_coremedia709_constant(monkeypatch):
     """깨지는 변경: 제품 코드가 kCGColorSpaceCoreMedia709를 찾음(mac_pyobjc 묶음·default_basis) — macOS 12~14에는 그 상수가 없어
     (CGColorSpace.h: API_AVAILABLE(macos(15.0))) 2.3.0에서 색 변환·창 이동 때 모니터 조회가 'AttributeError: kCGColorSpaceCoreMedia709'로 죽었음.
-    제품이 이름을 얻는 길 그대로: mac_pyobjc.prefetch가 importlib.import_module("Quartz")로 받는 모듈을 바꿔 끼우고 미리 찾기를 처음부터."""
+    제품이 이름을 얻는 길 그대로: mac_pyobjc.prefetch가 importlib.import_module("Quartz")로 받는 모듈을 바꿔 끼우고 미리 찾기를 처음부터.
+    둘째 오류 창의 길인 basis_from_format_description(태그 없는 형식 확장 → default_basis)도 같은 흉내 아래에서 부르고, 미리 만들기 스레드가 끝났는지 봄."""
     from yesoncheck import mac_pyobjc
 
     monkeypatch.setitem(sys.modules, "Quartz", _QuartzWithout(Quartz, {"kCGColorSpaceCoreMedia709"}))
@@ -200,19 +201,25 @@ def test_color_works_without_coremedia709_constant(monkeypatch):
     assert isinstance(modules["Quartz"], _QuartzWithout)
     assert mac_colorsync.default_basis().space is not None
     assert mac_colorsync.hdr_basis().space is not None
+    untagged = mac_colorsync.basis_from_format_description(format_description({}))
+    assert untagged.key == mac_color.DEFAULT_BASIS_KEY and untagged.space is not None
     main = mac_colorsync.main_display()
     bounds = Quartz.CGDisplayBounds(main)
     assert mac_colorsync.display_at(bounds.origin.x + 1, bounds.origin.y + 1) == main
     cache = mac_color.LutCache(capacity=8)
-    cache.start_prebuild(mac_colorsync.prebuild_default).join(60)
+    thread = cache.start_prebuild(mac_colorsync.prebuild_default)
+    thread.join(60)
+    assert not thread.is_alive(), "미리 만들기 스레드가 60초 안에 끝나지 않음"
     assert cache.prebuild_error is None, cache.prebuild_error
 
 
-def test_hdr_basis_failure_is_a_color_conversion_error(monkeypatch):
-    """깨지는 변경: ICC로 색공간을 만들지 못했을 때(None) 조용히 이름 붙은 공간으로 넘어가거나 None을 기준으로 돌려줌."""
+@pytest.mark.parametrize("make, name", [(mac_colorsync.hdr_basis, mac_color.HDR_BASIS_NAME),
+                                        (mac_colorsync.default_basis, mac_color.DEFAULT_BASIS_NAME)], ids=["hdr", "default"])
+def test_basis_failure_is_a_color_conversion_error(monkeypatch, make, name):
+    """깨지는 변경: ICC로 색공간을 만들지 못했을 때(None) 조용히 이름 붙은 공간으로 넘어가거나 None을 기준으로 돌려줌 — 두 기준 모두."""
     monkeypatch.setattr(Quartz, "CGColorSpaceCreateWithICCData", lambda data: None)
-    with pytest.raises(mac_color.ColorConversionError, match=mac_color.HDR_BASIS_NAME):
-        mac_colorsync.hdr_basis()
+    with pytest.raises(mac_color.ColorConversionError, match=name):
+        make()
 
 
 # ---- SDK 14.5로 표기한 파이썬 사본 ----
