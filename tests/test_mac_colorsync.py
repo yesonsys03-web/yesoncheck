@@ -39,7 +39,7 @@ def test_extension_key_names_match_corevideo():
         Quartz.kCVImageBufferTransferFunctionKey, Quartz.kCVImageBufferColorPrimaries_ITU_R_709_2)
 
 
-def test_default_basis_is_coremedia709():
+def test_default_basis_is_a_generated_icc_space_keyed_coremedia709():
     basis = mac_colorsync.default_basis()
     assert basis.key == mac_color.DEFAULT_BASIS_KEY and basis.label == "CoreMedia709"
     # 2026-12-08: 이름 붙은 kCGColorSpaceCoreMedia709(macOS 15부터만 있음)가 아니라 직접 만든 ICC 공간 (이름은 열쇠에만 남음)
@@ -182,7 +182,7 @@ def test_prebuild_default_fills_every_online_display(capsys):
 # ---- HDR 모드 모니터 (끝 수정 5 — F15). 숫자 닻(128 → 121 등)은 넣지 않음: ITUR_709의 해석이 macOS 판마다 다를 수 있음 ----
 
 
-def test_hdr_basis_is_itur_709():
+def test_hdr_basis_is_a_generated_icc_space_keyed_itur_709():
     basis = mac_colorsync.hdr_basis()
     assert (basis.key, basis.label) == (mac_color.HDR_BASIS_KEY, "ITUR_709")
     # 2026-12-08: 이름 붙은 kCGColorSpaceITUR_709가 아니라 직접 만든 '709 원색 + 감마 2.4' ICC 공간 (이름은 열쇠에만 남음)
