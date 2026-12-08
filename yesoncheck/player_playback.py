@@ -522,12 +522,12 @@ class PlayerPlaybackMixin:
         """_open_movie_capture의 게이트 둘 — 네이티브(VideoToolbox: Mac(Intel·Apple Silicon)의 HDR이 아닌 ProRes — mac_native_gate) 먼저, 그다음 ffmpeg 파이프
         (ProRes류 — maybe_pipe_capture): 고른 캡처, 둘 다 음성이면 None (부른 쪽이 기존 cv2 줄로). 순서(스펙 §5.8):
         - YESONCHECK_MOVIE_SOURCE=cv2가 맨 먼저 — 완전 킬: 네이티브 토글도 보지 않고(토글 값이 잘못돼도 탈출구가 막히지 않음) probe도 없이 None.
-        - native_wanted()가 아니면(Windows·Settings → 재생 디코더 (Mac)에서 ffmpeg·YESONCHECK_MAC_NATIVE=off) 예전 파이프 게이트 줄 그대로 —
+        - native_wanted()가 아니면(Windows·네이티브 그리기 실패로 이 창만 ffmpeg·YESONCHECK_MAC_NATIVE=off) 예전 파이프 게이트 줄 그대로 —
           mac_native_source를 불러오지도 않음 (지연 import: Windows 앱은 이 모듈을 import하지 않음 — 스펙 §5.9).
         - 원하면 ffprobe 한 번(probe_for_open — 못 읽으면 파이프와 같은 규칙: auto는 기록 뒤 None이라 cv2, pipe는 PipeCaptureError)으로 네이티브
           게이트를 보고(색이 걸린 GL 창이면 허용 코덱 h264도 — _color_native_codecs, mac_native_gate ⑦′) 그 probe를 파이프 판정에 그대로 넘김(ffprobe를 두 번 돌리지 않음). 양성이면 네이티브 캡처(기록 줄은 open_native_capture가
           남김). 못 열면(NativeCaptureError — PyObjC 없음도 생성자가 이것으로 감쌈) 스택 트레이스·기록 한 줄·오류 창(끝 줄은 탈출구 안내
-          native_escape_hint(probe.codec) — H.264면 색 설정·디코더 메뉴로 예전 방식(OpenCV))으로 알린 뒤 파이프로 계속(스펙 §5.3 — 조용한 폴백이 아니라 알린 뒤 이어감 — 파이프 게이트도 음성인 파일(색이 걸린 창의
+          native_escape_hint(probe.codec) — H.264면 색 설정·환경 변수로 예전 방식(OpenCV))으로 알린 뒤 파이프로 계속(스펙 §5.3 — 조용한 폴백이 아니라 알린 뒤 이어감 — 파이프 게이트도 음성인 파일(색이 걸린 창의
           H.264)은 글이 '예전 방식(OpenCV)으로', NATIVE_THEN_CV2). 음성이면 사유 한 줄
           `[재생] 네이티브(VideoToolbox): 아님 — <사유>: <이름>` 뒤 파이프.
         PipeCaptureError(pipe 모드의 ffprobe 실패·게이트 불통과, 파이프를 열지 못함)는 그대로 올라가 _open_movie_capture의 파이프 오류 창으로.
@@ -640,7 +640,7 @@ class PlayerPlaybackMixin:
             media_player.setMedia(QMediaContent())
 
     def swap_movie_captures_for_decoder(self):
-        """재생 디코더 설정이 바뀐 뒤(Setting 메뉴·네이티브 그리기 실패 폴백) 열린 A·B 중 **디코더가 실제로 바뀌는 영상 파일**의 캡처만 지금 유효한
+        """재생 디코더 캐시가 바뀐 뒤(네이티브 그리기 실패 폴백) 열린 A·B 중 **디코더가 실제로 바뀌는 영상 파일**의 캡처만 지금 유효한
         디코더로 다시 열어 바꿔 끼움(_swap_movie_captures) → 다 바꿨거나 바꿀 것이 없으면 True, 한 쪽이라도 못 바꿨으면 False (스펙 2026-11-04 §5.4 ③·§7-4).
 
         후보(쪽마다 — 캡처와 파일 이름이 있는 영상; 시퀀스는 건너뜀, ffprobe 한 번 _probe_for_swap — 못 읽으면 창 1회·그 쪽 그대로·False):

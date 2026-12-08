@@ -1,5 +1,5 @@
 """'QuickTime과 같은 색 (Mac)'을 켜고 끌 때 열린 H.264를 그 자리에서 바꿔 끼움 — 켜면 VideoToolbox 네이티브로, 끄면 cv2로
-(VideoPlayer.swap_movie_captures_for_color — set_quicktime_color ④), 그리고 재생 디코더 메뉴·GL 폴백·색 실패와의 조합
+(VideoPlayer.swap_movie_captures_for_color — set_quicktime_color ④), 그리고 재생 디코더 바꿔 끼우기(switch_decoder)·GL 폴백·색 실패와의 조합
 (swap_movie_captures_for_decoder의 후보 규칙: 게이트가 이 창의 색 허용 코덱으로 통과하거나 지금 캡처가 네이티브 H.264).
 
 열기는 진짜 길(_open_movie_capture → _native_or_pipe_capture)을 그대로 타고, 바꿔치기는 둘뿐: ffprobe(movie_pipe_source·player_playback의
@@ -149,6 +149,15 @@ def is_native_h264(cap):
     return isinstance(cap, ColorNativeCapture) and cap.codec == "h264"
 
 
+def switch_decoder(player, name):
+    """이 창의 유효 디코더를 name으로 두고 열린 캡처를 바꿔 끼움 — 2026-12-08 전에는 재생 디코더 메뉴(set_playback_decoder)가 하던 두 걸음,
+    지금은 네이티브 그리기 실패의 자동 전환(_on_stream_paint_failed — ffmpeg 쪽)이 하는 것과 같은 길(캐시 → swap_movie_captures_for_decoder).
+    바꿔 끼우기가 실패(False)하면 시험이 잘못 차린 것 — 그대로 단언."""
+    source = mac_native_gate.SOURCE_GL_FALLBACK if name == "ffmpeg" else mac_native_gate.SOURCE_DEFAULT
+    mac_native_gate.set_preferred_decoder(name, source=source)
+    assert player.swap_movie_captures_for_decoder() is True
+
+
 def test_turning_on_swaps_h264_to_native_at_same_frame(world, capsys):
     """색이 꺼진 창에서 cv2로 연 H.264 A를 18번째(번호 17)에서 메뉴로 켬 → 네이티브 H.264로 바꿔 끼움, 같은 번호·그 프레임, 옛 캡처는 놓음.
     기록: 색 전환 한 줄, '[색] 기준' 정확히 한 줄(바꾼 쪽은 바꿔 끼움이 기록 — ⑤가 다시 적지 않음).
@@ -294,7 +303,7 @@ def test_toggle_does_nothing_off_the_conditions(world, monkeypatch, condition):
     old = player.cap_a
     assert type(old) is cv2.VideoCapture
     if condition == "decoder_ffmpeg":
-        mac_native_gate.set_preferred_decoder("ffmpeg", source=mac_native_gate.SOURCE_PREFS)
+        mac_native_gate.set_preferred_decoder("ffmpeg", source=mac_native_gate.SOURCE_DEFAULT)
     elif condition == "movie_source_cv2":
         monkeypatch.setenv(SOURCE_MODE_ENV, "cv2")
     rec.probes.calls.clear()
@@ -355,8 +364,8 @@ def test_ten_bit_h264_stays_cv2_through_color_and_decoder_swaps(world, monkeypat
 
     player.quicktime_color_action.trigger()
     assert player._color_native_codecs() == mac_native_gate.COLOR_CODECS
-    player.set_playback_decoder("ffmpeg")
-    player.set_playback_decoder("videotoolbox")
+    switch_decoder(player, "ffmpeg")
+    switch_decoder(player, "videotoolbox")
 
     assert rec.natives == [] and player.cap_a is old and old.isOpened()
 
@@ -375,11 +384,11 @@ def test_decoder_switch_with_color_on_moves_h264(world):
     assert is_native_h264(player.cap_a)
     player.seek_to_frame(31)
 
-    player.set_playback_decoder("ffmpeg")
+    switch_decoder(player, "ffmpeg")
 
     assert type(player.cap_a) is cv2.VideoCapture and player.get_current_frame_index() == 30
 
-    player.set_playback_decoder("videotoolbox")
+    switch_decoder(player, "videotoolbox")
 
     assert is_native_h264(player.cap_a) and player.get_current_frame_index() == 30
 
@@ -405,7 +414,7 @@ def test_decoder_switch_after_color_failure_moves_native_h264(world):
     player._on_color_failed("X")
     assert is_native_h264(player.cap_a)
 
-    player.set_playback_decoder("ffmpeg")
+    switch_decoder(player, "ffmpeg")
 
     assert type(player.cap_a) is cv2.VideoCapture
 

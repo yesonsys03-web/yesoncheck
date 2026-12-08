@@ -236,14 +236,14 @@ def every_action_text(menu):
 
 
 @mac_only
-def test_menu_item_under_decoder_after_separator(make_player, fast_auto, native_auto):
-    """디코더 두 항목 다음 구분선, 그다음 체크 항목 '빠른 탐색' — 기본 켬(체크)·활성·툴팁 settings.decoder.fast_seek.tip."""
+def test_menu_item_first_in_decoder_submenu(make_player, fast_auto, native_auto):
+    """재생 디코더 (Mac) 하위 메뉴의 첫 항목이 체크 항목 '빠른 탐색'(구분선 없음 — 2026-12-08에 디코더 두 항목을 뺌) — 기본 켬(체크)·활성·툴팁
+    settings.decoder.fast_seek.tip."""
     player = make_player()
     items = decoder_submenu(player).actions()
-    assert [a.text() for a in items[:2]] == ["VideoToolbox (기본)", "ffmpeg (예전 방식)"]
-    assert items[2].isSeparator() and items[3].text() == ITEM and len(items) == 5
-    assert items[4].menu() is player.h264_cache_menu  # 빠른 탐색 다음은 하위 메뉴 '4K H.264 메모리' (PlayerH264CacheMixin)
-    action = items[3]
+    assert items[0].text() == ITEM and not any(a.isSeparator() for a in items) and len(items) == 2
+    assert items[1].menu() is player.h264_cache_menu  # 빠른 탐색 다음은 하위 메뉴 '4K H.264 메모리' (PlayerH264CacheMixin)
+    action = items[0]
     assert action is player.fast_seek_action and action.isCheckable() and action.isChecked() and action.isEnabled()
     assert action.toolTip() == ui_text.text("settings.decoder.fast_seek.tip")
     assert "QuickTime Player" in action.toolTip() and "다른 창은 다음에 켤 때부터" in action.toolTip()
@@ -261,15 +261,16 @@ def test_menu_disabled_when_ffmpeg_cv2_or_env(make_player, fast_auto, native_aut
     """쓰이지 않는 설정이면 비활성 + 사유 툴팁: YESONCHECK_MOVIE_SOURCE=cv2 · 유효 디코더 ffmpeg · 환경 변수가 덮음 (체크는 effective)."""
     if case == "cv2":
         monkeypatch.setenv(SOURCE_MODE_ENV, "cv2")
-    elif case == "ffmpeg":
-        mac_native_gate.set_preferred_decoder("ffmpeg", source=mac_native_gate.SOURCE_PREFS)
+    elif case == "ffmpeg":  # 이 창만 ffmpeg (네이티브 그리기 실패 자동 전환이 두는 출처 — 고르는 메뉴는 없음)
+        mac_native_gate.set_preferred_decoder("ffmpeg", source=mac_native_gate.SOURCE_GL_FALLBACK)
     else:
         monkeypatch.setenv(mac_fast_seek.MODE_ENV, "on" if case == "env_on" else "off")
     player = make_player()
     action = player.fast_seek_action
     assert action.isChecked() == checked and not action.isEnabled() and action.toolTip() == ui_text.text(tip_key)
-    if case == "ffmpeg":  # 메뉴에서 VideoToolbox로 돌아가면 다시 활성 (_sync_decoder_menu 끝에서 맞춤)
-        player.decoder_actions["videotoolbox"].trigger()
+    if case == "ffmpeg":  # 유효 디코더가 VideoToolbox로 돌아오면 다시 활성 (_sync_decoder_menu 끝에서 맞춤)
+        mac_native_gate.set_preferred_decoder("videotoolbox", source=mac_native_gate.SOURCE_DEFAULT)
+        player._sync_decoder_menu()
         assert action.isEnabled() and action.toolTip() == ui_text.text("settings.decoder.fast_seek.tip")
 
 
@@ -548,13 +549,15 @@ def test_window_close_and_file_switch_close_fetchers(new_player, real_native, pr
 
 @mac_only
 def test_decoder_to_ffmpeg_closes_fetcher(new_player, real_native, prores_clips_dir, tmp_path, qapp):  # noqa: F811
-    """재생 디코더를 ffmpeg로 — 바꿔 끼운 새 캡처는 파이프(start_fast_seek 없음), 옛 네이티브의 부품은 백엔드 close까지 (GUI 스레드)."""
+    """재생 디코더를 ffmpeg로(네이티브 그리기 실패의 자동 전환 — _on_stream_paint_failed) — 바꿔 끼운 새 캡처는 파이프(start_fast_seek 없음), 옛 네이티브의
+    부품은 백엔드 close까지 (GUI 스레드)."""
     starts_seen = real_native
     player = new_player(make_config(str(tmp_path / "config"), {}))
     assert player.open_file("A", prores_clips_dir["p1"])
     wait_until(lambda: len(CloseBackend.made) == 1)
     [backend] = CloseBackend.made
-    player.set_playback_decoder("ffmpeg")
+    player._on_stream_paint_failed(True)
+    assert mac_native_gate.effective_decoder() == ("ffmpeg", mac_native_gate.SOURCE_GL_FALLBACK)
     assert not hasattr(player.cap_a, "start_fast_seek")
     assert closed_on_gui_thread(backend)
     for _ in range(5):
