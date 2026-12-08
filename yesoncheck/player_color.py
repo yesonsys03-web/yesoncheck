@@ -107,6 +107,7 @@ class PlayerColorMixin:
         action.setChecked(checked)
         action.setEnabled(active)
         action.setToolTip(tip)
+        self._sync_h264_cache_menu()  # (Mac) '4K H.264 메모리'는 색이 걸릴 때만 쓰임 — 활성·툴팁이 색을 따름 (PlayerH264CacheMixin)
 
     def set_quicktime_color(self, enabled: bool) -> None:
         """메뉴에서 고른 켬/끔을 prefs.json에 저장하고 이 창에 바로 적용 (이미 열린 다른 창은 다음에 켤 때부터). macOS 밖은 RuntimeError.

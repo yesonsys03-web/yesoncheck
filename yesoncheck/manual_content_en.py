@@ -799,6 +799,11 @@ PAGES = (
                  ("{{settings.decoder}} → {{settings.decoder.fast_seek}}",
                   "Makes dragging the slider and long jumps quick, like QuickTime Player — always the exact frame. On by default. "
                   "The choice is applied to this window right away. Mac only. → [[prores/seek]]"),
+                 ("{{settings.decoder}} → {{settings.decoder.h264_cache}}",
+                  "While you are idle, loads the frames of 4K H.264 into memory so dragging anywhere is instant — "
+                  "{{settings.decoder.h264_cache.off}} / 10%–50% (a share of that Mac's physical memory, 20% by default). The GB and "
+                  "‘4K about n s’ in each item are worked out from that Mac's memory. The choice is applied to this window right away. "
+                  "macOS cannot give this memory to other apps. Mac only. → [[prores/h264mem]]"),
                  ("{{settings.qt_color}}",
                   "Draws with the colors QuickTime Player shows (file color tag → monitor). On by default — when it is off, the picture "
                   "is drawn without conversion as before. The choice is applied to this window right away. ProRes and H.264 opened "
@@ -821,7 +826,7 @@ PAGES = (
                   "At first it follows the language of the OS. Secondary windows (OCR review, bookmark manager and so on) and "
                   "error messages are in Korean."),
              )),
-             ("note", "The playback decoder, fast seeking, QuickTime-matching color, display rendering, downscale filter, slider thumbnail and language settings are saved "
+             ("note", "The playback decoder, fast seeking, 4K H.264 memory, QuickTime-matching color, display rendering, downscale filter, slider thumbnail and language settings are saved "
                       "**on this PC only**. Other YesonCheck windows that are already open pick up the change the next time they "
                       "are started."),
          )),
@@ -996,6 +1001,63 @@ PAGES = (
                       "Player's values for 4K H.264, dragging image sequences and the wipe with a real mouse, dragging a 4K file where fast "
                       "seeking could not be used (it failed or is not ready yet), and the effect of fast seeking when moving between files "
                       "with {↑} {↓}."),
+             ("h", "4K H.264 memory (Mac)", "h264mem"),
+             ("p", "In a window where {{settings.qt_color}} is on (the default), **H.264 at least 3840 wide** (4K) opened with the Mac "
+                   "decoder is loaded into memory frame by frame while you are idle. Loaded frames show at once wherever you drag the "
+                   "slider (backwards too) without being read again. Playback uses the loaded frames when the whole file is loaded; "
+                   "when only part of it is loaded, the playback decoder keeps decoding as before while it already stands at that "
+                   "frame (so that resuming after a pause does not stall). A thin green line along the top edge of the time slider "
+                   "shows which part is in memory now — it grows while filling and, when only part is loaded, moves along with "
+                   "playback. It is always **the exact frame**, "
+                   "with the same colors. ProRes, H.264 narrower than 3840, image sequences, videos opened with the ffmpeg method or the "
+                   "earlier method, and Windows have not changed. (The 4K H.264 dragging values under ‘Known limits’ above were "
+                   "measured before this feature.)"),
+             ("list", (
+                 "**Choosing** — Settings → {{settings.decoder}} → {{settings.decoder.h264_cache}}: {{settings.decoder.h264_cache.off}} "
+                 "or 10%–50% (20% by default). The percentage is a share of that Mac's physical memory; the GB in each item is that "
+                 "much memory and ‘4K about n s’ is a rough length at 33.2 MB per 4K frame and 24 fps — the numbers differ with the "
+                 "Mac's memory (for example, 20% on a 128 GB Mac is 27 GB · about 34 s). The choice is applied to this window right away "
+                 "(lowering it releases the farthest frames first, raising it continues filling) and is saved on this Mac only. It is "
+                 "not used when {{settings.decoder.ffmpeg}} is chosen or {{settings.qt_color}} is off (the item is grayed out).",
+                 "**How much and when** — the whole file if it fits, otherwise only the part around where you are (3/4 behind, 1/4 "
+                 "ahead). When A and B are both 4K H.264 they split it in half. Filling happens only after 0.3 seconds without playback "
+                 "or dragging, starting right behind where you are. When only a part is loaded, that part follows playback (what you "
+                 "just watched stays, frames far behind are released); after dragging far away it is chosen again once you are idle. "
+                 "Switching to another file, closing B or closing the window frees it. It is also freed when the file changes on disk "
+                 "after it was opened (re-rendered under the same name) — after that the file is read as it is without this feature, "
+                 "so the notice that it was written again after opening appears; opening the file again fills it anew.",
+                 "**Memory** — one 4K frame is about 33 MB. macOS cannot give this memory to other apps, so other apps get that much "
+                 "less. When free memory drops below 2 GB (2 GiB) filling stops, and while frames are held it is checked every 3 "
+                 "seconds (during playback also each time 24 more frames are loaded) and the farthest frames are released if it is "
+                 "short. A file stopped this way is not filled again by itself — "
+                 "choose the percentage in the menu again or open the file again. The limit is counted per window (several windows "
+                 "that each open 4K H.264 use that much more). The percentage counts only the loaded frames — memory used for playback "
+                 "(up to about 2 GB for 4K) is separate.",
+                 "**Measured values** — on one Intel Mac used for development (128 GB) with 540 frames of synthetic 4K H.264 (keyframes "
+                 "75–250 frames apart), running from source with other work running at the same time, driven by commands inside the "
+                 "app, once each (switching files twice). Loading all 540 frames (17.9 GB) took 12.7 seconds (from frame 0 — 18.0 "
+                 "seconds from frame 250, 26.4 seconds from frame 450). Playback was 23.9–24.0 fps with it on and 23.8 fps with it "
+                 "off. Switching to another file after everything is loaded (open → first draw) took 129–140 ms with it on and "
+                 "108–112 ms with it off (medians), and the memory came back 1.1–1.6 seconds after switching. Closing the window with frames "
+                 "loaded finished in 0.3–1.5 seconds.",
+                 "**Dragging speed** — measured by dragging the slider with a real mouse (2026-12-06; the same Mac, one ordinary "
+                 "monitor, a 960×540 video area, 540 frames of synthetic 4K, once per motion with other work running at the same "
+                 "time; screen updates per second · median time behind the hand). "
+                 "With everything loaded, 4K H.264 gave 40.8 updates · 0.056 s dragging backwards at normal "
+                 "speed and 48.8 · 0.046 s moving quickly back and forth; 4K ProRes of the same picture on the same day gave "
+                 "33.6 · 0.086 s and 41.7 · 0.053 s. With the feature off, 4K H.264 gave 0.8 updates · 1.2 s dragging backwards. "
+                 "With only part of the file loaded, dragging inside the loaded part gave 38.4 · 0.056 s, and dragging out of it "
+                 "arrives more than 2 seconds late.",
+                 "**Known limit** — when only part of the file is loaded and keyframes are far apart (250 frames), moving backwards "
+                 "into the loaded part and then playing stalls once for 1.2–2.3 seconds at the end of the loaded part (with it off, "
+                 "the same action waits 1.9 seconds to move plus 1.7 seconds to start playing — the total wait is shorter with it "
+                 "on). This does not happen when the whole file is loaded. **Not measured yet**: dragging right after opening "
+                 "(before filling), dragging back and forth across the edge of the loaded part, comparing the color of a single "
+                 "point, real files on the NAS, Apple Silicon and other Macs, a Mac that actually has little memory, real memory "
+                 "shortage, measurements in the built app.",
+                 "If filling fails, it is only written to the app log (`[H.264 메모리] …`); there is no error dialog. To turn it off "
+                 "for one run only, use the environment variable `YESONCHECK_MAC_H264_CACHE=off`.",
+             )),
              ("p", "**Fixed** — a file whose video track starts later than its sound (for example a mov whose edit list starts with an "
                    "empty entry) stopped reading at the second frame with an error dialog when opened with the Mac decoder. This is "
                    "fixed (2.2.1 and earlier had it too)."),
@@ -1063,6 +1125,7 @@ PAGES = (
                  ("`YESONCHECK_MAC_NATIVE=off`", "(Mac) Opens files with the ffmpeg method instead of VideoToolbox, for that run only."),
                  ("`YESONCHECK_MAC_COLOR=off`", "(Mac) Turns off QuickTime-matching color for that run only (H.264 opens the earlier way too)."),
                  ("`YESONCHECK_MAC_FAST_SEEK=off`", "(Mac) Turns off fast seeking for that run only."),
+                 ("`YESONCHECK_MAC_H264_CACHE=off`", "(Mac) Turns off 4K H.264 memory for that run only."),
                  ("`YESONCHECK_VIDEO_ITEM=pixmap`", "(Mac) Draws the picture the old way."),
                  ("`YESONCHECK_VIEWPORT=raster`", "(Windows) Draws the picture on the CPU."),
              )),

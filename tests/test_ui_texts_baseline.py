@@ -22,6 +22,12 @@ from tests.test_work_paths_ui import make_config, new_player  # noqa: F401 (new_
 BASELINE = os.path.join(os.path.dirname(__file__), "data", "main_window_texts_ko.json")
 
 
+@pytest.fixture(autouse=True)
+def _pinned_memory(monkeypatch):
+    """메뉴 '4K H.264 메모리'의 숫자가 기계의 물리 RAM에 묶이지 않게 (ui_texts.pin_memory)."""
+    ui_texts.pin_memory(monkeypatch)
+
+
 @pytest.fixture
 def player(new_player, dialogs, tmp_path):  # noqa: F811
     return new_player(make_config(str(tmp_path / "config"), {}))

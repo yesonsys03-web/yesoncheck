@@ -402,6 +402,27 @@ TEXTS = {
         "ko": "환경 변수 YESONCHECK_MAC_FAST_SEEK=off가 우선합니다 — 지우고 앱을 다시 켜면 이 설정을 씁니다",
         "en": "The environment variable YESONCHECK_MAC_FAST_SEEK=off takes precedence — remove it and restart the app to use this "
               "setting"},
+    # 재생 디코더 (Mac) 아래 — 4K H.264 메모리 (mac_h264_cache)
+    "settings.decoder.h264_cache": {"ko": "4K H.264 메모리", "en": "4K H.264 memory"},
+    "settings.decoder.h264_cache.off": {"ko": "끔", "en": "Off"},
+    "settings.decoder.h264_cache.item": {"ko": "{percent}% — {gb}GB · 4K 약 {seconds}초",
+                                         "en": "{percent}% — {gb} GB · 4K about {seconds} s"},
+    "settings.decoder.h264_cache.default": {"ko": " (기본)", "en": " (default)"},
+    "settings.decoder.h264_cache.tip": {
+        "ko": "연 4K H.264 영상의 프레임을 쉬는 동안 메모리에 올려 두어, 어디로 끌든 바로 나옵니다. 다른 파일로 넘기거나 창을 닫으면 비웁니다. "
+              "이 메모리는 macOS가 다른 앱에 내줄 수 없어, 고른 비율만큼 다른 앱이 쓸 메모리가 줄어듭니다. 다른 창은 다음에 켤 때부터.",
+        "en": "While idle, frames of the open 4K H.264 video are loaded into memory so dragging anywhere is instant. Switching to another "
+              "file or closing the window frees it. macOS cannot give this memory to other apps, so other apps get that much less "
+              "memory. Other windows follow the next time they start."},
+    "settings.decoder.h264_cache.not_native": {
+        "ko": "재생 디코더가 ffmpeg (예전 방식)라 쓰이지 않습니다",
+        "en": "Not used because the playback decoder is ffmpeg (legacy)"},
+    "settings.decoder.h264_cache.color_off": {
+        "ko": "QuickTime과 같은 색이 꺼져 있어 H.264가 예전 방식으로 열리므로 쓰이지 않습니다",
+        "en": "Not used because QuickTime-matching color is off, so H.264 opens the legacy way"},
+    "settings.decoder.h264_cache.env_tip": {
+        "ko": "{source}이 우선합니다 — 지우고 앱을 다시 켜면 이 설정을 씁니다",
+        "en": "{source} takes precedence — remove it and restart the app to use this setting"},
     # 빠른 탐색 실패 창의 끝 줄 (mac_native_source — 탈출구: 위 메뉴 이름 둘을 인용)
     "seek.fast.failed": {"ko": "끄려면: Settings → 재생 디코더 (Mac) → 빠른 탐색",
                          "en": "To turn it off: Settings → Playback decoder (Mac) → Fast seeking"},

@@ -56,6 +56,7 @@ from yesoncheck.main_window_styles import (
 )
 from yesoncheck.player_color import PlayerColorMixin
 from yesoncheck.player_fast_seek import PlayerFastSeekMixin
+from yesoncheck.player_h264_cache import PlayerH264CacheMixin
 from yesoncheck.player_hover_thumbs import PlayerHoverThumbsMixin
 from yesoncheck.player_language import PlayerLanguageMixin
 from yesoncheck.player_menus import PlayerMenusMixin
@@ -118,7 +119,7 @@ def korean_date(day):
     return f"{day.year}년 {day.month:02d}월 {day.day:02d}일"
 
 
-class VideoPlayerBase(PlayerHoverThumbsMixin, PlayerColorMixin, PlayerFastSeekMixin, PlayerTransportMixin, PlayerToolsMixin, PlayerMenusMixin, PlayerLanguageMixin, PlayerOcrMixin,
+class VideoPlayerBase(PlayerHoverThumbsMixin, PlayerColorMixin, PlayerFastSeekMixin, PlayerH264CacheMixin, PlayerTransportMixin, PlayerToolsMixin, PlayerMenusMixin, PlayerLanguageMixin, PlayerOcrMixin,
                       PlayerOverlayMixin, QMainWindow):
     # 창을 닫을 때 실행 중인 공유 설정 불러오기를 기다리는 최대 시간 (그 뒤에는 로그만 남기고 닫음)
     SHARED_CONFIG_CLOSE_WAIT_MS = 5000
@@ -244,6 +245,7 @@ class VideoPlayerBase(PlayerHoverThumbsMixin, PlayerColorMixin, PlayerFastSeekMi
         # 오버레이 컨트롤 생성
         self.create_overlay_controls()
         self._init_hover_thumbs()  # 슬라이더 호버 썸네일 — 두 슬라이더가 창 안에 들어간 뒤 (필터가 slider.window()에도 걸림)
+        self._init_h264_cache_bar()  # (Mac) 메인 슬라이더 위의 얇은 줄 — 4K H.264 메모리에 올라간 구간 (PlayerH264CacheMixin), 그 밖은 None
         
         # 오버레이 타이머 초기화
         self.overlay_timer = QTimer(self)
@@ -993,6 +995,7 @@ class VideoPlayerBase(PlayerHoverThumbsMixin, PlayerColorMixin, PlayerFastSeekMi
     def set_dark_theme(self):
         self.setStyleSheet(DARK_STYLESHEET)
         self.current_theme = 'dark'
+        self._h264_cache_bar_theme(True)  # (Mac) 메모리 구간 줄의 색 (PlayerH264CacheMixin)
         self.transportBar.apply_theme('dark')  # 재생 줄의 아이콘은 직접 그린 그림이라 테마 색으로 다시 그림
         self.toolPanel.apply_theme('dark')
         self.videoWidget.apply_theme_background('dark')  # GL 뷰포트는 스타일시트 배경 칠을 받지 않음
@@ -1003,6 +1006,7 @@ class VideoPlayerBase(PlayerHoverThumbsMixin, PlayerColorMixin, PlayerFastSeekMi
     def set_light_theme(self):
         self.setStyleSheet(LIGHT_STYLESHEET)
         self.current_theme = 'light'
+        self._h264_cache_bar_theme(False)  # (Mac) 메모리 구간 줄의 색 (PlayerH264CacheMixin)
         self.transportBar.apply_theme('light')  # 재생 줄의 아이콘은 직접 그린 그림이라 테마 색으로 다시 그림
         self.toolPanel.apply_theme('light')
         self.videoWidget.apply_theme_background('light')  # GL 뷰포트는 스타일시트 배경 칠을 받지 않음
@@ -1040,6 +1044,7 @@ class VideoPlayerBase(PlayerHoverThumbsMixin, PlayerColorMixin, PlayerFastSeekMi
         self.decoder_action_group = []  # 항목 차례(mac_native_gate.DECODERS) — Mac이 아니면 빈 채
         self.decoder_actions = {}  # 디코더 이름 → 항목
         self.fast_seek_action = None  # (Mac) 재생 디코더 아래 '빠른 탐색' — Mac이 아니면 None (PlayerFastSeekMixin)
+        self.h264_cache_menu, self.h264_cache_actions = None, {}  # (Mac) 그 아래 '4K H.264 메모리 ▸' — Mac이 아니면 None·{} (PlayerH264CacheMixin)
         if sys.platform == "darwin":
             decoder_menu = settings_menu.addMenu("")
             self._menu_text(decoder_menu.menuAction(), DECODER_MENU_KEY)
@@ -1051,6 +1056,7 @@ class VideoPlayerBase(PlayerHoverThumbsMixin, PlayerColorMixin, PlayerFastSeekMi
                 self.decoder_action_group.append(action)
                 self.decoder_actions[name] = action
             self._add_fast_seek_item(decoder_menu)  # (Mac) 구분선 + '빠른 탐색' 체크 항목 (PlayerFastSeekMixin)
+            self._add_h264_cache_menu(decoder_menu)  # (Mac) 하위 메뉴 '4K H.264 메모리 ▸' 끔·10~50% (PlayerH264CacheMixin)
             self._sync_decoder_menu()
         self._add_quicktime_color_menu(settings_menu)  # (Mac) QuickTime과 같은 색 — 재생 디코더 바로 아래 (PlayerColorMixin)
         self._add_display_menu(settings_menu)
@@ -1372,6 +1378,7 @@ class VideoPlayerBase(PlayerHoverThumbsMixin, PlayerColorMixin, PlayerFastSeekMi
             action.setEnabled(enabled)
             action.setToolTip(tips[name])
         self._sync_fast_seek_item()  # 아래 '빠른 탐색' — 유효 디코더를 따름 (PlayerFastSeekMixin)
+        self._sync_h264_cache_menu()  # 그 아래 '4K H.264 메모리' — 유효 디코더·언어를 따름 (PlayerH264CacheMixin)
 
     def show_help(self):
         """Help → 사용법(F1)·Help 단추: 사용법 매뉴얼을 엶 — 기능별 쪽·화면 그림·단축키 표·업데이트 내역이 든 HTML 한 파일을
@@ -1534,6 +1541,7 @@ class VideoPlayerBase(PlayerHoverThumbsMixin, PlayerColorMixin, PlayerFastSeekMi
             # 맨 먼저: 뒤의 정리에서 오류가 나도 실행 중인 스레드를 놓지 않은 채 남기지 않게
             self._sidebar_scan_closed = True
             self._hover_thumbs_destroy()  # 슬라이더 썸네일: 띠 워커(ffmpeg) 정지도 맨 앞에 (같은 까닭) + 필터를 떼고 커서 위 창을 바로 지움
+            self._h264_cache_bar_stop()  # (Mac) 메모리 구간 줄의 타이머 (PlayerH264CacheMixin)
             self._sidebar_ab_detach()  # 사이드바 A·B 단추: 필터를 떼고 신호를 끊음 (닫힌 창이 나중에 지워질 때 파이썬이 불리지 않게)
             if getattr(self, '_app_state_connected', False):
                 QApplication.instance().applicationStateChanged.disconnect(self._on_application_state_changed)

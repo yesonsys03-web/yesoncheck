@@ -365,6 +365,7 @@ class PlayerPlaybackMixin:
             if file_path is None:
                 return False
             self._hover_thumbs_pause()  # 새 캡처를 여는 동안 옛 슬라이더 썸네일 띠 ffmpeg를 정지 (연 뒤 _hover_thumbs_open이 kill)
+            self._h264_cache_pause()  # (Mac) 열린 4K H.264 보관이 있으면 그 채움기를 0.3초 쉬게 — 새 캡처 열기와 채움 디코드가 겹치지 않게 (PlayerH264CacheMixin)
             print(f"Attempting to open video file: {file_path}")
             opened_at = time.perf_counter()  # '[측정] 열기' 줄 — 단계마다 시각을 찍음 (open_timing_line)
             opening_sequence = is_sequence_path(file_path)
@@ -557,6 +558,7 @@ class PlayerPlaybackMixin:
                                      f"이유: {type(e).__name__}: {e}\n\n{details}\n{mac_native_source.native_escape_hint(probe.codec)}")
             else:
                 self._fast_seek_attach(cap)  # (Mac) 빠른 탐색 부품은 열기 길 밖, 첫 그림 뒤 Qt 차례에서 (PlayerFastSeekMixin)
+                self._h264_cache_attach(cap)  # (Mac) 4K H.264 보관도 같은 때 — 첫 그림 뒤 Qt 차례에서 (PlayerH264CacheMixin)
                 return cap
         return maybe_pipe_capture(file_path, full_cache=True, probe=probe)
 

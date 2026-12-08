@@ -509,6 +509,14 @@ def test_new_modules_are_in_source_imports():
         assert module in names, module
 
 
+def test_memory_cache_modules_are_in_source_imports():
+    """4K H.264 메모리의 새 모듈 다섯(mac_native_source·플레이어가 부르는 것)이 소스 import 모음에 들어 있어 빌드 앱에 빠지면 대조에서 잡힘."""
+    names = cfi.source_imports()
+    for module in ("yesoncheck.h264_cache_rules", "yesoncheck.mac_h264_cache", "yesoncheck.native_frame_store",
+                   "yesoncheck.native_cache_filler", "yesoncheck.player_h264_cache"):
+        assert module in names, module
+
+
 WARMUP_CLIP = os.path.normcase(os.path.join("decoder_warmup", "h264_warmup.mov"))
 
 

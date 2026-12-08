@@ -24,12 +24,15 @@ from PyQt5.QtWidgets import (
 from tests.conftest import write_test_video
 from tests.test_sidebar_seq_tab import shot
 from tests.test_thumbnails import drop_folder
-from yesoncheck import build_info, player_update
+from yesoncheck import build_info, frame_cache_budget, player_update
 
 AREAS = ("menubar", "transport", "sidebar", "sidebar_menus", "annotation", "ocr", "viewer", "overlay", "banner", "title")
 RECT = {"type": "rect", "norm_x1": 0.25, "norm_y1": 0.25, "norm_x2": 0.75, "norm_y2": 0.75, "color": "#ff3333", "stroke_width": 3}
 FPS_PROTOCOL_TEXTS = ("재생: 대기", "재생: 정지", "재생: 일시정지", "재생: 0 FPS", "재생: 24 FPS · 실제 23.8")
 _HANGUL = re.compile("[가-힣ㄱ-ㅎㅏ-ㅣ]")
+# 메뉴 '4K H.264 메모리'의 숫자(GB·4K 초)는 그 Mac의 물리 RAM에서 나옴 — 모으는 기계(이 Mac·CI Mac)마다 달라지지 않게 고정
+# (tests/test_h264_cache_player.py의 메뉴 시험과 같은 128GiB → 20% 항목이 '20% — 27GB · 4K 약 34초 (기본)')
+PINNED_MEMORY = (128 * 2 ** 30, 64 * 2 ** 30)
 
 
 def hangul(texts):
@@ -38,6 +41,12 @@ def hangul(texts):
 
 
 # ---------------------------------------------------------------- 상태 만들기
+
+def pin_memory(monkeypatch):
+    """물리·사용 가능 메모리를 PINNED_MEMORY로 — 메뉴 숫자를 읽는 쪽(player_h264_cache)이 부르는 frame_cache_budget.memory_snapshot을 바꿈.
+    stage·collect를 쓰는 시험 파일이 autouse 픽스처로 창을 만들기 전에 부름 (stage도 메뉴를 다시 맞춤)."""
+    monkeypatch.setattr(frame_cache_budget, "memory_snapshot", lambda: PINNED_MEMORY)
+
 
 def stage(player, tmp_path):
     """정해진 상태를 만든다 (파일 이름은 ASCII). 재생은 하지 않는다 — 프레임 번호·시간이 실행마다 같게."""
@@ -59,6 +68,7 @@ def stage(player, tmp_path):
     player.show_tool_panel("ocr")
     player.show_tool_panel("annotation")
     player._ui_texts_tmp = (str(tmp_path), os.path.realpath(str(tmp_path)))
+    player._sync_h264_cache_menu()  # 메뉴 숫자를 지금(pin_memory로 고정한) 메모리 값으로 다시 맞춤 — macOS가 아니면 할 일 없음
     QApplication.processEvents()
     player.update_playback_fps()  # fps 칸: 1초 타이머가 나중에 넣을 글('대기' → 영상의 fps)을 지금 넣어 둠 — 모으는 때에 따라 달라지지 않게
 
