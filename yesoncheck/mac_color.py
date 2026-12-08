@@ -8,7 +8,7 @@
 
 설정 키 quicktime_color는 mac_prefs의 위치에 두며 hover_strip의 slider_thumbnails와 같은 규칙이다: 없으면 기본 켬(DEFAULT_ENABLED — 사용자 결정
 2026-12-04, 그 전에는 끔), 깨진 파일은 UserFileError
-(빈 값으로 치지 않아 다음 저장이 덮지 않음), 불리언이 아닌 값은 ValueError(값을 지어내지 않음). playback_decoder에는 손대지 않는다.
+(빈 값으로 치지 않아 다음 저장이 덮지 않음), 불리언이 아닌 값은 ValueError(값을 지어내지 않음). playback_decoder 키는 읽지도 쓰지도 지우지도 않는다.
 """
 
 import hashlib

@@ -600,7 +600,7 @@ def test_each_condition_keeps_h264_on_cv2(new_player, gl_window, dialogs, rig, h
     mac_color.set_preferred(True, mac_color.SOURCE_PREFS)
     if condition == "decoder_ffmpeg":
         monkeypatch.delenv("YESONCHECK_MAC_NATIVE", raising=False)
-        mac_native_gate.set_preferred_decoder("ffmpeg", source=mac_native_gate.SOURCE_PREFS)
+        mac_native_gate.set_preferred_decoder("ffmpeg", source=mac_native_gate.SOURCE_DEFAULT)
         rig.wanted = mac_native_gate.native_wanted  # 진짜 판단 (캐시 ffmpeg → 거짓)
     elif condition == "fail_session":
         mac_color.fail_session("시험: 색 변환 실패")

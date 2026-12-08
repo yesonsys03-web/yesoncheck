@@ -55,12 +55,12 @@ from yesoncheck.movie_pipe_source import ineligible_reason
 NATIVE_MODE_ENV = "YESONCHECK_MAC_NATIVE"
 NATIVE_MODES = ("auto", "on", "off")  # 환경 변수가 받는 값 (없거나 비어 있으면 "auto")
 
-PREF_KEY = "playback_decoder"  # prefs.json의 키
+PREF_KEY = "playback_decoder"  # prefs.json의 키 — 시작은 더 읽지 않음(app.load_playback_decoder). 메뉴(player_base)가 아직 써서 남김 — Task 2가 지움
 DECODERS = ("videotoolbox", "ffmpeg")  # 그 키가 받는 값 (videotoolbox = 네이티브, ffmpeg = 예전 방식)
 DEFAULT_DECODER = "videotoolbox"
 SOURCE_DEFAULT = "기본값"  # effective_decoder의 출처 — 설정을 읽지 않았거나 파일에 키가 없음
-SOURCE_PREFS = "prefs.json"  # 출처 — 설정 파일에서 읽은 값
-SOURCE_FALLBACK = "prefs.json 읽기 실패 — 이 세션만 ffmpeg"  # 출처 — 깨진 파일·나쁜 값 때문에 app.launch가 이 세션만 ffmpeg로 정함 (파일은 그대로)
+SOURCE_PREFS = "prefs.json"  # 출처 — 시작은 더 쓰지 않음(메뉴가 아직 씀 — Task 2가 지움)
+SOURCE_FALLBACK = "prefs.json 읽기 실패 — 이 세션만 ffmpeg"  # 출처 — 시작은 더 쓰지 않음(쓰는 곳 없음 — player_base가 import만 함, Task 2가 지움)
 SOURCE_GL_FALLBACK = "네이티브 화면 그리기 실패 — 이 창만 ffmpeg"  # 출처 — 네이티브(IOSurface) 프레임을 그리다 처음 실패해 플레이어가 이 창(프로세스)만 ffmpeg로 바꿈 (파일은 그대로 — 다음 창은 다시 시도)
 
 NATIVE_CODEC = "prores"  # ⑦

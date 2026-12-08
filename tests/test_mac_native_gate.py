@@ -589,9 +589,6 @@ def test_launch_rejects_on_outside_macos(qapp, monkeypatch, home):
 
 # ---------------------------------------------------------------- app.launch: 재생 디코더 설정(prefs.json) 읽기
 
-FALLBACK_NOTE = "이 세션은 예전 방식(ffmpeg)으로 재생합니다 — Settings → 재생 디코더 (Mac)에서 바꿀 수 있습니다"
-
-
 class _StopLaunch(Exception):
     """창 대역이 던져 launch를 거기서 멈춤 — 설정을 읽는 단계는 그 앞이다."""
 
@@ -638,22 +635,6 @@ def mac_platform(monkeypatch):
     monkeypatch.delenv(ENV, raising=False)
 
 
-def test_launch_reads_prefs_and_sets_cache(qapp, monkeypatch, home, capsys, mac_platform):
-    """prefs.json의 playback_decoder를 시작 때 한 번 읽어 캐시에 두고 한 줄 기록 — native_wanted가 그 캐시를 따라 꺼짐 (파일은 읽지 않음)."""
-    write_prefs('{"asked_default_video_app": true, "playback_decoder": "ffmpeg"}')
-    wanted = launch_until_window(monkeypatch)
-    assert preferred_decoder() == "ffmpeg"
-    assert wanted == [False]
-    assert "[재생] 디코더: ffmpeg (prefs.json)\n" in capsys.readouterr().out
-
-
-def test_launch_reads_videotoolbox_from_prefs(qapp, monkeypatch, home, capsys, mac_platform):
-    write_prefs('{"playback_decoder": "videotoolbox"}')
-    wanted = launch_until_window(monkeypatch)
-    assert wanted == [True]
-    assert "[재생] 디코더: videotoolbox (prefs.json)\n" in capsys.readouterr().out
-
-
 @pytest.mark.parametrize("content", [None, "{}", '{"asked_default_video_app": true}'])
 def test_launch_without_the_pref_uses_the_default_silently(qapp, monkeypatch, home, dialogs, capsys, mac_platform, content):
     """파일이 없거나 이 키가 없는 것은 오류가 아님 — 기본 videotoolbox, 출처 "기본값", 창 없음."""
@@ -666,42 +647,45 @@ def test_launch_without_the_pref_uses_the_default_silently(qapp, monkeypatch, ho
         assert not os.path.exists(mac_prefs.prefs_path())  # 읽기만 함 — 파일을 만들지 않음
 
 
-def test_launch_logs_the_env_override(qapp, monkeypatch, home, capsys, mac_platform):
-    """환경 변수가 설정을 덮으면 기록의 출처가 환경 변수 (캐시는 설정값 그대로 — 메뉴가 둘 다 보여 줌)."""
-    write_prefs('{"playback_decoder": "ffmpeg"}')
-    monkeypatch.setenv(ENV, "on")
-    wanted = launch_until_window(monkeypatch)
-    assert wanted == [True] and preferred_decoder() == "ffmpeg"
-    assert "[재생] 디코더: videotoolbox (환경 변수 YESONCHECK_MAC_NATIVE=on)\n" in capsys.readouterr().out
+def test_saved_ffmpeg_pref_is_ignored_and_left_in_file(qapp, monkeypatch, home, dialogs, capsys, mac_platform):
+    """prefs.json에 ffmpeg가 저장돼 있어도 시작은 읽지 않음 — 늘 VideoToolbox(기본값), 창 없음, 파일은 그대로(옛 버전 창과 같은 파일을 써도 안 깨지게)."""
+    from yesoncheck import app as app_module
+
+    text = '{"playback_decoder": "ffmpeg", "other": 1}'
+    path = write_prefs(text)
+    app_module.load_playback_decoder()
+    assert effective_decoder() == ("videotoolbox", mac_native_gate.SOURCE_DEFAULT)
+    assert mac_native_gate.native_wanted() is True
+    assert dialogs.messages == []
+    with open(path, encoding="utf-8") as fh:
+        assert fh.read() == text
+    assert capsys.readouterr().out.count("[재생] 디코더:") == 1
 
 
-def test_launch_broken_prefs_warns_once_and_uses_ffmpeg(qapp, monkeypatch, home, dialogs, capsys, mac_platform):
-    """깨진 prefs.json은 빈 값으로 치지 않음 — 트레이스백을 기록하고 창 1회, 이 세션은 ffmpeg (설정을 읽지 못한 채 새 경로를 켜지 않음). 파일은 그대로."""
+def test_broken_prefs_no_longer_warns_about_decoder(qapp, monkeypatch, home, dialogs, capsys, mac_platform):
+    """깨진 prefs.json도 디코더 쪽에서는 읽지 않으므로 예외·창 없음, VideoToolbox. (다른 설정의 로더가 깨진 파일을 알리는 일은 그쪽 몫.)"""
+    from yesoncheck import app as app_module
+
     path = write_prefs("not json")
-    wanted = launch_until_window(monkeypatch)
-    assert wanted == [False] and preferred_decoder() == "ffmpeg"
-    [text] = dialogs.warnings
-    assert dialogs.messages[0][:2] == ("warning", "재생 디코더 설정")
-    assert "prefs.json" in text and text.endswith(FALLBACK_NOTE)
+    app_module.load_playback_decoder()
+    assert dialogs.messages == []
+    assert effective_decoder() == ("videotoolbox", mac_native_gate.SOURCE_DEFAULT)
     captured = capsys.readouterr()
-    assert "Traceback" in captured.err and "UserFileError" in captured.err
-    assert f"[재생] 디코더: ffmpeg ({SOURCE_FALLBACK})\n" in captured.out
-    assert effective_decoder({}) == ("ffmpeg", SOURCE_FALLBACK)
+    assert "[재생] 디코더: videotoolbox (기본값)\n" in captured.out
+    assert "Traceback" not in captured.err
     with open(path, encoding="utf-8") as fh:
         assert fh.read() == "not json"
 
 
-def test_launch_bad_pref_value_warns_once_and_uses_ffmpeg(qapp, monkeypatch, home, dialogs, capsys, mac_platform):
-    """손으로 고친 나쁜 값("quicktime")도 같은 길 — 창 글에 키와 값, 이 세션은 ffmpeg."""
-    write_prefs('{"playback_decoder": "quicktime"}')
-    wanted = launch_until_window(monkeypatch)
-    assert wanted == [False] and preferred_decoder() == "ffmpeg"
-    [text] = dialogs.warnings
-    assert PREF_KEY in text and repr("quicktime") in text and text.endswith(FALLBACK_NOTE)
-    captured = capsys.readouterr()
-    assert "Traceback" in captured.err and "ValueError" in captured.err
-    assert f"[재생] 디코더: ffmpeg ({SOURCE_FALLBACK})\n" in captured.out
-    assert effective_decoder({}) == ("ffmpeg", SOURCE_FALLBACK)
+def test_env_override_still_wins(qapp, monkeypatch, home, dialogs, capsys, mac_platform):
+    """환경 변수 YESONCHECK_MAC_NATIVE=off는 그대로 우선 — 유효 디코더 ffmpeg와 그 출처, 기록 줄에도."""
+    from yesoncheck import app as app_module
+
+    monkeypatch.setenv(ENV, "off")
+    app_module.load_playback_decoder()
+    assert effective_decoder() == ("ffmpeg", "환경 변수 YESONCHECK_MAC_NATIVE=off")
+    assert dialogs.messages == []
+    assert "[재생] 디코더: ffmpeg (환경 변수 YESONCHECK_MAC_NATIVE=off)\n" in capsys.readouterr().out
 
 
 def test_launch_on_windows_ignores_prefs(qapp, monkeypatch, home, dialogs, capsys):

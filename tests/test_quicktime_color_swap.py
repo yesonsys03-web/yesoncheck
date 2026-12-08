@@ -294,7 +294,7 @@ def test_toggle_does_nothing_off_the_conditions(world, monkeypatch, condition):
     old = player.cap_a
     assert type(old) is cv2.VideoCapture
     if condition == "decoder_ffmpeg":
-        mac_native_gate.set_preferred_decoder("ffmpeg", source=mac_native_gate.SOURCE_PREFS)
+        mac_native_gate.set_preferred_decoder("ffmpeg", source=mac_native_gate.SOURCE_DEFAULT)
     elif condition == "movie_source_cv2":
         monkeypatch.setenv(SOURCE_MODE_ENV, "cv2")
     rec.probes.calls.clear()

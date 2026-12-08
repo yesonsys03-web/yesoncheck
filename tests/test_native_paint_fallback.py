@@ -229,7 +229,7 @@ def test_menu_reflects_the_runtime_switch(fake_native_player, auto, fake_gl, pro
     text = '{"playback_decoder": "videotoolbox"}'
     path = write_prefs(text)
     app.load_playback_decoder()
-    assert effective_decoder() == ("videotoolbox", SOURCE_PREFS)
+    assert effective_decoder() == ("videotoolbox", SOURCE_DEFAULT)
     rig = fake_native_player()
     player = rig.player
     assert checked(player) == ["videotoolbox"]
@@ -246,8 +246,8 @@ def test_menu_reflects_the_runtime_switch(fake_native_player, auto, fake_gl, pro
     assert player.decoder_actions["videotoolbox"].toolTip() == ui_text.text("settings.decoder.tip")
     assert all(action.isEnabled() for action in player.decoder_actions.values())
     assert read_text(path) == text
-    app.load_playback_decoder()  # 다음에 켜는 창의 시작 읽기
-    assert effective_decoder() == ("videotoolbox", SOURCE_PREFS)
+    app.load_playback_decoder()  # 다음에 켜는 창의 시작
+    assert effective_decoder() == ("videotoolbox", SOURCE_DEFAULT)
 
 
 # ---------------------------------------------------------------- 플레이어 처리기를 직접 (자동 폴백은 끄고 걸쇠만 걸어 둔 창)

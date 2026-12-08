@@ -145,8 +145,7 @@ def test_no_decoder_menu_off_mac(make_player, monkeypatch, platform):
 # ---------------------------------------------------------------- 시작 때의 체크·활성·툴팁
 
 @mac_only
-@pytest.mark.parametrize("prefs, expected", [(None, "videotoolbox"), ('{"playback_decoder": "ffmpeg"}', "ffmpeg"),
-                                             ('{"playback_decoder": "videotoolbox"}', "videotoolbox")])
+@pytest.mark.parametrize("prefs, expected", [(None, "videotoolbox"), ('{"playback_decoder": "videotoolbox"}', "videotoolbox")])
 def test_menu_checks_the_effective_decoder_at_start(make_player, auto, dialogs, prefs, expected):
     """시작 때(app.load_playback_decoder가 prefs.json을 읽어 캐시에 둔 뒤 창을 만듦) 체크 = 유효한 디코더, 두 항목 활성, 툴팁은 다른 창 안내."""
     if prefs is not None:
@@ -189,19 +188,6 @@ def test_menu_disabled_in_cv2_source_mode(make_player, auto, monkeypatch):
     player._sync_decoder_menu()
     assert checked(player) == ["ffmpeg"]
     assert all(a.toolTip() == CV2_TIP and not a.isEnabled() for a in player.decoder_actions.values())
-
-
-@mac_only
-def test_menu_after_prefs_read_failure_checks_ffmpeg_with_the_source(make_player, auto, dialogs):
-    """깨진 prefs.json으로 켠 세션(SOURCE_FALLBACK — 이 세션만 ffmpeg): ffmpeg 체크 + 그 툴팁에 출처, 두 항목 활성 (VideoToolbox는 보통 안내)."""
-    write_prefs("not json")
-    app.load_playback_decoder()
-    assert effective_decoder() == ("ffmpeg", SOURCE_FALLBACK)
-    player = make_player()
-    assert checked(player) == ["ffmpeg"]
-    assert player.decoder_actions["ffmpeg"].toolTip() == SOURCE_FALLBACK
-    assert player.decoder_actions["videotoolbox"].toolTip() == DECODER_TIP
-    assert all(a.isEnabled() for a in player.decoder_actions.values())
 
 
 # ---------------------------------------------------------------- 고르기
@@ -298,8 +284,7 @@ def test_swap_exception_still_syncs_the_menu(make_player, auto, monkeypatch):
 
 
 @mac_only
-@pytest.mark.parametrize("prefs, name", [(None, "videotoolbox"), ('{"playback_decoder": "ffmpeg"}', "ffmpeg"),
-                                         ('{"playback_decoder": "videotoolbox"}', "videotoolbox")])
+@pytest.mark.parametrize("prefs, name", [(None, "videotoolbox"), ('{"playback_decoder": "videotoolbox"}', "videotoolbox")])
 def test_choosing_same_decoder_is_a_no_op(make_player, auto, spies, monkeypatch, capsys, prefs, name):
     """이미 그 값이 prefs.json·기본값에서 온 것이면 저장·기록·걸쇠 풀기·바꿔 끼움 모두 없음 — 체크된 항목을 다시 눌러 Qt가 끈 체크만 되돌림."""
     if prefs is not None:
@@ -315,25 +300,6 @@ def test_choosing_same_decoder_is_a_no_op(make_player, auto, spies, monkeypatch,
     assert "[재생] 디코더 설정" not in capsys.readouterr().out
     if prefs is None:
         assert not os.path.exists(mac_prefs.prefs_path())
-
-
-@mac_only
-def test_choosing_ffmpeg_in_fallback_session_saves_without_reopen(make_player, auto, spies, dialogs, capsys):
-    """설정을 읽지 못해 이 세션만 ffmpeg인 창(파일은 그 뒤 고쳐짐 — 여기서는 지움)에서 ffmpeg를 고르면 no-op이 아님: 파일에 저장하고 출처가 prefs.json.
-    유효 디코더는 ffmpeg 그대로라 캡처를 다시 열지도 걸쇠를 풀지도 않음(파이프 → 파이프 재열기는 채운 전체 프레임 캐시와 [측정] 기록만 버림)."""
-    path = write_prefs("not json")
-    app.load_playback_decoder()
-    os.remove(path)
-    player = make_player()
-    events = spies(player)
-    player.decoder_actions["ffmpeg"].trigger()
-    assert mac_prefs.read_prefs() == {PREF_KEY: "ffmpeg"}
-    assert effective_decoder() == ("ffmpeg", SOURCE_PREFS)
-    assert events == []
-    assert checked(player) == ["ffmpeg"]
-    assert player.decoder_actions["ffmpeg"].toolTip() == DECODER_TIP
-    out = capsys.readouterr().out
-    assert SET_LOG.format("ffmpeg") in out and SAME_LOG in out
 
 
 @mac_only
@@ -410,24 +376,6 @@ def test_prefs_write_failure_shows_window_and_reverts_check(make_player, auto, s
         assert read_text(path) == "not json"
     else:
         assert not os.path.exists(path)
-
-
-@mac_only
-@pytest.mark.parametrize("name", ["videotoolbox", "ffmpeg"])
-def test_choosing_in_fallback_session_with_still_broken_prefs_fails_loudly(make_player, auto, spies, dialogs, name):
-    """깨진 파일로 켠 세션(ffmpeg 체크)에서 어느 항목을 고르든(ffmpeg도 — 출처가 SOURCE_FALLBACK이라 no-op이 아님) 파일이 여전히 깨져 있으면 저장 실패 창
-    1회 + ffmpeg 체크로 되돌림, 캐시는 SOURCE_FALLBACK 그대로, 바꿔 끼움 없음, 깨진 파일은 덮지 않음."""
-    path = write_prefs("not json")
-    app.load_playback_decoder()
-    dialogs.messages.clear()
-    player = make_player()
-    events = spies(player)
-    player.decoder_actions[name].trigger()
-    assert [m[:2] for m in dialogs.messages] == [("critical", "재생 디코더 설정")]
-    assert checked(player) == ["ffmpeg"]
-    assert effective_decoder() == ("ffmpeg", SOURCE_FALLBACK)
-    assert player.decoder_actions["ffmpeg"].toolTip() == SOURCE_FALLBACK
-    assert events == [] and read_text(path) == "not json"
 
 
 @mac_only

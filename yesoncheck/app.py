@@ -214,36 +214,15 @@ def load_mount_map():
     return mount_map
 
 
-PLAYBACK_DECODER_TITLE = "재생 디코더 설정"
-
-
-def playback_decoder_fallback_note():
-    """재생 디코더 설정을 읽지 못했을 때의 창 끝 글 — 메뉴 이름은 지금 화면의 글(글자 표)."""
-    return f"이 세션은 예전 방식(ffmpeg)으로 재생합니다 — Settings → {ui_text.text('settings.decoder')}에서 바꿀 수 있습니다"
-
-
 def load_playback_decoder():
-    """(Mac) 재생 디코더 설정(prefs.json의 "playback_decoder")을 시작 때 한 번 읽어 mac_native_gate의 캐시에 둠 — native_wanted가 열 때마다 파일을
-    읽지 않게. 키가 없으면(파일이 없는 것 포함) 기본 videotoolbox(출처 "기본값"), 있으면 그 값(출처 "prefs.json"). 끝에 한 줄:
-    `[재생] 디코더: videotoolbox|ffmpeg (<출처>)` — 출처는 넷: 환경 변수(YESONCHECK_MAC_NATIVE=on|off — 설정을 덮음)·prefs.json·기본값·
-    SOURCE_FALLBACK("prefs.json 읽기 실패 — 이 세션만 ffmpeg", 아래). (실행 중 네이티브 그리기 실패 폴백의 SOURCE_GL_FALLBACK은 여기서 찍지 않음.)
-
-    깨진 prefs.json(UserFileError)이나 나쁜 값(ValueError — 손으로 고친 파일만)은 빈 값·기본값으로 치지 않음: 트레이스백을 기록하고 창을 한 번 띄운 뒤
-    이 세션은 ffmpeg(예전 방식)로 — 설정을 읽지 못한 채 새 경로를 켜지 않음 (출처는 SOURCE_FALLBACK이라 기록 줄이 "기본값"이라고 거짓말하지 않음).
-    파일은 건드리지 않는다 (고치면 다음에 켤 때 따라옴).
-    macOS가 아니면 아무것도 읽지 않는다 (이 설정은 Mac 전용 — Windows는 native_wanted가 늘 False). 나쁜 환경 변수 값은 ValueError 그대로."""
+    """(Mac) 재생 디코더의 시작 상태를 정하고 기록 한 줄을 남김: `[재생] 디코더: videotoolbox|ffmpeg (<출처>)`. 저장 설정(prefs.json의
+    "playback_decoder")은 읽지 않는다 — 파일을 열지 않으므로 깨진 파일 경고도 없고, 예전 버전이 저장해 둔 값은 그대로 남는다(옛 버전 창과 같은 파일을
+    써도 서로 깨지지 않게). 늘 기본 videotoolbox(출처 "기본값")로 시작하고, 환경 변수 YESONCHECK_MAC_NATIVE=on|off가 있으면 그것이 우선이라 출처가
+    "환경 변수 …"로 찍힌다(나쁜 환경 변수 값은 ValueError 그대로). 실행 중 네이티브 그리기 실패 폴백(SOURCE_GL_FALLBACK)은 여기서 정하지 않음.
+    macOS가 아니면 아무것도 하지 않는다 (Windows는 native_wanted가 늘 False)."""
     if sys.platform != "darwin":
         return
-    try:
-        prefs = mac_prefs.read_prefs()
-        mac_native_gate.set_preferred_decoder(
-            prefs.get(mac_native_gate.PREF_KEY, mac_native_gate.DEFAULT_DECODER),
-            source=mac_native_gate.SOURCE_PREFS if mac_native_gate.PREF_KEY in prefs else mac_native_gate.SOURCE_DEFAULT,
-        )
-    except (user_files.UserFileError, ValueError) as exc:
-        traceback.print_exc()
-        QMessageBox.warning(None, PLAYBACK_DECODER_TITLE, f"{exc}\n\n{playback_decoder_fallback_note()}")
-        mac_native_gate.set_preferred_decoder("ffmpeg", source=mac_native_gate.SOURCE_FALLBACK)
+    mac_native_gate.set_preferred_decoder(mac_native_gate.DEFAULT_DECODER, source=mac_native_gate.SOURCE_DEFAULT)
     decoder, source = mac_native_gate.effective_decoder()
     print(f"[재생] 디코더: {decoder} ({source})", flush=True)
 
@@ -656,7 +635,7 @@ def launch(argv=None):
     # 화면 언어(한국어·English) — 창(모든 화면 글자)을 만들기 전에, 그리고 아래 설정들보다 먼저: 그 설정을 읽지 못했을 때의
     # 경고 창이 메뉴 이름을 화면의 언어로 인용함
     load_language()
-    # (Mac) 재생 디코더 설정(prefs.json)도 시작 때 한 번 읽어 게이트의 캐시에 — native_wanted는 그 캐시만 봄 (깨졌으면 알리고 이 세션은 ffmpeg)
+    # (Mac) 재생 디코더의 시작 상태(늘 기본 videotoolbox, 환경 변수 우선 — 저장 설정은 읽지 않음)를 게이트의 캐시에 — native_wanted는 그 캐시만 봄
     load_playback_decoder()
     load_display_renderer()  # (Windows) 화면 그리기 설정 — 창(뷰포트)을 만들기 전에
     load_slider_thumbnails()  # 슬라이더 썸네일 켬/끔 — 창(Settings 메뉴 체크)을 만들기 전에

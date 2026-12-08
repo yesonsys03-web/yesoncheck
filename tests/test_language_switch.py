@@ -571,14 +571,11 @@ def test_notices_quote_the_menu_name_that_is_on_screen():
     assert mac_native_source.native_escape_hint() == (
         "탈출구(네이티브 재생을 끄고 ffmpeg 파이프로 엶): Settings → 재생 디코더 (Mac) → ffmpeg (예전 방식) — 또는 환경 변수 "
         "YESONCHECK_MAC_NATIVE=off (그 실행만)")
-    assert app_module.playback_decoder_fallback_note() == (
-        "이 세션은 예전 방식(ffmpeg)으로 재생합니다 — Settings → 재생 디코더 (Mac)에서 바꿀 수 있습니다")
     assert windows_display.fallback_text("x").endswith("Settings → 화면 그리기 (Windows) → CPU (기본)를 고르면 이 알림이 뜨지 않습니다.")
     ui_text.set_language("en")
     assert "Settings → Playback decoder (Mac) → ffmpeg (legacy) " in gl_video_item.decoder_menu_hint()
     assert "Settings → Display rendering (Windows) → CPU (default)" in gl_video_item.failure_menu_hint("win32")
     assert "Settings → Playback decoder (Mac) → ffmpeg (legacy) " in mac_native_source.native_escape_hint()
-    assert "Settings → Playback decoder (Mac)" in app_module.playback_decoder_fallback_note()
     assert "Settings → Display rendering (Windows) → CPU (default)" in windows_display.fallback_text("x")
 
 
