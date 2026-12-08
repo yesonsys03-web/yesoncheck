@@ -17,6 +17,13 @@
 - open_file 맨 앞(_hover_thumbs_pause 곁, 새 캡처를 열기 전): _h264_cache_pause — 열린 A·B에 살아 있는 보관이 있으면 프로세스 시계를 한 번
   건드려 옛 파일의 채움기를 0.3초 쉬게(끝 검토 I-5 — 채우는 도중 ↑↓로 넘길 때 ffprobe·새 캡처 열기와 채움 디코드가 겹치지 않게; 네이티브
   캡처를 여는 구간 자체는 그 생성자가 시계를 올려 둠). 보관이 없으면 아무것도 안 함.
+- open_file이 바꿔 끼울 쪽의 옛 캡처를 놓는 두 자리(A·B — 새 캡처를 연 뒤): _h264_cache_release_replaced(옛, 새) — 같은 파일을 다시 연
+  것이면(열쇠가 같음 — native_store_handover) 옛 보관을 닫지 않고 맡긴 뒤 놓고, 그 맡김을 닫는 일(_h264_cache_drop_parked)을 다음 Qt 차례에
+  예약: 새 캡처의 붙이기(_h264_cache_attach — 새 캡처를 열 때 이미 예약)가 같은 차례 순서(QTimer.singleShot(0) — 먼저 넣은 것이 먼저)로
+  먼저 돌아 넘겨받고, 아무도 안 가져갔으면(붙이기 전에 껐거나 바꿨음·대상 아님) 그 뒤에 닫음 — 맡김은 한 Qt 차례보다 오래 살지 않음.
+  다른 파일·이미지 시퀀스·파이프/cv2로 연 영상(열쇠가 다르거나 없음)은 맡기지 않아 지금처럼 그 자리에서 닫힘(열기 실패는 옛 캡처를 놓지
+  않음). 그 밖의 놓는 길(B 닫기·바꿔 끼우기·job 바꾸기·창 닫기)은 맡기지 않음.
+- _release_resources_on_close(창 닫기 — 캡처를 놓은 뒤): _h264_cache_close_parked — 아직 남은 맡김(다시 연 직후 Qt 차례 전에 닫는 창)을 닫음.
 
 - create_overlay_controls·_init_hover_thumbs 뒤(슬라이더가 창 안에 들어간 뒤): _init_h264_cache_bar — macOS에서만 메인 슬라이더 위의 얇은 줄
   (cache_bar.CacheBar — A의 보관에 올라간 구간, 2026-12-08 사용자 요청)과 그 타이머(CACHE_BAR_TICK_MS). 그 밖은 h264_cache_bar = None·타이머 None.
@@ -28,8 +35,9 @@ store.ranges() 한 번(잠금 한 번)을 줄에 넘기고(줄은 같은 값이�
 스스로 멈춤(파일을 바꾸거나 끄면 다음 틱에서).
 
 보관을 닫는 것은 캡처의 몫 — 플레이어가 캡처를 놓는 길(B 닫기·파일 바꿈·바꿔 끼우기·창 닫기)은 모두 release()를 부르고, release가 보관을
-닫으면 장부가 남은 보관의 몫을 다시 나눈다(그래서 플레이어 쪽에 닫는 줄이 없음). 상태 변화(켬·끔·붙임·안전장치)는 기록 줄만 — 창은 저장
-실패 하나뿐.
+닫으면 장부가 남은 보관의 몫을 다시 나눈다(그래서 플레이어 쪽에 닫는 줄이 없음). 예외는 같은 파일을 다시 열 때의 맡김(위 '붙는 자리') —
+맡긴 보관은 넘겨받은 캡처의 것이 되거나 다음 Qt 차례·창 닫기에 이 믹스인이 닫음. 상태 변화(켬·끔·붙임·안전장치·넘겨받음)는 기록 줄만 —
+창은 저장 실패 하나뿐.
 """
 
 import sys
@@ -38,7 +46,8 @@ import traceback
 from PyQt5.QtCore import QTimer
 from PyQt5.QtWidgets import QAction, QActionGroup, QMessageBox
 
-from yesoncheck import error_window, frame_cache_budget, h264_cache_rules, mac_h264_cache, mac_native_gate, ui_text, user_files
+from yesoncheck import (error_window, frame_cache_budget, h264_cache_rules, mac_h264_cache, mac_native_gate, native_store_handover, ui_text,
+                        user_files)
 from yesoncheck.mac_h264_cache import LOG_PREFIX
 from yesoncheck.movie_pipe_source import movie_source_mode
 from yesoncheck.native_frame_store import REGISTRY
@@ -172,6 +181,39 @@ class PlayerH264CacheMixin:
         예약 — 열기 길 안에서 보관을 만들지 않음(첫 그림을 늦추지 않게: open_file은 첫 그림까지 그린 뒤 돌아옴). 그 밖은 아무것도 안 함."""
         if sys.platform == "darwin" and mac_h264_cache.active() and hasattr(cap, "start_memory_cache"):
             QTimer.singleShot(0, lambda: self._h264_cache_start(cap))
+
+    def _h264_cache_release_replaced(self, old, new) -> None:
+        """(open_file — 바꿔 끼울 쪽의 옛 캡처 old를 새 캡처 new를 연 뒤 놓는 자리) old가 보관을 맡길 줄 알면(park_memory_cache — 네이티브
+        캡처) 먼저 맡겨 보고(같은 파일·살아 있는 보관일 때만 표를 줌 — 그 밖은 None이라 지금 그대로) old.release()(맡기다 예외여도 놓음 —
+        예외는 그대로 올림: open_file을 부른 쪽의 길). 표가 있으면 _h264_cache_drop_parked를 다음 Qt 차례에 예약 — 새 캡처의 붙이기 예약
+        (새 캡처를 열 때 이미 넣음) 뒤라 넘겨받기가 먼저(모듈 설명의 '붙는 자리'). Windows·cv2·파이프·시퀀스 캡처는 release만."""
+        park = getattr(old, "park_memory_cache", None)
+        ticket = None
+        try:
+            if park is not None:
+                ticket = park(new)
+        finally:
+            old.release()
+        if ticket is not None:
+            QTimer.singleShot(0, lambda: self._h264_cache_drop_parked(ticket))
+
+    def _h264_cache_drop_parked(self, ticket) -> None:
+        """(Qt 차례 — 맡긴 open_file 다음, 새 캡처의 붙이기 뒤) 그 맡김을 아무도 넘겨받지 않았으면 닫음(native_store_handover.SLOT.discard —
+        기록 한 줄, 장부에서 빠지고 쥔 프레임은 놓기 스레드로). 넘겨받았으면 아무것도 안 함. 예외는 Qt 루프로 내보내지 않음 — 기록 + 오류 창
+        (report_from_handler)."""
+        try:
+            native_store_handover.SLOT.discard(ticket)
+        except BaseException:
+            error_window.report_from_handler(LOG_PREFIX, "넘겨받지 않은 4K H.264 보관을 닫다 오류가 났습니다")
+
+    def _h264_cache_close_parked(self) -> None:
+        """(창을 닫을 때 — 캡처를 놓은 뒤) 남은 맡김을 모두 닫음(다시 연 직후 Qt 차례가 오기 전에 닫는 창 — 예약한 닫기는 돌지 않을 수 있음).
+        맡김이 없으면 아무것도 안 함. 예외는 창 닫기를 막지 않게 여기서 기록(stderr) + 트레이스백 — 창은 띄우지 않음(닫히는 창)."""
+        try:
+            native_store_handover.SLOT.close_all(native_store_handover.WHY_WINDOW_CLOSED)
+        except Exception:
+            print(f"{LOG_PREFIX} 창을 닫으며 맡긴 보관을 닫지 못했습니다", file=sys.stderr, flush=True)
+            traceback.print_exc()
 
     def _h264_cache_start(self, cap) -> None:
         """(Qt 차례 — _h264_cache_attach) 그 캡처가 아직 cap_a나 cap_b이고 설정이 아직 켜져 있으면 start_memory_cache (그사이 놓았거나 껐으면
