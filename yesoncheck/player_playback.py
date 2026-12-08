@@ -647,8 +647,8 @@ class PlayerPlaybackMixin:
         - 네이티브 게이트를 이 창의 색 허용 코덱으로 통과(native_ineligible_reason(probe, _color_native_codecs()) — _native_or_pipe_capture와 같은 판단):
           그런 파일만 설정에 따라 네이티브 ↔ 파이프·cv2가 갈림. 게이트 밖(색이 꺼진 창의 H.264·HDR·VFR ProRes 등)은 어느 설정에서나 같은 길이라
           다시 열지 않음(파이프 → 파이프로 다시 열면 채운 전체 프레임 캐시만 버림).
-        - 또는 지금 캡처가 네이티브 H.264(codec이 COLOR_CODECS — 색이 걸린 창에서 연 것): 색 실패 뒤에는 게이트가 h264를 받지 않지만 ffmpeg를 고르면
-          cv2로 옮겨야 함(장부 Ruling — 아니면 ffmpeg를 골라도 H.264가 VideoToolbox에 남음).
+        - 또는 지금 캡처가 네이티브 H.264(codec이 COLOR_CODECS — 색이 걸린 창에서 연 것): 색 실패 뒤에는 게이트가 h264를 받지 않지만 디코더가 ffmpeg가 되면
+          (그리기 실패의 자동 전환 SOURCE_GL_FALLBACK·환경 변수 YESONCHECK_MAC_NATIVE=off) cv2로 옮겨야 함(장부 Ruling — 아니면 H.264가 VideoToolbox에 남음).
         YESONCHECK_MOVIE_SOURCE=cv2(킬 스위치 — ffprobe도 하지 않기로 한 모드)면 아무것도 하지 않고 True."""
         if movie_source_mode() == "cv2":
             return True
