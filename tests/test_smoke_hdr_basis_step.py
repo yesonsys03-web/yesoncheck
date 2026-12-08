@@ -19,7 +19,7 @@ def test_hdr_basis_matches_passes_with_the_real_conversion():
     detail = smoke_test.hdr_basis_matches()
     assert detail["max_diff"] <= 1
     assert detail["colours"] == len(smoke_test.BASIS_CHECK_COLOURS) > 256
-    assert len(detail["grays"]) == len(smoke_test.HDR_REPORT_GRAYS)
+    assert len(detail["grays"]) == len(smoke_test.BASIS_REPORT_GRAYS)
 
 
 @needs_quartz

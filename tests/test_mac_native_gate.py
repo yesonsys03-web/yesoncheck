@@ -190,7 +190,7 @@ def test_set_preferred_decoder_without_source_means_default():
 
 
 def test_auto_follows_the_preferred_decoder():
-    """auto = darwin이고 선호가 videotoolbox일 때만 켬 — 캐시가 ffmpeg인 Mac(그리기 실패 폴백 뒤)은 꺼짐. macOS 밖은 선호와 무관하게 꺼짐 (Windows에는 이 캐시가 없음)."""
+    """auto = darwin이고 선호가 videotoolbox일 때만 켬 — 캐시가 ffmpeg인 Mac(그리기 실패 폴백 뒤)은 꺼짐. macOS 밖은 선호와 무관하게 꺼짐 (macOS 밖에서는 캐시를 보지 않음)."""
     set_preferred_decoder("ffmpeg", source=mac_native_gate.SOURCE_GL_FALLBACK)
     assert native_wanted({}, *mac("arm64")) is False
     assert native_wanted({}, *mac("x86_64")) is False
@@ -239,7 +239,7 @@ def test_effective_decoder_reports_the_source():
     set_preferred_decoder("videotoolbox", source=mac_native_gate.SOURCE_DEFAULT)
     assert effective_decoder({}) == ("videotoolbox", mac_native_gate.SOURCE_DEFAULT)
     assert effective_decoder({ENV: "off"}) == ("ffmpeg", "환경 변수 YESONCHECK_MAC_NATIVE=off")
-    set_preferred_decoder("ffmpeg")
+    set_preferred_decoder("ffmpeg", source=mac_native_gate.SOURCE_GL_FALLBACK)
     assert effective_decoder({ENV: "On"}) == ("videotoolbox", "환경 변수 YESONCHECK_MAC_NATIVE=on")
 
 
@@ -590,13 +590,13 @@ def test_launch_rejects_on_outside_macos(qapp, monkeypatch, home):
 # ---------------------------------------------------------------- app.launch: 재생 디코더의 시작 상태 (prefs.json은 읽지 않음)
 
 class _StopLaunch(Exception):
-    """창 대역이 던져 launch를 거기서 멈춤 — 설정을 읽는 단계는 그 앞이다."""
+    """창 대역이 던져 launch를 거기서 멈춤 — 디코더 시작 상태를 정하는 단계(load_playback_decoder)는 그 앞이다."""
 
 
 def launch_until_window(monkeypatch):
     """app.launch를 창을 만드는 줄에서 멈춰 돌리고, 그 사이 mac_native_gate.native_wanted()가 돌려준 값들을 돌려줌.
     슬라이더 썸네일 설정(app.load_slider_thumbnails)은 같은 prefs.json을 모든 플랫폼에서 읽고 깨졌으면 자기 창을 따로 띄우므로(tests/test_hover_thumbs_settings.py가
-    봄) 여기서는 끔 — 이 모듈의 시험은 디코더 설정만 봄: '창 1회'·'macOS가 아니면 읽지 않음' 단언이 그 로더의 읽기·창과 섞이지 않게."""
+    봄) 여기서는 끔 — 이 모듈의 시험은 디코더 설정만 봄: '창 없음'(dialogs.messages == [])·'macOS가 아니면 읽지 않음' 단언이 그 로더의 읽기·창과 섞이지 않게."""
     from yesoncheck import app as app_module
 
     def stop_at_window(**kwargs):
@@ -644,7 +644,7 @@ def test_launch_without_the_pref_uses_the_default_silently(qapp, monkeypatch, ho
     assert wanted == [True] and dialogs.messages == []
     assert "[재생] 디코더: videotoolbox (기본값)\n" in capsys.readouterr().out
     if content is None:
-        assert not os.path.exists(mac_prefs.prefs_path())  # 읽기만 함 — 파일을 만들지 않음
+        assert not os.path.exists(mac_prefs.prefs_path())  # 읽지도 쓰지도 않음 — 파일을 만들지 않음
 
 
 def test_saved_ffmpeg_pref_is_ignored_and_left_in_file(qapp, monkeypatch, home, dialogs, capsys, mac_platform):
@@ -691,7 +691,7 @@ def test_env_override_still_wins(qapp, monkeypatch, home, dialogs, capsys, mac_p
 
 
 def test_launch_on_windows_ignores_prefs(qapp, monkeypatch, home, dialogs, capsys):
-    """macOS가 아니면 prefs.json을 읽지도 기록하지도 않음 (이 캐시는 Mac 전용) — native_wanted는 선호와 무관하게 False. (Windows의 화면 그리기 설정은 자기 파일을 읽음 — test_windows_display)"""
+    """macOS가 아니면 디코더 기록 줄이 없고 prefs.json도 읽지 않음 — native_wanted는 캐시와 무관하게 False. (Windows의 화면 그리기 설정은 자기 파일을 읽음 — test_windows_display)"""
     monkeypatch.setattr(sys, "platform", "win32")
     monkeypatch.delenv(ENV, raising=False)
     monkeypatch.setattr(windows_display, "read", lambda: windows_display.DEFAULT_RENDERER)
