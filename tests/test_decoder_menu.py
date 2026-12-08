@@ -18,7 +18,7 @@ from PyQt5.QtWidgets import QMessageBox, QStyleOptionGraphicsItem
 
 from tests.native_fakes import fake_native_player, new_player  # noqa: F401 (픽스처 — new_player는 fake_native_player가 요청함)
 from tests.test_work_paths_ui import make_config
-from yesoncheck import mac_fast_seek, mac_h264_cache, mac_native_gate, mac_prefs, player_base, ui_text
+from yesoncheck import mac_fast_seek, mac_h264_cache, mac_native_gate, mac_prefs, paths, player_base, ui_text
 from yesoncheck.mac_native_gate import NATIVE_MODE_ENV, SOURCE_GL_FALLBACK, effective_decoder, preferred_decoder
 
 mac_only = pytest.mark.skipif(sys.platform != "darwin", reason="Mac 전용 메뉴")
@@ -27,7 +27,9 @@ MENU_TEXT = "재생 디코더 (Mac)"
 REMOVED_LABELS = ("VideoToolbox (기본)", "ffmpeg (예전 방식)")  # 2026-12-08에 뺀 두 항목의 한국어 글
 
 # macOS가 아닐 때의 Settings 메뉴 전체(글·툴팁·구분선·체크 가능) — 이 변경 앞(b031a61)에서 기록한 그대로 (Windows·Linux는 글자 하나 안 바뀜).
-# 시험의 Windows 창은 paths.IS_WINDOWS(가져올 때 정함)가 거짓이라 '공유 설정 폴더 변경...'이 없음 — 기록한 때와 같은 조건.
+# OFF_MAC_SETTINGS는 paths.IS_WINDOWS(가져올 때 정함 — Mac·Linux에서 거짓)가 거짓인 창의 것. 진짜 Windows(참)에서는 창이 '슬라이더 썸네일' 다음·
+# 언어 메뉴의 구분선 앞에 '공유 설정 폴더 변경...'을 더함(player_base.create_menu_bar의 `if paths.IS_WINDOWS` — b031a61에서도 같은 글·자리) —
+# off_mac_settings가 그 값을 따라 넣음. 툴팁은 Qt 기본(글에서 '...'를 뗀 것)이라 menu_dump가 빈 글로 바꾸지 않음.
 _PREFS_TIP = "이 PC의 설정 파일(prefs.json)에 저장합니다 — 다음에 여는 창부터 적용됩니다"
 _LANG_TIP = "환경 변수 YESONCHECK_LANGUAGE=ko 값이 우선합니다 — 지우고 앱을 다시 켜면 이 설정을 씁니다"
 _HOVER_TIP = "슬라이더 위에 커서를 올리면 그 프레임의 작은 그림을 보여 줍니다 — 이 창은 바로, 이미 열린 다른 창은 다음에 켤 때부터"
@@ -49,6 +51,15 @@ OFF_MAC_SETTINGS = {
     ],
     "linux": list(_COMMON_TAIL),
 }
+SHARED_CONFIG_ENTRY = ("공유 설정 폴더 변경...", "공유 설정 폴더 변경", False, False)  # ui_text 'settings.shared_config' (ko), 툴팁은 Qt 기본
+
+
+def off_mac_settings(platform):
+    """macOS가 아닌 창의 Settings 기록값 — paths.IS_WINDOWS가 참이면(진짜 Windows, 또는 시험이 바꿔 끼움) '슬라이더 썸네일' 바로 다음에 공유 설정 항목."""
+    expected = list(OFF_MAC_SETTINGS[platform])
+    if paths.IS_WINDOWS:
+        expected.insert(expected.index(_COMMON_TAIL[0]) + 1, SHARED_CONFIG_ENTRY)
+    return expected
 
 
 def settings_menu(player):
@@ -232,13 +243,16 @@ def test_no_decoder_menu_off_mac(make_player, monkeypatch, platform):
     assert player.fast_seek_action is None and player.h264_cache_menu is None and player.h264_cache_actions == {}
 
 
-@pytest.mark.parametrize("platform", ["win32", "linux"])
-def test_settings_menu_off_mac_is_unchanged(make_player, monkeypatch, platform):
+@pytest.mark.parametrize("platform, windows_paths", [("win32", "as_is"), ("win32", "forced"), ("linux", "as_is")])
+def test_settings_menu_off_mac_is_unchanged(make_player, monkeypatch, platform, windows_paths):
     """macOS가 아니면 Settings 메뉴 전체(글·툴팁·구분선·체크 가능, 하위 메뉴 포함)가 이 변경 앞에 기록한 것과 같음."""
     with monkeypatch.context() as m:
         m.setattr(sys, "platform", platform)
+        if windows_paths == "forced":
+            m.setattr(paths, "IS_WINDOWS", True)
         player = make_player()
-        assert menu_dump(settings_menu(player)) == OFF_MAC_SETTINGS[platform]
+        assert menu_dump(settings_menu(player)) == off_mac_settings(platform)
+        assert (player.shared_config_action is not None) == paths.IS_WINDOWS
 
 
 # ---------------------------------------------------------------- 자동 전환의 헬퍼 (_swap_captures_and_settle_latch)

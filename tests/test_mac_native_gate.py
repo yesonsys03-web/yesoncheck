@@ -659,7 +659,9 @@ def test_saved_ffmpeg_pref_is_ignored_and_left_in_file(qapp, monkeypatch, home, 
     assert dialogs.messages == []
     with open(path, encoding="utf-8") as fh:
         assert fh.read() == text
-    assert capsys.readouterr().out.count("[재생] 디코더:") == 1
+    out = capsys.readouterr().out
+    assert out.count("[재생] 디코더:") == 1
+    assert "[재생] 디코더: videotoolbox (기본값)\n" in out
 
 
 def test_broken_prefs_no_longer_warns_about_decoder(qapp, monkeypatch, home, dialogs, capsys, mac_platform):
