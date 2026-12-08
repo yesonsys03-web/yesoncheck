@@ -142,6 +142,76 @@ def decoder_warmup():
     return {"clip": path, "ms": round(mac_decoder_warmup.warm_up(), 1)}
 
 
+# HDR 색 기준 대조(Mac): 회색 0~255 전부 + 유채색 표본(채널마다 따로 옮겨지는지), 허용 차, 결과에 적을 회색
+HDR_SAMPLE_LEVELS = (0, 4, 16, 32, 64, 128, 192, 255)
+HDR_CHECK_COLOURS = [(v, v, v) for v in range(256)] + [
+    (r, g, b) for r in HDR_SAMPLE_LEVELS for g in HDR_SAMPLE_LEVELS for b in HDR_SAMPLE_LEVELS if len({r, g, b}) > 1]
+HDR_TOLERANCE = 1
+HDR_REPORT_GRAYS = (8, 16, 32, 64, 128, 192)
+
+
+def expected_hdr_srgb(colours):
+    """HDR 기준(709 원색 + 순수 감마 2.4)의 색들을 sRGB로 바꾼 맞는 8비트 값 — 닫힌 식(icc_profile.gamma_to_srgb8), 채널마다."""
+    from yesoncheck import icc_profile, mac_colorsync
+
+    return [tuple(icc_profile.gamma_to_srgb8(v, mac_colorsync.HDR_BASIS_GAMMA) for v in c) for c in colours]
+
+
+def expected_default_srgb(colours):
+    """기본 기준(709 원색 + 감마 502/256, 검정 가까이 직선 X/16)의 색들을 sRGB로 바꾼 맞는 8비트 값 — 닫힌 식, 채널마다."""
+    from yesoncheck import icc_profile, mac_colorsync
+
+    return [tuple(icc_profile.gamma_to_srgb8(v, mac_colorsync.DEFAULT_BASIS_GAMMA, mac_colorsync.DEFAULT_TOE_SLOPE) for v in c)
+            for c in colours]
+
+
+def _basis_matches(what, basis, expected, convert):
+    """basis의 공간을 이름 붙은 sRGB로 바꾼 값이 expected(colours)와 채널마다 ±HDR_TOLERANCE인지 → 기록할 내용 (아래 두 단계가 같이 씀)."""
+    from yesoncheck import mac_colorsync
+
+    convert = convert or mac_colorsync.convert_colors
+    colours = HDR_CHECK_COLOURS
+    got = [tuple(int(v) for v in c) for c in convert(basis().space, mac_colorsync.srgb_space(), colours)]
+    want = expected(colours)
+    assert len(got) == len(colours), f"{what}: 변환 결과 {len(got)}색 (기대 {len(colours)}색)"
+    diffs = [max(abs(a - b) for a, b in zip(g, w)) for g, w in zip(got, want)]
+    bad = [(c, g, w) for c, g, w, d in zip(colours, got, want, diffs) if d > HDR_TOLERANCE]
+    gray = {c[0]: (g[0], w[0]) for c, g, w in zip(colours, got, want) if len(set(c)) == 1}
+    assert not bad, (
+        f"{what}을 sRGB로 바꾼 값이 닫힌 식과 ±{HDR_TOLERANCE} 밖: {len(bad)}색 — "
+        f"회색 {list(HDR_REPORT_GRAYS)}의 받은 값 {[gray[v][0] for v in HDR_REPORT_GRAYS]}, 기대 값 {[gray[v][1] for v in HDR_REPORT_GRAYS]}; "
+        f"처음 {min(len(bad), 8)}색 (색, 받은 값, 기대 값): {bad[:8]}")
+    return {"colours": len(colours), "max_diff": max(diffs), "grays": {v: gray[v][0] for v in HDR_REPORT_GRAYS}}
+
+
+def hdr_basis_matches(convert=None):
+    """(Mac) HDR 모드 모니터의 색 기준(mac_colorsync.hdr_basis)을 이름 붙은 sRGB로 바꾼 값이 닫힌 식(709 원색·감마 2.4)과 채널마다 ±1인지 → 기록할 내용.
+
+    빌드한 앱 안이 이 대조가 뜻을 갖는 유일한 자리: 부트로더(실행 파일)가 SDK 14.5로 링크돼, 예전 기준(이름 붙은 kCGColorSpaceITUR_709)은
+    여기서 QuickTime보다 밝은 값(회색 128 → 140 쪽)을 냈고 소스 실행(SDK 15 이상 파이썬)은 맞았음 — 그래서 소스 시험만으로는 못 봄.
+    모니터에 기대지 않음(목적지 sRGB). convert(src, dst, colours)는 시험이 바꿔 끼우는 변환(기본 mac_colorsync.convert_colors).
+    어긋나면 받은 값·기대 값을 든 AssertionError, 공간·변환을 만들지 못하면 ColorConversionError 그대로."""
+    from yesoncheck import mac_colorsync
+
+    return _basis_matches("HDR 색 기준", mac_colorsync.hdr_basis, expected_hdr_srgb, convert)
+
+
+def default_basis_matches(convert=None):
+    """(Mac) 기본 색 기준(mac_colorsync.default_basis — SDR 모니터)을 sRGB로 바꾼 값이 닫힌 식(709 원색·감마 502/256·직선 X/16)과 ±1인지.
+    빌드한 앱에서도 같은 값인지 지킴(예전 이름 붙은 kCGColorSpaceCoreMedia709는 macOS 15 밖에서 없어 오류였음). 나머지는 hdr_basis_matches와 같음."""
+    from yesoncheck import mac_colorsync
+
+    return _basis_matches("기본 색 기준", mac_colorsync.default_basis, expected_default_srgb, convert)
+
+
+def platform_steps(platform=None):
+    """이 플랫폼에만 있는 실행 시험 단계 [(이름, 함수)] — Mac만(다른 플랫폼은 빈 목록)."""
+    if (platform or sys.platform) == "darwin":
+        return [("H.264 디코더 미리 깨우기", decoder_warmup), ("HDR 색 기준", hdr_basis_matches),
+                ("기본 색 기준", default_basis_matches)]
+    return []
+
+
 def prores_pipe_open(workdir):
     """ProRes 영상을 open_any_capture로 열면 ffmpeg 파이프 캡처(FFmpegPipeCapture)가 오고 읽기·탐색·닫기가 되는지 → 기록할 내용.
 
@@ -666,8 +736,8 @@ def run(workdir):
         check("병합", merge)
         check("주석 내보내기", annotation_export)
     check("ProRes 파이프 열기", lambda: prores_pipe_open(workdir))
-    if sys.platform == "darwin":
-        check("H.264 디코더 미리 깨우기", decoder_warmup)
+    for name, step in platform_steps():
+        check(name, step)
     check("사용법 매뉴얼", lambda: manual_written(os.path.join(out_dir, "manual")))
     check("OCR", ocr)
     check("애니매틱2 (TransNetV2)", animatic2)
