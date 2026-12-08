@@ -449,9 +449,9 @@ def test_paint_stream_prepares_once_per_context_and_drops_old_context_signal(qap
     assert item.failure_count == 0 and shown == []
 
 
-# ---------------------------------------------------------------- 걸쇠 풀기 reset_failure (Settings → 재생 디코더 (Mac) — 스펙 2026-11-04 §5.4 ④)
+# ---------------------------------------------------------------- 걸쇠 풀기 reset_failure (네이티브 그리기 실패의 자동 전환이 바꿔 끼운 뒤 — 스펙 2026-11-04 §5.8)
 
-MENU_HINT = "Settings → 재생 디코더 (Mac) → ffmpeg (예전 방식) 으로 바꾸면 예전 방식으로 재생합니다"
+RECOVER_HINT = "이 창이 계속 비어 있으면 창을 닫고 새 창에서 다시 여세요"  # Mac 실패 창의 킬 스위치 앞 줄 (gl.recover_hint — 2026-12-08 전에는 디코더 메뉴 안내)
 ENV_HINT = f"{VIDEO_ITEM_ENV}=pixmap 으로 켜면 예전 방식으로 그립니다"
 
 
@@ -536,8 +536,9 @@ def test_reset_failure_schedules_a_repaint(qapp, shown, monkeypatch):
 
 
 @pytest.mark.parametrize("platform, menu", [("darwin", True), ("win32", False), ("linux", False)])
-def test_failure_window_names_the_decoder_menu_on_mac(qapp, shown, monkeypatch, platform, menu):
-    """Mac의 실패 창은 킬 스위치 안내 앞에 Settings → 재생 디코더 (Mac) → ffmpeg 안내 한 줄(그 선택이 걸쇠를 풂), Windows는 화면 그리기 메뉴 한 줄 — 그 밖의 플랫폼은 메뉴가 없으므로 예전 글 그대로."""
+def test_failure_window_tells_mac_to_open_a_new_window(qapp, shown, monkeypatch, platform, menu):
+    """Mac의 실패 창은 킬 스위치 안내 앞에 새 창 안내 한 줄(걸쇠가 남은 창을 되살리는 메뉴는 없음 — 2026-12-08; 재생 디코더 메뉴 안내는 없음),
+    Windows는 화면 그리기 메뉴 한 줄 — 그 밖의 플랫폼은 메뉴가 없으므로 예전 글 그대로."""
     monkeypatch.setattr(sys, "platform", platform)
     item = VideoFrameItem(stream=True)
     item._fail(gl_bindings.GLBindingError("x"))
@@ -545,7 +546,7 @@ def test_failure_window_names_the_decoder_menu_on_mac(qapp, shown, monkeypatch, 
     [text] = shown
     assert text.endswith(ENV_HINT)
     if menu:
-        assert text.endswith(f"\n\n{MENU_HINT}\n{ENV_HINT}")
+        assert text.endswith(f"x\n\n{RECOVER_HINT}\n{ENV_HINT}") and "재생 디코더" not in text
     elif platform == "win32":
         assert "재생 디코더" not in text and text.endswith(f"x\n\n{gl_video_item.failure_menu_hint('win32')}\n{ENV_HINT}")
     else:

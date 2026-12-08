@@ -41,10 +41,10 @@ from yesoncheck.mac_native_source import (  # noqa: E402
 )
 from yesoncheck.movie_pipe_source import probe_movie  # noqa: E402
 
-NATIVE_ESCAPE_HINT = ("탈출구(네이티브 재생을 끄고 ffmpeg 파이프로 엶): Settings → 재생 디코더 (Mac) → ffmpeg (예전 방식) — "
-                      "또는 환경 변수 YESONCHECK_MAC_NATIVE=off (그 실행만)")  # 한국어 화면의 글 — native_escape_hint()
+NATIVE_ESCAPE_HINT = ("탈출구(네이티브 재생을 끄고 ffmpeg 파이프로 엶): 환경 변수 YESONCHECK_MAC_NATIVE=off (그 실행만)")  # 한국어 화면의 글 —
+# native_escape_hint() (2026-12-08부터 메뉴 경로 없음 — 재생 디코더 (Mac)에서 ffmpeg를 고르는 항목을 뺌)
 NATIVE_ESCAPE_HINT_H264 = ("탈출구(네이티브 재생을 끄고 예전 방식(OpenCV)으로 엶): Settings → QuickTime과 같은 색 (Mac) 끄기 또는 "
-                           "Settings → 재생 디코더 (Mac) → ffmpeg (예전 방식) — 또는 환경 변수 YESONCHECK_MAC_NATIVE=off (그 실행만)")
+                           "환경 변수 YESONCHECK_MAC_NATIVE=off (그 실행만)")
 
 POS = cv2.CAP_PROP_POS_FRAMES
 COLOR_TOLERANCE = 4  # 사용자 허용 폭 (스펙 — 4:4:4는 Stage 0 실측 최대 1)

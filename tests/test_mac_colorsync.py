@@ -27,7 +27,7 @@ def test_module_imports_without_pyobjc():
 Quartz = pytest.importorskip("Quartz", reason="PyObjC 없음 — ColorSync 시험은 Mac lock을 설치한 환경(두 Mac CI job)에서")
 
 from tests import prores_clips  # noqa: E402
-from yesoncheck import mac_colorsync  # noqa: E402
+from yesoncheck import icc_profile, mac_colorsync  # noqa: E402
 
 GRID_BYTES = 65 * 65 * 65 * 4 * 2  # 격자 그림 한 장 (RGBX 16비트) — 2.2MB
 
@@ -42,7 +42,10 @@ def test_extension_key_names_match_corevideo():
 def test_default_basis_is_coremedia709():
     basis = mac_colorsync.default_basis()
     assert basis.key == mac_color.DEFAULT_BASIS_KEY and basis.label == "CoreMedia709"
-    assert Quartz.CGColorSpaceCopyName(basis.space) == mac_color.DEFAULT_BASIS_NAME
+    # 2026-12-08: 이름 붙은 kCGColorSpaceCoreMedia709(macOS 15부터만 있음)가 아니라 직접 만든 ICC 공간 (이름은 열쇠에만 남음)
+    assert Quartz.CGColorSpaceCopyName(basis.space) is None
+    assert bytes(Quartz.CGColorSpaceCopyICCData(basis.space)) == mac_colorsync.default_icc() == icc_profile.matrix_trc_profile(
+        mac_colorsync.DEFAULT_ICC_DESCRIPTION, icc_profile.BT709_PRIMARIES_XY, icc_profile.D65_XY, 502 / 256, linear_toe_slope=16)
 
 
 def test_build_lut_shape_and_identity_when_spaces_match():
@@ -182,7 +185,10 @@ def test_prebuild_default_fills_every_online_display(capsys):
 def test_hdr_basis_is_itur_709():
     basis = mac_colorsync.hdr_basis()
     assert (basis.key, basis.label) == (mac_color.HDR_BASIS_KEY, "ITUR_709")
-    assert Quartz.CGColorSpaceCopyName(basis.space) == mac_color.HDR_BASIS_NAME == "kCGColorSpaceITUR_709"
+    # 2026-12-08: 이름 붙은 kCGColorSpaceITUR_709가 아니라 직접 만든 '709 원색 + 감마 2.4' ICC 공간 (이름은 열쇠에만 남음)
+    assert Quartz.CGColorSpaceCopyName(basis.space) is None
+    assert bytes(Quartz.CGColorSpaceCopyICCData(basis.space)) == mac_colorsync.hdr_icc() == icc_profile.matrix_trc_profile(
+        mac_colorsync.HDR_ICC_DESCRIPTION, icc_profile.BT709_PRIMARIES_XY, icc_profile.D65_XY, 2.4)
 
 
 def test_display_hdr_of_every_online_display_is_a_bool_or_none():
@@ -201,13 +207,15 @@ def test_prebuild_default_uses_the_basis_each_display_needs(monkeypatch, capsys,
     asked, built = [], []
     monkeypatch.setattr(mac_colorsync, "display_hdr", lambda d: asked.append(d) or hdr)
     monkeypatch.setattr(mac_colorsync, "build_lut",
-                        lambda src, dst: built.append(Quartz.CGColorSpaceCopyName(src)) or np.zeros((2, 2, 2, 3), np.uint16))
+                        lambda src, dst: built.append(Quartz.CGColorSpaceCopyName(src)
+                                                      or ("ICC", bytes(Quartz.CGColorSpaceCopyICCData(src))))
+                        or np.zeros((2, 2, 2, 3), np.uint16))
     cache = mac_color.LutCache(capacity=8)
     cache.start_prebuild(mac_colorsync.prebuild_default).join(30)
     assert cache.prebuild_error is None
     displays = mac_colorsync.online_displays()
-    key, name, label = ((mac_color.HDR_BASIS_KEY, "kCGColorSpaceITUR_709", "ITUR_709") if hdr
-                        else (mac_color.DEFAULT_BASIS_KEY, "kCGColorSpaceCoreMedia709", "CoreMedia709"))
+    key, name, label = ((mac_color.HDR_BASIS_KEY, ("ICC", mac_colorsync.hdr_icc()), "ITUR_709") if hdr
+                        else (mac_color.DEFAULT_BASIS_KEY, ("ICC", mac_colorsync.default_icc()), "CoreMedia709"))
     assert asked == displays and built == [name] * len(displays)
     for d in displays:
         assert cache.get(mac_color.LutKey(key, d), lambda: pytest.fail("미리 만들지 않음"))[1] is None

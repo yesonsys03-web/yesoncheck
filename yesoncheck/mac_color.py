@@ -8,7 +8,7 @@
 
 설정 키 quicktime_color는 mac_prefs의 위치에 두며 hover_strip의 slider_thumbnails와 같은 규칙이다: 없으면 기본 켬(DEFAULT_ENABLED — 사용자 결정
 2026-12-04, 그 전에는 끔), 깨진 파일은 UserFileError
-(빈 값으로 치지 않아 다음 저장이 덮지 않음), 불리언이 아닌 값은 ValueError(값을 지어내지 않음). playback_decoder에는 손대지 않는다.
+(빈 값으로 치지 않아 다음 저장이 덮지 않음), 불리언이 아닌 값은 ValueError(값을 지어내지 않음). playback_decoder 키는 읽지도 쓰지도 지우지도 않는다.
 """
 
 import hashlib
@@ -55,9 +55,13 @@ ENV_SOURCE_PREFIX = "환경 변수"
 LUT_SIZE = 65  # 3D LUT 한 변의 격자 수 (65³, 16비트)
 LUT_CACHE_SIZE = 8  # (색 기준, 모니터)마다 하나 — 프로세스 안 작은 LRU
 LUT_WAIT_S = 10.0  # 미리 만들기가 도는 중일 때 get이 기다리는 최대 시간
-DEFAULT_BASIS_NAME = "kCGColorSpaceCoreMedia709"  # 태그가 없거나 709인 영상의 색 기준 (색공간 이름)
-DEFAULT_BASIS_KEY = "kCGColorSpaceCoreMedia709"  # 그 색 기준의 캐시 열쇠
-# HDR 모드로 켜진 외부 모니터에서는 기본 기준 영상을 QuickTime Player가 ITUR_709로 바꿈(2026-12-03 Digital Color Meter 실측 — screen_basis_key)
+# 태그가 없거나 709인 영상의 색 기준 — 두 값은 식별자(오류 글·캐시 열쇠)로 남은 예전 색공간 이름: 2026-12-08부터 공간은 이름 붙은
+# kCGColorSpaceCoreMedia709(macOS 15부터만 있는 상수)가 아니라 같은 값을 내는 직접 만든 ICC(mac_colorsync.default_basis)
+DEFAULT_BASIS_NAME = "kCGColorSpaceCoreMedia709"
+DEFAULT_BASIS_KEY = "kCGColorSpaceCoreMedia709"
+# HDR 모드로 켜진 외부 모니터에서는 기본 기준 영상을 QuickTime Player가 ITUR_709로 바꿈(2026-12-03 Digital Color Meter 실측 — screen_basis_key).
+# 두 값은 식별자로 남은 예전 이름(캐시 열쇠·오류 글): 2026-12-08부터 그 기준의 공간은 이름 붙은 kCGColorSpaceITUR_709가 아니라 직접 만든
+# '709 원색 + 감마 2.4' ICC(mac_colorsync.hdr_basis — 이름 붙은 공간은 링크 SDK 판에 따라 값이 달라 빌드한 앱에서 밝았음)
 HDR_BASIS_NAME = "kCGColorSpaceITUR_709"
 HDR_BASIS_KEY = "kCGColorSpaceITUR_709"
 APPLE_VENDOR_ID = 0x610  # CGDisplayVendorNumber — Apple 제조 화면(내장·Studio Display·Pro Display XDR)은 재지 못해 지금 기준 그대로

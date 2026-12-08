@@ -261,7 +261,7 @@ def test_context_info_refuses_a_null_renderer(monkeypatch):
 def test_paint_failure_points_to_the_menu_on_windows():
     """GL 그리기가 실패하면 영상 영역이 비므로 창이 되돌리는 길을 알려야 함."""
     assert ui_text.text(windows_display.MENU_KEY) in gl_video_item.failure_menu_hint("win32")
-    assert "재생 디코더" in gl_video_item.failure_menu_hint("darwin")
+    assert gl_video_item.failure_menu_hint("darwin") == ui_text.text("gl.recover_hint")  # Mac은 메뉴가 아니라 새 창 안내 (2026-12-08)
     assert gl_video_item.failure_menu_hint("linux") == ""
 
 

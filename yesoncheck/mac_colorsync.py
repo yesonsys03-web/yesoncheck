@@ -13,6 +13,16 @@ QuickTime Player가 쓰는 기준(2026-12-03 Digital Color Meter 'Display native
 SDR로 다시 합성한 값을 줘서 쓰지 않음): SDR 모니터(DELL·가상 모니터)에서는 기본 기준 영상이 CoreMedia709 → 모니터 프로파일과 0~1,
 HDR 모드로 켜진 외부 모니터(LG HDR 5K)에서는 ITUR_709 → 모니터 프로파일과 ±1(CoreMedia709면 최대 21 차이). 그래서 기본 기준은 모니터의
 HDR 여부(display_hdr — 규칙은 mac_color.hdr_video_display·screen_basis_key)에 따라 default_basis 또는 hdr_basis.
+
+두 기준 모두 이름 붙은 색공간이 아니라 직접 만든 ICC(icc_profile, 2026-12-08) — 이 모듈은 kCGColorSpaceCoreMedia709·kCGColorSpaceITUR_709를
+찾지 않음. default_basis: 그 상수는 macOS 15부터만 있어(SDK의 CGColorSpace.h: API_AVAILABLE(macos(15.0))) 앱이 지원하는 12.3~14에서는
+mac_pyobjc 묶음의 미리 찾기에서 AttributeError — 2.3.0의 색 변환과 창을 옮길 때의 모니터 조회가 모두 그렇게 죽었음(사용자 보고, macOS 12~14 실기
+확인은 아직). 같은 값을 내는 ICC로 바꿈(DEFAULT_BASIS_GAMMA·DEFAULT_TOE_SLOPE의 실측).
+hdr_basis는 이름 붙은 kCGColorSpaceITUR_709가 아니라 직접 만든 ICC(709 원색·D65·순수 감마 2.4 — icc_profile, 2026-12-08): ColorSync가 그
+이름을 프로세스 실행 파일이 링크된 SDK 판에 따라 다르게 바꿈(2026-12-08 이 Intel Mac 실측 — SDK 15 이상인 개발용 파이썬은 회색 8·16·32·64·
+128·192 → 1·4·20·53·121·189로 순수 감마 2.4 = 위 QuickTime 값, SDK 14.5인 빌드한 앱(PyInstaller 부트로더)은 20·31·48·79·140·198로 QuickTime보다
+최대 28~29 밝음; 2.3.0부터의 빌드 앱이 그랬음). ICC로 만든 공간은 두 프로세스에서 같은 값(순수 감마 2.4). CoreMedia709·sRGB는 SDK와 무관했음.
+그 대조는 tests/test_hdr_basis_sdk.py(SDK 14.5로 표기한 파이썬 사본)와 빌드한 앱의 smoke_test.hdr_basis_matches.
 """
 
 import ctypes
@@ -22,13 +32,22 @@ import time
 
 import numpy as np
 
+from yesoncheck import icc_profile
 from yesoncheck.mac_color import (
     DEFAULT_BASIS_KEY, DEFAULT_BASIS_NAME, HDR_BASIS_KEY, HDR_BASIS_NAME, LOG_PREFIX, LUT_SIZE, ColorBasis, ColorConversionError, LutCache, LutKey,
     basis_choice, basis_key, hdr_video_display,
 )
 
-DEFAULT_LABEL = "CoreMedia709"
-HDR_LABEL = "ITUR_709"
+DEFAULT_LABEL = "CoreMedia709"  # 기록 줄의 이름 — 식별자로 남은 것, 공간은 직접 만든 ICC (default_basis)
+# 기본 기준: 이름 붙은 kCGColorSpaceCoreMedia709의 ICC(이 Mac, macOS 26.2 — v2.1, 660바이트)는 rTRC가 curv 1칸 0x01F6(u8Fixed8) = 502/256
+# = 1.9609375이고, ColorSync는 그 curv를 검정 가까이에서 직선 X/16으로 그림(2026-12-08 실측 — 기울기 16이면 이름 붙은 공간과 sRGB·두 모니터 모두
+# 차 0, 15·17은 1~2, 직선 없으면 3~4). 그 둘을 para 함수 3으로 적음(icc_profile.parametric_gamma — ColorSync가 스스로 넣는 직선에 기대지 않음).
+DEFAULT_BASIS_GAMMA = 502 / 256
+DEFAULT_TOE_SLOPE = 16
+DEFAULT_ICC_DESCRIPTION = "YesonCheck Rec. 709 gamma 1.961"
+HDR_LABEL = "ITUR_709"  # 기록 줄의 이름 — 예전 이름이 남은 것, 공간은 709 원색 + 감마 2.4 ICC (hdr_basis)
+HDR_BASIS_GAMMA = 2.4  # HDR 기준의 순수 감마 — SDK 15 이상 프로세스의 ITUR_709·QuickTime Player의 HDR 모드 모니터 값과 같음 (모듈 설명)
+HDR_ICC_DESCRIPTION = "YesonCheck Rec. 709 gamma 2.4"
 NAME_PREFIX = "kCGColorSpace"  # 이름표에서 떼는 머리 (kCGColorSpaceSRGB → SRGB)
 MAX_DISPLAYS = 32  # CGGetOnlineDisplayList에 줄 칸 수
 COREDISPLAY_FRAMEWORK = "/System/Library/Frameworks/CoreDisplay.framework/CoreDisplay"  # 비공개 HDR 모드 조회를 ctypes로 (display_hdr_mode)
@@ -50,29 +69,82 @@ def _quartz():
     return _pyobjc()["Quartz"]
 
 
-def default_basis() -> ColorBasis:
-    """태그 없음·709 영상의 색 기준 — kCGColorSpaceCoreMedia709 (709 원색 + 감마 1.961). SDR 모니터에서 QuickTime Player가 쓰는 기준
-    (2026-12-03 Digital Color Meter 실측 — 모듈 설명; HDR 모드 외부 모니터는 hdr_basis)."""
+def _space_from_icc(data: bytes, what: str) -> object:
     Q = _quartz()  # noqa: N806
-    space = Q.CGColorSpaceCreateWithName(Q.kCGColorSpaceCoreMedia709)
+    space = Q.CGColorSpaceCreateWithICCData(Q.CFDataCreate(None, data, len(data)))
     if space is None:
-        raise ColorConversionError(f"색공간 {DEFAULT_BASIS_NAME}를 만들지 못했습니다")
-    return ColorBasis(DEFAULT_BASIS_KEY, DEFAULT_LABEL, space)
+        raise ColorConversionError(f"{what}(ICC {len(data)}바이트)을 CGColorSpaceCreateWithICCData로 만들지 못했습니다")
+    return space
+
+
+def default_icc() -> bytes:
+    """default_basis의 ICC 바이트 — BT.709 원색·D65·감마 DEFAULT_BASIS_GAMMA·검정 가까이 직선 X/DEFAULT_TOE_SLOPE (icc_profile)."""
+    return icc_profile.matrix_trc_profile(DEFAULT_ICC_DESCRIPTION, icc_profile.BT709_PRIMARIES_XY, icc_profile.D65_XY,
+                                          DEFAULT_BASIS_GAMMA, linear_toe_slope=DEFAULT_TOE_SLOPE)
+
+
+def default_basis() -> ColorBasis:
+    """태그 없음·709 영상의 색 기준 — SDR 모니터에서 QuickTime Player가 쓰는 기준(2026-12-03 Digital Color Meter 실측 — 그때는 이름 붙은
+    kCGColorSpaceCoreMedia709; HDR 모드 외부 모니터는 hdr_basis). 공간은 그것과 같은 값을 내는 직접 만든 ICC(default_icc — 모듈 설명): 그 이름의
+    상수는 macOS 15부터만 있어(CGColorSpace.h: API_AVAILABLE(macos(15.0))) 12~14에서는 찾는 순간 AttributeError였음. 열쇠·라벨
+    (DEFAULT_BASIS_KEY·CoreMedia709)은 식별자로 남김. 만들지 못하면 ColorConversionError."""
+    return ColorBasis(DEFAULT_BASIS_KEY, DEFAULT_LABEL, _space_from_icc(default_icc(), f"기본 색 기준(열쇠 {DEFAULT_BASIS_NAME})"))
+
+
+def hdr_icc() -> bytes:
+    """hdr_basis의 ICC 바이트 — BT.709 원색·D65·순수 감마 HDR_BASIS_GAMMA (icc_profile — 숫자에서 직접 만듦)."""
+    return icc_profile.matrix_trc_profile(HDR_ICC_DESCRIPTION, icc_profile.BT709_PRIMARIES_XY, icc_profile.D65_XY, HDR_BASIS_GAMMA)
 
 
 def hdr_basis() -> ColorBasis:
-    """HDR 모드로 켜진 외부 모니터에서 기본 기준 영상의 색 기준 — kCGColorSpaceITUR_709 (모듈 설명의 실측). 만들지 못하면 ColorConversionError."""
+    """HDR 모드로 켜진 외부 모니터에서 기본 기준 영상의 색 기준 — 709 원색 + 순수 감마 2.4의 ICC 공간(hdr_icc, 모듈 설명). 열쇠·기록 글
+    (HDR_BASIS_KEY·HDR_LABEL)의 'ITUR_709'는 예전 이름이 남은 것(캐시 열쇠·기록 줄을 바꾸지 않으려고). 만들지 못하면 ColorConversionError —
+    이름 붙은 kCGColorSpaceITUR_709로 넘어가지 않음(그 이름은 링크 SDK에 따라 값이 달라짐)."""
+    return ColorBasis(HDR_BASIS_KEY, HDR_LABEL,
+                      _space_from_icc(hdr_icc(), f"HDR 기준 색공간(열쇠 {HDR_BASIS_NAME} — 709 원색·감마 {HDR_BASIS_GAMMA})"))
+
+
+def srgb_space() -> object:
+    """이름 붙은 sRGB 색공간(kCGColorSpaceSRGB) — 모니터에 기대지 않는 대조의 목적지(smoke_test.hdr_basis_matches). None이면 ColorConversionError."""
     Q = _quartz()  # noqa: N806
-    space = Q.CGColorSpaceCreateWithName(Q.kCGColorSpaceITUR_709)
+    space = Q.CGColorSpaceCreateWithName(Q.kCGColorSpaceSRGB)
     if space is None:
-        raise ColorConversionError(f"색공간 {HDR_BASIS_NAME}를 만들지 못했습니다")
-    return ColorBasis(HDR_BASIS_KEY, HDR_LABEL, space)
+        raise ColorConversionError("색공간 kCGColorSpaceSRGB를 만들지 못했습니다")
+    return space
+
+
+def convert_colors(src_space, dst_space, colours) -> list[tuple[int, int, int]]:
+    """8비트 (r, g, b)들을 src 공간에서 dst 공간으로 ColorSync가 바꾼 8비트 값 — build_lut와 같은 방법(한 줄 그림을 보간 없이·복사 혼합으로
+    그림, CFDataCreate + CGDataProviderCreateWithCFData, 결과는 memoryview — build_lut의 메모리 설명). 대조용(smoke_test) — 그리기 길은 쓰지 않음.
+    만들지 못하면 ColorConversionError."""
+    Q = _quartz()  # noqa: N806
+    n = len(colours)
+    data = bytes(v for r, g, b in colours for v in (r, g, b, 255))
+    provider = Q.CGDataProviderCreateWithCFData(Q.CFDataCreate(None, data, len(data)))
+    image = Q.CGImageCreate(n, 1, 8, 32, n * 4, src_space, Q.kCGImageAlphaNoneSkipLast, provider, None, False, Q.kCGRenderingIntentDefault)
+    if image is None:
+        raise ColorConversionError(f"대조 그림(CGImageCreate)을 만들지 못했습니다 — 원본 공간 {src_space}")
+    ctx = Q.CGBitmapContextCreate(None, n, 1, 8, n * 4, dst_space, Q.kCGImageAlphaNoneSkipLast)
+    if ctx is None:
+        raise ColorConversionError(f"대조 비트맵 컨텍스트(CGBitmapContextCreate)를 만들지 못했습니다 — 목적지 공간 {dst_space}")
+    Q.CGContextSetInterpolationQuality(ctx, Q.kCGInterpolationNone)
+    Q.CGContextSetBlendMode(ctx, Q.kCGBlendModeCopy)
+    Q.CGContextDrawImage(ctx, ((0, 0), (n, 1)), image)
+    out = Q.CGBitmapContextCreateImage(ctx)
+    if out is None:
+        raise ColorConversionError("대조 결과 그림(CGBitmapContextCreateImage)을 만들지 못했습니다")
+    raw = memoryview(Q.CGDataProviderCopyData(Q.CGImageGetDataProvider(out)))
+    return [(raw[4 * i], raw[4 * i + 1], raw[4 * i + 2]) for i in range(n)]
 
 
 def basis_from_format_description(fd) -> ColorBasis:
     """형식 설명(CMFormatDescription)의 확장 → 색 기준 (스펙 §5.3 — 프레임 첨부가 아니라 형식 확장). 규칙은 mac_color.basis_choice:
     "default"면 기본, 아니면 CVImageBufferCreateColorSpaceFromAttachments — ICC인데 공간이 안 나오면 ColorConversionError(기본으로 삼키지 않음),
-    그 밖의 태그인데 안 나오면 기본(QuickTime도 macOS 추정 CoreMedia709)."""
+    그 밖의 태그인데 안 나오면 기본(QuickTime도 macOS 추정 CoreMedia709).
+    첨부가 준 공간의 이름이 두 기준의 이름(HDR_BASIS_NAME·DEFAULT_BASIS_NAME)이면 그 이름 붙은 공간 대신 직접 만든 기준(hdr_basis·default_basis)을 줌
+    (2026-12-08): 열쇠가 기준의 열쇠와 같은 글자라 그대로 두면 한 열쇠에 공간이 둘(LUT 캐시는 먼저 만든 쪽을 둠)이고, 이름 붙은 ITUR_709는 빌드한
+    앱(SDK 14.5)에서 밝게 바뀜(회색 8·32·128 → sRGB 20·48·140, 만든 기준은 1·20·121). 이 Mac(macOS 26.2)에서 첨부가 그 이름을 주는 꼴은 ICC가 그 공간의
+    바이트인 파일과 709/709 태그(basis_choice가 첨부 전에 기본으로 보냄)뿐 — 원색만·전달만 적힌 꼴은 None(→ 기본)."""
     modules = _pyobjc()
     Q, CM = modules["Quartz"], modules["CoreMedia"]  # noqa: N806
     extensions = CM.CMFormatDescriptionGetExtensions(fd) or {}
@@ -85,6 +157,10 @@ def basis_from_format_description(fd) -> ColorBasis:
             raise ColorConversionError("형식 설명의 ICC 프로파일로 색공간을 만들지 못했습니다 (CVImageBufferCreateColorSpaceFromAttachments가 None)")
         return default_basis()
     name = Q.CGColorSpaceCopyName(space)
+    if name == HDR_BASIS_NAME:
+        return hdr_basis()
+    if name == DEFAULT_BASIS_NAME:
+        return default_basis()
     icc = Q.CGColorSpaceCopyICCData(space)
     icc = bytes(icc) if icc is not None else None
     try:
@@ -222,7 +298,7 @@ def build_lut(src_space, dst_space, n: int = LUT_SIZE) -> np.ndarray:
 
 def prebuild_default(cache: LutCache) -> None:
     """(미리 만들기 스레드 — LutCache.start_prebuild) 켜져 있는 모니터마다 기본 기준 영상의 LUT를 cache에 넣고 기록 — HDR 모드 모니터
-    (display_hdr가 True)는 hdr_basis(ITUR_709), 그 밖(False·None)은 default_basis(CoreMedia709); 열쇠는 그 기준의 열쇠.
+    (display_hdr가 True)는 hdr_basis(709 원색 + 감마 2.4 ICC — 기록 글 ITUR_709), 그 밖(False·None)은 default_basis(CoreMedia709); 열쇠는 그 기준의 열쇠.
     예외는 그대로 올림 — LutCache가 받아 기록하고 다음 get이 ColorConversionError로 올린다."""
     started = time.perf_counter()
     default = default_basis()

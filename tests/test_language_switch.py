@@ -16,7 +16,7 @@ from PyQt5.QtWidgets import QApplication, QMessageBox
 
 from tests import ui_texts
 from tests.test_work_paths_ui import make_config, new_player  # noqa: F401 (new_player: fixture)
-from yesoncheck import (app as app_module, default_app, file_associations, gl_video_item, hover_strip, mac_native_gate,
+from yesoncheck import (app as app_module, default_app, file_associations, gl_video_item, hover_strip,
                         mac_native_source, mac_prefs, player_base, player_language, ui_language, ui_text, windows_display)
 
 mac_only = pytest.mark.skipif(sys.platform != "darwin", reason="Mac에서만 만드는 메뉴(재생 디코더)")
@@ -454,9 +454,6 @@ def test_shrink_button_counts_the_other_states_of_the_same_button(qapp):
 # ---------------------------------------------------------------- Settings·Help 메뉴 (Task 4)
 
 LANGUAGE_NAMES = ["언어 (Language)", "한국어"]  # 두 언어에서 같은 글 — English 화면의 메뉴 막대에 남는 한글은 이것뿐
-ENV_TIP_KO = "환경 변수 YESONCHECK_MAC_NATIVE={value}{josa} 우선합니다 — 지우고 앱을 다시 켜면 이 설정을 씁니다"
-ENV_TIP_EN = ("The environment variable YESONCHECK_MAC_NATIVE={value} takes precedence — remove it and restart the app to use "
-              "this setting")
 
 
 def test_english_menubar_keeps_only_the_language_names(shown):
@@ -519,66 +516,36 @@ def test_display_menu_env_tooltip_follows_the_language(windows_player, monkeypat
         "YESONCHECK_VIEWPORT=raster takes precedence — remove it and restart the app to use this setting")
 
 
-def test_every_decoder_source_shown_in_the_menu_has_a_text():
-    """메뉴 툴팁에 보이는 출처(설정 파일·기본값·환경 변수가 아닌 것)마다 글자 표의 글이 있고, 한국어 글은 출처 글 그대로."""
-    shown_sources = {value for name, value in vars(mac_native_gate).items() if name.startswith("SOURCE_")}
-    shown_sources -= {mac_native_gate.SOURCE_PREFS, mac_native_gate.SOURCE_DEFAULT}
-    assert set(player_base.DECODER_SOURCE_KEYS) == shown_sources
-    for source, key in player_base.DECODER_SOURCE_KEYS.items():
-        assert ui_text.TEXTS[key]["ko"] == source
-
-
-@mac_only
-@pytest.mark.parametrize("source", [mac_native_gate.SOURCE_FALLBACK, mac_native_gate.SOURCE_GL_FALLBACK])
-def test_decoder_tooltip_names_the_source_in_the_current_language(new_player, dialogs, tmp_path, monkeypatch, source):  # noqa: F811
-    monkeypatch.delenv(mac_native_gate.NATIVE_MODE_ENV, raising=False)
-    mac_native_gate.set_preferred_decoder("ffmpeg", source=source)
-    player = new_player(make_config(str(tmp_path / "config"), {}))
-    key = player_base.DECODER_SOURCE_KEYS[source]
-    assert player.decoder_actions["ffmpeg"].toolTip() == source
-    player.set_ui_language("en")
-    assert player.decoder_actions["ffmpeg"].toolTip() == ui_text.TEXTS[key]["en"]
-    assert player.decoder_actions["videotoolbox"].toolTip() == ui_text.TEXTS["settings.decoder.tip"]["en"]
-    assert [action.text() for action in player.decoder_action_group] == ["VideoToolbox (default)", "ffmpeg (legacy)"]
-
-
-@mac_only
-@pytest.mark.parametrize("value, josa", [("on", "이"), ("off", "가")])
-def test_decoder_env_tooltip_in_both_languages(new_player, dialogs, tmp_path, monkeypatch, value, josa):  # noqa: F811
-    monkeypatch.setenv(mac_native_gate.NATIVE_MODE_ENV, value)
-    player = new_player(make_config(str(tmp_path / "config"), {}))
-    assert player.decoder_actions["ffmpeg"].toolTip() == ENV_TIP_KO.format(value=value, josa=josa)
-    player.set_ui_language("en")
-    assert player.decoder_actions["ffmpeg"].toolTip() == ENV_TIP_EN.format(value=value)
-
-
 @mac_only
 def test_decoder_cv2_tooltip_in_both_languages(new_player, dialogs, tmp_path, monkeypatch):  # noqa: F811
+    """YESONCHECK_MOVIE_SOURCE=cv2면 재생 디코더 (Mac) 아래 남은 두 항목('빠른 탐색'·'4K H.264 메모리')의 툴팁이 cv2 글 — 두 언어 모두(English에 한글 없음)."""
     monkeypatch.setenv("YESONCHECK_MOVIE_SOURCE", "cv2")
     player = new_player(make_config(str(tmp_path / "config"), {}))
-    assert player.decoder_actions["ffmpeg"].toolTip() == (
-        "YESONCHECK_MOVIE_SOURCE=cv2가 모든 빠른 디코더를 끕니다 — 지우고 앱을 다시 켜면 이 설정을 씁니다")
+    for action in (player.fast_seek_action, player.h264_cache_menu.menuAction()):
+        assert action.toolTip() == "YESONCHECK_MOVIE_SOURCE=cv2가 모든 빠른 디코더를 끕니다 — 지우고 앱을 다시 켜면 이 설정을 씁니다"
     player.set_ui_language("en")
-    assert player.decoder_actions["ffmpeg"].toolTip() == ui_text.TEXTS["settings.decoder.cv2_tip"]["en"]
+    for action in (player.fast_seek_action, player.h264_cache_menu.menuAction()):
+        assert action.toolTip() == ui_text.TEXTS["settings.decoder.cv2_tip"]["en"]
     assert ui_texts.hangul([ui_text.TEXTS["settings.decoder.cv2_tip"]["en"]]) == []
 
 
 def test_notices_quote_the_menu_name_that_is_on_screen():
-    """메뉴 이름을 인용하는 알림 글(문장은 한글 그대로): 이름 자리는 지금 화면의 글 — 한국어 화면에서는 예전 글 그대로."""
-    assert gl_video_item.decoder_menu_hint() == "Settings → 재생 디코더 (Mac) → ffmpeg (예전 방식) 으로 바꾸면 예전 방식으로 재생합니다"
+    """메뉴 이름을 인용하는 알림 글(문장은 한글 그대로): 이름 자리는 지금 화면의 글 — 한국어 화면에서는 예전 글 그대로. Mac 그리기 실패 창의 안내
+    줄은 메뉴가 아니라 새 창(gl.recover_hint — 언어를 따름), 네이티브 열기 실패 창의 탈출구는 메뉴 없이 환경 변수만(2026-12-08)."""
+    assert gl_video_item.failure_menu_hint("darwin") == "이 창이 계속 비어 있으면 창을 닫고 새 창에서 다시 여세요"
     assert gl_video_item.failure_menu_hint("win32") == (
         "Settings → 화면 그리기 (Windows) → CPU (기본)를 고르고 앱을 다시 켜면 CPU로 그립니다")
     assert mac_native_source.native_escape_hint() == (
-        "탈출구(네이티브 재생을 끄고 ffmpeg 파이프로 엶): Settings → 재생 디코더 (Mac) → ffmpeg (예전 방식) — 또는 환경 변수 "
+        "탈출구(네이티브 재생을 끄고 ffmpeg 파이프로 엶): 환경 변수 YESONCHECK_MAC_NATIVE=off (그 실행만)")
+    assert mac_native_source.native_escape_hint("h264") == (
+        "탈출구(네이티브 재생을 끄고 예전 방식(OpenCV)으로 엶): Settings → QuickTime과 같은 색 (Mac) 끄기 또는 환경 변수 "
         "YESONCHECK_MAC_NATIVE=off (그 실행만)")
-    assert app_module.playback_decoder_fallback_note() == (
-        "이 세션은 예전 방식(ffmpeg)으로 재생합니다 — Settings → 재생 디코더 (Mac)에서 바꿀 수 있습니다")
     assert windows_display.fallback_text("x").endswith("Settings → 화면 그리기 (Windows) → CPU (기본)를 고르면 이 알림이 뜨지 않습니다.")
     ui_text.set_language("en")
-    assert "Settings → Playback decoder (Mac) → ffmpeg (legacy) " in gl_video_item.decoder_menu_hint()
+    assert gl_video_item.failure_menu_hint("darwin") == "If this window stays blank, close it and open the file in a new window"
     assert "Settings → Display rendering (Windows) → CPU (default)" in gl_video_item.failure_menu_hint("win32")
-    assert "Settings → Playback decoder (Mac) → ffmpeg (legacy) " in mac_native_source.native_escape_hint()
-    assert "Settings → Playback decoder (Mac)" in app_module.playback_decoder_fallback_note()
+    assert "Playback decoder" not in mac_native_source.native_escape_hint()
+    assert "Settings → Match QuickTime colors (Mac)" in mac_native_source.native_escape_hint("h264")
     assert "Settings → Display rendering (Windows) → CPU (default)" in windows_display.fallback_text("x")
 
 
@@ -586,8 +553,6 @@ def test_notices_in_english_put_a_korean_noun_before_the_particle():
     """한글 문장 안의 English 이름 뒤에는 조사를 고를 수 없음('Slider thumbnails을') — 이름 뒤에 한국어 명사를 붙여 그 명사의
     조사로 (리뷰 M-8). 한국어 화면의 글은 그대로 (위 시험)."""
     ui_text.set_language("en")
-    assert gl_video_item.decoder_menu_hint() == (
-        "Settings → Playback decoder (Mac) → ffmpeg (legacy) 항목으로 바꾸면 예전 방식으로 재생합니다")
     assert gl_video_item.failure_menu_hint("win32") == (
         "Settings → Display rendering (Windows) → CPU (default) 항목을 고르고 앱을 다시 켜면 CPU로 그립니다")
     assert windows_display.fallback_text("x").endswith(

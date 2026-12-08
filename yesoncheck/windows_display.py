@@ -6,7 +6,7 @@
 저장하며 다음에 여는 창부터 적용(뷰포트는 창을 만들 때 정함). 환경 변수 YESONCHECK_VIEWPORT가 있으면 그쪽이 우선.
 
 GPU를 골라도 그리기 코드(gl_video_item — 고정 기능 GL)와 맞지 않는 GL이면 쓰지 않음: ES(ANGLE)는 그리기가 실패하고, 소프트웨어 GL은 오류 없이 CPU보다 느릴 수 있음.
-Mac의 재생 디코더 메뉴와 달리 파일 읽기 실패 때 설정을 지어내지 않는 규칙은 같음 (app.load_display_renderer).
+파일 읽기 실패 때 설정을 지어내지 않고 트레이스백·창을 보이는 규칙은 다른 설정(슬라이더 썸네일 등)과 같음 (app.load_display_renderer).
 """
 
 import os

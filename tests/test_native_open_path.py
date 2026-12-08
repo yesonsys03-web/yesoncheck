@@ -35,11 +35,11 @@ from yesoncheck.mac_native_source import NativeCaptureError
 from yesoncheck.movie_pipe_source import FFmpegPipeCapture, PipeCaptureError, maybe_pipe_capture, probe_movie
 from yesoncheck.video_widget import VIEWPORT_ENV
 
-NATIVE_ESCAPE_HINT = ("탈출구(네이티브 재생을 끄고 ffmpeg 파이프로 엶): Settings → 재생 디코더 (Mac) → ffmpeg (예전 방식) — "
-                      "또는 환경 변수 YESONCHECK_MAC_NATIVE=off (그 실행만)")  # 한국어 화면의 글 — native_escape_hint()
+NATIVE_ESCAPE_HINT = ("탈출구(네이티브 재생을 끄고 ffmpeg 파이프로 엶): 환경 변수 YESONCHECK_MAC_NATIVE=off (그 실행만)")  # 한국어 화면의 글 —
+# native_escape_hint() (2026-12-08부터 메뉴 경로 없음 — 재생 디코더 (Mac)에서 ffmpeg를 고르는 항목을 뺌)
 # H.264(색이 걸린 창에서만 네이티브)의 끝 줄 — 끄면 파이프가 아니라 예전 방식(OpenCV)으로 감 (native_escape_hint("h264"))
 NATIVE_ESCAPE_HINT_H264 = ("탈출구(네이티브 재생을 끄고 예전 방식(OpenCV)으로 엶): Settings → QuickTime과 같은 색 (Mac) 끄기 또는 "
-                           "Settings → 재생 디코더 (Mac) → ffmpeg (예전 방식) — 또는 환경 변수 YESONCHECK_MAC_NATIVE=off (그 실행만)")
+                           "환경 변수 YESONCHECK_MAC_NATIVE=off (그 실행만)")
 
 ENV = "YESONCHECK_MOVIE_SOURCE"
 PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -233,7 +233,7 @@ def test_open_file_shows_the_native_capture(new_player, dialogs, rig, tmp_path, 
 # ---------------------------------------------------------------- 네이티브 실패: 알린 뒤 파이프로
 
 def test_native_failure_shows_window_then_pipe(player, dialogs, rig, clip_1080, probe_4k, capsys):
-    """open_native_capture가 NativeCaptureError → 오류 창 한 번(경로·예외 이름·트레이스백, 끝 줄 NATIVE_ESCAPE_HINT(메뉴·환경 변수 안내)) 뒤 같은 probe로
+    """open_native_capture가 NativeCaptureError → 오류 창 한 번(경로·예외 이름·트레이스백, 끝 줄 NATIVE_ESCAPE_HINT(환경 변수 안내)) 뒤 같은 probe로
     파이프 — 그 캡처가 결과. 기록: 트레이스백(stderr) + 한 줄 '열지 못해 ffmpeg 파이프로 계속'.
 
     깨지는 변경: 창을 빼면 criticals 0; 창 뒤 return None이면 결과·pipes; probe를 넘기지 않으면(두 번 probe) kwargs의 probe;
@@ -281,7 +281,7 @@ def test_pyobjc_missing_is_a_failure_window_not_a_crash(player, dialogs, rig, cl
 
 
 def test_native_then_pipe_failure_shows_both_windows(player, dialogs, rig, clip_1080, probe_4k):
-    """네이티브도 파이프도 못 열면 창 둘이 차례로 — 네이티브 실패 창(끝 줄 NATIVE_ESCAPE_HINT(메뉴·환경 변수 안내)), 그다음 기존 파이프 오류 창(끝 줄
+    """네이티브도 파이프도 못 열면 창 둘이 차례로 — 네이티브 실패 창(끝 줄 NATIVE_ESCAPE_HINT(환경 변수 안내)), 그다음 기존 파이프 오류 창(끝 줄
     YESONCHECK_MOVIE_SOURCE=cv2) — 결과 None(보던 영상은 그대로), ffprobe 한 번(같은 probe가 파이프로).
 
     깨지는 변경: 파이프 호출을 네이티브 except 안으로 옮기거나 그 PipeCaptureError를 다른 길로 보내면 둘째 창이 없거나 다름;
@@ -600,7 +600,7 @@ def test_each_condition_keeps_h264_on_cv2(new_player, gl_window, dialogs, rig, h
     mac_color.set_preferred(True, mac_color.SOURCE_PREFS)
     if condition == "decoder_ffmpeg":
         monkeypatch.delenv("YESONCHECK_MAC_NATIVE", raising=False)
-        mac_native_gate.set_preferred_decoder("ffmpeg", source=mac_native_gate.SOURCE_PREFS)
+        mac_native_gate.set_preferred_decoder("ffmpeg", source=mac_native_gate.SOURCE_DEFAULT)
         rig.wanted = mac_native_gate.native_wanted  # 진짜 판단 (캐시 ffmpeg → 거짓)
     elif condition == "fail_session":
         mac_color.fail_session("시험: 색 변환 실패")
