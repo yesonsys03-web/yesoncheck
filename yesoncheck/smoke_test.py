@@ -142,12 +142,12 @@ def decoder_warmup():
     return {"clip": path, "ms": round(mac_decoder_warmup.warm_up(), 1)}
 
 
-# HDR 색 기준 대조(Mac): 회색 0~255 전부 + 유채색 표본(채널마다 따로 옮겨지는지), 허용 차, 결과에 적을 회색
-HDR_SAMPLE_LEVELS = (0, 4, 16, 32, 64, 128, 192, 255)
-HDR_CHECK_COLOURS = [(v, v, v) for v in range(256)] + [
-    (r, g, b) for r in HDR_SAMPLE_LEVELS for g in HDR_SAMPLE_LEVELS for b in HDR_SAMPLE_LEVELS if len({r, g, b}) > 1]
-HDR_TOLERANCE = 1
-HDR_REPORT_GRAYS = (8, 16, 32, 64, 128, 192)
+# 색 기준 대조(Mac — HDR 기준·기본 기준 두 단계가 함께 씀): 회색 0~255 전부 + 유채색 표본(채널마다 따로 옮겨지는지), 허용 차, 결과에 적을 회색
+BASIS_SAMPLE_LEVELS = (0, 4, 16, 32, 64, 128, 192, 255)
+BASIS_CHECK_COLOURS = [(v, v, v) for v in range(256)] + [
+    (r, g, b) for r in BASIS_SAMPLE_LEVELS for g in BASIS_SAMPLE_LEVELS for b in BASIS_SAMPLE_LEVELS if len({r, g, b}) > 1]
+BASIS_TOLERANCE = 1
+BASIS_REPORT_GRAYS = (8, 16, 32, 64, 128, 192)
 
 
 def expected_hdr_srgb(colours):
@@ -166,22 +166,22 @@ def expected_default_srgb(colours):
 
 
 def _basis_matches(what, basis, expected, convert):
-    """basis의 공간을 이름 붙은 sRGB로 바꾼 값이 expected(colours)와 채널마다 ±HDR_TOLERANCE인지 → 기록할 내용 (아래 두 단계가 같이 씀)."""
+    """basis의 공간을 이름 붙은 sRGB로 바꾼 값이 expected(colours)와 채널마다 ±BASIS_TOLERANCE인지 → 기록할 내용 (아래 두 단계가 같이 씀)."""
     from yesoncheck import mac_colorsync
 
     convert = convert or mac_colorsync.convert_colors
-    colours = HDR_CHECK_COLOURS
+    colours = BASIS_CHECK_COLOURS
     got = [tuple(int(v) for v in c) for c in convert(basis().space, mac_colorsync.srgb_space(), colours)]
     want = expected(colours)
     assert len(got) == len(colours), f"{what}: 변환 결과 {len(got)}색 (기대 {len(colours)}색)"
     diffs = [max(abs(a - b) for a, b in zip(g, w)) for g, w in zip(got, want)]
-    bad = [(c, g, w) for c, g, w, d in zip(colours, got, want, diffs) if d > HDR_TOLERANCE]
+    bad = [(c, g, w) for c, g, w, d in zip(colours, got, want, diffs) if d > BASIS_TOLERANCE]
     gray = {c[0]: (g[0], w[0]) for c, g, w in zip(colours, got, want) if len(set(c)) == 1}
     assert not bad, (
-        f"{what}을 sRGB로 바꾼 값이 닫힌 식과 ±{HDR_TOLERANCE} 밖: {len(bad)}색 — "
-        f"회색 {list(HDR_REPORT_GRAYS)}의 받은 값 {[gray[v][0] for v in HDR_REPORT_GRAYS]}, 기대 값 {[gray[v][1] for v in HDR_REPORT_GRAYS]}; "
+        f"{what}을 sRGB로 바꾼 값이 닫힌 식과 ±{BASIS_TOLERANCE} 밖: {len(bad)}색 — "
+        f"회색 {list(BASIS_REPORT_GRAYS)}의 받은 값 {[gray[v][0] for v in BASIS_REPORT_GRAYS]}, 기대 값 {[gray[v][1] for v in BASIS_REPORT_GRAYS]}; "
         f"처음 {min(len(bad), 8)}색 (색, 받은 값, 기대 값): {bad[:8]}")
-    return {"colours": len(colours), "max_diff": max(diffs), "grays": {v: gray[v][0] for v in HDR_REPORT_GRAYS}}
+    return {"colours": len(colours), "max_diff": max(diffs), "grays": {v: gray[v][0] for v in BASIS_REPORT_GRAYS}}
 
 
 def hdr_basis_matches(convert=None):

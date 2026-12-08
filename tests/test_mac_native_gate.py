@@ -127,7 +127,7 @@ def test_native_wanted_validates_the_toggle():
         native_wanted({ENV: "yes"}, *mac("arm64"))
 
 
-# ---------------------------------------------------------------- 재생 디코더 설정 (프로세스 캐시 · 환경 변수 > prefs > 기본)
+# ---------------------------------------------------------------- 재생 디코더 캐시 (프로세스 캐시 · 환경 변수 > 캐시 — 출처는 기본값·그리기 실패 폴백)
 
 def test_preference_constants_match_the_documented_values():
     """출처는 둘(기본값·실행 중 폴백) + 환경 변수 — 설정 키(playback_decoder)·prefs.json·읽기 실패 출처는 2026-12-08에 지움(시작도 메뉴도 쓰지 않음)."""
@@ -141,7 +141,7 @@ def test_preference_constants_match_the_documented_values():
 
 
 def test_preferred_decoder_defaults_to_videotoolbox():
-    """새 프로세스의 캐시는 videotoolbox·출처 "기본값" (prefs.json을 읽는 app.launch가 부르기 전의 모듈 기본). 시험 사이에는 conftest의 autouse
+    """새 프로세스의 캐시는 videotoolbox·출처 "기본값" (app.launch의 load_playback_decoder가 기본으로 정하기 전의 모듈 기본). 시험 사이에는 conftest의 autouse
     픽스처가 이미 set_preferred_decoder로 맞춰 두므로 모듈 기본은 새 프로세스로 봄."""
     code = (
         "import yesoncheck.mac_native_gate as g\n"
@@ -162,9 +162,9 @@ def test_conftest_isolates_home_from_the_developers_prefs(tmp_path_factory):
 
 
 def test_conftest_leaves_the_cache_changed_by_a_test_behind_1():
-    """(1/2) 캐시를 ffmpeg·출처 prefs.json으로 바꿔 둔 채 끝남 — 바로 다음 시험이 기본을 보는지 봄 (정의 순서대로 도는 쌍)."""
-    set_preferred_decoder("ffmpeg", source="prefs.json")
-    assert effective_decoder({}) == ("ffmpeg", "prefs.json")
+    """(1/2) 캐시를 ffmpeg·출처 그리기 실패 폴백으로 바꿔 둔 채 끝남 — 바로 다음 시험이 기본을 보는지 봄 (정의 순서대로 도는 쌍)."""
+    set_preferred_decoder("ffmpeg", source=mac_native_gate.SOURCE_GL_FALLBACK)
+    assert effective_decoder({}) == ("ffmpeg", mac_native_gate.SOURCE_GL_FALLBACK)
 
 
 def test_conftest_resets_the_cache_between_tests_2():
@@ -176,25 +176,25 @@ def test_conftest_resets_the_cache_between_tests_2():
 @pytest.mark.parametrize("bad", ["quicktime", "", "VideoToolbox", "FFMPEG", None, 3])
 def test_set_preferred_decoder_rejects_unknown_value(bad):
     """DECODERS 밖의 값은 조용히 기본으로 넘기지 않고 받은 값을 든 ValueError — 캐시는 그대로."""
-    set_preferred_decoder("ffmpeg", source="prefs.json")
+    set_preferred_decoder("ffmpeg", source=mac_native_gate.SOURCE_GL_FALLBACK)
     with pytest.raises(ValueError, match="재생 디코더") as excinfo:
         set_preferred_decoder(bad)
     assert repr(bad) in str(excinfo.value)
-    assert (preferred_decoder(), effective_decoder({})) == ("ffmpeg", ("ffmpeg", "prefs.json"))
+    assert (preferred_decoder(), effective_decoder({})) == ("ffmpeg", ("ffmpeg", mac_native_gate.SOURCE_GL_FALLBACK))
 
 
 def test_set_preferred_decoder_without_source_means_default():
-    set_preferred_decoder("ffmpeg", source="prefs.json")
+    set_preferred_decoder("ffmpeg", source=mac_native_gate.SOURCE_GL_FALLBACK)
     set_preferred_decoder("ffmpeg")
     assert effective_decoder({}) == ("ffmpeg", "기본값")
 
 
 def test_auto_follows_the_preferred_decoder():
-    """auto = darwin이고 선호가 videotoolbox일 때만 켬 — ffmpeg를 고른 Mac은 꺼짐. macOS 밖은 선호와 무관하게 꺼짐 (Windows에는 이 설정이 없음)."""
-    set_preferred_decoder("ffmpeg", source="prefs.json")
+    """auto = darwin이고 선호가 videotoolbox일 때만 켬 — 캐시가 ffmpeg인 Mac(그리기 실패 폴백 뒤)은 꺼짐. macOS 밖은 선호와 무관하게 꺼짐 (macOS 밖에서는 캐시를 보지 않음)."""
+    set_preferred_decoder("ffmpeg", source=mac_native_gate.SOURCE_GL_FALLBACK)
     assert native_wanted({}, *mac("arm64")) is False
     assert native_wanted({}, *mac("x86_64")) is False
-    set_preferred_decoder("videotoolbox", source="prefs.json")
+    set_preferred_decoder("videotoolbox", source=mac_native_gate.SOURCE_DEFAULT)
     assert native_wanted({}, *mac("arm64")) is True
     assert native_wanted({}, *mac("x86_64")) is True
     assert native_wanted({}, SimpleNamespace(machine=lambda: "AMD64"), SimpleNamespace(platform="win32")) is False
@@ -204,42 +204,42 @@ def test_auto_reads_the_process_environment_and_cache_by_default(monkeypatch):
     """인자 없이 부르는 쪽(player_playback·app.launch)이 보는 것 — 환경 변수가 없으면 캐시를 따름."""
     monkeypatch.delenv(ENV, raising=False)
     monkeypatch.setattr(sys, "platform", "darwin")
-    set_preferred_decoder("ffmpeg", source="prefs.json")
+    set_preferred_decoder("ffmpeg", source=mac_native_gate.SOURCE_GL_FALLBACK)
     assert native_wanted() is False
-    set_preferred_decoder("videotoolbox", source="prefs.json")
+    set_preferred_decoder("videotoolbox", source=mac_native_gate.SOURCE_DEFAULT)
     assert native_wanted() is True
 
 
 def test_env_on_off_override_the_preference():
     """on은 선호가 ffmpeg여도 켜고 off는 선호가 videotoolbox여도 끔 (진단·킬 스위치)."""
-    set_preferred_decoder("ffmpeg", source="prefs.json")
+    set_preferred_decoder("ffmpeg", source=mac_native_gate.SOURCE_GL_FALLBACK)
     assert native_wanted({ENV: "on"}, *mac("arm64")) is True
     assert native_wanted({ENV: "ON"}, *mac("x86_64")) is True
-    set_preferred_decoder("videotoolbox", source="prefs.json")
+    set_preferred_decoder("videotoolbox", source=mac_native_gate.SOURCE_DEFAULT)
     assert native_wanted({ENV: "off"}, *mac("arm64")) is False
     assert native_wanted({ENV: "Off"}, *mac("x86_64")) is False
 
 
 def test_env_on_outside_darwin_still_raises_with_a_preference():
     """선호가 videotoolbox여도 macOS 밖의 on은 ValueError 그대로 (조용히 끄지 않음)."""
-    set_preferred_decoder("videotoolbox", source="prefs.json")
+    set_preferred_decoder("videotoolbox", source=mac_native_gate.SOURCE_DEFAULT)
     with pytest.raises(ValueError, match="macOS"):
         native_wanted({ENV: "on"}, SimpleNamespace(machine=lambda: "AMD64"), SimpleNamespace(platform="win32"))
 
 
 def test_effective_decoder_reports_the_source():
-    """(디코더, 출처) — 출처는 환경 변수(on·off) > prefs.json > 기본값 (메뉴가 체크·비활성을 정하고 시작 기록이 찍음)."""
+    """(디코더, 출처) — 출처는 환경 변수(on·off) > 캐시에 넣을 때 받은 출처(기본값·그리기 실패 폴백) (플레이어의 폴백 판정과 시작 기록이 씀)."""
     assert effective_decoder({}) == ("videotoolbox", "기본값")
-    set_preferred_decoder("ffmpeg", source="prefs.json")
-    assert effective_decoder({}) == ("ffmpeg", "prefs.json")
-    assert effective_decoder({ENV: ""}) == ("ffmpeg", "prefs.json")
-    assert effective_decoder({ENV: "AUTO"}) == ("ffmpeg", "prefs.json")  # auto는 선호를 따름
+    set_preferred_decoder("ffmpeg", source=mac_native_gate.SOURCE_GL_FALLBACK)
+    assert effective_decoder({}) == ("ffmpeg", mac_native_gate.SOURCE_GL_FALLBACK)
+    assert effective_decoder({ENV: ""}) == ("ffmpeg", mac_native_gate.SOURCE_GL_FALLBACK)
+    assert effective_decoder({ENV: "AUTO"}) == ("ffmpeg", mac_native_gate.SOURCE_GL_FALLBACK)  # auto는 선호를 따름
     assert effective_decoder({ENV: "off"}) == ("ffmpeg", "환경 변수 YESONCHECK_MAC_NATIVE=off")
     assert effective_decoder({ENV: "on"}) == ("videotoolbox", "환경 변수 YESONCHECK_MAC_NATIVE=on")
-    set_preferred_decoder("videotoolbox", source="prefs.json")
-    assert effective_decoder({}) == ("videotoolbox", "prefs.json")
+    set_preferred_decoder("videotoolbox", source=mac_native_gate.SOURCE_DEFAULT)
+    assert effective_decoder({}) == ("videotoolbox", mac_native_gate.SOURCE_DEFAULT)
     assert effective_decoder({ENV: "off"}) == ("ffmpeg", "환경 변수 YESONCHECK_MAC_NATIVE=off")
-    set_preferred_decoder("ffmpeg")
+    set_preferred_decoder("ffmpeg", source=mac_native_gate.SOURCE_GL_FALLBACK)
     assert effective_decoder({ENV: "On"}) == ("videotoolbox", "환경 변수 YESONCHECK_MAC_NATIVE=on")
 
 
@@ -252,13 +252,13 @@ def test_effective_decoder_rejects_a_bad_toggle():
 @pytest.mark.parametrize("env", [{}, {ENV: ""}, {ENV: "auto"}, {ENV: "on"}, {ENV: "off"}])
 def test_effective_decoder_agrees_with_native_wanted_on_darwin(preferred, env):
     """기록하는 디코더와 실제로 고르는 길이 어긋나지 않음 — 한쪽만 고치면 로그가 거짓말을 함."""
-    set_preferred_decoder(preferred, source="prefs.json")
+    set_preferred_decoder(preferred, source=mac_native_gate.SOURCE_GL_FALLBACK if preferred == "ffmpeg" else mac_native_gate.SOURCE_DEFAULT)
     decoder, _source = effective_decoder(env)
     assert (decoder == "videotoolbox") is native_wanted(env, *mac("arm64"))
 
 
 def test_module_does_no_file_io_for_the_preference():
-    """게이트는 순수 — 설정 파일을 읽는 쪽은 app.launch(mac_prefs). 이 모듈이 mac_prefs·user_files를 불러오지 않음."""
+    """게이트는 순수 — 파일을 읽지 않음(시작 때 캐시를 기본으로 두는 쪽은 app.launch). 이 모듈이 mac_prefs·user_files를 불러오지 않음."""
     code = (
         "import sys, yesoncheck.mac_native_gate\n"
         "bad = sorted(m for m in sys.modules if m in ('yesoncheck.mac_prefs', 'yesoncheck.user_files', 'yesoncheck.default_app'))\n"
@@ -587,16 +587,16 @@ def test_launch_rejects_on_outside_macos(qapp, monkeypatch, home):
     assert calls == [((), {})]  # 시작 때 한 번, 기본 인자(이 프로세스의 환경·플랫폼)로
 
 
-# ---------------------------------------------------------------- app.launch: 재생 디코더 설정(prefs.json) 읽기
+# ---------------------------------------------------------------- app.launch: 재생 디코더의 시작 상태 (prefs.json은 읽지 않음)
 
 class _StopLaunch(Exception):
-    """창 대역이 던져 launch를 거기서 멈춤 — 설정을 읽는 단계는 그 앞이다."""
+    """창 대역이 던져 launch를 거기서 멈춤 — 디코더 시작 상태를 정하는 단계(load_playback_decoder)는 그 앞이다."""
 
 
 def launch_until_window(monkeypatch):
     """app.launch를 창을 만드는 줄에서 멈춰 돌리고, 그 사이 mac_native_gate.native_wanted()가 돌려준 값들을 돌려줌.
     슬라이더 썸네일 설정(app.load_slider_thumbnails)은 같은 prefs.json을 모든 플랫폼에서 읽고 깨졌으면 자기 창을 따로 띄우므로(tests/test_hover_thumbs_settings.py가
-    봄) 여기서는 끔 — 이 모듈의 시험은 디코더 설정만 봄: '창 1회'·'macOS가 아니면 읽지 않음' 단언이 그 로더의 읽기·창과 섞이지 않게."""
+    봄) 여기서는 끔 — 이 모듈의 시험은 디코더 설정만 봄: '창 없음'(dialogs.messages == [])·'macOS가 아니면 읽지 않음' 단언이 그 로더의 읽기·창과 섞이지 않게."""
     from yesoncheck import app as app_module
 
     def stop_at_window(**kwargs):
@@ -630,7 +630,7 @@ def write_prefs(text):
 
 @pytest.fixture
 def mac_platform(monkeypatch):
-    """이 시험은 macOS에서 켠 것으로 (Windows CI에서도 prefs를 읽는 갈래를 시험), 토글은 auto — conftest의 off 고정을 풂."""
+    """이 시험은 macOS에서 켠 것으로 (Windows CI에서도 Mac 갈래를 시험), 토글은 auto — conftest의 off 고정을 풂."""
     monkeypatch.setattr(sys, "platform", "darwin")
     monkeypatch.delenv(ENV, raising=False)
 
@@ -644,7 +644,7 @@ def test_launch_without_the_pref_uses_the_default_silently(qapp, monkeypatch, ho
     assert wanted == [True] and dialogs.messages == []
     assert "[재생] 디코더: videotoolbox (기본값)\n" in capsys.readouterr().out
     if content is None:
-        assert not os.path.exists(mac_prefs.prefs_path())  # 읽기만 함 — 파일을 만들지 않음
+        assert not os.path.exists(mac_prefs.prefs_path())  # 읽지도 쓰지도 않음 — 파일을 만들지 않음
 
 
 def test_saved_ffmpeg_pref_is_ignored_and_left_in_file(qapp, monkeypatch, home, dialogs, capsys, mac_platform):
@@ -691,7 +691,7 @@ def test_env_override_still_wins(qapp, monkeypatch, home, dialogs, capsys, mac_p
 
 
 def test_launch_on_windows_ignores_prefs(qapp, monkeypatch, home, dialogs, capsys):
-    """macOS가 아니면 prefs.json을 읽지도 기록하지도 않음 (이 설정은 Mac 전용) — native_wanted는 선호와 무관하게 False. (Windows의 화면 그리기 설정은 자기 파일을 읽음 — test_windows_display)"""
+    """macOS가 아니면 디코더 기록 줄이 없고 prefs.json도 읽지 않음 — native_wanted는 캐시와 무관하게 False. (Windows의 화면 그리기 설정은 자기 파일을 읽음 — test_windows_display)"""
     monkeypatch.setattr(sys, "platform", "win32")
     monkeypatch.delenv(ENV, raising=False)
     monkeypatch.setattr(windows_display, "read", lambda: windows_display.DEFAULT_RENDERER)

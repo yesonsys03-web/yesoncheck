@@ -18,8 +18,8 @@ needs_quartz = pytest.mark.skipif(importlib.util.find_spec("Quartz") is None, re
 def test_hdr_basis_matches_passes_with_the_real_conversion():
     detail = smoke_test.hdr_basis_matches()
     assert detail["max_diff"] <= 1
-    assert detail["colours"] == len(smoke_test.HDR_CHECK_COLOURS) > 256
-    assert len(detail["grays"]) == len(smoke_test.HDR_REPORT_GRAYS)
+    assert detail["colours"] == len(smoke_test.BASIS_CHECK_COLOURS) > 256
+    assert len(detail["grays"]) == len(smoke_test.BASIS_REPORT_GRAYS)
 
 
 @needs_quartz
@@ -39,7 +39,7 @@ def test_hdr_basis_matches_fails_loudly_on_wrong_values():
 @needs_quartz
 def test_hdr_basis_matches_fails_on_a_single_channel_off_by_two():
     """±1을 넘는 한 채널만 어긋나도 실패 — 유채색 표본도 본다(채널마다 따로 옮겨짐)."""
-    target = next(c for c in smoke_test.HDR_CHECK_COLOURS if len(set(c)) > 1)
+    target = next(c for c in smoke_test.BASIS_CHECK_COLOURS if len(set(c)) > 1)
 
     def one_off(src, dst, colours):
         got = smoke_test.expected_hdr_srgb(colours)
@@ -54,7 +54,7 @@ def test_hdr_basis_matches_fails_on_a_single_channel_off_by_two():
 @needs_quartz
 def test_default_basis_matches_passes_with_the_real_conversion():
     detail = smoke_test.default_basis_matches()
-    assert detail["max_diff"] <= 1 and detail["colours"] == len(smoke_test.HDR_CHECK_COLOURS)
+    assert detail["max_diff"] <= 1 and detail["colours"] == len(smoke_test.BASIS_CHECK_COLOURS)
 
 
 @needs_quartz
