@@ -868,7 +868,7 @@ PAGES = (
                  "10%~50% (기본 20%). 비율은 그 Mac의 물리 메모리에 대한 비율이고, 항목 글의 GB는 그만큼의 메모리, ‘4K 약 n초’는 4K 한 장 "
                  "33.2MB·24fps로 어림한 길이입니다 — 숫자는 Mac의 메모리에 따라 다릅니다 (예: 128GB Mac의 20%는 27GB · 약 34초). 고르면 이 "
                  "창에 바로 적용되고(줄이면 먼 프레임부터 놓고, 늘리면 이어서 채움), 이 Mac에만 저장됩니다. 화면 그리기에 실패해 이 창이 ffmpeg 방식으로 바뀌었거나 "
-                 "{{settings.qt_color}}가 꺼져 있으면 쓰이지 않습니다 (항목이 회색).",
+                 "{{settings.qt_color}}가 꺼져 있으면 쓰이지 않습니다 (하위 메뉴 안의 항목이 회색).",
                  "**얼마나·언제** — 파일 전체가 들어가면 전체를, 아니면 보는 자리 둘레(뒤쪽 3/4·앞쪽 1/4)만 올립니다. A·B가 둘 다 4K H.264면 "
                  "반씩 나눕니다. 재생·끌기가 0.3초 동안 없을 때만 채우고, 보는 자리 바로 뒤부터 채웁니다. 둘레만 올릴 때 그 둘레는 재생을 "
                  "따라가고(방금 본 구간은 남고 먼 뒤는 놓음), 끌어서 멀리 옮긴 자리의 둘레는 쉴 때 다시 잡습니다. 다른 파일로 넘기거나 B를 닫거나 "
@@ -919,7 +919,10 @@ PAGES = (
                  ("와이프에서 B가 검게 보임", "A와 B의 크기(해상도)가 다릅니다. 같은 크기의 영상끼리 비교하세요."),
                  ("Windows에서 4K 재생이 끊김", "Settings → {{settings.display}} → {{settings.display.gpu}}."),
                  ("Windows에서 줄여 본 화면의 가는 선이 지글거림", "Settings → {{settings.downscale}} → {{settings.downscale.area}}."),
-                 ("Mac에서 영상 영역이 비거나 그리기 오류 창이 뜸", "그 창을 닫고 새 창에서 다시 엽니다."),
+                 ("Mac에서 영상 영역이 비거나 그리기 오류 창이 뜸", "‘네이티브 화면 그리기에 실패해 …’ 창이면 그 창은 ffmpeg 방식으로 바뀌어 "
+                                                  "계속 재생합니다. 영상 영역이 계속 비어 있을 때만 그 창을 닫고 새 창에서 다시 엽니다. 창마다 "
+                                                  "되풀이되면 아래 환경 변수 `YESONCHECK_MAC_NATIVE=off`(그 실행만 ffmpeg 방식) 또는 "
+                                                  "`YESONCHECK_VIDEO_ITEM=pixmap`(화면 그리기를 예전 방식으로)로 켭니다."),
                  ("Mac에서 ‘빠른 탐색을 쓰지 못해 …’ 창이 되풀이됨", "Settings → {{settings.decoder}} → {{settings.decoder.fast_seek}}을 끕니다."),
                  ("슬라이더 미리보기 오류 창이 되풀이됨", "Settings → {{settings.hover_thumbs}}을 끕니다."),
                  ("영상을 보다가 ‘이 영상은 연 뒤에 파일이 다시 쓰였습니다’ 알림이 뜸",
@@ -957,5 +960,8 @@ PAGES = (
              )),
              ("note", "**Windows에서 환경 변수 정하기** — 설정 → 시스템 → 정보 → 고급 시스템 설정 → 환경 변수 → 사용자 변수에서 "
                       "**새로 만들기**. 또는 명령 프롬프트에서 `setx YESONCHECK_MOVIE_SOURCE cv2`."),
+             ("note", "**Mac에서 환경 변수 정하기** — 터미널에서 앱 안의 실행 파일을 직접 켭니다: "
+                      "`YESONCHECK_MAC_NATIVE=off \"<앱 위치>/YesonCheck_Autocut_Intel.app/Contents/MacOS/YesonCheck_Autocut\"` "
+                      "(Apple Silicon 앱은 `_AppleSilicon.app`). 그 실행에만 적용됩니다."),
          )),
 )

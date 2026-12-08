@@ -1021,7 +1021,7 @@ PAGES = (
                  "Mac's memory (for example, 20% on a 128 GB Mac is 27 GB · about 34 s). The choice is applied to this window right away "
                  "(lowering it releases the farthest frames first, raising it continues filling) and is saved on this Mac only. It is "
                  "not used once this window has switched to the ffmpeg way after a drawing failure, or when {{settings.qt_color}} is off "
-                 "(the item is grayed out).",
+                 "(the items in the submenu are grayed out).",
                  "**How much and when** — the whole file if it fits, otherwise only the part around where you are (3/4 behind, 1/4 "
                  "ahead). When A and B are both 4K H.264 they split it in half. Filling happens only after 0.3 seconds without playback "
                  "or dragging, starting right behind where you are. When only a part is loaded, that part follows playback (what you "
@@ -1089,7 +1089,10 @@ PAGES = (
                  ("Thin lines shimmer in the scaled-down view on Windows",
                   "Settings → {{settings.downscale}} → {{settings.downscale.area}}."),
                  ("On Mac, the video area is empty or a drawing error dialog appears",
-                  "Close that window and open the file again in a new window."),
+                  "If it is the ‘네이티브 화면 그리기에 실패해 …’ (native drawing failed) dialog, that window switches to the ffmpeg way "
+                  "and keeps playing. Only if the video area stays empty, close that window and open the file again in a new window. "
+                  "If it happens in every window, start the app with the environment variable `YESONCHECK_MAC_NATIVE=off` below (the "
+                  "ffmpeg way, for that run only) or `YESONCHECK_VIDEO_ITEM=pixmap` (draws the picture the old way)."),
                  ("On Mac, the ‘빠른 탐색을 쓰지 못해 …’ (fast seeking cannot be used) dialog keeps appearing",
                   "Turn off Settings → {{settings.decoder}} → {{settings.decoder.fast_seek}}."),
                  ("A slider preview error dialog keeps appearing", "Turn off Settings → {{settings.hover_thumbs}}."),
@@ -1135,5 +1138,8 @@ PAGES = (
              ("note", "**Setting an environment variable on Windows** — Settings (설정) → System (시스템) → About (정보) → "
                       "Advanced system settings (고급 시스템 설정) → Environment Variables (환경 변수) → under User variables "
                       "(사용자 변수), click **New** (새로 만들기). Or run `setx YESONCHECK_MOVIE_SOURCE cv2` in Command Prompt."),
+             ("note", "**Setting an environment variable on Mac** — start the executable inside the app from Terminal: "
+                      "`YESONCHECK_MAC_NATIVE=off \"<app location>/YesonCheck_Autocut_Intel.app/Contents/MacOS/YesonCheck_Autocut\"` "
+                      "(for the Apple Silicon app, `_AppleSilicon.app`). It applies to that run only."),
          )),
 )
