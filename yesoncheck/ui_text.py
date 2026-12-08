@@ -360,30 +360,12 @@ TEXTS = {
         "en": "The environment variable YESONCHECK_LANGUAGE={value} takes precedence — remove it and restart the app to use this setting"},
     # Settings — 재생 디코더 (Mac) · 화면 그리기 (Windows) · 축소 필터 (Windows) · 슬라이더 썸네일 · 공유 설정 폴더 (Windows).
     # 한국어 글은 옮기기 전의 글자 그대로. 이 이름들을 인용하는 알림 글(문장은 한글)은 그때의 화면 글을 끼워 씀.
+    # 재생 디코더 (Mac) — 하위 메뉴 제목만(안에는 빠른 탐색·4K H.264 메모리; VideoToolbox·ffmpeg를 고르는 두 항목은 2026-12-08에 뺌)
     "settings.decoder": {"ko": "재생 디코더 (Mac)", "en": "Playback decoder (Mac)"},
-    "settings.decoder.videotoolbox": {"ko": "VideoToolbox (기본)", "en": "VideoToolbox (default)"},
-    "settings.decoder.ffmpeg": {"ko": "ffmpeg (예전 방식)", "en": "ffmpeg (legacy)"},
-    "settings.decoder.tip": {
-        "ko": "이 창은 바로 바꾸고 이 Mac의 설정 파일(prefs.json)에 저장합니다 — 이미 열린 다른 창은 다음에 켤 때부터 따릅니다",
-        "en": "Switches this window now and saves to this Mac's settings file (prefs.json) — other open windows follow the next "
-              "time they start"},
+    # YESONCHECK_MOVIE_SOURCE=cv2일 때 아래 두 항목의 툴팁 (player_fast_seek·player_h264_cache)
     "settings.decoder.cv2_tip": {
         "ko": "YESONCHECK_MOVIE_SOURCE=cv2가 모든 빠른 디코더를 끕니다 — 지우고 앱을 다시 켜면 이 설정을 씁니다",
         "en": "YESONCHECK_MOVIE_SOURCE=cv2 turns off every fast decoder — remove it and restart the app to use this setting"},
-    # 환경 변수가 디코더를 덮을 때 — 값마다 키: 한국어는 받침에 맞는 조사(on이·off가)
-    "settings.decoder.env_tip.on": {
-        "ko": "환경 변수 YESONCHECK_MAC_NATIVE=on이 우선합니다 — 지우고 앱을 다시 켜면 이 설정을 씁니다",
-        "en": "The environment variable YESONCHECK_MAC_NATIVE=on takes precedence — remove it and restart the app to use this "
-              "setting"},
-    "settings.decoder.env_tip.off": {
-        "ko": "환경 변수 YESONCHECK_MAC_NATIVE=off가 우선합니다 — 지우고 앱을 다시 켜면 이 설정을 씁니다",
-        "en": "The environment variable YESONCHECK_MAC_NATIVE=off takes precedence — remove it and restart the app to use this "
-              "setting"},
-    # 체크된 디코더의 툴팁에 보이는 출처 — 한국어 글은 mac_native_gate의 출처 글(기록·비교용)과 같음 (player_base.DECODER_SOURCE_KEYS)
-    "settings.decoder.source.fallback": {"ko": "prefs.json 읽기 실패 — 이 세션만 ffmpeg",
-                                         "en": "Could not read prefs.json — ffmpeg for this session only"},
-    "settings.decoder.source.gl_fallback": {"ko": "네이티브 화면 그리기 실패 — 이 창만 ffmpeg",
-                                            "en": "Native drawing failed — ffmpeg for this window only"},
     # 재생 디코더 (Mac) 아래 체크 항목 — 빠른 탐색 (mac_fast_seek · player_fast_seek)
     "settings.decoder.fast_seek": {"ko": "빠른 탐색", "en": "Fast seeking"},
     "settings.decoder.fast_seek.tip": {
@@ -391,9 +373,10 @@ TEXTS = {
               "끄면 예전 방식. 다른 창은 다음에 켤 때부터.",
         "en": "When you drag the slider or jump far, frames come from AVPlayer so seeking keeps up like QuickTime Player — always the "
               "exact frame. Turn off for the original method. Other windows follow the next time they start."},
+    # 유효 디코더가 ffmpeg인 창(네이티브 그리기 실패로 이 창만 바꿈, 또는 YESONCHECK_MAC_NATIVE=off) — 고르는 항목이 없어 그 이름을 인용하지 않음
     "settings.decoder.fast_seek.not_vt": {
-        "ko": "VideoToolbox로 재생할 때만 씁니다 — ffmpeg (예전 방식)에서는 예전 방식으로 탐색합니다",
-        "en": "Used only with VideoToolbox playback — with ffmpeg (legacy), seeking works the original way"},
+        "ko": "이 창은 ffmpeg 방식으로 재생 중이라 쓰이지 않습니다 (VideoToolbox로 재생할 때만)",
+        "en": "Not used because this window is playing the ffmpeg way (only with VideoToolbox playback)"},
     "settings.decoder.fast_seek.env_tip.on": {
         "ko": "환경 변수 YESONCHECK_MAC_FAST_SEEK=on이 우선합니다 — 지우고 앱을 다시 켜면 이 설정을 씁니다",
         "en": "The environment variable YESONCHECK_MAC_FAST_SEEK=on takes precedence — remove it and restart the app to use this "
@@ -415,8 +398,8 @@ TEXTS = {
               "file or closing the window frees it. macOS cannot give this memory to other apps, so other apps get that much less "
               "memory. Other windows follow the next time they start."},
     "settings.decoder.h264_cache.not_native": {
-        "ko": "재생 디코더가 ffmpeg (예전 방식)라 쓰이지 않습니다",
-        "en": "Not used because the playback decoder is ffmpeg (legacy)"},
+        "ko": "이 창은 ffmpeg 방식으로 재생 중이라 쓰이지 않습니다",
+        "en": "Not used because this window is playing the ffmpeg way"},
     "settings.decoder.h264_cache.color_off": {
         "ko": "QuickTime과 같은 색이 꺼져 있어 H.264가 예전 방식으로 열리므로 쓰이지 않습니다",
         "en": "Not used because QuickTime-matching color is off, so H.264 opens the legacy way"},
@@ -426,6 +409,9 @@ TEXTS = {
     # 빠른 탐색 실패 창의 끝 줄 (mac_native_source — 탈출구: 위 메뉴 이름 둘을 인용)
     "seek.fast.failed": {"ko": "끄려면: Settings → 재생 디코더 (Mac) → 빠른 탐색",
                          "en": "To turn it off: Settings → Playback decoder (Mac) → Fast seeking"},
+    # (Mac) 영상 화면 그리기 실패 창에서 킬 스위치 안내 앞 줄 (gl_video_item.failure_menu_hint) — 걸쇠가 남은 창을 되살리는 메뉴가 없어 새 창으로 (2026-12-08)
+    "gl.recover_hint": {"ko": "이 창이 계속 비어 있으면 창을 닫고 새 창에서 다시 여세요",
+                        "en": "If this window stays blank, close it and open the file in a new window"},
     "settings.display": {"ko": "화면 그리기 (Windows)", "en": "Display rendering (Windows)"},
     "settings.display.cpu": {"ko": "CPU (기본)", "en": "CPU (default)"},
     "settings.display.gpu": {"ko": "GPU", "en": "GPU"},

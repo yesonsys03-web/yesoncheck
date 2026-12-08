@@ -5,7 +5,7 @@
 알파로 읽지 말 것), .native가 NativeHandle(IOSurface 포인터·크기·프레임 번호·keepalive)이고 whole_surface_handle(frame)이 그 손잡이를
 돌려준다(GPU 쪽이 표면을 복사 없이 질감으로 씀).
 
-판정은 하지 않는다: 어느 파일을 이 캡처로 열지는 mac_native_gate(토글·재생 디코더 설정·macOS·HDR이 아닌 ProRes)를 본 플레이어가 정한다
+판정은 하지 않는다: 어느 파일을 이 캡처로 열지는 mac_native_gate(토글·재생 디코더 캐시·macOS·HDR이 아닌 ProRes)를 본 플레이어가 정한다
 (시험은 게이트 없이 아무 크기의 클립이나 직접 연다). PyObjC는 함수 안(_pyobjc — 잠금 아래 한 번)에서만 불러온다: 이 모듈은 PyObjC가
 없는 Windows(와 Mac lock을 설치하지 않은 소스 환경)에서도 import된다(빌드의 모듈 검사·플레이어의 지연 분기). 두 스레드가 처음으로 동시에 PyObjC 프레임워크를
 import하면 멈춘 일이 있어(Stage 0 디코드만 측정의 두 리더) 잠금 아래에서 부른다.
@@ -96,7 +96,7 @@ _change_probe)가 보관을 비우고 멈춤 → 그 뒤 읽기는 리더 길이
 (죽은 cv2 캡처의 겉모습 — read (False, None)·isOpened False·get 0.0·set False, is_dead True) 링·큐를 비우고 리더를 멈춤(읽기 스레드가 cancelReading) →
 기록(stderr)에 즉시 한 번(원인 — 읽기 스레드의 트레이스백이 있으면 그 전문 — 과 읽던 곳의 호출 스택) → 오류 창은 Qt 루프에서 한 번
 (movie_pipe_source의 전달자 _window_relay를 같이 씀 — 큐드 연결이라 재생 타이머 슬롯 안에서 모달을 열지 않음; QApplication이 없으면
-기록만). 창 글의 끝 줄은 탈출구 안내(native_escape_hint() — Settings → 재생 디코더 (Mac) 또는 YESONCHECK_MAC_NATIVE=off). 죽은 뒤의 read는 다시 알리지 않는다.
+기록만). 창 글의 끝 줄은 탈출구 안내(native_escape_hint() — YESONCHECK_MAC_NATIVE=off, H.264면 색 설정 끄기도). 죽은 뒤의 read는 다시 알리지 않는다.
 
 스레드: read()는 한 번에 한 스레드만 부른다(GUI — 파이프와 같은 계약). get·set·release는 다른 스레드에서 불러도 된다: 캡처의 상태
 (_session·_finalizer·_pos·_stream_pos·_ring·_target)는 _lock이 지키고, read()는 프레임을 기다리는 동안과 리더를 띄우는 동안 _lock을
@@ -211,13 +211,13 @@ def join_background_threads(timeout_s):
 
 def native_escape_hint(codec="prores"):
     """오류 창 글의 끝 줄 — 탈출구 안내. 문장은 한글 그대로이고 메뉴 이름은 지금 화면의 글(글자 표 — 언어를 따름).
+    네이티브를 끄는 메뉴는 없음(2026-12-08 — 재생 디코더 (Mac)에서 ffmpeg를 고르는 항목을 뺌) — 환경 변수만.
     codec "h264"(색이 걸린 창에서만 네이티브 — mac_native_gate ⑦′)는 끄면 파이프가 아니라 예전 방식(OpenCV)으로 가고 색 설정을 꺼도 그리 가므로
-    그 글; 그 밖(ProRes)은 예전 글 그대로."""
-    decoder = (f"Settings → {ui_text.text('settings.decoder')} → {ui_text.text('settings.decoder.ffmpeg')} — "
-               f"또는 환경 변수 {NATIVE_MODE_ENV}=off (그 실행만)")
+    그 메뉴 안내를 앞에 둠."""
+    env = f"환경 변수 {NATIVE_MODE_ENV}=off (그 실행만)"
     if codec == "h264":
-        return f"탈출구(네이티브 재생을 끄고 예전 방식(OpenCV)으로 엶): Settings → {ui_text.text('settings.qt_color')} 끄기 또는 {decoder}"
-    return f"탈출구(네이티브 재생을 끄고 ffmpeg 파이프로 엶): {decoder}"
+        return f"탈출구(네이티브 재생을 끄고 예전 방식(OpenCV)으로 엶): Settings → {ui_text.text('settings.qt_color')} 끄기 또는 {env}"
+    return f"탈출구(네이티브 재생을 끄고 ffmpeg 파이프로 엶): {env}"
 
 # 세션에서 꺼낸 결과 (take·peek)
 _FRAME = "frame"  # 프레임 (값: NativeFrameArray)

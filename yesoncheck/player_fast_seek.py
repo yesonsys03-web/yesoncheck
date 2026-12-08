@@ -7,8 +7,8 @@ start_fast_seek·stop_fast_seek·release)의 몫이고 이 모듈은 부르기�
 이름은 모두 `fast_seek`가 들어가 다른 믹스인과 겹치지 않는다. player_base를 모듈 수준에서 import하지 말 것 (순환).
 
 붙는 자리(player_base·player_playback의 한 줄씩):
-- create_menu_bar: 재생 디코더 하위 메뉴의 두 항목 뒤 _add_fast_seek_item — macOS에서만(그 밖은 fast_seek_action = None, 메뉴는 그대로).
-- _sync_decoder_menu 끝: _sync_fast_seek_item (유효 디코더·언어가 바뀌면 다시 맞춤).
+- create_menu_bar: 재생 디코더 하위 메뉴의 첫 항목으로 _add_fast_seek_item — macOS에서만(그 밖은 fast_seek_action = None, 메뉴는 그대로).
+- _sync_decoder_menu: _sync_fast_seek_item (유효 디코더·언어가 바뀌면 다시 맞춤).
 - _open_movie_capture의 성공 길(네이티브·파이프 캡처): _fast_seek_attach — 부품은 열기 길 밖(Qt 차례 — 첫 그림 뒤)에서 만듦. 바꿔 끼우기(디코더·색)와
   B 열기도 _open_movie_capture를 지나므로 이 한 자리로 덮음.
 
@@ -31,11 +31,11 @@ class PlayerFastSeekMixin:
     """VideoPlayer의 빠른 탐색 — 메뉴 항목·고르기·열면 붙이기 (모듈 설명)."""
 
     def _add_fast_seek_item(self, decoder_menu) -> None:
-        """(macOS — 재생 디코더 하위 메뉴) 구분선 + 체크 항목 '빠른 탐색'(fast_seek_action). 그 밖은 fast_seek_action = None만."""
+        """(macOS — 재생 디코더 하위 메뉴의 첫 항목) 체크 항목 '빠른 탐색'(fast_seek_action) — 구분선 없음(2026-12-08에 그 위의 디코더 두 항목을 뺌).
+        그 밖은 fast_seek_action = None만."""
         self.fast_seek_action = None
         if sys.platform != "darwin" or decoder_menu is None:
             return
-        decoder_menu.addSeparator()
         action = self._menu_text(decoder_menu.addAction(""), mac_fast_seek.MENU_KEY)
         action.setCheckable(True)
         action.triggered.connect(lambda checked: self.set_fast_seek(checked))

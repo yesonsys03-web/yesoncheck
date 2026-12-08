@@ -793,9 +793,8 @@ PAGES = (
              ("fig", "settings_menu", "Settings menu (Mac)", ()),
              ("table", ("Item", "What it does"), (
                  ("{{settings.decoder}}",
-                  "How ProRes is opened — {{settings.decoder.videotoolbox}} / {{settings.decoder.ffmpeg}}. The choice is applied "
-                  "right away to the video you are viewing. While {{settings.qt_color}} is on (the default), H.264 follows this "
-                  "setting too. Mac only. → [[prores]]"),
+                  "The submenu with two Mac playback settings ({{settings.decoder.fast_seek}} · {{settings.decoder.h264_cache}}). "
+                  "There is no decoder choice — on a Mac, ProRes that is not HDR opens with the Mac decoder (VideoToolbox). Mac only. → [[prores]]"),
                  ("{{settings.decoder}} → {{settings.decoder.fast_seek}}",
                   "Makes dragging the slider and long jumps quick, like QuickTime Player — always the exact frame. On by default. "
                   "The choice is applied to this window right away. Mac only. → [[prores/seek]]"),
@@ -826,7 +825,7 @@ PAGES = (
                   "At first it follows the language of the OS. Secondary windows (OCR review, bookmark manager and so on) and "
                   "error messages are in Korean."),
              )),
-             ("note", "The playback decoder, fast seeking, 4K H.264 memory, QuickTime-matching color, display rendering, downscale filter, slider thumbnail and language settings are saved "
+             ("note", "Fast seeking, 4K H.264 memory, QuickTime-matching color, display rendering, downscale filter, slider thumbnail and language settings are saved "
                       "**on this PC only**. Other YesonCheck windows that are already open pick up the change the next time they "
                       "are started."),
          )),
@@ -910,6 +909,9 @@ PAGES = (
                  ("Mac", "Opened with the decoder built into the Mac (VideoToolbox) and drawn straight on the GPU — all ProRes "
                          "that is not HDR."),
                  ("Windows", "Opened with the ffmpeg bundled in the app."),
+                 ("If drawing fails on a Mac", "Only that window switches to the ffmpeg way by itself and keeps playing (there is no decoder "
+                                              "menu). If the window stays blank, close it and open the file in a new window. To watch with the "
+                                              "ffmpeg way from the start, start the app with the environment variable `YESONCHECK_MAC_NATIVE=off` — [[trouble/env]]."),
                  ("Other files", "On a Mac, H.264 opens with the Mac decoder while {{settings.qt_color}} is on (the default) — "
                                  "[[prores/color]]. Other formats open exactly as before. Frame numbers are the same with every method."),
              )),
@@ -952,7 +954,7 @@ PAGES = (
              )),
              ("p", "Changing the setting reopens the H.264 videos already open, on the spot — the frame you were viewing, playback "
                    "and the wipe stay as they were. Files that do not meet the conditions — for example when "
-                   "{{settings.decoder.ffmpeg}} is chosen in {{settings.decoder}}, or an H.264 whose frame rate is not constant — open "
+                   "this window switched to the ffmpeg way after a drawing failure, or an H.264 whose frame rate is not constant — open "
                    "the earlier way and are not converted. Only common 8-bit 4:2:0 H.264 files get the matching colors; 10-bit and "
                    "4:2:2 H.264 open the earlier way and their colors do not change."),
              ("p", "Measured on one Intel Mac used for development (one monitor), turning it on did not make the first picture "
@@ -966,7 +968,7 @@ PAGES = (
                    "seeking)."),
              ("list", (
                  "**Turning it on and off** — Settings → {{settings.decoder}} → {{settings.decoder.fast_seek}} (on by default, applied "
-                 "to this window right away). It is not used when {{settings.decoder.ffmpeg}} is chosen.",
+                 "to this window right away). It is not used once this window has switched to the ffmpeg way after a drawing failure.",
                  "**Where it is used** — ProRes opened with the Mac decoder: every move that skips frames. H.264: for dragging "
                  "backwards; long jumps forward go whichever way was measured faster for that file; short moves forward and one frame "
                  "back ({←}) are left to the Mac decoder reading in order, which is faster there. "
@@ -1018,7 +1020,8 @@ PAGES = (
                  "much memory and ‘4K about n s’ is a rough length at 33.2 MB per 4K frame and 24 fps — the numbers differ with the "
                  "Mac's memory (for example, 20% on a 128 GB Mac is 27 GB · about 34 s). The choice is applied to this window right away "
                  "(lowering it releases the farthest frames first, raising it continues filling) and is saved on this Mac only. It is "
-                 "not used when {{settings.decoder.ffmpeg}} is chosen or {{settings.qt_color}} is off (the item is grayed out).",
+                 "not used once this window has switched to the ffmpeg way after a drawing failure, or when {{settings.qt_color}} is off "
+                 "(the items in the submenu are grayed out).",
                  "**How much and when** — the whole file if it fits, otherwise only the part around where you are (3/4 behind, 1/4 "
                  "ahead). When A and B are both 4K H.264 they split it in half. Filling happens only after 0.3 seconds without playback "
                  "or dragging, starting right behind where you are. When only a part is loaded, that part follows playback (what you "
@@ -1086,7 +1089,10 @@ PAGES = (
                  ("Thin lines shimmer in the scaled-down view on Windows",
                   "Settings → {{settings.downscale}} → {{settings.downscale.area}}."),
                  ("On Mac, the video area is empty or a drawing error dialog appears",
-                  "Settings → {{settings.decoder}} → {{settings.decoder.ffmpeg}}."),
+                  "If it is the ‘네이티브 화면 그리기에 실패해 …’ (native drawing failed) dialog, that window switches to the ffmpeg way "
+                  "and keeps playing. Only if the video area stays empty, close that window and open the file again in a new window. "
+                  "If it happens in every window, start the app with the environment variable `YESONCHECK_MAC_NATIVE=off` below (the "
+                  "ffmpeg way, for that run only) or `YESONCHECK_VIDEO_ITEM=pixmap` (draws the picture the old way)."),
                  ("On Mac, the ‘빠른 탐색을 쓰지 못해 …’ (fast seeking cannot be used) dialog keeps appearing",
                   "Turn off Settings → {{settings.decoder}} → {{settings.decoder.fast_seek}}."),
                  ("A slider preview error dialog keeps appearing", "Turn off Settings → {{settings.hover_thumbs}}."),
@@ -1132,5 +1138,8 @@ PAGES = (
              ("note", "**Setting an environment variable on Windows** — Settings (설정) → System (시스템) → About (정보) → "
                       "Advanced system settings (고급 시스템 설정) → Environment Variables (환경 변수) → under User variables "
                       "(사용자 변수), click **New** (새로 만들기). Or run `setx YESONCHECK_MOVIE_SOURCE cv2` in Command Prompt."),
+             ("note", "**Setting an environment variable on Mac** — start the executable inside the app from Terminal: "
+                      "`YESONCHECK_MAC_NATIVE=off \"<app location>/YesonCheck_Autocut_Intel.app/Contents/MacOS/YesonCheck_Autocut\"` "
+                      "(for the Apple Silicon app, `_AppleSilicon.app`). It applies to that run only."),
          )),
 )
