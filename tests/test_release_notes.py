@@ -97,8 +97,8 @@ def test_newest_release_is_the_ui_redesign():
     from yesoncheck import release_notes_en
 
     for notes in (release_notes, release_notes_en):
-        assert [(r.version, r.date) for r in notes.RELEASES[:9]] == [
-            ("2.3.0", "2026-12-05"), ("2.2.1", "2026-12-02"), ("2.2.0", "2026-11-30"),
+        assert [(r.version, r.date) for r in notes.RELEASES[:10]] == [
+            ("2.4.0", "2026-12-08"), ("2.3.0", "2026-12-05"), ("2.2.1", "2026-12-02"), ("2.2.0", "2026-11-30"),
             ("2.1.3", "2026-11-25"), ("2.1.2", "2026-11-24"), ("2.1.1", "2026-11-23"), ("2.1.0", "2026-11-20"),
             ("2.0.1", "2026-11-18"), ("2.0.0", "2026-11-17")], notes.__name__
     text = release_notes.notes_text("2.0.0")
@@ -137,7 +137,17 @@ def test_newest_release_is_the_ui_redesign():
     text = release_notes.notes_text("2.3.0")
     assert "QuickTime과 같은 색 (Mac)" in text and "재생 디코더 (Mac) → 빠른 탐색" in text and "확인하지 못했습니다" in text
     assert "반복 재생" in text and "둘째 프레임" in text and "Windows는 바뀐 것이 없습니다" in text
-    newest = release_notes_en.RELEASES[0]
+    newest = next(r for r in release_notes_en.RELEASES if r.version == "2.3.0")
     english = newest.summary + " ".join(item for _title, items in newest.groups for item in items)
     assert newest.version == "2.3.0" and "Match QuickTime colors (Mac)" in english and "Fast seeking" in english
+    assert "were not checked" in english and "Nothing has changed on Windows" in english
+    # 2.4.0 — Mac: 4K H.264 메모리와 초록 줄(#94) · 재생 디코더 고르기를 뺌(#95) · 색 고침 둘 — macOS 12~14 오류 창, HDR 모드 외부 모니터(#96)
+    text = release_notes.notes_text("2.4.0")
+    assert "재생 디코더 (Mac) → 4K H.264 메모리" in text and "초록 줄" in text and "YESONCHECK_MAC_H264_CACHE" in text
+    assert "YESONCHECK_MAC_NATIVE=off" in text and "macOS 12~14" in text and "HDR 모드" in text
+    assert "확인하지 못했습니다" in text and "Windows는 바뀐 것이 없습니다" in text
+    newest = release_notes_en.RELEASES[0]
+    english = newest.summary + " ".join(item for _title, items in newest.groups for item in items)
+    assert newest.version == "2.4.0" and "Playback decoder (Mac) → 4K H.264 memory" in english and "green line" in english
+    assert "YESONCHECK_MAC_NATIVE=off" in english and "macOS 12–14" in english and "HDR mode" in english
     assert "were not checked" in english and "Nothing has changed on Windows" in english

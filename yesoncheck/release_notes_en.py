@@ -7,6 +7,65 @@ entry for entry (no Qt). The deploy notes (GitHub Release, update banner) still 
 from yesoncheck.release_notes import Release
 
 RELEASES = (
+    Release("2.4.0", "2026-12-08",
+            "On a Mac, 4K H.264 videos are now loaded into memory while idle, so dragging the slider backward or rewinding is fast "
+            "too, and the part in memory shows as a green line above the slider. The Mac option for choosing the playback decoder is "
+            "gone, and two color problems are fixed: the error windows on macOS 12–14, and drawing brighter than QuickTime Player on "
+            "an external monitor switched to HDR mode. Nothing has changed on Windows.",
+            (
+                ("Mac — 4K H.264 memory (new, 20% by default)", (
+                    "**H.264 3840 pixels wide or more** (4K — the common 8-bit 4:2:0 files, while Match QuickTime colors is on — the "
+                    "default) opened with the Mac decoder is loaded into memory frame by frame in the background while you leave it "
+                    "idle. Frames in memory show at once **even when you drag the slider backward or rewind**, without decoding again "
+                    "(always the exact frame). Switching to another file or closing the window frees it. It does not apply to ProRes "
+                    "(already fast) or to 1080p H.264.",
+                    "The part in memory shows as a **green line** just above the time slider.",
+                    "Where to choose: Settings → Playback decoder (Mac) → 4K H.264 memory ▸ `Off`, `10%`–`50%` (default `20%` — a "
+                    "share of that Mac's physical memory; applies to that window right away, saved on this Mac only). macOS cannot give "
+                    "this memory to other apps, so other apps get that much less memory. If free memory runs short, it stops filling by "
+                    "itself. Diagnostic environment variable `YESONCHECK_MAC_H264_CACHE=auto|off|<percent>` (that run only).",
+                    "Measured on one Intel Mac used for development (128GB of physical memory), dragging a synthetic 4K H.264 with a "
+                    "real mouse: once fully loaded, the screen updated about 40 times per second while dragging (about 0.8 times with "
+                    "it off). Playback speed and the time to open a file showed no noticeable difference from having it off.",
+                    "If the video is larger than the chosen memory, only the area around the current position is loaded — if you move "
+                    "back inside the loaded part and play, playback may pause once briefly at the end of the loaded part (1.2–2.3 "
+                    "seconds measured on the same Mac). Apple Silicon Macs, Macs with little memory, and the speed with real work files "
+                    "or on the NAS **were not checked**.",
+                )),
+                ("Mac — Choosing the playback decoder removed", (
+                    "The `VideoToolbox (default)` and `ffmpeg (legacy)` items in Settings → Playback decoder (Mac) are gone. The Mac "
+                    "always opens videos with the Mac decoder (VideoToolbox). Only `Fast seeking` and `4K H.264 memory ▸` remain in "
+                    "this submenu.",
+                    "A Mac where `ffmpeg (legacy)` was chosen before now **opens with the Mac decoder, without a notice** — colors and "
+                    "seeking may look different from before.",
+                    "Automatic switching stays as it was: if the picture cannot be drawn, only that window switches to the ffmpeg way, "
+                    "and a file that cannot be opened opens the earlier way, that file only.",
+                    "To view the ffmpeg way yourself, start with the environment variable `YESONCHECK_MAC_NATIVE=off` (that run only) — "
+                    "in Terminal, start the executable inside the app directly, like `YESONCHECK_MAC_NATIVE=off \"<app location>/"
+                    "YesonCheck_Autocut_Intel.app/Contents/MacOS/YesonCheck_Autocut\"` (for the Apple Silicon app, `_AppleSilicon.app`).",
+                    "The failure windows now point to the environment variable and to “close it and open the file in a new window” "
+                    "instead of the menu. The ‘재생 디코더 설정’ (playback decoder settings) warning window that appeared when the "
+                    "settings file was broken is gone.",
+                    "If you also use windows of 2.3.0 or earlier, those older windows still follow the saved value. In a window where "
+                    "`4K H.264 memory` is not used (for example while playing the ffmpeg way), its items are grayed out.",
+                    "Good to know: on a Mac where drawing the picture always fails, a notice appears once each time a window opens "
+                    "(playback carries on by itself).",
+                )),
+                ("Mac — Two color fixes", (
+                    "**macOS 12–14**: in 2.3.0, with Match QuickTime colors on (the default), the error windows ‘색 변환에 실패해 이 창은 "
+                    "색 변환 없이 그립니다’ (color conversion failed, this window draws without it) when opening a video and ‘창을 옮긴 뒤 "
+                    "모니터를 다시 보다 오류가 났습니다’ (an error occurred while checking the monitor again after the window moved) when "
+                    "moving the window appeared, and color conversion turned off — fixed. The cause was looking up a system color space "
+                    "name that those macOS versions do not have; the app now builds its color reference itself. Checked that these "
+                    "error windows no longer appear on an Intel Mac with macOS 12.",
+                    "**External monitor switched to HDR mode**: the installed 2.3.0 app drew brighter than QuickTime Player on that "
+                    "monitor (up to about 28 levels — measured on the Intel Mac used for development) — fixed. The fixed build was "
+                    "within 1 of QuickTime Player on the same monitor (synthetic 4K ProRes, measured from window captures). Colors on "
+                    "a regular monitor are unchanged.",
+                    "Apple Silicon Macs, macOS 13 and 14, and other HDR monitors **were not checked**.",
+                )),
+                ("", ("Nothing has changed on Windows.",)),
+            )),
     Release("2.3.0", "2026-12-05",
             "On a Mac, ProRes and H.264 videos now show the same colors as QuickTime Player, and dragging the slider on ProRes and "
             "1080p H.264 is now about as fast as in QuickTime Player. Mac playback uses less CPU, and sound no longer drops out during loop playback. Nothing has changed "
