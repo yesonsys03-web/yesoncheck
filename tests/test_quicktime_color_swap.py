@@ -152,7 +152,8 @@ def is_native_h264(cap):
 def switch_decoder(player, name):
     """이 창의 유효 디코더를 name으로 두고 열린 캡처를 바꿔 끼움 — 2026-12-08 전에는 재생 디코더 메뉴(set_playback_decoder)가 하던 두 걸음,
     지금은 네이티브 그리기 실패의 자동 전환(_on_stream_paint_failed — ffmpeg 쪽)이 하는 것과 같은 길(캐시 → swap_movie_captures_for_decoder).
-    바꿔 끼우기가 실패(False)하면 시험이 잘못 차린 것 — 그대로 단언."""
+    바꿔 끼우기가 실패(False)하면 시험이 잘못 차린 것 — 그대로 단언.
+    name이 videotoolbox인 호출(ffmpeg → VideoToolbox 되돌림)은 제품에는 없는 길 — 시험 준비일 뿐."""
     source = mac_native_gate.SOURCE_GL_FALLBACK if name == "ffmpeg" else mac_native_gate.SOURCE_DEFAULT
     mac_native_gate.set_preferred_decoder(name, source=source)
     assert player.swap_movie_captures_for_decoder() is True
@@ -303,7 +304,7 @@ def test_toggle_does_nothing_off_the_conditions(world, monkeypatch, condition):
     old = player.cap_a
     assert type(old) is cv2.VideoCapture
     if condition == "decoder_ffmpeg":
-        mac_native_gate.set_preferred_decoder("ffmpeg", source=mac_native_gate.SOURCE_DEFAULT)
+        mac_native_gate.set_preferred_decoder("ffmpeg", source=mac_native_gate.SOURCE_GL_FALLBACK)
     elif condition == "movie_source_cv2":
         monkeypatch.setenv(SOURCE_MODE_ENV, "cv2")
     rec.probes.calls.clear()
@@ -355,7 +356,8 @@ def test_ten_bit_h264_stays_cv2_through_color_and_decoder_swaps(world, monkeypat
     바꿔 끼우기의 후보 판정(swap_movie_captures_for_color·_for_decoder)이 열기와 같은 게이트를 씀: 네이티브 열기 0번, 캡처 그대로.
     색을 켠 채 다시 열어도 cv2(사유 '⑦′' 한 줄 + '[색] 변환 없음').
 
-    깨지는 변경: 바꿔 끼우기가 코덱만 보면 네이티브 열기가 불림(진짜 VideoToolbox면 '영상을 열 수 없음(네이티브)' 창)."""
+    깨지는 변경: 바꿔 끼우기가 코덱만 보면 네이티브 열기가 불림(진짜 VideoToolbox면 '영상을 열 수 없음(네이티브)' 창).
+    (switch_decoder(…, "videotoolbox")는 제품에는 없는 길 — 시험 준비.)"""
     rec = world(a="h264")
     player = rec.player
     rec.probes.pix_fmts["h264_a.mov"] = "yuv420p10le"
@@ -378,7 +380,8 @@ def test_ten_bit_h264_stays_cv2_through_color_and_decoder_swaps(world, monkeypat
 
 
 def test_decoder_switch_with_color_on_moves_h264(world):
-    """색이 켜진 창: 재생 디코더를 ffmpeg로 → 네이티브 H.264가 cv2로, 다시 VideoToolbox로 → 네이티브 H.264로 — 같은 번호."""
+    """색이 켜진 창: 재생 디코더를 ffmpeg로 → 네이티브 H.264가 cv2로, 다시 VideoToolbox로 → 네이티브 H.264로 — 같은 번호.
+    (VideoToolbox로 되돌리는 길은 제품에는 없는 길 — 시험 준비. 이 시험이 보는 것은 같은 번호로 바꿔 끼우는 두 방향의 동작.)"""
     rec = world(a="h264", color=True)
     player = rec.player
     assert is_native_h264(player.cap_a)
