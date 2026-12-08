@@ -70,6 +70,12 @@ def test_smoke_from_source(tmp_path):
     failed = [c for c in report["checks"] if not c["ok"]]
     assert returncode == 0 and not failed and not report["dialogs"], (
         f"종료 코드 {returncode}\n" + json.dumps(report, ensure_ascii=False, indent=2))
+    # 플랫폼 단계(Mac — H.264 깨우기·두 색 기준)가 run()에서 정말 돌았는지: 단계가 빠지면 '실패 없음'만으로는 못 잡음
+    from yesoncheck.smoke_test import platform_steps
+
+    ran = {c["name"]: c["ok"] for c in report["checks"]}
+    missing = [name for name, _step in platform_steps() if ran.get(name) is not True]
+    assert not missing, f"smoke 결과에 없거나 실패한 플랫폼 단계: {missing} — 결과의 단계: {sorted(ran)}"
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="POSIX 신호 (Windows에는 SIGABRT를 보낼 수 없음) — 소스 실행 시험도 Mac만")

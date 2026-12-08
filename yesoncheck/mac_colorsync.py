@@ -140,7 +140,11 @@ def convert_colors(src_space, dst_space, colours) -> list[tuple[int, int, int]]:
 def basis_from_format_description(fd) -> ColorBasis:
     """형식 설명(CMFormatDescription)의 확장 → 색 기준 (스펙 §5.3 — 프레임 첨부가 아니라 형식 확장). 규칙은 mac_color.basis_choice:
     "default"면 기본, 아니면 CVImageBufferCreateColorSpaceFromAttachments — ICC인데 공간이 안 나오면 ColorConversionError(기본으로 삼키지 않음),
-    그 밖의 태그인데 안 나오면 기본(QuickTime도 macOS 추정 CoreMedia709)."""
+    그 밖의 태그인데 안 나오면 기본(QuickTime도 macOS 추정 CoreMedia709).
+    첨부가 준 공간의 이름이 두 기준의 이름(HDR_BASIS_NAME·DEFAULT_BASIS_NAME)이면 그 이름 붙은 공간 대신 직접 만든 기준(hdr_basis·default_basis)을 줌
+    (2026-12-08): 열쇠가 기준의 열쇠와 같은 글자라 그대로 두면 한 열쇠에 공간이 둘(LUT 캐시는 먼저 만든 쪽을 둠)이고, 이름 붙은 ITUR_709는 빌드한
+    앱(SDK 14.5)에서 밝게 바뀜(회색 8·32·128 → sRGB 20·48·140, 만든 기준은 1·20·121). 이 Mac(macOS 26.2)에서 첨부가 그 이름을 주는 꼴은 ICC가 그 공간의
+    바이트인 파일과 709/709 태그(basis_choice가 첨부 전에 기본으로 보냄)뿐 — 원색만·전달만 적힌 꼴은 None(→ 기본)."""
     modules = _pyobjc()
     Q, CM = modules["Quartz"], modules["CoreMedia"]  # noqa: N806
     extensions = CM.CMFormatDescriptionGetExtensions(fd) or {}
@@ -153,6 +157,10 @@ def basis_from_format_description(fd) -> ColorBasis:
             raise ColorConversionError("형식 설명의 ICC 프로파일로 색공간을 만들지 못했습니다 (CVImageBufferCreateColorSpaceFromAttachments가 None)")
         return default_basis()
     name = Q.CGColorSpaceCopyName(space)
+    if name == HDR_BASIS_NAME:
+        return hdr_basis()
+    if name == DEFAULT_BASIS_NAME:
+        return default_basis()
     icc = Q.CGColorSpaceCopyICCData(space)
     icc = bytes(icc) if icc is not None else None
     try:

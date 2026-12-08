@@ -79,10 +79,40 @@ def convert_to_srgb(space, colours):
     return [tuple(raw[4 * i:4 * i + 3]) for i in range(n)]
 
 
+NAMED_ITUR_709 = "kCGColorSpaceITUR_709"  # 시험만 찾는 이름 (제품 코드는 찾지 않음) — 대조군과 ICC 바이트를 얻으려고
+CONTROL_GRAY = 128
+CONTROL_OLD, CONTROL_NEW = 140, 121  # 이름 붙은 ITUR_709의 회색 128 → sRGB: SDK 14.5 이하 / 15 이상 (2026-12-08 이 Mac 실측)
+CONTROL_SLACK = 3
+
+
+def format_description(extensions):
+    """tests/test_mac_colorsync.py의 format_description과 같은 꼴 — 320×180 'apch' 형식 설명."""
+    import CoreMedia
+
+    status, fd = CoreMedia.CMVideoFormatDescriptionCreate(None, 0x61706368, 320, 180, extensions, None)
+    assert status == 0, status
+    return fd
+
+
+def named_itur_709_icc_extensions():
+    """이름 붙은 kCGColorSpaceITUR_709의 ICC 바이트를 실행 때 얻어(저장소에 넣지 않음) 형식 설명 확장의 ICC 열쇠로."""
+    data = bytes(Quartz.CGColorSpaceCopyICCData(Quartz.CGColorSpaceCreateWithName(getattr(Quartz, NAMED_ITUR_709))))
+    return {Quartz.kCVImageBufferICCProfileKey: Quartz.CFDataCreate(None, data, len(data))}
+
+
 def measure():
-    """이 프로세스에서 두 기준의 공간을 sRGB로 바꾼 값 {"hdr": …, "default": …} — 하위 프로세스도 이 함수를 부름(JSON으로 내보냄)."""
+    """이 프로세스에서 잰 값 — 하위 프로세스도 이 함수를 부름(JSON으로 내보냄):
+    hdr·default = 두 기준을 sRGB로 바꾼 값, icc709 = ICC가 이름 붙은 ITUR_709 바이트인 형식 설명의 기준(값·열쇠·공간이 만든 것인지),
+    control = 대조군 — 이름 붙은 ITUR_709의 회색 128 → sRGB (그 상수가 없는 OS면 None)."""
+    named = getattr(Quartz, NAMED_ITUR_709, None)
+    control = convert_to_srgb(Quartz.CGColorSpaceCreateWithName(named), [(CONTROL_GRAY,) * 3])[0][0] if named is not None else None
+    icc709 = mac_colorsync.basis_from_format_description(format_description(named_itur_709_icc_extensions()))
+    icc709_data = Quartz.CGColorSpaceCopyICCData(icc709.space)
     return {"hdr": convert_to_srgb(mac_colorsync.hdr_basis().space, COLOURS),
-            "default": convert_to_srgb(mac_colorsync.default_basis().space, COLOURS)}
+            "default": convert_to_srgb(mac_colorsync.default_basis().space, COLOURS),
+            "icc709": convert_to_srgb(icc709.space, COLOURS), "icc709_key": icc709.key,
+            "icc709_generated": icc709_data is not None and bytes(icc709_data) == mac_colorsync.hdr_icc(),
+            "control": control}
 
 
 def mismatches(got, closed=expected):
@@ -115,6 +145,29 @@ def test_expected_closed_form_anchors():
 
 def test_hdr_basis_matches_gamma24_in_this_process():
     assert_gamma24(measure()["hdr"], "지금 프로세스")
+
+
+def test_file_with_named_itur_709_icc_uses_the_generated_hdr_basis():
+    """지금 프로세스: ICC가 이름 붙은 ITUR_709 바이트인 형식 설명 → hdr_basis와 같은 공간(만든 ICC)·같은 열쇠."""
+    basis = mac_colorsync.basis_from_format_description(format_description(named_itur_709_icc_extensions()))
+    assert basis.key == mac_color.HDR_BASIS_KEY
+    assert Quartz.CGColorSpaceCopyName(basis.space) is None
+    assert bytes(Quartz.CGColorSpaceCopyICCData(basis.space)) == mac_colorsync.hdr_icc()
+
+
+def test_file_with_named_coremedia709_icc_uses_the_generated_default_basis():
+    """깨지는 변경: ICC가 이름 붙은 kCGColorSpaceCoreMedia709 바이트인 형식 설명 — 첨부가 그 이름 붙은 공간을 줌(macOS 15 이상; 2026-12-08 이 Mac
+    실측 — 첨부로 그 이름이 나오는 꼴은 이것과 709/709 태그뿐이고 709/709는 basis_choice가 첨부 전에 기본으로 보냄) — 그 공간이
+    DEFAULT_BASIS_KEY로 캐시에 들어가 한 열쇠에 공간이 둘. 그 상수가 없는 OS(12~14)에서는 건너뜀(바이트를 얻을 수 없음)."""
+    name = getattr(Quartz, "kCGColorSpaceCoreMedia709", None)
+    if name is None:
+        pytest.skip("이 OS에는 kCGColorSpaceCoreMedia709가 없음 — 그 바이트로 파일을 흉내 낼 수 없음")
+    data = bytes(Quartz.CGColorSpaceCopyICCData(Quartz.CGColorSpaceCreateWithName(name)))
+    basis = mac_colorsync.basis_from_format_description(
+        format_description({Quartz.kCVImageBufferICCProfileKey: Quartz.CFDataCreate(None, data, len(data))}))
+    assert basis.key == mac_color.DEFAULT_BASIS_KEY and basis.label == "CoreMedia709"
+    assert Quartz.CGColorSpaceCopyName(basis.space) is None
+    assert bytes(Quartz.CGColorSpaceCopyICCData(basis.space)) == mac_colorsync.default_icc()
 
 
 def test_default_basis_matches_closed_form_in_this_process():
@@ -196,14 +249,33 @@ def measure_in(command, env):
     result = subprocess.run(command + ["-c", code], cwd=ROOT, env=env, capture_output=True, text=True,
                             timeout=SUBPROCESS_TIMEOUT_S)
     assert result.returncode == 0, f"하위 프로세스 실패 (종료 코드 {result.returncode}):\n{result.stderr}"
-    return {k: [tuple(c) for c in v] for k, v in json.loads(result.stdout.strip().splitlines()[-1]).items()}
+    return {k: [tuple(c) for c in v] if isinstance(v, list) else v for k, v in json.loads(result.stdout.strip().splitlines()[-1]).items()}
+
+
+def check_control(control):
+    """대조군: 사본이 이 환경에서 정말 옛 SDK로 다뤄지는지 — 이름 붙은 ITUR_709의 회색 128이 140 쪽이면 갈림(시험 진행), 121 쪽이면
+    이 환경은 SDK 표기로 갈리지 않아 아래 시험이 아무것도 증명하지 못하므로 건너뜀, 그 밖이면 실패. 어느 경우였는지 출력."""
+    if control is None:
+        print(f"[대조군] 이 OS에는 {NAMED_ITUR_709}가 없음 — 대조군 없이 진행")
+        return
+    if abs(control - CONTROL_OLD) <= CONTROL_SLACK:
+        print(f"[대조군] 이름 붙은 ITUR_709 회색 {CONTROL_GRAY} → sRGB {control} (옛 SDK 쪽 {CONTROL_OLD}) — 이 환경은 SDK 표기로 갈림, 시험 진행")
+        return
+    if abs(control - CONTROL_NEW) <= CONTROL_SLACK:
+        print(f"[대조군] 이름 붙은 ITUR_709 회색 {CONTROL_GRAY} → sRGB {control} (새 SDK 쪽 {CONTROL_NEW}) — 건너뜀")
+        pytest.skip(f"이 환경은 SDK 표기로 갈리지 않음 — SDK {OLD_SDK}로 표기한 사본에서도 이름 붙은 ITUR_709 회색 {CONTROL_GRAY}이 {control} "
+                    f"(옛 SDK면 {CONTROL_OLD} 쪽)")
+    pytest.fail(f"대조군 값이 두 쪽 어디에도 가깝지 않음: 이름 붙은 ITUR_709 회색 {CONTROL_GRAY} → sRGB {control} "
+                f"(옛 SDK {CONTROL_OLD} · 새 SDK {CONTROL_NEW} ± {CONTROL_SLACK})")
 
 
 @pytest.fixture(scope="module")
 def old_sdk_measure(tmp_path_factory):
-    """SDK 14.5로 표기한 파이썬 사본에서 measure()를 한 번 — 두 시험이 함께 씀(사본이 뜨지 못하면 둘 다 건너뜀)."""
+    """SDK 14.5로 표기한 파이썬 사본에서 measure()를 한 번 — 여러 시험이 함께 씀(사본이 뜨지 못하거나 대조군이 갈리지 않으면 모두 건너뜀)."""
     command, env = patched_python(tmp_path_factory.mktemp("old_sdk"), OLD_SDK)
-    return measure_in(command, env)
+    measured = measure_in(command, env)
+    check_control(measured["control"])
+    return measured
 
 
 def test_hdr_basis_matches_gamma24_under_old_sdk(old_sdk_measure):
@@ -214,3 +286,20 @@ def test_hdr_basis_matches_gamma24_under_old_sdk(old_sdk_measure):
 
 def test_default_basis_matches_closed_form_under_old_sdk(old_sdk_measure):
     assert_default(old_sdk_measure["default"], f"SDK {OLD_SDK}로 표기한 파이썬 사본")
+
+
+def test_file_with_named_itur_709_icc_uses_the_generated_hdr_basis_under_old_sdk(old_sdk_measure):
+    """깨지는 변경: ICC가 이름 붙은 ITUR_709로 알아보이는 파일의 기준이 그 이름 붙은 공간 그대로 — 열쇠가 HDR_BASIS_KEY와 같아 한 열쇠에 공간이
+    둘(LUT 캐시는 먼저 만든 쪽을 둠)이고, 빌드한 앱(SDK 14.5)에서는 그 공간이 회색 8·32·128 → 20·48·140으로 밝음."""
+    m = old_sdk_measure
+    assert_gamma24(m["icc709"], f"SDK {OLD_SDK}로 표기한 파이썬 사본 — ICC가 이름 붙은 ITUR_709인 파일")
+    assert m["icc709_key"] == mac_color.HDR_BASIS_KEY
+    assert m["icc709_generated"], "그 파일의 기준 공간이 hdr_basis의 ICC(hdr_icc)가 아님 — 한 열쇠에 공간이 둘"
+
+
+def test_check_control_skips_when_the_copy_is_not_treated_as_old():
+    with pytest.raises(pytest.skip.Exception, match="SDK 표기로 갈리지 않음"):
+        check_control(CONTROL_NEW)
+    check_control(CONTROL_OLD)  # 갈림 — 그대로 진행
+    with pytest.raises(pytest.fail.Exception, match="어디에도 가깝지 않음"):
+        check_control(90)
