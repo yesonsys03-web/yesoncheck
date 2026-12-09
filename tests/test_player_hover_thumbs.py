@@ -351,24 +351,57 @@ def test_tick_while_playing_only_pauses(slow_ffmpeg, shown_player, numbered_clip
     assert tick_gets and set(tick_gets) == {cv2.CAP_PROP_POS_FRAMES}  # 멈춘 뒤에는 다시 위치를 읽어 쉬는 때를 판정
 
 
-def test_arrow_stepping_counts_as_busy(fake_builders, player_with_clip):
-    """화살표 연타처럼 프레임이 계속 움직이면 쉬는 때가 아님 — 재생 캡처의 위치 변화가 IDLE_S 안에 있으면 paused."""
+class TickClock:
+    """player_hover_thumbs의 time 자리 — monotonic()은 시험이 now를 옮길 때만 가고(진짜 시계를 읽지 않음) 불린 수를 셈. 쉬는 때 틱
+    (_hover_thumbs_tick)은 맨 앞에서 한 번 부르므로 불린 수가 늘면 그만큼 틱이 다 돈 것."""
+
+    def __init__(self, now):
+        self.now = now
+        self.calls = 0
+
+    def monotonic(self):
+        self.calls += 1
+        return self.now
+
+
+def run_ticks(clock, count=2):
+    """진짜 틱 타이머(TICK_MS)가 count번 더 돌 때까지 이벤트를 처리함 — '100ms 안에 틱이 돌았기를' 바라지 않고 틱 수로 기다림 (한도는 안전망)."""
+    target = clock.calls + count
+    wait_until(lambda: clock.calls >= target, 3, f"쉬는 때 틱이 {count}번 돌지 않았습니다")
+
+
+def test_arrow_stepping_counts_as_busy(fake_builders, player_with_clip, monkeypatch):
+    """화살표 연타처럼 프레임이 계속 움직이면 쉬는 때가 아님 — 재생 캡처의 위치 변화가 IDLE_S 안에 있으면 paused, 마지막 움직임에서
+    IDLE_S가 지나야 이어 감. 깨지는 변경: 위치 변화를 바쁨으로 보지 않음 / 변화를 본 틱에서만 바쁨(IDLE_S를 기다리지 않음).
+
+    틱은 진짜 Qt 타이머이고 시계만 가짜(TickClock — 화살표 사이 0.1초를 시험이 옮김): 예전에는 seek 뒤 QTest.qWait(100) 안에 틱이 돌았기를
+    바랐는데, 느린 러너에서 이벤트 루프가 한 번 멈추면(그 100ms 안에 틱이 못 돎 — 또는 늦게 돌아 진짜 시계로 IDLE_S가 지남) 첫 칸이
+    '쉼'으로 보였음(CI 48024033889 Apple Silicon `[False, True, …]`)."""
     player = player_with_clip
     wait_until(lambda: len(fake_builders) == 1, 3, "워커를 띄우지 않았습니다")
     builder = fake_builders[0]
-    QTest.qWait(100)
+    idle_s = player_hover_thumbs.IDLE_S
+    clock = TickClock(time.monotonic())  # 지금부터 틱이 읽는 시각은 시험이 정함 (워커를 띄운 뒤라 IDLE_S 넘게 움직임 없음)
+    monkeypatch.setattr(player_hover_thumbs, "time", clock)
+    run_ticks(clock)
     assert builder.paused is False
 
     seen = []
     for frame in range(2, 12):
         player.seek_to_frame(frame)
-        last_move = time.monotonic()
-        QTest.qWait(100)
+        last_move = clock.now  # 이 위치를 처음 보는 틱이 '움직인 때'로 적을 시각 (시계는 아래에서 옮길 때까지 그대로)
+        run_ticks(clock)
+        clock.now += 0.1  # 다음 화살표까지 0.1초 (IDLE_S 안)
+        run_ticks(clock)
         seen.append(builder.paused)
     assert seen == [True] * 10
 
-    wait_until(lambda: builder.paused is False, 2, "멈춘 뒤에도 워커가 쉬지 못합니다")
-    assert time.monotonic() - last_move >= player_hover_thumbs.IDLE_S
+    clock.now = last_move + idle_s - 0.01
+    run_ticks(clock)
+    assert builder.paused is True, "마지막 움직임에서 IDLE_S가 지나기 전인데 워커를 이어 갔습니다"
+    clock.now = last_move + idle_s + 0.01
+    run_ticks(clock)
+    assert builder.paused is False, "멈춘 뒤 IDLE_S가 지났는데 워커가 쉬지 못합니다"
 
 
 def test_stale_is_dragging_flag_does_not_block_the_strip(shown_player, numbered_clip, real_builders, capsys):

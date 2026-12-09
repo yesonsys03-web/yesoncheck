@@ -3,13 +3,17 @@
 재획득)였을 때 GUI 스레드가 파이썬을 실행하는 동안 읽기 스레드가 멈춰 4K 재생이 실시간을 밑돌던 원인(15fps)의 회귀 방지.
 
 - 프레임당 recv 1회 남짓 — 세션의 recv_calls 카운터로 구조 단언 (메모리 경합 아래 드문 조기 반환만 여유 — recv_calls_limit).
-- 메인 스레드가 GIL을 쥐고 있어도 읽기 스레드가 프레임을 받아 둠 — GIL을 쥔 창의 평균 공급이 제품 하한(10fps) 위 (비율은 출력만;
-  근거 수치는 그 시험).
+- 메인 스레드가 GIL을 쥐고 있어도 읽기 스레드가 한 장을 다 받음 — 메인이 GIL을 내주는 틈(MAX_SLICES번) 안에 4K 두 장 (조각마다 GIL이
+  필요한 전송이면 한 장에 수백 번). 시간이 아니라 틈의 수로 보므로 공급자(ffmpeg)의 속도·기계 부하에 기대지 않음 — 모든 플랫폼
+  (근거는 test_reader_gets_whole_frames_while_main_thread_holds_gil).
+- (Windows만) 메인 스레드가 GIL을 쥔 창의 평균 공급이 제품 하한(10fps) 위 — Windows TCP 32K+32K 버퍼(재 보지 않은 값)의 4K 처리량
+  (비율은 출력만; 근거 수치와 Windows만인 까닭은 test_reader_keeps_up_while_main_thread_holds_gil).
 - 막힌 recv를 다른 스레드의 release가 깨움 — hang 보호(take(READ_TIMEOUT_S) → stop()의 shutdown+close)의 증명.
 - Windows 경로(TCP 리스너: accept·peer 확인·EOF·정리·접속 실패)를 이 플랫폼에서 sys.platform 바꿔치기로 (Windows 실기는 CI).
   peer가 127.0.0.1이 아닌 경우는 한 대의 기계에서 만들 수 없어(리스너가 127.0.0.1에만 묶임) 시험하지 않는다.
 """
 
+import ctypes
 import re
 import sys
 import threading
@@ -30,10 +34,18 @@ from yesoncheck.movie_pipe_source import (
 
 COUNT = 120
 UHD_WIDTH, UHD_HEIGHT = 3840, 2160
+UHD_COUNT = 600  # 단색 4K 입력의 길이 — 창마다 큐를 비우며 읽어도, 틈 시험이 받는 장(큐 비우기 + 두 장 + 큐 한도)보다도 넉넉히, 끝에
+# 닿지 않게 (안 읽은 장은 ffmpeg가 만들지 않음)
+# GIL 시험(test_reader_gets_whole_frames_while_main_thread_holds_gil): 메인이 GIL을 쥔 채 SLICE_MS씩 잠들고(ctypes.PyDLL — 그동안 다른
+# 파이썬 스레드는 한 줄도 못 돎) 조각 사이에만 GIL을 내줌. 그 틈 MAX_SLICES번 안에 읽기 스레드가 HELD_FRAMES장을 다 받아야 함 — 4K bgr24
+# 한 장(24.9MB)을 64KB씩 받는 전송이면 한 장에 GIL을 약 380번 다시 잡아야 해서(틈마다 1조각 남짓) 이 틈으로는 둘째 장을 못 끝냄.
+SLICE_MS = 50
+MAX_SLICES = 200
+HELD_FRAMES = 2
+# (Windows만) 처리량 시험(test_reader_keeps_up_while_main_thread_holds_gil)의 창:
 WINDOW_MS = 50  # 한 창의 길이 — 메인 스레드가 GIL을 쥐거나(busy) 놓고 잠(idle) (4K 재생 틱의 GUI 파이썬 몫 ~22ms보다 넉넉히)
 SUPPLY_WARMUP_PAIRS = 3  # 기동(ffmpeg 시작·첫 할당) 동안의 창 쌍 — 재지 않음
 SUPPLY_PAIRS = 20  # 재는 창 쌍 (busy 한 번 + idle 한 번)
-UHD_COUNT = 600  # 단색 4K 입력의 길이 — 창마다 큐를 비우며 읽어도 끝에 닿지 않게 (안 읽은 장은 ffmpeg가 만들지 않음)
 # busy 창(메인이 GIL을 WINDOW_MS 쥠) 평균 공급의 하한(장/창): 0.5장/50ms = GIL을 쥔 동안 10fps — 근거:
 # test_reader_keeps_up_while_main_thread_holds_gil
 BUSY_SUPPLY_MIN = 0.5
@@ -76,6 +88,18 @@ def recv_calls_limit(frames):
     (release가 받던 장을 끊은 몫 — 위의 1번), 일찍 돌려준 것은 관측 1회(4개 아래 pytest 1회, 295장에 +2). 조각 읽기로 돌아가는
     회귀는 한 장에 수십~수백 번이라 이 여유로도 갈린다."""
     return frames + 1 + frames // 50
+
+
+def gil_holding_sleep():
+    """ms를 받아 그동안 GIL을 쥔 채 잠드는 함수 — ctypes.PyDLL로 부른 C 함수는 GIL을 놓지 않아 그동안 다른 파이썬 스레드는 한 줄도 돌지
+    못함(파이썬 루프는 switch interval마다 GIL을 내줄 수 있어 '쥔 동안'이 정확하지 않음). 잠드는 동안 CPU를 쓰지 않아 공급자와 다투지 않음."""
+    if sys.platform == "win32":
+        sleep = ctypes.PyDLL("kernel32").Sleep
+        sleep.argtypes, sleep.restype = [ctypes.c_uint32], None
+        return sleep
+    usleep = ctypes.PyDLL(None).usleep
+    usleep.argtypes, usleep.restype = [ctypes.c_uint32], ctypes.c_int
+    return lambda ms: usleep(ms * 1000)
 
 
 def hold_gil(ms):
@@ -126,8 +150,9 @@ def color_source_command(path, output, seek_seconds=None):
 
 
 def drain(cap):
-    """큐에 받아 둔 장을 꺼냄 (창마다 빈 큐에서 시작하게 — 큐가 차면 읽기 스레드가 멈춰 공급을 잴 수 없음). 꺼내는 동안 더 들어와도
-    끝나게 READAHEAD_FRAMES + 2번까지만 — 남은 장은 다음 창의 시작 길이로 빠진다."""
+    """큐에 받아 둔 장을 꺼냄 (빈 큐에서 시작하게 — 큐가 차면 읽기 스레드가 멈춰 받지 않음). 꺼내는 동안 더 들어와도 끝나게
+    READAHEAD_FRAMES + 2번까지만 — 틈 시험에서는 큐 한도(READAHEAD_FRAMES)가 받을 장(HELD_FRAMES)보다 넉넉하고, 처리량 시험(창마다)에서는
+    남은 장이 다음 창의 시작 길이로 빠진다."""
     session = cap._session
     for _ in range(READAHEAD_FRAMES + 2):
         if not session._frames:
@@ -157,6 +182,52 @@ def supply_in_windows(cap):
     return busy, idle
 
 
+def test_reader_gets_whole_frames_while_main_thread_holds_gil(monkeypatch, tmp_path):
+    """이 전송 교체의 존재 이유: 메인 스레드가 GIL을 쥐고 있어도(4K 재생 틱의 GUI 파이썬 몫) 읽기 스레드는 한 장을 다 받는다 — 한 장의
+    바이트는 recv_into(MSG_WAITALL) 하나 안에서(GIL 없이) 들어오고, GIL은 장마다 한 번(받은 뒤)만 필요. 4K bgr24(24.9MB/장)를 디코드 없는
+    단색 입력으로 (color_source_command).
+
+    재는 법: 큐를 비운 뒤 메인이 GIL을 쥔 채 SLICE_MS씩 잠듦(gil_holding_sleep — 그동안 다른 파이썬 스레드는 못 돎)을 되풀이하며 조각
+    사이에만 GIL을 내줌. 단언: 그 틈 MAX_SLICES번 안에 읽기 스레드가 HELD_FRAMES장을 다 받음(frames_received — 첫 장은 시작 전에 일부를
+    받았을 수 있어 둘째 장이 온전히 GIL을 쥔 동안 들어온 장). 깨지는 변경: 조각마다 GIL이 필요한 전송(옛 stdout 파이프처럼 64KB씩 읽기)
+    — 틈마다 조각 하나 남짓이라 24.9MB 한 장(약 380조각)을 MAX_SLICES(200)번의 틈으로는 못 끝냄 (이 Mac 실측: 64KB씩 읽는 사본은
+    틈 100번에 recv 106~117번·다 받은 장 0, 이 시험은 3번 모두 실패). 프레임당 recv 횟수는 아래 recv 단언과 test_one_recv_per_frame이
+    따로 봄.
+
+    시간이 아니라 틈의 수로 보는 까닭(2026-12-09): 예전에는 메인이 GIL을 쥔 50ms 창(파이썬 루프)과 놓은 창을 번갈아 'GIL을 쥔 창의 평균
+    공급 ≥ 0.5장(10fps)'을 단언했는데, 그 공급은 공급자(ffmpeg)의 속도에도 묶여 이 Mac 전체 시험에서 기계가 바쁠 때 실패했음 — 그때
+    GIL을 놓은 창도 거의 0장(busy 0.05·idle 0.10, busy 0.05·idle 0.15, busy 0.20·idle 0.30장/창)이라 GIL과 무관하게 공급자가 굶은 것.
+    틈의 수로 갈리므로 공급자가 느려도 가르는 힘은 그대로(느리면 조각을 더 기다릴 뿐 — 평소 2~6조각, 공급자가 두 장을
+    MAX_SLICES × SLICE_MS = 10초 안에만 내면 됨; 위 실패 때의 공급자도 초당 2~6장). 그 처리량 시험은 Windows에서만 남김 —
+    test_reader_keeps_up_while_main_thread_holds_gil."""
+    monkeypatch.setattr(movie_pipe_source, "_pipe_command", color_source_command)
+    sleep_holding_gil = gil_holding_sleep()
+    cap = FFmpegPipeCapture(str(tmp_path / "color.mov"), stand_in_probe(UHD_COUNT, UHD_WIDTH, UHD_HEIGHT))
+    try:
+        session = cap._session
+        drain(cap)
+        start, slices = session.frames_received, 0
+        while session.frames_received - start < HELD_FRAMES and slices < MAX_SLICES:
+            sleep_holding_gil(SLICE_MS)  # 이 동안 GIL은 메인이 쥠 — 조각 사이(이 줄로 돌아올 때)에만 읽기 스레드가 GIL을 얻음
+            slices += 1
+        received = session.frames_received - start
+    finally:
+        cap.release()
+    print(f"GIL을 쥔 채 {SLICE_MS}ms씩 {slices}번(틈 {slices}번) 동안 {received}장을 다 받음")
+    assert received >= HELD_FRAMES, (
+        f"메인이 GIL을 쥔 채 {SLICE_MS}ms씩 {slices}번 잠드는 동안(GIL을 내준 틈 {slices}번) 읽기 스레드가 4K {received}장만 다 받았습니다 "
+        f"(< {HELD_FRAMES}장) — 한 장을 받는 데 GIL이 여러 번 필요한 전송: recv {session.recv_calls}번에 {session.frames_received}장")
+    # 4K 한 장(24.9MB)도 MSG_WAITALL로 recv 한 번 남짓 (여유는 recv_calls_limit)
+    session.reader.join(WAIT_S)
+    assert not session.reader.is_alive()
+    assert session.frames_received > 0 and session.recv_calls <= recv_calls_limit(session.frames_received), \
+        (session.recv_calls, session.frames_received)
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason=(
+    "Windows만: TCP 32K+32K 버퍼(재 보지 않은 값 — movie_pipe_source.SOCKET_BUFFER_BYTES 주석이 이 시험에 맡김)의 4K 처리량 하한. "
+    "Mac에서는 기계가 바쁘면 공급자(ffmpeg)가 굶어 GIL과 무관하게 흔들렸고, GIL 기제는 "
+    "test_reader_gets_whole_frames_while_main_thread_holds_gil이 결정적으로 봄"))
 def test_reader_keeps_up_while_main_thread_holds_gil(monkeypatch, tmp_path):
     """이 전송 교체의 존재 이유: 메인 스레드가 GIL을 쥐고 있어도(4K 재생 틱의 GUI 파이썬 몫) 읽기 스레드는 프레임을 받는다. 같은
     실행 안에서 메인이 GIL을 쥔 창(busy)과 놓은 창(idle)을 번갈아 공급을 잰다(supply_in_windows). 4K bgr24(24.9MB/장)를 디코드 없는
@@ -176,7 +247,11 @@ def test_reader_keeps_up_while_main_thread_holds_gil(monkeypatch, tmp_path):
     참"은 공유 CI 러너(Intel Mac)에서 전송과 무관하게 떨어졌다.
     실제 ProRes 클립은 러너의 디코드 속도가 섞여 단색 입력을 쓴다. read()의 대기 시간은 단언하지 않는다 — 링 복사·GIL 주고받기가
     섞여 전송을 바로 보지 못한다 (1080p ProRes 측정: 파이프 3.6~7.3ms, 소켓 4.4~16.1ms — 거꾸로이기도). 재시도·다수결 같은 완화는
-    쓰지 않는다 (실패하면 메시지의 창별 장 수로 가린다; Windows는 TCP 전송도 함께 본다)."""
+    쓰지 않는다 (실패하면 메시지의 창별 장 수로 가린다; Windows는 TCP 전송도 함께 본다).
+
+    Windows에서만 도는 까닭(2026-12-09): movie_pipe_source.SOCKET_BUFFER_BYTES 주석이 Windows TCP 32K+32K(재 보지 않은 값)의 4K 처리량을
+    이 시험에 맡겨 두었고 CI Windows에서는 실패 기록이 없음. 이 Mac 전체 시험에서는 기계가 바쁠 때 GIL을 놓은 창도 거의 0장(공급자가
+    굶음)이라 GIL과 무관하게 실패해 다른 플랫폼에서는 건너뜀 — GIL 기제는 test_reader_gets_whole_frames_while_main_thread_holds_gil이 봄."""
     monkeypatch.setattr(movie_pipe_source, "_pipe_command", color_source_command)
     cap = FFmpegPipeCapture(str(tmp_path / "color.mov"), stand_in_probe(UHD_COUNT, UHD_WIDTH, UHD_HEIGHT))
     try:

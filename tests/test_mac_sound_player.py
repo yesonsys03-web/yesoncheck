@@ -1178,35 +1178,58 @@ def test_restart_at_the_end_of_a_very_short_clip_keeps_playing(qapp, silent, tin
     assert _stall_lines(captured.err) == []
 
 
+class _Playhead:
+    """MacSoundPlayer._player 자리 — 진짜 AVPlayer에 모두 맡기되 currentTime()만 시험이 정한 자리(at_ms). 늦은 멈춤 판정(_settle_end·
+    _late_note·position)이 읽는 위치를 진짜 옮기기(seekToTime — 비동기)가 닿는 시간에 기대지 않고 정함. 항목·길이·속도·재생·알림은 진짜."""
+
+    def __init__(self, player):
+        self._real = player
+        self.at_ms = 0
+
+    def currentTime(self):
+        import CoreMedia
+
+        return CoreMedia.CMTimeMake(self.at_ms, 1000)
+
+    def __getattr__(self, name):
+        return getattr(self._real, name)
+
+
 def test_short_item_threshold_scales_with_its_length(qapp, silent, tiny_clip, avf, capsys, monkeypatch):
     """결정적 경계: 0.25초 항목에서 늦은 멈춤으로 보는 것은 끝에서 항목 길이의 절반보다 앞일 때 — 위치 0·40%는 다시 재생, 60% 자리는 아님
-    (그 자리의 알림은 길이보다 앞에서 온 진짜 끝일 수 있음 — 다시 재생하면 또 끝 → … )."""
+    (그 자리의 알림은 길이보다 앞에서 온 진짜 끝일 수 있음 — 다시 재생하면 또 끝 → … ). 깨지는 변경: _late_note가 위치를 보지 않음(60%
+    자리에서도 다시 재생) / 짧은 항목의 문턱이 길이를 따르지 않음(min(LATE_PAUSE_MIN_LEFT_S, 길이/2) 대신 0.25초 — 0 자리도 다시 재생 안 함).
+
+    시간에 기대지 않게(2026-12-09): ① 판정이 읽는 위치는 가짜 재생 머리(_Playhead)로 정함 — 예전에는 진짜 옮기기 뒤
+    spin_until(position() == 목표, 10초)로 기다렸는데 CI 가상 머신에서 그 등식이 10초 동안 서지 않은 일이 세 번(48024033889·48056626100
+    Apple Silicon, 48044772701 Intel — 둘째·셋째 자리, 그동안 기록 줄 없음; 옮기기가 닿지 않았는지 1ms 어긋난 자리에 닿았는지는 기록으로
+    가를 수 없음 — 어느 쪽이든 시험 준비 단계의 문제). ② '앱 명령 창'(COMMAND_WINDOW_S 1초) 안이라는 전제는 알림을 처리하기 바로
+    앞에서 명령 시각을 지금으로 둠(알림이 메인 큐로 늦게 와도 창 안). ③ 알림을 처리한 뒤에 기록을 봄(고정 시간 대신 — 없음을 볼 때도)."""
     _opened(qapp, silent, tiny_clip)
     duration = _tiny_duration(silent)
     _no_poll(silent, monkeypatch)  # 느린 러너에서 멈춤 확인이 먼저 정지로 바꾸면 알림이 _late_note까지 가지 않음
+    playhead = _Playhead(silent._player)
+    monkeypatch.setattr(silent, "_player", playhead)
+    handled = []
+    real_on_item_end = silent._on_item_end
+
+    def on_item_end(item):  # 끝 알림 블록이 부르는 자리 — 처리 바로 앞에 명령 시각(②), 처리한 뒤 셈(③)
+        silent._command_at = time.monotonic()
+        real_on_item_end(item)
+        handled.append(item)
+    monkeypatch.setattr(silent, "_on_item_end", on_item_end)
     for position, resumes in ((0, True), (round(duration * 0.4), True), (round(duration * 0.6), False)):
         silent.play()
         silent._player.pause()
-        silent.setPosition(position)  # 재생 중 옮기기 = 앱 명령 (창 안)
-        spin_until(qapp, lambda: silent.position() == position, timeout=10)
+        silent.setPosition(position)  # 재생 중 옮기기 = 앱 명령 — 진짜 옮기기도 그대로 감(닿기를 기다리지 않음)
+        playhead.at_ms = position
         capsys.readouterr()
         assert silent.state() == QMediaPlayer.PlayingState
-        # 알림이 '앱 명령 창'(COMMAND_WINDOW_S 1초) 안에 오게 고정 — 느린 CI 러너에서 위 옮기기가 1초를 넘기면 창이 지나 다시 재생하지 않고
-        # (제품은 맞게 동작), 이 시험이 보려는 위치 경계와 무관하게 실패했음(2026-12-05 Apple Silicon — 위치 100에서 기록 없음)
-        silent._command_at = time.monotonic()
+        count = len(handled)
         _post_end(avf, silent._player.currentItem())
-        out = _out_until(qapp, capsys, RESUMED, 3.0 if resumes else 0.3)  # 알림은 메인 큐로 옴 — 0.03초 고정 대신 보일 때까지
+        spin_until(qapp, lambda: len(handled) > count, timeout=10)  # 알림은 메인 큐로 옴 — 처리될 때까지
+        out = capsys.readouterr().out
         assert (RESUMED in out) is resumes, (position, duration, out)
         silent.pause()
-
-
-def _out_until(qapp, capsys, text, seconds):
-    """seconds초까지 이벤트를 돌리며 stdout을 모음 — text가 보이면 바로 돌려줌(없음을 볼 때는 seconds를 다 기다림)."""
-    out, end = "", time.monotonic() + seconds
-    while True:
-        spin(qapp, 0.03)
-        out += capsys.readouterr().out
-        if text in out or time.monotonic() >= end:
-            return out
 
 
