@@ -260,6 +260,18 @@ def _fresh_h264_cache_state():
     mac_h264_cache.set_preferred(mac_h264_cache.DEFAULT_PERCENT, mac_h264_cache.SOURCE_DEFAULT)
 
 
+@pytest.fixture(autouse=True)
+def _intel_hardware_default(monkeypatch):
+    """4K H.264 메모리의 기본값 판정(Apple Silicon이면 끔)을 시험마다 Intel로 고정 — Apple Silicon 러너·개발 Mac에서도 기존 시험의 '기본 20%'가 같게.
+    Apple Silicon·Rosetta·판정 실패를 보는 시험(test_h264_cache_apple_silicon_default)이 _sysctl_int를 다시 바꿈."""
+    from yesoncheck import mac_h264_cache
+
+    monkeypatch.setattr(mac_h264_cache, "_sysctl_int", lambda name: None)
+    mac_h264_cache.forget_hardware_default()
+    yield
+    mac_h264_cache.forget_hardware_default()
+
+
 @pytest.fixture
 def h264_cache_auto(monkeypatch):
     """4K H.264 메모리 토글 auto — conftest의 YESONCHECK_MAC_H264_CACHE=off 고정을 풂 (prefs·기본값·set_preferred를 따르게). autouse 아님."""

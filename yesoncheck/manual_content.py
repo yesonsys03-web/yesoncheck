@@ -694,7 +694,7 @@ PAGES = (
                  ("{{settings.decoder}} → {{settings.decoder.fast_seek}}", "슬라이더 끌기·멀리 건너뛰기를 QuickTime Player처럼 빠르게 — 늘 정확한 "
                                                                    "프레임. 기본은 켬. 고르면 이 창에 바로 적용됩니다. Mac에만 있습니다. → [[prores/seek]]"),
                  ("{{settings.decoder}} → {{settings.decoder.h264_cache}}", "4K H.264의 프레임을 쉬는 동안 메모리에 올려 두어 어디로 끌든 바로 — "
-                                                                    "{{settings.decoder.h264_cache.off}} / 10%~50% (그 Mac의 물리 메모리에 대한 비율, 기본 20%). "
+                                                                    "{{settings.decoder.h264_cache.off}} / 10%~50% (그 Mac의 물리 메모리에 대한 비율, 기본 20%, Apple Silicon Mac은 기본 끔). "
                                                                     "항목 글의 GB·‘4K 약 n초’는 그 Mac의 메모리로 셈한 값입니다. 고르면 이 창에 바로 "
                                                                     "적용됩니다. 이 메모리는 macOS가 다른 앱에 내줄 수 없습니다. Mac에만 있습니다. → [[prores/h264mem]]"),
                  ("{{settings.qt_color}}", "QuickTime Player가 보여 주는 색(파일 색 태그 → 모니터)으로 그립니다. 기본은 켬 — 끄면 예전처럼 변환 없이 "
@@ -865,7 +865,7 @@ PAGES = (
                    "영상, 그리고 Windows는 바뀐 것이 없습니다. (위 ‘알려진 한계’의 4K H.264 끌기 값은 이 기능이 들어오기 전에 잰 것입니다.)"),
              ("list", (
                  "**고르기** — Settings → {{settings.decoder}} → {{settings.decoder.h264_cache}}에서 {{settings.decoder.h264_cache.off}} 또는 "
-                 "10%~50% (기본 20%). 비율은 그 Mac의 물리 메모리에 대한 비율이고, 항목 글의 GB는 그만큼의 메모리, ‘4K 약 n초’는 4K 한 장 "
+                 "10%~50% (기본 20%, Apple Silicon Mac은 기본 끔). 비율은 그 Mac의 물리 메모리에 대한 비율이고, 항목 글의 GB는 그만큼의 메모리, ‘4K 약 n초’는 4K 한 장 "
                  "33.2MB·24fps로 어림한 길이입니다 — 숫자는 Mac의 메모리에 따라 다릅니다 (예: 128GB Mac의 20%는 27GB · 약 34초). 고르면 이 "
                  "창에 바로 적용되고(줄이면 먼 프레임부터 놓고, 늘리면 이어서 채움), 이 Mac에만 저장됩니다. 화면 그리기에 실패해 이 창이 ffmpeg 방식으로 바뀌었거나 "
                  "{{settings.qt_color}}가 꺼져 있으면 쓰이지 않습니다 (하위 메뉴 안의 항목이 회색).",

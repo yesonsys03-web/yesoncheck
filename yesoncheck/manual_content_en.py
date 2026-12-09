@@ -800,7 +800,7 @@ PAGES = (
                   "The choice is applied to this window right away. Mac only. → [[prores/seek]]"),
                  ("{{settings.decoder}} → {{settings.decoder.h264_cache}}",
                   "While you are idle, loads the frames of 4K H.264 into memory so dragging anywhere is instant — "
-                  "{{settings.decoder.h264_cache.off}} / 10%–50% (a share of that Mac's physical memory, 20% by default). The GB and "
+                  "{{settings.decoder.h264_cache.off}} / 10%–50% (a share of that Mac's physical memory, 20% by default, off by default on Apple Silicon Macs). The GB and "
                   "‘4K about n s’ in each item are worked out from that Mac's memory. The choice is applied to this window right away. "
                   "macOS cannot give this memory to other apps. Mac only. → [[prores/h264mem]]"),
                  ("{{settings.qt_color}}",
@@ -1016,7 +1016,7 @@ PAGES = (
                    "measured before this feature.)"),
              ("list", (
                  "**Choosing** — Settings → {{settings.decoder}} → {{settings.decoder.h264_cache}}: {{settings.decoder.h264_cache.off}} "
-                 "or 10%–50% (20% by default). The percentage is a share of that Mac's physical memory; the GB in each item is that "
+                 "or 10%–50% (20% by default, off by default on Apple Silicon Macs). The percentage is a share of that Mac's physical memory; the GB in each item is that "
                  "much memory and ‘4K about n s’ is a rough length at 33.2 MB per 4K frame and 24 fps — the numbers differ with the "
                  "Mac's memory (for example, 20% on a 128 GB Mac is 27 GB · about 34 s). The choice is applied to this window right away "
                  "(lowering it releases the farthest frames first, raising it continues filling) and is saved on this Mac only. It is "

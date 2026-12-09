@@ -5,10 +5,19 @@ Qt·PyObjC·mac_native_source 없음 — 세 플랫폼에서 import·시험. mac
 값은 ValueError — 값을 지어내지 않음), 진단 토글 YESONCHECK_MAC_H264_CACHE(auto|off|비율 수 0 < p ≤ 50, 소수 가능 — 창 모드 측정용; 숫자는 설정을
 덮음, macOS 밖의 숫자는 ValueError), 프로세스 캐시(app.load_h264_cache가 시작 때 한 번 정하고 Settings 메뉴가 바꿈).
 active()는 macOS이고 effective 비율이 0보다 클 때.
+
+기본값(키가 없을 때)은 하드웨어를 따름: Intel Mac은 DEFAULT_PERCENT(20), Apple Silicon Mac은 0(끔) — 사용자 실측(2026-12-09, M1 Mac mini 16GB):
+메모리에 올리지 않아도 4K H.264 드래그가 충분히 좋음. 판정은 sysctlbyname("hw.optional.arm64") — Apple Silicon이면 1이고 Intel 빌드를 Rosetta로
+돌려도 1(platform.machine()은 그때 x86_64), Intel Mac에는 그 이름이 없음(ENOENT). 판정 실패는 기록(트레이스백 + 한 줄) 뒤 기존 기본값 20% —
+실패를 Apple Silicon으로 치지 않음. 저장한 값·환경 변수는 그대로 기본값을 이김.
 """
+import ctypes
+import ctypes.util
+import errno
 import math
 import os
 import sys
+import traceback
 
 from yesoncheck import mac_prefs
 
@@ -20,6 +29,8 @@ MAX_ENV_PERCENT = 50
 LOG_PREFIX = "[H.264 메모리]"
 SOURCE_PREFS = "prefs.json"
 SOURCE_DEFAULT = "기본값"
+SOURCE_DEFAULT_APPLE_SILICON = "기본값 — Apple Silicon"
+ARM64_SYSCTL = "hw.optional.arm64"
 SOURCE_READ_FAILED = "prefs.json 읽기 실패 — 이 세션은 끔"
 ENV_SOURCE_PREFIX = "환경 변수"
 SETTINGS_TITLE = "4K H.264 메모리 설정"  # 시작 때 읽기 실패·메뉴의 저장 실패 알림 창 제목
@@ -33,6 +44,58 @@ COLOR_OFF_TIP_KEY = MENU_KEY + ".color_off"
 ENV_TIP_KEY = MENU_KEY + ".env_tip"
 
 _preferred = (DEFAULT_PERCENT, SOURCE_DEFAULT)  # 프로세스 캐시 (비율, 출처) — app이 시작 때 정하고 Settings 메뉴가 바꿈
+
+
+def read_sysctl_int(name):
+    """sysctlbyname(name)의 정수 값. 그 이름이 없으면(ENOENT) None, 그 밖의 실패는 OSError. macOS 전용(부르는 쪽이 확인)."""
+    libc = ctypes.CDLL(ctypes.util.find_library("c"), use_errno=True)
+    value = ctypes.c_int(0)
+    size = ctypes.c_size_t(ctypes.sizeof(value))
+    if libc.sysctlbyname(name.encode(), ctypes.byref(value), ctypes.byref(size), None, 0) != 0:
+        err = ctypes.get_errno()
+        if err == errno.ENOENT:
+            return None
+        raise OSError(err, f"sysctlbyname({name}): {os.strerror(err)}")
+    return value.value
+
+
+_sysctl_int = read_sysctl_int  # 시험이 이 이름을 바꿔치기함 (_detect_default가 이 이름으로 부름)
+_hardware_default = None  # (비율, 출처) — 한 프로세스에서 한 번만 판정(실패 기록도 한 번)
+
+
+def forget_hardware_default():
+    """판정 결과를 잊음(시험용)."""
+    global _hardware_default
+    _hardware_default = None
+
+
+def _detect_default():
+    if sys.platform != "darwin":
+        return (DEFAULT_PERCENT, SOURCE_DEFAULT)
+    try:
+        arm64 = _sysctl_int(ARM64_SYSCTL) == 1
+    except Exception as exc:
+        traceback.print_exc()
+        print(f"{LOG_PREFIX} Apple Silicon 판정 실패 — 기본값 {DEFAULT_PERCENT}% 그대로: {type(exc).__name__}: {exc}", flush=True)
+        return (DEFAULT_PERCENT, SOURCE_DEFAULT)
+    return (0, SOURCE_DEFAULT_APPLE_SILICON) if arm64 else (DEFAULT_PERCENT, SOURCE_DEFAULT)
+
+
+def _default():
+    global _hardware_default
+    if _hardware_default is None:
+        _hardware_default = _detect_default()
+    return _hardware_default
+
+
+def default_percent():
+    """이 Mac의 기본 비율 — Apple Silicon 0(끔), 그 밖(Intel·판정 실패·macOS 아님) DEFAULT_PERCENT."""
+    return _default()[0]
+
+
+def default_source():
+    """기본값일 때의 출처 글 — Apple Silicon은 SOURCE_DEFAULT_APPLE_SILICON, 그 밖은 SOURCE_DEFAULT."""
+    return _default()[1]
 
 
 def cache_mode(env):
@@ -64,7 +127,7 @@ def _check_percent(value):
 
 def read_percent(path=None):
     """저장된 비율 (키가 없으면 DEFAULT_PERCENT). PERCENTS 안의 정수(불리언 아님)가 아니면 ValueError, 깨진 파일은 UserFileError 그대로."""
-    value = mac_prefs.read_prefs(path or mac_prefs.prefs_path()).get(PREF_KEY, DEFAULT_PERCENT)
+    value = mac_prefs.read_prefs(path or mac_prefs.prefs_path()).get(PREF_KEY, default_percent())
     if isinstance(value, bool) or not isinstance(value, int) or value not in PERCENTS:
         raise ValueError(f"{PREF_KEY}는 {PERCENTS} 중 하나의 정수여야 합니다: {value!r}")
     return value

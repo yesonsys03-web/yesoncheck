@@ -1,0 +1,186 @@
+"""4K H.264 메모리의 기본값 — Apple Silicon Mac은 기본 끔, Intel Mac은 기본 20% 그대로 (2026-12-09).
+
+판정은 하드웨어 기준: sysctlbyname("hw.optional.arm64")가 1이면 Apple Silicon (Intel 빌드를 Rosetta로 돌리는 M1도 1 — platform.machine()은
+그때 x86_64). 키가 없으면(ENOENT — Intel Mac) Apple Silicon 아님. 그 밖의 실패는 한 번 기록하고 기존 기본값(20%) — 실패를 Apple Silicon으로
+치지 않음. 저장한 값(prefs.json)·환경 변수는 그대로 기본값을 이김.
+
+진짜 M1은 여기서 돌릴 수 없어 판정 부품(mac_h264_cache._sysctl_int)을 바꿔치기해 네 경우(Apple Silicon·Rosetta·Intel·판정 실패)를 본다.
+conftest의 자동 픽스처가 시험 앞뒤로 Intel로 고정해 두므로(M1 러너에서도 기존 시험이 같게) 여기서 필요한 경우만 바꾼다.
+"""
+import os
+import platform
+import sys
+
+import pytest
+
+from tests.native_fakes import new_player  # noqa: F401 (픽스처)
+from tests.test_decoder_menu import make_player  # noqa: F401 (픽스처)
+from tests.test_h264_cache_player import color_applies, mac_only, native_auto  # noqa: F401 (픽스처)
+from yesoncheck import app, mac_h264_cache, mac_prefs, ui_text
+
+
+def set_hardware(monkeypatch, answers):
+    """sysctl 대답을 정함 — answers: {이름: 값(없으면 ENOENT = None, 예외 인스턴스면 그것을 던짐)}."""
+    def fake(name):
+        value = answers.get(name)
+        if isinstance(value, BaseException):
+            raise value
+        return value
+    monkeypatch.setattr(mac_h264_cache, "_sysctl_int", fake)
+    mac_h264_cache.forget_hardware_default()
+
+
+APPLE_SILICON = {"hw.optional.arm64": 1}
+ROSETTA = {"hw.optional.arm64": 1, "sysctl.proc_translated": 1}  # Intel 빌드를 M1에서 — platform.machine()은 x86_64
+INTEL = {}  # hw.optional.arm64 없음 (ENOENT)
+FAILS = {"hw.optional.arm64": OSError(13, "Permission denied")}
+
+
+def write_prefs(text):
+    path = mac_prefs.prefs_path()
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "w", encoding="utf-8") as fh:
+        fh.write(text)
+
+
+# ---------------------------------------------------------------- 기본값 네 경우
+
+@pytest.mark.parametrize("answers, expected", [
+    (APPLE_SILICON, (0, "기본값 — Apple Silicon")),
+    (ROSETTA, (0, "기본값 — Apple Silicon")),
+    (INTEL, (20, "기본값")),
+])
+def test_default_follows_hardware(monkeypatch, answers, expected):
+    monkeypatch.setattr(sys, "platform", "darwin")
+    set_hardware(monkeypatch, answers)
+    assert (mac_h264_cache.default_percent(), mac_h264_cache.default_source()) == expected
+    assert mac_h264_cache.read_percent() == expected[0]  # 키가 없는 prefs
+
+
+def test_rosetta_is_apple_silicon_even_though_machine_says_x86(monkeypatch):
+    monkeypatch.setattr(sys, "platform", "darwin")
+    monkeypatch.setattr(platform, "machine", lambda: "x86_64")
+    set_hardware(monkeypatch, ROSETTA)
+    assert mac_h264_cache.default_percent() == 0
+
+
+def test_detection_failure_is_logged_once_and_keeps_20(monkeypatch, capsys):
+    """판정 실패 = Apple Silicon으로 치지 않음(Intel Mac에서 기능이 몰래 꺼지지 않게) — 기록 한 줄(까닭) + 트레이스백, 기본 20%."""
+    monkeypatch.setattr(sys, "platform", "darwin")
+    set_hardware(monkeypatch, FAILS)
+    assert (mac_h264_cache.default_percent(), mac_h264_cache.default_source()) == (20, "기본값")
+    assert mac_h264_cache.default_percent() == 20  # 두 번째 부름은 다시 기록하지 않음
+    captured = capsys.readouterr()
+    lines = [line for line in captured.out.splitlines() if "판정" in line]
+    assert len(lines) == 1 and lines[0].startswith("[H.264 메모리]") and "Permission denied" in lines[0] and "20%" in lines[0]
+    assert "Traceback" in captured.err and "Permission denied" in captured.err
+
+
+def test_non_mac_never_probes(monkeypatch):
+    monkeypatch.setattr(sys, "platform", "win32")
+
+    def boom(name):
+        raise AssertionError("macOS 밖에서는 sysctl을 부르지 않음")
+    monkeypatch.setattr(mac_h264_cache, "_sysctl_int", boom)
+    mac_h264_cache.forget_hardware_default()
+    assert mac_h264_cache.default_percent() == 20
+
+
+@mac_only
+def test_real_sysctl_reports_missing_key_as_none():
+    """진짜 sysctlbyname — 없는 이름은 ENOENT → None (예외 아님)."""
+    from yesoncheck.mac_h264_cache import read_sysctl_int as _sysctl_int  # conftest가 _sysctl_int를 바꿔 두므로 진짜 함수
+    assert _sysctl_int("hw.yesoncheck_no_such_key") is None
+    assert _sysctl_int("hw.ncpu") > 0
+
+
+# ---------------------------------------------------------------- 시작 기록 줄
+
+@pytest.mark.parametrize("answers, line", [
+    (APPLE_SILICON, "[H.264 메모리] 설정: 끔 (기본값 — Apple Silicon)"),
+    (ROSETTA, "[H.264 메모리] 설정: 끔 (기본값 — Apple Silicon)"),
+    (INTEL, "[H.264 메모리] 설정: 20% (기본값)"),
+])
+def test_start_log_line(h264_cache_auto, monkeypatch, capsys, answers, line):
+    monkeypatch.setattr(sys, "platform", "darwin")
+    set_hardware(monkeypatch, answers)
+    app.load_h264_cache()
+    assert line in capsys.readouterr().out
+    assert mac_h264_cache.preferred()[0] == (0 if answers is not INTEL else 20)
+
+
+def test_start_log_line_on_detection_failure(h264_cache_auto, monkeypatch, capsys):
+    monkeypatch.setattr(sys, "platform", "darwin")
+    set_hardware(monkeypatch, FAILS)
+    app.load_h264_cache()
+    assert "[H.264 메모리] 설정: 20% (기본값)" in capsys.readouterr().out
+
+
+# ---------------------------------------------------------------- 저장한 값·환경 변수가 이김
+
+@pytest.mark.parametrize("text, expected", [
+    ('{"h264_memory_cache": 30}', (30, "prefs.json")),
+    ('{"h264_memory_cache": 20}', (20, "prefs.json")),
+    ('{"h264_memory_cache": 0}', (0, "prefs.json")),
+])
+def test_saved_value_wins_on_apple_silicon(h264_cache_auto, monkeypatch, capsys, text, expected):
+    monkeypatch.setattr(sys, "platform", "darwin")
+    set_hardware(monkeypatch, APPLE_SILICON)
+    write_prefs(text)
+    app.load_h264_cache()
+    assert mac_h264_cache.effective() == expected
+
+
+def test_env_var_wins_on_apple_silicon(monkeypatch, capsys):
+    monkeypatch.setattr(sys, "platform", "darwin")
+    set_hardware(monkeypatch, APPLE_SILICON)
+    monkeypatch.setenv(mac_h264_cache.MODE_ENV, "12.5")
+    app.load_h264_cache()
+    assert mac_h264_cache.effective() == (12.5, "환경 변수 YESONCHECK_MAC_H264_CACHE=12.5")
+    assert "설정: 12.5% (환경 변수" in capsys.readouterr().out
+
+
+# ---------------------------------------------------------------- 메뉴의 (기본) 자리
+
+def default_marked(player):
+    return [p for p, action in player.h264_cache_actions.items() if action.text().endswith((" (기본)", " (default)"))]
+
+
+@mac_only
+@pytest.mark.parametrize("answers, marked, off_text", [
+    (APPLE_SILICON, [0], "끔 (기본)"),
+    (ROSETTA, [0], "끔 (기본)"),
+    (INTEL, [20], "끔"),
+    (FAILS, [20], "끔"),
+])
+def test_menu_default_suffix_sits_on_this_macs_default(make_player, h264_cache_auto, native_auto, color_applies, monkeypatch, capsys,
+                                                       answers, marked, off_text):
+    set_hardware(monkeypatch, answers)
+    app.load_h264_cache()
+    player = make_player()
+    assert default_marked(player) == marked
+    assert player.h264_cache_actions[0].text() == off_text
+    assert [p for p, a in player.h264_cache_actions.items() if a.isChecked()] == [0 if answers in (APPLE_SILICON, ROSETTA) else 20]
+
+
+@mac_only
+def test_menu_default_suffix_survives_language_switch(make_player, h264_cache_auto, native_auto, color_applies, monkeypatch, capsys):
+    set_hardware(monkeypatch, APPLE_SILICON)
+    app.load_h264_cache()
+    player = make_player()
+    player.set_ui_language("en")
+    assert player.h264_cache_actions[0].text() == "Off (default)" and default_marked(player) == [0]
+    player.set_ui_language("ko")
+    assert player.h264_cache_actions[0].text() == "끔 (기본)" and default_marked(player) == [0]
+
+
+@mac_only
+def test_menu_default_suffix_stays_on_default_when_saved_value_differs(make_player, h264_cache_auto, native_auto, color_applies,
+                                                                       monkeypatch, capsys):
+    """저장한 값이 30%여도 '(기본)'은 이 Mac의 기본 항목(끔) 자리 — 체크만 30%로."""
+    set_hardware(monkeypatch, APPLE_SILICON)
+    write_prefs('{"h264_memory_cache": 30}')
+    app.load_h264_cache()
+    player = make_player()
+    assert default_marked(player) == [0]
+    assert [p for p, a in player.h264_cache_actions.items() if a.isChecked()] == [30]
