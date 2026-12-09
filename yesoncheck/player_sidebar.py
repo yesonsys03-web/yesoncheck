@@ -195,6 +195,8 @@ class PlayerSidebarMixin(SidebarBookmarksMixin, SidebarPlaylistMixin, SidebarCon
         """
         file_path = paths.normalize_native(file_path)
         if self.is_video_file(file_path):
+            if paths.path_key(file_path) not in self._known_sidebar_videos():  # 이미 목록에 있는 항목(폴더 열기 등)은 그대로
+                self._harmony_skip_name_search(file_path)  # 받은 파일은 하모니 이름 찾기를 하지 않음 (sidebar_harmony — 넣기 전에)
             self._list_new_videos([file_path], announce=False)
 
     def _list_new_videos(self, video_files, announce):
@@ -661,6 +663,8 @@ class PlayerSidebarMixin(SidebarBookmarksMixin, SidebarPlaylistMixin, SidebarCon
             source = self._register_sidebar_source(video_list.ListSource("folder", folder_path))
         else:
             source = self._register_unread_folder(folder_path)  # 빈 폴더·읽지 못한 폴더
+        if quiet:  # 이 PC의 작품 목록은 하모니 이름 찾기를 하지 않음 (sidebar_harmony — 목록을 비운 뒤·넣기 전에, 다시 읽어 생긴 항목도)
+            self._harmony_skip_name_search(folder_path)
         
         # 사이드바에 파일들 추가
         self.playlist.extend(video_files)

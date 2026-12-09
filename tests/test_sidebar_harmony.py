@@ -21,6 +21,7 @@ from PyQt5.QtTest import QTest
 from PyQt5.QtWidgets import QInputDialog, QListWidgetItem, QMenu
 
 from tests.conftest import write_test_video
+from tests.test_local_works_ui import outside, pick, register  # noqa: F401 (outside: fixture)
 from tests.test_sequence_capture import make_seq
 from tests.test_sidebar_all_tab import all_item, show_all_tab
 from tests.test_sidebar_open_with import OTHER_APPS, QUICKTIME, find_action, menus, mov_item, right_click  # noqa: F401 (menus: fixture)
@@ -28,6 +29,7 @@ from tests.test_sidebar_refresh import refresh
 from tests.test_sidebar_seq_tab import seq_item, shot
 from tests.test_thumbnails import drop_folder, wait_until
 from tests.test_work_paths_ui import make_config, new_player  # noqa: F401 (new_player: fixture)
+from yesoncheck import app as app_module
 from yesoncheck import harmony_apps, harmony_scene, harmony_scene_search, open_with, sidebar_harmony
 from yesoncheck.harmony_scene import SceneRef
 
@@ -502,6 +504,57 @@ def test_no_search_without_harmony(player, fake_db, searches, tmp_path, fast_sta
     settle(player)
     QTest.qWait(100)
     assert searches == []
+
+
+# ---------------------------------------------------------------- 이름으로 찾지 않는 항목 (스펙 §5.2 — 끝 검토 I2)
+
+
+NOT_SEARCHED_TIP = ("이 항목은 …/<job>/scene-<씬>/frames/ 바로 안에 있지 않고, 이름으로 씬 찾기는 폴더 열기·끌어다 놓기로 넣은 항목만 "
+                    "합니다 — 그 폴더를 폴더 열기로 열면 찾습니다")
+
+
+def test_file_received_when_the_window_opened_is_not_looked_up_by_name(player, fake_harmony, fake_db, searches, menus,  # noqa: F811
+                                                                       monkeypatch, tmp_path, fast_start):
+    """창을 열 때 받은 파일(Finder 더블클릭·다음으로 열기·새 창 — app.open_startup_file → list_opened_video)은 이름으로 찾지 않음:
+    창(프로세스)마다 데이터베이스 전체를 훑지 않게. 데이터베이스에 있는 이름이어도 메뉴는 꺼진 '하모니 씬 아님' + 사실대로의 툴팁."""
+    movie = write_test_video(str(tmp_path / "renders" / "shot_a_v01.mov"), frames=2, size=(32, 24))
+    app_module.open_startup_file(player, movie)
+    assert player.sidebar.count() == 1
+    settle(player)
+    assert searches == []
+    text, enabled, tip, sub = harmony_menu(player, player.sidebar, mov_item(player, "shot_a_v01.mov"), menus, monkeypatch)
+    assert (text, enabled, sub) == (f"{HARMONY} — 하모니 씬 아님", False, None)
+    assert tip == NOT_SEARCHED_TIP
+
+
+def test_this_pcs_work_list_is_not_looked_up_by_name(outside, dialogs, fake_harmony, fake_db, searches, menus, monkeypatch,  # noqa: F811
+                                                     tmp_path, fast_start):
+    """회사 밖 PC의 '이 PC의 작품' 목록(작품 고르기 → 폴더 열기 규칙)도 이름으로 찾지 않음 — 사내 작품 목록처럼 고를 때마다 훑지 않게."""
+    work = tmp_path / "projects" / "MyShow"
+    write_test_video(str(work / "ep01" / "shot_a_v01.mov"), frames=2, size=(32, 24))
+    player = outside()
+    register(player, "MyShow", str(work), 0)
+    pick(player.workComboBox, "MyShow")
+    assert player.sidebar.count() == 1
+    settle(player)
+    assert searches == []
+    text, enabled, tip, sub = harmony_menu(player, player.sidebar, mov_item(player, "shot_a_v01.mov"), menus, monkeypatch)
+    assert (text, enabled, sub) == (f"{HARMONY} — 하모니 씬 아님", False, None)
+    assert tip == NOT_SEARCHED_TIP
+
+
+def test_open_folder_and_brought_in_files_are_still_looked_up_by_name(player, fake_harmony, fake_searches, tmp_path, slow_start):
+    """받은 파일 옆에 '폴더 열기'로 고른 파일(끌어다 놓은 파일과 같은 길)은 찾고, 받은 파일의 폴더를 폴더 열기로 열면 그 파일도 찾음."""
+    received = write_test_video(str(tmp_path / "received" / "got.mov"), frames=2, size=(32, 24))
+    app_module.open_startup_file(player, received)
+    brought = write_test_video(str(tmp_path / "picked" / "brought.mov"), frames=2, size=(32, 24))
+    player.open_picked_paths([brought])
+    assert player.sidebar.count() == 2
+    fire_start(player)
+    assert len(fake_searches) == 1 and fake_searches[0].keys == {"brought"}
+    player.load_videos_from_folder(str(tmp_path / "received"))  # 폴더 열기 — 새 목록
+    fire_start(player)
+    assert len(fake_searches) == 1 and fake_searches[0].key_sets[-1] == {"got"}
 
 
 # ---------------------------------------------------------------- 바쁨 · 닫기

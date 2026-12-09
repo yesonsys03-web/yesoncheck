@@ -539,14 +539,16 @@ PAGES = (
                  "opened at a time, so the item is disabled when you select several.",
                  "Items from a show list (inside `…/<job>/scene-<scene>/frames/`) open straight away, from the path alone.",
                  "Items brought in with {{sidebar.open_folder}} or by drag and drop are looked up in the Harmony database by file name. The "
-                 "search starts in the background 1 second after the list appears, and reads gently (one thread) while you are "
-                 "playing, dragging the slider, opening a video or while thumbnails are being made, so it does not get in the way "
-                 "of playback.",
+                 "search starts in the background 1 second after the list appears; it reads with one thread while you are playing, "
+                 "dragging the slider, opening a video or while thumbnails are being made, and with four threads when idle.",
+                 "A video opened from Finder or File Explorer (double-click or Open With) and the list of [[library/local|that PC's "
+                 "own shows]] are not looked up by name (`not a Harmony scene` — open its folder with {{sidebar.open_folder}} to look "
+                 "it up).",
                  "If the same render name exists in several scenes, you choose from an `environment / job / scene` list after "
                  "clicking. Cancel and nothing opens.",
                  "What the disabled lines mean — `Harmony is not installed` (the places looked in are in the tooltip), `select only "
-                 "one`, `not a Harmony scene` (a show-list item that is not inside `scene-*/frames`), `finding the scene…`, `no "
-                 "Harmony scene found`.",
+                 "one`, `not a Harmony scene` (a show-list item that is not inside `scene-*/frames`, or an item that is not looked up by "
+                 "name), `finding the scene…`, `no Harmony scene found`.",
                  "The Harmony database must be connected (mounted) on this PC. The start, end and failure of a search are written to "
                  "the app log as lines starting with `[하모니]`; a failure to open is shown in an error window.",
              )),

@@ -9,6 +9,9 @@
 
 연결(harmony_scene.link_for): 경로가 `…/<job>/scene-<씬>/frames/` 바로 안이면 곧바로(글자 처리 — 디스크를 읽지 않음). 아니면 작품
 목록(job) 항목은 '하모니 씬 아님', 폴더 열기·끌어다 놓기 항목은 이름 열쇠로 이 창이 기억한 표(데이터베이스 전체의 이름 → 씬)에서.
+창을 열 때 받은 파일(Finder 더블클릭·다음으로 열기·새 창 — `list_opened_video`)과 '이 PC의 작품' 목록(`load_videos_from_folder(quiet=True)`)은
+이름으로 찾지 않음(스펙 §5.2 — 창마다 데이터베이스 전체를 훑지 않게): 그 둘이 넣기 전에 `_harmony_skip_name_search`로 알리고(Mov 목록을
+비우면 잊음) 메뉴는 '하모니 씬 아님' + 그 사실의 툴팁.
 
 뒤에서 찾기(harmony_scene_search.SceneSearch — 창마다 하나): Mov·Seq 목록이 바뀌면(rowsInserted·modelReset) START_DELAY_S 뒤 한 번
 `_harmony_start_if_needed` — 이름 찾기 항목이 있고 하모니가 있고 표에도 '이 목록에서 훑었는데 없던 이름'에도 없는 열쇠가 있을 때만 시작
@@ -59,6 +62,7 @@ class SidebarHarmonyMixin:
         self._harmony_table = None  # 열쇠 → (SceneRef, …) — 마지막으로 다 훑은 데이터베이스 전체 표 (창이 끝날 때까지)
         self._harmony_root = None  # 그 표를 훑은 데이터베이스 뿌리 (툴팁)
         self._harmony_missed = set()  # 이 목록에서 훑었는데 없던 열쇠 — 그 이름 때문에 다시 훑지 않음
+        self._harmony_unsearched = []  # 이름으로 찾지 않는 곳 — 창을 열 때 받은 파일·이 PC의 작품 폴더(그 아래) (Mov 목록을 비우면 잊음)
         self._harmony_failure = None  # 이 목록에서 찾기 자체가 실패한 사유 (트레이스백 마지막 줄 — 툴팁)
         self._harmony_search = None
         self._harmony_where = ""  # 기록 줄의 '— <폴더>' (지금 목록)
@@ -91,6 +95,7 @@ class SidebarHarmonyMixin:
         """Mov 목록을 비움 = 새 목록: 이 목록에서 없던 이름·찾기 실패를 잊음 (기억한 표는 그대로). 찾는 중이면 찾을 열쇠를 비움 — 옛 목록의
         이름이 새 목록의 '훑었는데 없던 이름'이 되지 않게 (새 목록의 열쇠는 시작 타이머가 넘김; 이름으로 찾을 항목이 없는 목록이면 빈 채)."""
         self._harmony_missed.clear()
+        self._harmony_unsearched.clear()
         self._harmony_failure = None
         self._harmony_last_keys = frozenset()  # 새 목록은 기억한 표로 이어도 기록 한 줄
         if self._harmony_search is not None:
@@ -101,13 +106,22 @@ class SidebarHarmonyMixin:
         """path가 작품 목록(job)으로 넣은 곳 아래인지 — 그런 항목은 이름으로 찾지 않음."""
         return any(source.kind == "job" and video_list.is_under(path, source.folder) for source in self._sidebar_sources)
 
+    def _harmony_skip_name_search(self, place):
+        """place(파일 또는 폴더 — 그 아래까지)의 항목은 이름으로 찾지 않음. 목록에 넣기 **전에** 부름(넣은 뒤면 시작 타이머가 먼저 돌 수 있음):
+        `list_opened_video`(창을 열 때 받은 파일)·`load_videos_from_folder(quiet=True)`(이 PC의 작품 — 목록을 비운 뒤)."""
+        self._harmony_unsearched.append(place)
+
+    def _harmony_name_search_skipped(self, path):
+        return any(video_list.is_under(path, place) for place in self._harmony_unsearched)
+
     def _harmony_name_items(self):
-        """이름으로 찾을 항목(경로 규칙에 안 맞고 작품 목록 밖)의 (열쇠 모음, 부모 폴더들 — 목록 차례, 겹침 없이). Mov 다음 Seq."""
+        """이름으로 찾을 항목(경로 규칙에 안 맞고 작품 목록·이름으로 찾지 않는 곳 밖)의 (열쇠 모음, 부모 폴더들 — 목록 차례, 겹침 없이). Mov 다음 Seq."""
         item_paths = [self.sidebar.item(i).data(Qt.UserRole) for i in range(self.sidebar.count())]
         item_paths += [self.seq_sidebar.item(i).data(Qt.UserRole).identity for i in range(self.seq_sidebar.count())]
         keys, folders = set(), []
         for path in item_paths:
-            if harmony_scene.scene_from_path(path) is not None or self._harmony_from_job_list(path):
+            if (harmony_scene.scene_from_path(path) is not None or self._harmony_from_job_list(path)
+                    or self._harmony_name_search_skipped(path)):
                 continue
             keys.add(harmony_scene.item_key(path))
             folder = os.path.dirname(path)
@@ -237,9 +251,12 @@ class SidebarHarmonyMixin:
         path = _entry_path(entry)
         link = harmony_scene.link_for(path, from_job_list=self._harmony_from_job_list(path), table=self._harmony_table,
                                       searching=self._harmony_search is not None or self._harmony_start_timer.isActive(),
-                                      failure=self._harmony_failure, root=self._harmony_root)
+                                      failure=self._harmony_failure, root=self._harmony_root,
+                                      name_search=not self._harmony_name_search_skipped(path))
         if link.state == harmony_scene.NOT_SCENE:
             self._harmony_off_line(menu, "harmony.not_scene", ui_text.text("harmony.not_scene.tip"))
+        elif link.state == harmony_scene.NOT_SEARCHED:
+            self._harmony_off_line(menu, "harmony.not_scene", ui_text.text("harmony.not_searched.tip"))
         elif link.state == harmony_scene.SEARCHING:
             self._harmony_off_line(menu, "harmony.searching", ui_text.text("harmony.searching.tip"))
         elif link.state == harmony_scene.FAILED:

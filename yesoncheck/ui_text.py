@@ -205,6 +205,10 @@ TEXTS = {
     "harmony.not_scene": {"ko": "하모니로 씬 열기 — 하모니 씬 아님", "en": "Open scene in Harmony — not a Harmony scene"},
     "harmony.not_scene.tip": {"ko": "작품 목록의 이 항목은 …/<job>/scene-<씬>/frames/ 바로 안에 있지 않습니다",
                               "en": "This item from the show list is not directly inside …/<job>/scene-<scene>/frames/"},
+    "harmony.not_searched.tip": {"ko": "이 항목은 …/<job>/scene-<씬>/frames/ 바로 안에 있지 않고, 이름으로 씬 찾기는 폴더 열기·끌어다 놓기로 "
+                                       "넣은 항목만 합니다 — 그 폴더를 폴더 열기로 열면 찾습니다",
+                                 "en": "This item is not directly inside …/<job>/scene-<scene>/frames/, and scenes are looked up by name "
+                                       "only for items added with Open folder or drag and drop — open its folder with Open folder to look it up"},
     "harmony.pick_one": {"ko": "하모니로 씬 열기 — 하나만 고르세요", "en": "Open scene in Harmony — select only one"},
     "harmony.no_apps": {"ko": "하모니로 씬 열기 — 하모니가 없습니다", "en": "Open scene in Harmony — Harmony is not installed"},
     "harmony.no_apps.tip": {"ko": "찾아본 곳: {places}", "en": "Looked in: {places}"},

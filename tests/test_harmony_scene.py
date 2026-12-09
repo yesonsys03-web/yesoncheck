@@ -179,3 +179,13 @@ def test_link_for_states():
     assert hs.link_for("/work/zzz.mov", **dict(kw, searching=False)) == hs.Link(hs.FAILED, detail="F")
     assert hs.link_for("/work/zzz.mov", **dict(kw, searching=False, failure=None)) == hs.Link(hs.NOT_FOUND, detail="/R")
     assert hs.link_for("/work/zzz.mov", **dict(kw, searching=False, failure=None, table=None, root=None)) == hs.Link(hs.NOT_FOUND, detail="")
+
+
+def test_link_for_item_not_looked_up_by_name():
+    """이름으로 찾지 않는 항목(창을 열 때 받은 파일·이 PC의 작품 목록 — 스펙 §5.2): 경로 규칙은 그대로, 아니면 기억한 표에 이름이 있어도·
+    찾는 중이어도 NOT_SEARCHED (끝 검토 I2)."""
+    kw = dict(from_job_list=False, table={"shot": (SceneRef("JOB_B", "020"),)}, searching=True, failure="F", root="/R",
+              name_search=False)
+    assert hs.link_for("/db/jobs/JOB_A/scene-010/frames/shot.mov", **kw) == hs.Link(hs.LINKED, (SceneRef("JOB_A", "010"),))
+    assert hs.link_for("/work/shot.mov", **kw) == hs.Link(hs.NOT_SEARCHED)
+    assert hs.link_for("/work/zzz.mov", **dict(kw, searching=False)) == hs.Link(hs.NOT_SEARCHED)

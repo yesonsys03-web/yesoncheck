@@ -21,6 +21,7 @@ DBU_FIELDS = "Name,Env"
 OUTPUT_LINES_SHOWN = 20
 
 LINKED, NOT_SCENE, SEARCHING, NOT_FOUND, FAILED = "linked", "not_scene", "searching", "not_found", "failed"
+NOT_SEARCHED = "not_searched"  # 경로 규칙에 안 맞고 이름으로도 찾지 않는 항목 (창을 열 때 받은 파일·이 PC의 작품 목록 — 스펙 §5.2)
 
 
 @dataclass(frozen=True, order=True)
@@ -174,12 +175,15 @@ def prepare_open(ref: SceneRef, table: JobTable, root: str, stat=os.stat) -> str
 
 
 def link_for(path: str, *, from_job_list: bool, table: Optional[dict], searching: bool, failure: Optional[str],
-             root: Optional[str]) -> Link:
+             root: Optional[str], name_search: bool = True) -> Link:
+    """name_search=False: 이름 규칙을 쓰지 않는 항목 — 경로 규칙에 안 맞으면 기억한 표·찾기 상태와 상관없이 NOT_SEARCHED."""
     ref = scene_from_path(path)
     if ref is not None:
         return Link(LINKED, (ref,))
     if from_job_list:
         return Link(NOT_SCENE)
+    if not name_search:
+        return Link(NOT_SEARCHED)
     key = item_key(path)
     if table is not None and key in table:
         return Link(LINKED, tuple(table[key]))
