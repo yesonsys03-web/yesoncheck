@@ -403,3 +403,100 @@ def test_real_windows_dll_directory_binding_round_trips(tmp_path):
     finally:
         dll.set(before)
     assert dll.get() == before
+
+
+# ---------------------------------------------------------------- 띄우기 하나·출력 받기 (하모니 씬 열기용 공개 함수)
+
+
+def test_launch_on_mac_waits_for_open():
+    args = ["/usr/bin/open", "-n", "-a", "/Applications/X.app", "--args", "-scene", "s"]
+    popen = FakePopen()
+    open_with.launch(args, platform="darwin", popen=popen)
+    assert popen.calls[0].args == args
+    failing = FakePopen(FakeProc(returncode=1, output="boom"))
+    with pytest.raises(RuntimeError) as err:
+        open_with.launch(args, platform="darwin", popen=failing)
+    assert "종료 코드 1" in str(err.value) and " ".join(args) in str(err.value)
+    hanging = FakePopen(FakeProc(hang=True))
+    with pytest.raises(RuntimeError, match="초 안에"):
+        open_with.launch(args, platform="darwin", popen=hanging)
+
+
+def test_launch_on_windows_built_app_cleans_environment_and_restores_dll_directory(monkeypatch):
+    meipass = r"C:\Program Files\YesonCheck\_internal"
+    frozen(monkeypatch, meipass)
+    monkeypatch.setenv("QT_PLUGIN_PATH", meipass + r"\PyQt5\Qt5\plugins")
+    monkeypatch.setenv("PATH", ";".join([meipass, r"C:\Windows\system32"]))
+    args = [r"C:\Harmony\bin\HarmonyPremium.exe", "-env", "E", "-job", "J", "-scene", "S"]
+    popen = FakePopen()
+    dll = FakeDllDirectory(meipass)
+    open_with.launch(args, platform="win32", popen=popen, dll_directory=dll)
+    call = popen.calls[0]
+    assert call.args == args
+    assert "QT_PLUGIN_PATH" not in call.kwargs["env"]
+    assert call.kwargs["env"]["PATH"].split(";") == [r"C:\Windows\system32"]
+    assert call.kwargs["env"]["PYINSTALLER_RESET_ENVIRONMENT"] == "1"
+    assert call.kwargs["cwd"] == r"C:\Harmony\bin"
+    assert dll.calls == [None, meipass]
+
+
+def test_launch_other_platform_is_refused():
+    with pytest.raises(RuntimeError, match="linux"):
+        open_with.launch(["x"], platform="linux", popen=FakePopen())
+
+
+def fake_run(result=None):
+    calls = []
+
+    def run(args, **kwargs):
+        calls.append(SimpleNamespace(args=args, kwargs=kwargs))
+        return result
+
+    run.calls = calls
+    return run
+
+
+def test_run_captured_returns_output_and_cleans_environment_when_frozen(monkeypatch):
+    from yesoncheck import external_tools
+
+    done = subprocess.CompletedProcess(["dbu"], 0, "out", "err")
+    args = [r"C:\Harmony\bin\dbu.exe", "-list"]
+    # 소스 실행: 환경을 건드리지 않음
+    monkeypatch.delattr(sys, "frozen", raising=False)
+    run = fake_run(done)
+    assert open_with.run_captured(args, 12.5, platform="darwin", run=run) is done
+    kwargs = run.calls[0].kwargs
+    assert kwargs["timeout"] == 12.5 and kwargs.get("env") is None
+    assert kwargs["stdin"] == subprocess.DEVNULL and kwargs["stdout"] == subprocess.PIPE
+    assert kwargs["stderr"] == subprocess.PIPE and kwargs["encoding"] == "utf-8" and kwargs["errors"] == "replace"
+    assert "creationflags" not in kwargs
+    # Windows 빌드 앱: 콘솔 창 없음·앱 폴더 cwd·환경 정리·DLL 경로 되돌리기
+    meipass = r"C:\Program Files\YesonCheck\_internal"
+    frozen(monkeypatch, meipass)
+    monkeypatch.setenv("QT_PLUGIN_PATH", meipass + r"\plugins")
+    monkeypatch.setattr(external_tools, "IS_WINDOWS", True)
+    monkeypatch.setattr(subprocess, "CREATE_NO_WINDOW", 0x08000000, raising=False)
+    run = fake_run(done)
+    dll = FakeDllDirectory(meipass)
+    assert open_with.run_captured(args, 5, platform="win32", run=run, dll_directory=dll) is done
+    kwargs = run.calls[0].kwargs
+    assert "QT_PLUGIN_PATH" not in kwargs["env"] and kwargs["env"]["PYINSTALLER_RESET_ENVIRONMENT"] == "1"
+    assert kwargs["creationflags"] == 0x08000000
+    assert kwargs["cwd"] == r"C:\Harmony\bin"
+    assert dll.calls == [None, meipass]
+
+
+def test_run_captured_restore_failure_after_success_is_reported(monkeypatch):
+    meipass = r"C:\Program Files\YesonCheck\_internal"
+    frozen(monkeypatch, meipass)
+    run = fake_run(subprocess.CompletedProcess(["x"], 0, "", ""))
+    with pytest.raises(open_with.DllDirectoryRestoreError):
+        open_with.run_captured([r"C:\H\dbu.exe"], 5, platform="win32", run=run,
+                               dll_directory=FakeDllDirectory(meipass, fail_restore=True))
+    # 실행이 실패했으면 원래 예외
+    def broken(args, **kwargs):
+        raise subprocess.TimeoutExpired(args, 5)
+
+    with pytest.raises(subprocess.TimeoutExpired):
+        open_with.run_captured([r"C:\H\dbu.exe"], 5, platform="win32", run=broken,
+                               dll_directory=FakeDllDirectory(meipass, fail_restore=True))

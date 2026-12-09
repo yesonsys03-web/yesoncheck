@@ -17,6 +17,8 @@
   앱일 때 — new_window와 같은 이유), 부트로더가 정한 DLL 검색 경로(SetDllDirectoryW — 자식이 물려받음)를 띄우는 동안만 풀었다 띄우기 전
   값으로 되돌림(뒤늦게 불러오는 이 앱의 DLL을 위해 — 띄우다 실패해도). 풀지 못하면 띄우지 않고 OSError, 띄운 뒤 되돌리지 못하면
   DllDirectoryRestoreError(열기는 됐음). 푼 동안 다른 스레드가 이 앱의 DLL을 이름으로 불러오면 못 찾을 수 있음(아주 짧음 — 알고 둠).
+- `launch(args)`·`run_captured(args, timeout_s)`: 하모니 씬 열기(`harmony_apps`)가 쓰는 공개 함수 — 명령 하나를 위 규칙 그대로 띄우기 / 끝나기를 기다려
+  출력 받기(dbu). 빌드 앱의 환경 정리·DLL 경로 풀기/되돌리기도 같음.
 - QuickTime Player는 Mac에만 (Windows판은 Apple이 2016년에 지원을 끝냄 — 메뉴에 없음).
 
 등록한 앱 목록: 이 PC의 prefs.json `open_with_apps`(앱 경로 목록, 등록한 차례) — Mac ~/Library/Application Support/YesonCheck/prefs.json
@@ -157,6 +159,48 @@ def open_with_app(app, files, platform=None, popen=subprocess.Popen, dll_directo
         _launch_each(commands, files, lambda args: _run_mac_open(args, popen))
     else:
         _launch_windows(commands, files, popen, dll_directory)
+
+
+def launch(args, platform=None, popen=subprocess.Popen, dll_directory=None) -> None:
+    """명령 하나를 띄움(하모니 씬 열기 등). Mac은 `open`이 끝나기를 기다림(RuntimeError), Windows는 기다리지 않고 앱 폴더에서(cwd) —
+    빌드 앱이면 위 '띄우기'의 환경 정리·DLL 검색 경로 풀기/되돌리기를 그대로 씀."""
+    platform = platform or sys.platform
+    _check_platform(platform)
+    if platform == "darwin":
+        _run_mac_open(args, popen)
+    else:
+        _launch_windows([args], [args[-1]], popen, dll_directory)
+
+
+def run_captured(args, timeout_s, platform=None, run=subprocess.run, dll_directory=None) -> subprocess.CompletedProcess:
+    """명령을 끝나기를 기다려 stdout·stderr를 글로 받음(예: dbu). Windows는 콘솔 창 없음·앱 폴더 cwd, 빌드 앱이면 `launch`와 같은 환경 정리·
+    DLL 검색 경로 풀기/되돌리기(실행이 성공했는데 되돌리지 못하면 DllDirectoryRestoreError). TimeoutExpired·OSError는 그대로 올림."""
+    platform = platform or sys.platform
+    _check_platform(platform)
+    kwargs = dict(stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                  encoding="utf-8", errors="replace", timeout=timeout_s)
+    if platform == "darwin":
+        return run(args, **kwargs)
+    kwargs.update(external_tools.subprocess_kwargs(), cwd=ntpath.dirname(args[0]))
+    meipass = getattr(sys, "_MEIPASS", None) if getattr(sys, "frozen", False) else None
+    if meipass is None:
+        return run(args, **kwargs)
+    dll = dll_directory or _WindowsDllDirectory()
+    before = dll.get()
+    dll.set(None)
+    ran = False
+    try:
+        result = run(args, env=_clean_env(meipass), **kwargs)
+        ran = True
+        return result
+    finally:
+        try:
+            dll.set(before)
+        except OSError as exc:
+            if not ran:  # 원래 예외(TimeoutExpired 등)가 그대로 올라가게 — 되돌리기 실패는 기록에 남김
+                print(f"[다른 앱으로 열기] 실행이 실패한 데다 DLL 검색 경로도 되돌리지 못했습니다 ({before}): {exc}", file=sys.stderr)
+            else:
+                raise DllDirectoryRestoreError(f"실행은 했지만 DLL 검색 경로를 되돌리지 못했습니다 ({before}): {exc}") from exc
 
 
 def _launch_each(commands, files, launch) -> None:
