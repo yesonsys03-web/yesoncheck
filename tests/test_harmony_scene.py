@@ -137,6 +137,34 @@ def test_db_root_windows_folder_shortcut_and_missing(tmp_path):
     assert hs.db_root("win32", drive_root=drive) == expected
 
 
+def test_db_root_windows_shortcut_target_that_is_not_a_folder_is_named(tmp_path):
+    """바로 가기는 풀렸는데 대상이 폴더가 아니거나 닿지 않음(끊긴 공유) → 글에 바로 가기 자리와 대상 경로 (끝 검토 M2 — 예전에는
+    '<드라이브>\\USA_DB를 찾지 못했습니다'뿐이라 어디를 가리켰는지 몰랐음)."""
+    drive = str(tmp_path) + os.sep
+    folder = os.path.join(drive, "USA_DB")
+    open(folder + ".lnk", "w").close()
+    a_file = tmp_path / "a_file"
+    a_file.write_text("")
+    for target in (str(tmp_path / "unreachable" / "share"), str(a_file)):
+        with pytest.raises(hs.HarmonyDbMissing) as e:
+            hs.db_root("win32", drive_root=drive, shortcut_targets=lambda l, target=target: {l[0]: target})
+        assert folder in str(e.value) and target in str(e.value)
+
+
+def test_db_root_windows_shortcut_failure_given_as_a_value(tmp_path):
+    """shortcut_targets가 그 바로 가기의 실패를 값(ShortcutError)으로 돌려줌 → HarmonyDbMissing(원인 그대로·사유 글)."""
+    from yesoncheck.path_map_setup import ShortcutError
+
+    drive = str(tmp_path) + os.sep
+    folder = os.path.join(drive, "USA_DB")
+    open(folder + ".lnk", "w").close()
+    failure = ShortcutError("PowerShell이 시간 안에 끝나지 않았습니다")
+    with pytest.raises(hs.HarmonyDbMissing) as e:
+        hs.db_root("win32", drive_root=drive, shortcut_targets=lambda l: {l[0]: failure})
+    assert e.value.__cause__ is failure
+    assert f"하모니 데이터베이스({folder})의 바로 가기를 읽지 못했습니다: PowerShell이 시간 안에 끝나지 않았습니다" in str(e.value)
+
+
 def _table(envs=None):
     return hs.JobTable(envs if envs is not None else {"JOB_P": "ENV_P", "JOB_E": ""}, ("dbu", "-l"), "line1\nline2\n")
 

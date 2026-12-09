@@ -149,6 +149,7 @@ def db_root(platform: str = None, *, drive_root: str = None, shortcut_targets=No
             raise HarmonyDbMissing(f"하모니 데이터베이스({folder})의 바로 가기를 읽지 못했습니다: {target}") from target
         if os.path.isdir(target):
             return target
+        raise HarmonyDbMissing(f"하모니 데이터베이스({folder})의 바로 가기 대상이 폴더가 아니거나 닿지 않습니다: {target}")
     raise HarmonyDbMissing(f"하모니 데이터베이스({folder})를 찾지 못했습니다")
 
 
