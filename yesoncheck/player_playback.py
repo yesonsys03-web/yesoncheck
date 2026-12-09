@@ -366,6 +366,7 @@ class PlayerPlaybackMixin:
                 return False
             self._hover_thumbs_pause()  # 새 캡처를 여는 동안 옛 슬라이더 썸네일 띠 ffmpeg를 정지 (연 뒤 _hover_thumbs_open이 kill)
             self._h264_cache_pause()  # (Mac) 열린 4K H.264 보관이 있으면 그 채움기를 0.3초 쉬게 — 새 캡처 열기와 채움 디코드가 겹치지 않게 (PlayerH264CacheMixin)
+            self._harmony_search_pause()  # 하모니 씬 찾기를 바쁠 때 갈래로 — 여는 동안 GUI가 막혀 틱이 못 돎 (SidebarHarmonyMixin)
             print(f"Attempting to open video file: {file_path}")
             opened_at = time.perf_counter()  # '[측정] 열기' 줄 — 단계마다 시각을 찍음 (open_timing_line)
             opening_sequence = is_sequence_path(file_path)

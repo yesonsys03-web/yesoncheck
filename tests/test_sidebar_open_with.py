@@ -24,6 +24,7 @@ from yesoncheck import open_with, sidebar_open_with
 
 OTHER_APPS = "다른 앱으로 열기"
 QUICKTIME = "QuickTime Player로 열기"
+HARMONY_NONE = "하모니로 씬 열기 — 하모니가 없습니다"  # 바로 아래 줄 (sidebar_harmony — 시험은 conftest가 하모니를 안 보이게 함)
 
 
 @pytest.fixture
@@ -130,8 +131,8 @@ def test_mov_menu_ends_with_quicktime_and_other_apps_on_mac(player, folder, menu
     drop_folder(player, "video", folder)
     right_click(player, player.sidebar, mov_item(player, "tk1.mov"), "darwin", monkeypatch)
     tree = menus.shown[-1]
-    assert [row[0] for row in tree[-2:]] == [QUICKTIME, OTHER_APPS]
-    quicktime, other = tree[-2:]
+    assert [row[0] for row in tree[-3:]] == [QUICKTIME, OTHER_APPS, HARMONY_NONE]
+    quicktime, other, _harmony = tree[-3:]
     assert quicktime[1] is True
     assert [(text, enabled) for text, enabled, _tip, _sub in other[3]] == [
         ("(등록한 앱 없음)", False), ("앱 등록…", True)]
@@ -141,7 +142,7 @@ def test_windows_menu_has_no_quicktime(player, folder, menus, monkeypatch):
     drop_folder(player, "video", folder)
     right_click(player, player.sidebar, mov_item(player, "tk1.mov"), "win32", monkeypatch)
     texts = [row[0] for row in menus.shown[-1]]
-    assert texts[-1] == OTHER_APPS
+    assert texts[-2:] == [OTHER_APPS, HARMONY_NONE]
     assert not any(text.startswith("QuickTime") for text in texts)
 
 
@@ -155,7 +156,7 @@ def test_seq_and_all_menus_have_the_group_too(player, folder, menus, monkeypatch
     else:
         item = seq_item(player, "tk1")
     right_click(player, widget, item, "darwin", monkeypatch)
-    assert [row[0] for row in menus.shown[-1][-2:]] == [QUICKTIME, OTHER_APPS]
+    assert [row[0] for row in menus.shown[-1][-3:]] == [QUICKTIME, OTHER_APPS, HARMONY_NONE]
 
 
 # ---------------------------------------------------------------- 넘기는 파일

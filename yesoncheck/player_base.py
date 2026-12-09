@@ -585,6 +585,7 @@ class VideoPlayerBase(PlayerHoverThumbsMixin, PlayerColorMixin, PlayerFastSeekMi
         self.sidebar_count_label = QLabel()  # 목록 아래 개수 줄 — 지금 보는 탭의 개수 (sidebar_all·sidebar_counts)
         self.sidebar_count_label.setWordWrap(True)  # All의 포맷이 많아도 줄을 바꿈 — 사이드바(창) 최소 너비를 늘리지 않게
         self._init_all_tab_hooks()  # Mov·Seq 모델 변화 → All 목록 미룬 다시 만들기·개수 줄
+        self._init_harmony_search()  # Mov·Seq 모델 변화 → 1초 뒤 하모니 씬 이름 찾기 (SidebarHarmonyMixin)
         self._init_sidebar_sort()  # 탭 줄 오른쪽(All 탭 옆)의 정렬 단추(self.sidebar_sort_button — 이름·종류·버전·시간)와 미룬 정렬 (SidebarSortMixin)
         self._init_sidebar_ab_buttons()  # 줄에 마우스를 올리면 뜨는 A·B 단추 (SidebarAbButtonsMixin)
         refresh_shortcut = QShortcut(QKeySequence(Qt.Key_F5), self)  # 목록 다시 읽기 (새로고침 단추와 같음)
@@ -1436,6 +1437,7 @@ class VideoPlayerBase(PlayerHoverThumbsMixin, PlayerColorMixin, PlayerFastSeekMi
             # 맨 먼저: 뒤의 정리에서 오류가 나도 실행 중인 스레드를 놓지 않은 채 남기지 않게
             self._sidebar_scan_closed = True
             self._hover_thumbs_destroy()  # 슬라이더 썸네일: 띠 워커(ffmpeg) 정지도 맨 앞에 (같은 까닭) + 필터를 떼고 커서 위 창을 바로 지움
+            self._harmony_close()  # 하모니 씬 찾기: 타이머·찾기 스레드 멈춤 (기다리지 않음 — SidebarHarmonyMixin)
             self._h264_cache_bar_stop()  # (Mac) 메모리 구간 줄의 타이머 (PlayerH264CacheMixin)
             self._sidebar_ab_detach()  # 사이드바 A·B 단추: 필터를 떼고 신호를 끊음 (닫힌 창이 나중에 지워질 때 파이썬이 불리지 않게)
             if getattr(self, '_app_state_connected', False):

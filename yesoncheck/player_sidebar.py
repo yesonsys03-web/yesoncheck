@@ -18,6 +18,7 @@ from yesoncheck import error_window, mac_open_panel, paths, sequence_scan, ui_te
 from yesoncheck.sidebar_ab_buttons import SidebarAbButtonsMixin
 from yesoncheck.sidebar_all import SidebarAllMixin
 from yesoncheck.sidebar_bookmarks import SidebarBookmarksMixin
+from yesoncheck.sidebar_harmony import SidebarHarmonyMixin
 from yesoncheck.sidebar_open_with import SidebarOpenWithMixin
 from yesoncheck.sidebar_sorting import SidebarSortMixin
 from yesoncheck.sidebar_playlist import SidebarPlaylistMixin
@@ -77,7 +78,7 @@ def _frame_of_sequences(file_path, sequences):
     return any(paths.path_key(seq.dir) == key and (seq.base, seq.ext, seq.pad) == (base, ext, pad) for seq in sequences)
 
 
-class PlayerSidebarMixin(SidebarBookmarksMixin, SidebarPlaylistMixin, SidebarConfigPathsMixin, SidebarControlsMixin, SidebarRefreshMixin, SidebarSequencesMixin, SidebarAllMixin, SidebarSortMixin, SidebarOpenWithMixin, SidebarThumbnailsMixin, SidebarKeysMixin, SidebarAbButtonsMixin, SidebarLocalWorksMixin):
+class PlayerSidebarMixin(SidebarBookmarksMixin, SidebarPlaylistMixin, SidebarConfigPathsMixin, SidebarControlsMixin, SidebarRefreshMixin, SidebarSequencesMixin, SidebarAllMixin, SidebarSortMixin, SidebarOpenWithMixin, SidebarHarmonyMixin, SidebarThumbnailsMixin, SidebarKeysMixin, SidebarAbButtonsMixin, SidebarLocalWorksMixin):
 
     def dragEnterEvent(self, event):
         """메인 윈도우에 파일 드래그앤드롭 이벤트"""
