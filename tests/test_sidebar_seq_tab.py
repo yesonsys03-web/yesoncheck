@@ -663,21 +663,43 @@ def test_up_down_open_the_selected_item_on_the_mov_list(player, tmp_path, monkey
     assert opened == ["mov"]
 
 
-def test_up_down_on_the_seq_list_open_the_sequence(player, tmp_path):
+def pump_until(condition, timeout=5.0):
+    """condition이 참이 될 때까지 Qt 이벤트를 처리함 — 미룬 일(QTimer.singleShot)이 실제로 돈 뒤에 단언하려고(고정 시간을 기다리지 않음).
+    한도는 안전망 (넘으면 그 일이 아예 돌지 않은 것)."""
+    deadline = time.monotonic() + timeout
+    while not condition():
+        assert time.monotonic() < deadline, f"{timeout}초 안에 미룬 일이 돌지 않았습니다"
+        QApplication.processEvents()
+        time.sleep(0.005)
+
+
+def test_up_down_on_the_seq_list_open_the_sequence(player, tmp_path, monkeypatch):
     """Seq 목록도 위아래 화살표로 옮긴 시퀀스를 A로 엶 — 예전에는 누를 때만 열려 화살표로는 그림이 바뀌지 않았음(사용자 보고 2026-11-06).
-    All 목록(load_selected_all_item)과 같은 규칙."""
+    All 목록(load_selected_all_item)과 같은 규칙. 깨지는 변경: Seq 목록의 위아래 화살표가 아무것도 열지 않음.
+
+    키를 받은 eventFilter는 목록이 선택을 옮긴 뒤 10ms 미룬 열기(QTimer.singleShot → load_selected_seq_item)를 둠 — 그 열기가 돈 것을
+    보고(돈 횟수를 셈) 단언함: 예전에는 고정 60ms(pump) 안에 그 타이머가 돌았기를 바랐는데, 느린 러너에서는 그 안에 이벤트를 처리하지 못해
+    ↑ 뒤에도 tk2로 남았음(CI 48024038787·48044772701 Apple Silicon — ↑ 뒤 열기 기록 없음)."""
     player.load_videos_from_folder(str(shot(tmp_path)))
     widget = focus_list(player, "seq_sidebar")
     widget.setCurrentRow(0)
     first, second = (widget.item(i).data(Qt.UserRole).identity for i in (0, 1))
+    loads = []
+    real_load = player.load_selected_seq_item
+
+    def counted_load():  # eventFilter가 키를 받을 때 self.load_selected_seq_item을 찾으므로 이 대역이 미뤄짐 — 진짜 열기 그대로
+        real_load()
+        loads.append(player.filename_a)
+    monkeypatch.setattr(player, "load_selected_seq_item", counted_load)
 
     QTest.keyClick(widget, Qt.Key_Down)
-    pump()
+    pump_until(lambda: len(loads) == 1)
     assert player.filename_a == second
 
     QTest.keyClick(widget, Qt.Key_Up)
-    pump()
+    pump_until(lambda: len(loads) == 2)
     assert player.filename_a == first
+    assert loads == [second, first]
 
 
 def test_up_down_on_the_seq_list_are_ignored_while_play_selected_runs(player, tmp_path):
