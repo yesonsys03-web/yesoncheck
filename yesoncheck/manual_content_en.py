@@ -515,6 +515,7 @@ PAGES = (
                  ("{{side_menu.info}}", "Shows file information such as codec, resolution and frame count."),
                  ("Open with QuickTime Player", "Opens the selected videos in QuickTime Player (Mac only)."),
                  ("{{open_with.menu}} ▸", "Opens them with an app you have registered."),
+                 ("{{harmony.menu}} ▸", "Opens the Harmony scene of the selected video in a Harmony installed on this PC (one entry per Harmony version)."),
              )),
              ("h", "Media info", "mediainfo"),
              ("fig", "media_info", "Media info window", ()),
@@ -530,6 +531,24 @@ PAGES = (
                  "20, YesonCheck asks first.",
                  "Registered apps are saved **on this PC only**. If an app has been deleted or moved, it appears in the menu with "
                  "`(not found)` — remove it and register it again.",
+             )),
+             ("h", "Opening the scene in Harmony", "harmony"),
+             ("list", (
+                 "{{harmony.menu}} ▸ sits right below {{open_with.menu}} ▸ and has one entry for **each** Harmony version installed on "
+                 "this PC. The scene opens ready to edit — if someone else has it open, Harmony tells you. Only one scene can be "
+                 "opened at a time, so the item is disabled when you select several.",
+                 "Items from a show list (inside `…/<job>/scene-<scene>/frames/`) open straight away, from the path alone.",
+                 "Items brought in with {{sidebar.open_folder}} or by drag and drop are looked up in the Harmony database by file name. The "
+                 "search starts in the background 1 second after the list appears, and reads gently (one thread) while you are "
+                 "playing, dragging the slider, opening a video or while thumbnails are being made, so it does not get in the way "
+                 "of playback.",
+                 "If the same render name exists in several scenes, you choose from an `environment / job / scene` list after "
+                 "clicking. Cancel and nothing opens.",
+                 "What the disabled lines mean — `Harmony is not installed` (the places looked in are in the tooltip), `select only "
+                 "one`, `not a Harmony scene` (a show-list item that is not inside `scene-*/frames`), `finding the scene…`, `no "
+                 "Harmony scene found`.",
+                 "The Harmony database must be connected (mounted) on this PC. The start, end and failure of a search are written to "
+                 "the app log as lines starting with `[하모니]`; a failure to open is shown in an error window.",
              )),
          )),
     Page("library", "Shows · folders · bookmarks", "Lists & files",

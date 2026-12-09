@@ -449,10 +449,11 @@ def shot_thumbnails(st):
 
 
 def shot_mov_menu(st):
+    pin_harmony_scene()
     player = st.player()
     st.open_job(player)
-    for row in (0, 1, 2):
-        player.sidebar.item(row).setSelected(True)
+    player.sidebar.clearSelection()
+    player.sidebar.item(1).setSelected(True)  # 하모니 줄은 하나만 골랐을 때 `▸` 줄 (여럿이면 꺼진 '하나만 고르세요')
     image = st.grab(player)
     item_rect = player.sidebar.visualItemRect(player.sidebar.item(1))
     click = item_rect.center()
@@ -678,11 +679,11 @@ def shot_seq_menu(st):
     from PyQt5.QtCore import QRect
     from PyQt5.QtGui import QCursor
 
+    pin_harmony_scene()
     player = st.player()
     st.open_job(player)
     player.sidebar_tabs.setCurrentIndex(1)
-    for row in (0, 1):
-        player.seq_sidebar.item(row).setSelected(True)
+    player.seq_sidebar.item(1).setSelected(True)  # 하나만 고름 — 하모니 줄이 `▸`
     image = st.grab(player)
     item_rect = player.seq_sidebar.visualItemRect(player.seq_sidebar.item(1))
     click = item_rect.center()
@@ -1052,6 +1053,7 @@ def run_shot(args):
     from yesoncheck import app as app_module
 
     app_module.load_language()  # 앱이 켤 때처럼 화면 언어를 정함 — YESONCHECK_LANGUAGE(부모가 이 샷의 언어로)
+    isolate_harmony()
     dialogs = sc.install_dialog_guards()
     stage = Stage(app, work, os.path.join(os.path.abspath(args.out), args.child_language), args.child_language)
     SHOTS[args.child](stage)
@@ -1065,6 +1067,31 @@ def run_shot(args):
     sys.stdout.flush()
     sys.stderr.flush()
     os._exit(0)
+
+
+def isolate_harmony():
+    """하모니 줄이 기계마다 달라지지 않게, 또 이 기계의 진짜 하모니 데이터베이스를 읽지 않게 (tests/conftest.py의 막이 이 자식 프로세스에는 없음):
+    깔린 하모니는 가짜 `Harmony 24 Premium` 하나, 데이터베이스 뿌리(Mac의 MAC_DB_ROOT·Windows의 USA_DB 폴더 이름)는 없는 곳을 가리킴."""
+    from yesoncheck import harmony_apps, harmony_scene
+
+    fake = harmony_apps.HarmonyApp(label="Harmony 24 Premium", version=(24,), edition="Premium",
+                                   path="/Applications/Harmony 24 Premium.app", dbu="/Applications/Harmony 24 Premium.app/dbu")
+    harmony_apps.find_harmony_apps = lambda platform=None, roots=None: [fake]
+    harmony_scene.MAC_DB_ROOT = "/yc_manual_no_database"
+    harmony_scene.DB_FOLDER_NAME = "yc_manual_no_database"
+
+
+def pin_harmony_scene():
+    """합성 영상(/tmp/MyShow 아래)을 경로 규칙에 맞는 씬으로 보게 함 — 우클릭 메뉴가 `하모니로 씬 열기 ▸`(하모니 버전 하위 메뉴)로 찍히게
+    (진짜 데이터베이스·작품 이름 없음; 합성 영상은 `<job>/scene-<씬>/frames/` 모양이 아니라서)."""
+    from yesoncheck import harmony_scene
+
+    original = harmony_scene.scene_from_path
+
+    def scene_from_path(path):
+        return harmony_scene.SceneRef("EP101", "SC001") if path.startswith(MEDIA_LINK + "/") else original(path)
+
+    harmony_scene.scene_from_path = scene_from_path
 
 
 def own_link(path):
