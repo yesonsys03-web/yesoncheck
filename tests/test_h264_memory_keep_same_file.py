@@ -465,6 +465,33 @@ def test_start_failure_after_take_closes_the_taken_store(numbered_h264, caps, ca
     assert fresh.memory_cache is None and REGISTRY.live() == 0
 
 
+def test_park_closes_the_store_when_filler_stop_fails(numbered_h264, caps, capture_cache):
+    """맡기다 채움기 stop이 예외면 맡기지 못함 — 그 예외 길이 같은 stop을 다시 불러 또 예외여도 보관은 닫히고(장부에서 빠짐·자리 빔) 예외는
+    그대로 올라옴. 옛 코드는 다시 부른 stop의 예외에 store.close()를 건너뛰어 보관이 열린 채 어디에도 없었음(끝 검토 F2)."""
+    from yesoncheck import native_store_handover
+
+    old = caps(numbered_h264)
+    old.start_memory_cache()
+    store, filler = old.memory_cache, old.memory_filler
+    read_forward(old, 6)
+    new = caps(numbered_h264)
+    calls = []
+
+    def broken_stop():
+        calls.append(1)
+        raise RuntimeError("채움기를 멈추지 못함")
+    filler.stop = broken_stop  # 이 채움기만 (인스턴스 속성 — 아래에서 지워 진짜 stop으로 되돌림)
+    try:
+        with pytest.raises(RuntimeError, match="채움기를 멈추지 못함"):
+            old.park_memory_cache(new)
+        assert len(calls) == 2  # 맡기는 길에서 한 번 + 예외 길에서 다시 한 번 — 둘 다 예외
+        assert store.closed and old.memory_cache is None
+        assert native_store_handover.SLOT.parked() == [] and REGISTRY.live() == 0
+    finally:
+        del filler.stop
+        filler.stop()  # 진짜 stop으로 채움 스레드를 끝냄
+
+
 def test_store_guard_stopped_after_parking_is_not_taken_over(numbered_h264, caps, capture_cache):
     """맡긴 뒤 안전장치가 선 보관(옛 채움기의 마지막 감시 등)은 넘겨받지 않음 — 닫고 새 보관을 만듦(안전장치에 걸리지 않은 새 보관 — 지금처럼
     새로 채움). (고침 1차 — 넷째)"""

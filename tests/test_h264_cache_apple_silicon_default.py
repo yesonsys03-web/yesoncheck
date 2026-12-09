@@ -94,6 +94,44 @@ def test_real_sysctl_reports_missing_key_as_none():
     assert _sysctl_int("hw.ncpu") > 0
 
 
+# ---------------------------------------------------------------- libSystem은 절대 경로로 (빌드한 앱에서도 이름 찾기 없이)
+
+def refuse_name_lookup(monkeypatch):
+    """ctypes.util.find_library를 부르면 실패하게 — 빌드한 앱(PyInstaller)에서 이름 찾기가 실패하는 경우를 흉내. 한 번만 묶은 라이브러리도
+    잊게 함(시험 뒤 되돌림)."""
+    import ctypes.util
+
+    def refuse(name):
+        raise AssertionError(f"ctypes.util.find_library({name!r})를 부름 — libSystem은 절대 경로로 열어야 함")
+    monkeypatch.setattr(ctypes.util, "find_library", refuse)
+    monkeypatch.setattr(mac_h264_cache, "_libc_cache", None)
+
+
+def test_libsystem_is_opened_by_absolute_path(monkeypatch):
+    """sysctlbyname을 묶는 라이브러리는 이름 찾기 없이 절대 경로 /usr/lib/libSystem.B.dylib로 엶 — 빌드한 앱에서 이름 찾기가 실패하면 판정
+    실패 → Apple Silicon Mac도 기본 20%로 남음(이 기본값의 쓸모가 사라짐). 가짜 CDLL로 받은 경로만 봄 — 세 플랫폼."""
+    import ctypes
+    from types import SimpleNamespace
+
+    refuse_name_lookup(monkeypatch)
+    opened = []
+
+    def fake_cdll(path, use_errno=False):
+        opened.append((path, use_errno))
+        return SimpleNamespace(sysctlbyname=SimpleNamespace())
+    monkeypatch.setattr(ctypes, "CDLL", fake_cdll)
+    mac_h264_cache._libc()
+    assert opened == [("/usr/lib/libSystem.B.dylib", True)]
+
+
+@mac_only
+def test_real_libsystem_opens_without_name_lookup(monkeypatch):
+    """진짜 libSystem을 절대 경로로 — 이름 찾기를 막아도 sysctl을 읽음(macOS 11부터 디스크에 그 파일이 없어도 dyld 공유 캐시에서 열림)."""
+    refuse_name_lookup(monkeypatch)
+    assert mac_h264_cache.read_sysctl_int("hw.ncpu") > 0
+    assert mac_h264_cache.read_sysctl_int("hw.yesoncheck_no_such_key") is None
+
+
 # ---------------------------------------------------------------- 시작 기록 줄
 
 @pytest.mark.parametrize("answers, line", [
@@ -129,6 +167,26 @@ def test_saved_value_wins_on_apple_silicon(h264_cache_auto, monkeypatch, capsys,
     write_prefs(text)
     app.load_h264_cache()
     assert mac_h264_cache.effective() == expected
+
+
+def test_saved_value_does_not_probe_the_hardware(h264_cache_auto, monkeypatch, capsys):
+    """저장한 값이 있으면 판정하지 않음 — 판정이 실패하는 Mac에서 쓸데없는 '판정 실패' 기록·트레이스백이 찍히지 않게. 키가 없으면 판정하는
+    것은 위 test_default_follows_hardware."""
+    monkeypatch.setattr(sys, "platform", "darwin")
+    asked = []
+
+    def probe(name):
+        asked.append(name)
+        raise OSError(13, "Permission denied")
+    monkeypatch.setattr(mac_h264_cache, "_sysctl_int", probe)
+    mac_h264_cache.forget_hardware_default()
+    write_prefs('{"h264_memory_cache": 30}')
+    assert mac_h264_cache.read_percent() == 30
+    app.load_h264_cache()
+    assert mac_h264_cache.effective() == (30, "prefs.json")
+    assert asked == []
+    captured = capsys.readouterr()
+    assert "판정 실패" not in captured.out and "Traceback" not in captured.err
 
 
 def test_env_var_wins_on_apple_silicon(monkeypatch, capsys):

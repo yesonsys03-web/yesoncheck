@@ -9,10 +9,12 @@ active()는 macOS이고 effective 비율이 0보다 클 때.
 기본값(키가 없을 때)은 하드웨어를 따름: Intel Mac은 DEFAULT_PERCENT(20), Apple Silicon Mac은 0(끔) — 사용자 실측(2026-12-09, M1 Mac mini 16GB):
 메모리에 올리지 않아도 4K H.264 드래그가 충분히 좋음. 판정은 sysctlbyname — hw.optional.arm64가 1이거나 sysctl.proc_translated가 1이면 Apple Silicon
 (Intel 빌드를 Rosetta로 돌려도 둘 다 1, platform.machine()은 그때 x86_64), Intel Mac에는 두 이름이 없음(ENOENT = 그 키는 0). 판정 실패는 기록(트레이스백 + 한 줄) 뒤 기존 기본값 20% —
-실패를 Apple Silicon으로 치지 않음. 저장한 값·환경 변수는 그대로 기본값을 이김.
+실패를 Apple Silicon으로 치지 않음. 저장한 값·환경 변수는 그대로 기본값을 이김(저장한 값이 있으면 read_percent는 판정하지 않음).
+sysctlbyname은 libSystem을 절대 경로 LIBSYSTEM로 열어 묶음 — 이름 찾기(ctypes.util.find_library)는 빌드한 앱(PyInstaller)에서 실패할 수 있고
+그러면 판정 실패 → Apple Silicon Mac도 20%로 남음(mac_app_events의 libobjc처럼 절대 경로; macOS 11부터 디스크에 파일이 없어도 dyld 공유
+캐시에서 열림). 빌드한 앱에서 실제로 열리는지는 실행 시험(smoke_test)의 '4K H.264 메모리 칩 판정' 단계가 봄.
 """
 import ctypes
-import ctypes.util
 import errno
 import math
 import os
@@ -32,6 +34,7 @@ SOURCE_DEFAULT = "기본값"
 SOURCE_DEFAULT_APPLE_SILICON = "기본값 — Apple Silicon"
 ARM64_SYSCTL = "hw.optional.arm64"
 TRANSLATED_SYSCTL = "sysctl.proc_translated"
+LIBSYSTEM = "/usr/lib/libSystem.B.dylib"  # sysctlbyname이 든 라이브러리 — 절대 경로로 (모듈 설명)
 SOURCE_READ_FAILED = "prefs.json 읽기 실패 — 이 세션은 끔"
 ENV_SOURCE_PREFIX = "환경 변수"
 SETTINGS_TITLE = "4K H.264 메모리 설정"  # 시작 때 읽기 실패·메뉴의 저장 실패 알림 창 제목
@@ -51,10 +54,10 @@ _libc_cache = None
 
 
 def _libc():
-    """libc의 sysctlbyname을 인자형·반환형과 함께 한 번만 묶음."""
+    """libSystem(LIBSYSTEM — 절대 경로, 이름 찾기 없음)의 sysctlbyname을 인자형·반환형과 함께 한 번만 묶음. 열지 못하면 OSError 그대로."""
     global _libc_cache
     if _libc_cache is None:
-        libc = ctypes.CDLL(ctypes.util.find_library("c"), use_errno=True)
+        libc = ctypes.CDLL(LIBSYSTEM, use_errno=True)
         libc.sysctlbyname.argtypes = [ctypes.c_char_p, ctypes.c_void_p, ctypes.POINTER(ctypes.c_size_t), ctypes.c_void_p, ctypes.c_size_t]
         libc.sysctlbyname.restype = ctypes.c_int
         _libc_cache = libc
@@ -74,7 +77,7 @@ def read_sysctl_int(name):
     return value.value
 
 
-_sysctl_int = read_sysctl_int  # 시험이 이 이름을 바꿔치기함 (_detect_default가 이 이름으로 부름)
+_sysctl_int = read_sysctl_int  # 시험이 이 이름을 바꿔치기함 (is_apple_silicon이 이 이름으로 부름)
 _hardware_default = None  # (비율, 출처) — 한 프로세스에서 한 번만 판정(실패 기록도 한 번)
 
 
@@ -84,11 +87,18 @@ def forget_hardware_default():
     _hardware_default = None
 
 
+def is_apple_silicon():
+    """이 Mac의 칩이 Apple Silicon인가 — hw.optional.arm64가 1이거나 sysctl.proc_translated가 1(Rosetta 아래의 Intel 빌드)이면 True, 두 이름이
+    없으면(Intel Mac) False. 판정 실패(라이브러리를 열지 못함·sysctl 오류)는 예외 그대로 — 기본값(_detect_default)은 기록 뒤 20%, 실행 시험은
+    실패로 적음. macOS 전용(부르는 쪽이 확인)."""
+    return _sysctl_int(ARM64_SYSCTL) == 1 or _sysctl_int(TRANSLATED_SYSCTL) == 1
+
+
 def _detect_default():
     if sys.platform != "darwin":
         return (DEFAULT_PERCENT, SOURCE_DEFAULT)
     try:
-        arm64 = _sysctl_int(ARM64_SYSCTL) == 1 or _sysctl_int(TRANSLATED_SYSCTL) == 1
+        arm64 = is_apple_silicon()
     except Exception as exc:
         traceback.print_exc()
         print(f"{LOG_PREFIX} Apple Silicon 판정 실패 — 기본값 {DEFAULT_PERCENT}% 그대로: {type(exc).__name__}: {exc}", flush=True)
@@ -141,8 +151,10 @@ def _check_percent(value):
 
 
 def read_percent(path=None):
-    """저장된 비율 (키가 없으면 이 Mac의 기본값 default_percent()). PERCENTS 안의 정수(불리언 아님)가 아니면 ValueError, 깨진 파일은 UserFileError 그대로."""
-    value = mac_prefs.read_prefs(path or mac_prefs.prefs_path()).get(PREF_KEY, default_percent())
+    """저장된 비율 (키가 없을 때만 이 Mac의 기본값 default_percent() — 키가 있으면 판정하지 않음). PERCENTS 안의 정수(불리언 아님)가 아니면
+    ValueError, 깨진 파일은 UserFileError 그대로."""
+    prefs = mac_prefs.read_prefs(path or mac_prefs.prefs_path())
+    value = prefs[PREF_KEY] if PREF_KEY in prefs else default_percent()
     if isinstance(value, bool) or not isinstance(value, int) or value not in PERCENTS:
         raise ValueError(f"{PREF_KEY}는 {PERCENTS} 중 하나의 정수여야 합니다: {value!r}")
     return value

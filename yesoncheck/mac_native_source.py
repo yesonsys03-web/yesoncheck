@@ -1087,7 +1087,7 @@ class NativeVTCapture:
             finalizer.detach()
             filler.stop()
             return native_store_handover.SLOT.park(key, store, filler.thread)
-        except BaseException:  # 맡기지 못함 — 쥔 채 남기지 않고 지금처럼 닫은 뒤 예외는 그대로
+        except BaseException:  # 맡기지 못함 — 쥔 채 남기지 않고 지금처럼 닫은 뒤 예외는 그대로 (다시 부른 stop이 또 예외여도 닫음)
             _close_memory_cache(filler, store)
             raise
 
@@ -1462,10 +1462,14 @@ class NativeVTCapture:
 
 
 def _close_memory_cache(filler, store):
-    """보관의 끝 길 (stop_memory_cache·GC — weakref.finalize가 부름): 채움기 stop(기다리지 않음) → store.close. 캡처를 쥐지 않음
-    (모듈 함수 — 인자는 채움기·보관뿐). 보관이 쥔 프레임은 store.close가 _dispose_frames에 넘김(부른 스레드에서 놓지 않음)."""
-    filler.stop()
-    store.close()
+    """보관의 끝 길 (stop_memory_cache·GC — weakref.finalize가 부름, park_memory_cache의 예외 길도): 채움기 stop(기다리지 않음) → store.close.
+    stop이 예외여도 보관은 닫고(finally — wired 메모리를 쥔 채 남기지 않음) 그 예외는 그대로 올림: park_memory_cache의 예외 길은 맡기다
+    실패한 같은 stop을 다시 부르므로, 그것이 또 예외면 예전에는 close를 건너뛰어 보관이 캡처에도 맡김 자리에도 없이 열린 채 남았음.
+    캡처를 쥐지 않음(모듈 함수 — 인자는 채움기·보관뿐). 보관이 쥔 프레임은 store.close가 _dispose_frames에 넘김(부른 스레드에서 놓지 않음)."""
+    try:
+        filler.stop()
+    finally:
+        store.close()
 
 
 def _interpreter_ending():

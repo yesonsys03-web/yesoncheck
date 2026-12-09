@@ -224,6 +224,41 @@ def test_release_failure_after_park_still_schedules_the_close(qapp):
         native_store_handover.SLOT.close_all("시험 끝")
 
 
+def test_close_memory_cache_closes_the_store_even_when_filler_stop_fails():
+    """보관의 끝 길(mac_native_source._close_memory_cache — stop_memory_cache·GC, 그리고 park_memory_cache의 예외 길)은 채움기 stop이 예외여도
+    보관을 닫음(장부에서 빠짐 — wired 메모리를 쥔 채 남기지 않음), 예외는 그대로 올라옴. 진짜 캡처의 맡기기 길은
+    tests/test_h264_memory_keep_same_file.py의 test_park_closes_the_store_when_filler_stop_fails."""
+    from yesoncheck import mac_native_source
+
+    store = live_store(frames=3)
+
+    class BrokenFiller:
+        def stop(self):
+            raise RuntimeError("채움기를 멈추지 못함")
+
+    with pytest.raises(RuntimeError, match="채움기를 멈추지 못함"):
+        mac_native_source._close_memory_cache(BrokenFiller(), store)
+    assert store.closed and len(store) == 0 and REGISTRY.live() == 0
+
+
+LEFT_BEHIND = {}  # 아래 두 시험의 짝 — 앞 시험이 남긴 보관
+
+
+def test_conftest_closes_parked_store_left_by_a_test_1_leave_one():
+    """(conftest 보험의 앞 절반 — 바로 다음 시험과 짝) 맡김을 닫지 않은 채 끝냄. tests/conftest.py의 autouse가 시험 끝에 맡김 자리를
+    비워야 다음 시험이 이것을 '이어받음'으로 받지 않음."""
+    store = live_store("left.mp4")
+    native_store_handover.SLOT.park(key("/v/left.mp4"), store)
+    LEFT_BEHIND["store"] = store
+
+
+def test_conftest_closes_parked_store_left_by_a_test_2_it_is_gone():
+    """(뒤 절반) 앞 시험이 남긴 맡김이 자리에 없고 그 보관은 닫혔음. 이 시험만 따로 돌리면 앞 절반이 없어 자리가 비었는지만 봄."""
+    assert native_store_handover.SLOT.parked() == []
+    store = LEFT_BEHIND.pop("store", None)
+    assert store is None or store.closed
+
+
 def test_module_is_in_source_imports():
     """새 모듈이 소스 import 모음에 있어(mac_native_source·player_h264_cache가 부름) 빌드 앱에 빠지면 대조에서 잡힘."""
     assert "yesoncheck.native_store_handover" in cfi.source_imports()

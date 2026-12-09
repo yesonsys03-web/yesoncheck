@@ -204,11 +204,25 @@ def default_basis_matches(convert=None):
     return _basis_matches("기본 색 기준", mac_colorsync.default_basis, expected_default_srgb, convert)
 
 
+def h264_memory_chip_probe():
+    """(Mac) 4K H.264 메모리의 기본값을 가르는 칩 판정(mac_h264_cache.is_apple_silicon — libSystem을 절대 경로로 열어 sysctlbyname)을 실제로 →
+    기록할 내용. 빌드한 앱 안이 이 판정이 뜻을 갖는 자리: 앱 안에서는 판정 실패가 기록 한 줄 + 기본 20%뿐이라(Apple Silicon Mac이 말없이 20%로
+    남음) 여기서 크게 드러나게 — 라이브러리를 열지 못하거나 sysctl이 실패하면 그 예외 그대로. 값은 기계마다 달라(arm64 러너 True·Intel 러너
+    False) 단언하지 않고 적음(platform.machine()과 함께 — Rosetta 아래면 x86_64인데 True)."""
+    import platform as platform_mod
+
+    from yesoncheck import mac_h264_cache
+
+    apple_silicon = mac_h264_cache.is_apple_silicon()
+    assert isinstance(apple_silicon, bool), repr(apple_silicon)
+    return {"apple_silicon": apple_silicon, "machine": platform_mod.machine()}
+
+
 def platform_steps(platform=None):
     """이 플랫폼에만 있는 실행 시험 단계 [(이름, 함수)] — Mac만(다른 플랫폼은 빈 목록)."""
     if (platform or sys.platform) == "darwin":
         return [("H.264 디코더 미리 깨우기", decoder_warmup), ("HDR 색 기준", hdr_basis_matches),
-                ("기본 색 기준", default_basis_matches)]
+                ("기본 색 기준", default_basis_matches), ("4K H.264 메모리 칩 판정", h264_memory_chip_probe)]
     return []
 
 
