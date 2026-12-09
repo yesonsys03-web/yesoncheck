@@ -503,7 +503,7 @@ PAGES = (
                  "When you go to another app and come back, the list is read again automatically.",
              )),
              ("h", "Right-click menu", "menu"),
-             ("fig", "mov_menu", "The menu shown when you select videos and right-click", ()),
+             ("fig", "mov_menu", "The menu shown when you select a video and right-click", ()),
              ("table", None, (
                  ("{{side_menu.open_a}} · {{side_menu.open_b}}", "Opens that video in A or B."),
                  ("{{side_menu.merge}}",
@@ -657,7 +657,7 @@ PAGES = (
                  "OCR / cut detection, playing the selected videos in a row and the slider preview cannot be used with sequences.",
              )),
              ("h", "Right-click menu", "menu"),
-             ("fig", "seq_menu", "The menu shown when you select sequences and right-click", ()),
+             ("fig", "seq_menu", "The menu shown when you select a sequence and right-click", ()),
              ("table", None, (
                  ("{{side_menu.seq.open_a}} · {{side_menu.seq.open_b}}", "Opens that sequence in A or B."),
                  ("{{side_menu.seq.export}}", "Creates a mov file for each selected sequence (see below)."),
@@ -665,6 +665,7 @@ PAGES = (
                  ("{{side_menu.seq.info}}", "Shows information about that sequence."),
                  ("{{open_with.menu}} ▸",
                   "Passes the first frame file to a registered app. → [[sidebar/openwith|Opening with another app]]"),
+                 ("{{harmony.menu}} ▸", "Opens the Harmony scene of the selected sequence. → [[sidebar/harmony|Opening the scene in Harmony]]"),
              )),
              ("h", "Making MOV files from selected sequences", "export"),
              ("steps", (

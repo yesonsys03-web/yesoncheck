@@ -583,6 +583,7 @@ PAGES = (
                  ("{{side_menu.seq.thumbnails}}", "고른 시퀀스의 썸네일을 다시 만듭니다."),
                  ("{{side_menu.seq.info}}", "그 시퀀스의 정보를 보입니다."),
                  ("{{open_with.menu}} ▸", "등록한 앱에 첫 프레임 파일을 넘깁니다. → [[sidebar/openwith|다른 앱으로 열기]]"),
+                 ("{{harmony.menu}} ▸", "고른 시퀀스의 하모니 씬을 하모니로 엽니다. → [[sidebar/harmony|하모니로 씬 열기]]"),
              )),
              ("h", "선택한 시퀀스로 MOV 만들기", "export"),
              ("steps", (
