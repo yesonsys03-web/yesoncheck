@@ -5,6 +5,7 @@ ColorSync가 실행 파일이 링크된 SDK 판에 따라 다르게 해석해 �
 표준 꼴인지(머리·태그 표·4바이트 맞춤·D50으로 옮긴 709 colorant·감마 2.4)만 본다 — 변환 값은 tests/test_hdr_basis_sdk.py.
 """
 
+import hashlib
 import struct
 import subprocess
 import sys
@@ -169,3 +170,38 @@ def test_closed_form_with_toe():
 def test_bad_toe_is_rejected(gamma, slope):
     with pytest.raises(ValueError):
         icc_profile.matrix_trc_profile("x", icc_profile.BT709_PRIMARIES_XY, icc_profile.D65_XY, gamma, linear_toe_slope=slope)
+
+
+def toe_make():
+    return icc_profile.matrix_trc_profile("Rec. 709 toe", icc_profile.BT709_PRIMARIES_XY, icc_profile.D65_XY, 502 / 256, linear_toe_slope=16)
+
+
+@pytest.mark.parametrize("signature, text", [(b"desc", "Rec. 709 gamma 2.4"), (b"cprt", icc_profile.COPYRIGHT)])
+def test_text_tags_are_single_record_mluc_en_us(signature, text):
+    """desc·cprt의 mluc 꼴(ICC.1 v4): 'mluc' + 예약 4 + 레코드 수 1 + 레코드 크기 12 + 언어 'en'·나라 'US'·글 길이·글 자리(= 태그 시작에서 28) + UTF-16BE 글.
+    값은 여기서 직접 적은 것 — 제품 함수(_mluc)를 다시 부르지 않음. 깨지는 변경: 레코드 크기·글 자리·길이가 어긋남(읽는 쪽이 글을 못 찾음)."""
+    data = make()
+    offset, size = tags(data)[signature]
+    body = data[offset:offset + size]
+    encoded = text.encode("utf-16-be")
+    assert body[0:4] == b"mluc" and body[4:8] == bytes(4)
+    count, record_size = struct.unpack(">II", body[8:16])
+    assert (count, record_size) == (1, 12)
+    assert body[16:18] == b"en" and body[18:20] == b"US"
+    length, text_at = struct.unpack(">II", body[20:28])
+    assert text_at == 16 + 12 * count == 28
+    assert length == len(encoded)
+    assert size == text_at + length  # 태그 크기 = 글 끝 (맞춤 바이트는 크기에 안 셈)
+    assert body[text_at:text_at + length].decode("utf-16-be") == text
+
+
+@pytest.mark.parametrize("build", [make, toe_make], ids=["pure_gamma", "linear_toe"])
+def test_profile_id_is_the_icc_md5(build):
+    """프로파일 ID(머리 84~99바이트) = ICC.1의 MD5: 프로파일 플래그(44~47)·렌더링 의도(64~67)·프로파일 ID(84~99)를 0으로 둔 전체 바이트의 MD5.
+    시험 안에서 따로 계산(제품 코드의 해시 줄을 다시 부르지 않음). 깨지는 변경: 해시를 다른 범위로 하거나 ID를 넣지 않음 — 읽는 쪽이 같은 프로파일로 알아보지 못함."""
+    data = bytearray(build())
+    assert bytes(data[84:100]) != bytes(16)
+    stored = bytes(data[84:100])
+    for start, end in ((44, 48), (64, 68), (84, 100)):
+        data[start:end] = bytes(end - start)
+    assert hashlib.md5(bytes(data)).digest() == stored

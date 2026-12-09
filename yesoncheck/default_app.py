@@ -101,7 +101,7 @@ class DefaultAppError(Exception):
 
 
 # ---- 설정 파일 (prefs.json) ----
-# 경로(prefs_path)·읽기(read_prefs)·한 키 고치기는 mac_prefs — 재생 디코더 설정과 함께 씀.
+# 경로(prefs_path)·읽기(read_prefs)·한 키 고치기는 mac_prefs — 색·빠른 탐색·4K H.264 메모리·다른 앱으로 열기 등 다른 키와 함께 씀.
 
 
 def record_asked() -> None:
