@@ -31,7 +31,7 @@ def set_hardware(monkeypatch, answers):
 
 
 APPLE_SILICON = {"hw.optional.arm64": 1}
-ROSETTA = {"hw.optional.arm64": 1, "sysctl.proc_translated": 1}  # Intel 빌드를 M1에서 — platform.machine()은 x86_64
+ROSETTA = {"sysctl.proc_translated": 1}  # Intel 빌드를 M1에서 — 코드가 proc_translated도 읽는지 보려고 arm64 키는 비워 둠(platform.machine()은 x86_64)
 INTEL = {}  # hw.optional.arm64 없음 (ENOENT)
 FAILS = {"hw.optional.arm64": OSError(13, "Permission denied")}
 
@@ -184,3 +184,27 @@ def test_menu_default_suffix_stays_on_default_when_saved_value_differs(make_play
     player = make_player()
     assert default_marked(player) == [0]
     assert [p for p, a in player.h264_cache_actions.items() if a.isChecked()] == [30]
+
+
+# ---------------------------------------------------------------- 진짜 하드웨어 (Apple Silicon CI 러너가 증거)
+
+@mac_only
+def test_real_hardware_probe_matches_this_machine(monkeypatch, capsys):
+    """conftest의 Intel 고정을 이 시험만 풀고 진짜 sysctl로 판정 — arm64 CI 러너에서는 Apple Silicon 갈래의 진짜 증거, Intel Mac에서는 Intel 갈래.
+    읽은 값은 CI 기록에 찍음(-s 없이도 실패 때 보임)."""
+    monkeypatch.setattr(sys, "platform", "darwin")
+    monkeypatch.setattr(mac_h264_cache, "_sysctl_int", mac_h264_cache.read_sysctl_int)
+    mac_h264_cache.forget_hardware_default()
+    machine = platform.machine()
+    arm64_key = mac_h264_cache.read_sysctl_int("hw.optional.arm64")
+    translated = mac_h264_cache.read_sysctl_int("sysctl.proc_translated")
+    default = (mac_h264_cache.default_percent(), mac_h264_cache.default_source())
+    print(f"[실제 하드웨어] platform.machine()={machine} hw.optional.arm64={arm64_key} sysctl.proc_translated={translated} 기본값={default}")
+    if machine == "arm64":
+        assert arm64_key == 1
+        assert default == (0, "기본값 — Apple Silicon")
+    elif translated == 1:  # Rosetta 아래의 x86_64 — 실제 칩은 Apple Silicon
+        assert default == (0, "기본값 — Apple Silicon")
+    else:
+        assert machine == "x86_64" and not arm64_key
+        assert default == (20, "기본값")
