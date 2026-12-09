@@ -1210,6 +1210,14 @@ UI를 건드린 변경은 소스 실행(`./run_app.sh`)으로 눈으로도 확�
 
 ## 최근 변경 사항
 
+### 2026-12-09 (시험 — 시간에 기대던 시험 흔들림 고치기, 제품 코드 무변경)
+
+- 12-08~09 CI(Mac Intel·Apple Silicon·Windows)와 이 Mac 전체 실행에서, 그 시험을 바꾸지 않은 PR들에서 흔들린 시험 일곱을 실패 기록부터 읽어 원인을 가름. 사용자 결정 '시험 흔들림만 고치기'(Apple Silicon 러너의 동시 VideoToolbox 열기 -11821은 실제 M1에서 보일 때까지 둠). 진짜 시계·sleep·'몇 초 안에'를 결정적인 차례로 바꿈 — 기준을 느슨하게 하거나 시간 한도만 늘리지 않음, 고친 시험마다 깨지는 변경을 넣은 사본에서 여전히 실패함을 봄.
+- 고친 것: `test_native_cache_filler::test_file_change_seen_while_filling_stops_the_fill`(Windows monotonic 약 16ms 단위 → 가짜 시계, `HOLD_CHECK_S`의 1.5배씩 옮겨 제품 비교 `<`/`<=`에 묶이지 않게)·`test_player_hover_thumbs::test_arrow_stepping_counts_as_busy`(qWait 안에 틱이 돌았기를 바라던 것 → 가짜 시계 + 진짜 틱 수)·`test_sidebar_seq_tab::test_up_down_on_the_seq_list_open_the_sequence`(고정 60ms → 미룬 열기가 돈 뒤)·`test_mac_sound_player::test_short_item_threshold_scales_with_its_length`(진짜 옮기기가 정확한 자리에 닿기를 10초 기다리던 것 → 재생 머리 대역)·GIL 시험 둘(아래)·`test_pyobjc_prefetch::test_two_threads_opening_native_captures_at_once_never_race`(아래).
+- **GIL 시험 둘**(`test_movie_pipe_transport`): 이 Mac 전체 실행에서 흔들린 까닭은 GIL이 아니라 기계가 바쁠 때 공급자(ffmpeg)가 굶은 것(GIL을 놓은 창도 0.1~0.3장). 기제는 새 `test_reader_gets_whole_frames_while_main_thread_holds_gil`이 시간이 아니라 '메인이 GIL을 쥔 채 50ms씩 잠드는 틈의 수'(200번 안에 4K 두 장 — 64KB씩 읽는 전송은 한 장에 약 380틈)로 모든 플랫폼에서 결정적으로 보고, 옛 처리량 하한(`test_reader_keeps_up_while_main_thread_holds_gil` — GIL을 쥔 창 평균 ≥ 0.5장 = 10fps)은 옛 본문 그대로 **Windows에서만** 돎(`movie_pipe_source.SOCKET_BUFFER_BYTES` 주석이 Windows TCP 32K+32K 처리량을 이 시험에 맡김; POSIX socketpair 처리량은 자동 시험이 더는 보지 않음 — 2026-10-29 실측 값).
+- **동시 열기 시험의 -11821**: 경합의 증거(이름 찾기 오류·AttributeError·KeyError·멈춤)는 그대로 실패, 실패 사유가 정확히 AVFoundation -11821(Cannot Decode)뿐인 회차만 따로 세어 크게 출력하고, 그런 회차가 20번 중 절반을 넘으면 실패(미룬 문제가 잦아지면 드러나게).
+- **손대지 않은 것**: `test_mac_sound_player::test_app_loop_playback_keeps_the_sound_going`(Apple Silicon CI 한 번 — 반복 재생의 끝 멈춤 복구 직후 1초 넘게 소리 위치가 0.018초에 머묾). 시험 시간 탓이 아니라 시험이 잡으려는 증상 그 자체로 보여(검토 — 멈춤 감지 `_check_stall`은 속도 0만 봐 '속도 1인데 시간이 안 가는' 기다림을 못 봄; 가상 머신 소리 장치일 수도) 고치지 않음. 이 Mac에서 재현 못 함. 사용자 결정 '나중에 따로' — 실제 M1에서 반복 재생 중 소리가 끊기는지 듣고 정함.
+
 ### 2026-12-09 (Mac — 4K H.264 메모리: 같은 파일을 다시 열면 올려 둔 프레임을 넘겨받음)
 
 - 사용자 보고("사이드바 리스트에서 같은 파일을 클릭할 때마다 메모리로 다시 올리고 있어")의 원인: 사이드바 클릭 → `open_file` → 새 `NativeVTCapture` → 옛 캡처 `release()` → `stop_memory_cache()`가 보관을 닫아 프레임을 버림 → 새 캡처가 첫 그림 뒤 빈 보관을 새로 만들어 처음부터 채움(2.4.0의 '다른 파일로 넘기면 비움'이 같은 파일을 다시 여는 경우를 따로 다루지 않았음). 사용자 결정 '다시 열되 메모리는 넘겨받기' — 다시 여는 일(처음 프레임·주석 다시 읽기·소리)은 그대로, 바뀌는 것은 보관의 수명뿐. 새 모듈 `native_store_handover`(열쇠·맡김 자리), 바뀐 모듈 `mac_native_source`(`memory_handover_key`·`park_memory_cache`·`start_memory_cache`의 넘겨받기)·`native_cache_filler`(`after`)·`player_h264_cache`(`_h264_cache_release_replaced`·`_h264_cache_drop_parked`·`_h264_cache_close_parked`)·`player_playback`(`open_file`의 옛 캡처를 놓는 두 줄)·`player_base`(창 닫기 한 줄) — 위 '주요 파일'.
