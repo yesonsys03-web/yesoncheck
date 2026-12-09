@@ -1071,14 +1071,13 @@ def run_shot(args):
 
 def isolate_harmony():
     """하모니 줄이 기계마다 달라지지 않게, 또 이 기계의 진짜 하모니 데이터베이스를 읽지 않게 (tests/conftest.py의 막이 이 자식 프로세스에는 없음):
-    깔린 하모니는 가짜 `Harmony 24 Premium` 하나, 데이터베이스 뿌리(Mac의 MAC_DB_ROOT·Windows의 USA_DB 폴더 이름)는 없는 곳을 가리킴."""
-    from yesoncheck import harmony_apps, harmony_scene
+    ci/screenshot_check.py의 장면 자식과 같은 막기(sc.isolate_harmony) — 깔린 하모니는 가짜 `Harmony 24 Premium` 하나(메뉴 그림에 하위
+    메뉴가 보이게), 데이터베이스 뿌리는 없는 곳."""
+    from yesoncheck import harmony_apps
 
     fake = harmony_apps.HarmonyApp(label="Harmony 24 Premium", version=(24,), edition="Premium",
                                    path="/Applications/Harmony 24 Premium.app", dbu="/Applications/Harmony 24 Premium.app/dbu")
-    harmony_apps.find_harmony_apps = lambda platform=None, roots=None: [fake]
-    harmony_scene.MAC_DB_ROOT = "/yc_manual_no_database"
-    harmony_scene.DB_FOLDER_NAME = "yc_manual_no_database"
+    sc.isolate_harmony([fake])
 
 
 def pin_harmony_scene():

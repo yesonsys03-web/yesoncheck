@@ -12,6 +12,7 @@ import os
 import shutil
 import subprocess
 import sys
+from types import SimpleNamespace
 
 import pytest
 from PyQt5 import sip
@@ -440,3 +441,73 @@ def test_isolated_environment_check_takes_the_expected_language(tool, tmp_path, 
         tool.check_isolated_environment(work)  # 기본은 ko
     monkeypatch.setenv("YESONCHECK_LANGUAGE", "ko")
     tool.check_isolated_environment(work)
+
+
+# ---------------------------------------------------------------- 장면 자식의 하모니 막기 (끝 검토 I1)
+
+
+def test_scene_child_blocks_this_machines_harmony_before_building_the_scene(tool, tmp_path, monkeypatch):
+    """장면 자식에는 tests/conftest.py의 막이 없음 — 목록에 넣은 합성 영상(썸네일 모드 장면)은 하모니 이름 찾기 대상이라, 막지 않으면
+    이 기계에 깔린 하모니를 찾고 1초 뒤 진짜 하모니 데이터베이스를 훑음. run_scene이 장면을 만들기 전에 막는지 — 프로세스를 띄우지
+    않고 이 프로세스에서 run_scene을 부르되 QApplication·대화 상자 막기·장면은 대역, '이 기계에 하모니와 데이터베이스가 있는' 상태에서."""
+    from PyQt5 import QtWidgets
+
+    from yesoncheck import harmony_apps, harmony_scene
+
+    drive = tmp_path / "machine_drive"
+    (drive / harmony_scene.DB_FOLDER_NAME / "jobs").mkdir(parents=True)
+    machine_db = str(drive / harmony_scene.DB_FOLDER_NAME)
+    machine_app = harmony_apps.HarmonyApp("Harmony 99 Premium", (99,), "Premium", "/no/such/Harmony.app", "/no/such/dbu")
+    monkeypatch.setattr(harmony_apps, "find_harmony_apps", lambda platform=None, roots=None: [machine_app])
+    monkeypatch.setattr(harmony_scene, "MAC_DB_ROOT", machine_db)
+    monkeypatch.setattr(harmony_scene, "DB_FOLDER_NAME", harmony_scene.DB_FOLDER_NAME)  # 막기가 바꾼 값을 시험 뒤 되돌림
+    monkeypatch.setattr(harmony_scene.paths, "to_native", lambda mac_path: mac_path)  # 이 OS·마운트 맵에 기대지 않게
+
+    def visible():
+        apps = [harmony_apps.find_harmony_apps(platform) for platform in ("darwin", "win32")]
+        roots = []
+        for platform in ("darwin", "win32"):
+            try:
+                roots.append(harmony_scene.db_root(platform, drive_root=str(drive)))
+            except harmony_scene.HarmonyDbMissing:
+                roots.append(None)
+        return apps, roots
+
+    assert visible() == ([[machine_app], [machine_app]], [machine_db, machine_db])  # 막기 전: 이 기계의 것이 보임
+
+    class Built(Exception):
+        pass
+
+    seen = []
+
+    def build(ctx):
+        seen.append(visible())
+        raise Built  # 찍기·정리까지 가지 않음
+
+    work = str(tmp_path / "work")
+    home = os.path.join(work, "home")
+    os.makedirs(home)
+    for key, value in {"QT_QPA_PLATFORM": "offscreen", "HOME": home, "USERPROFILE": home, "YESONCHECK_LANGUAGE": "ko",
+                       "YESONCHECK_CONFIG_DIR": os.path.join(work, "share", ".yesoncheck"),
+                       "YESONCHECK_INSTANCES_DIR": os.path.join(work, "instances")}.items():
+        monkeypatch.setenv(key, value)
+    monkeypatch.setattr(sys, "path", list(sys.path))  # run_scene이 앞에 넣는 저장소 경로를 시험 뒤 되돌림
+    monkeypatch.setattr(QtWidgets, "QApplication", lambda argv: SimpleNamespace(setCursorFlashTime=lambda ms: None))
+    monkeypatch.setattr(tool, "install_dialog_guards", lambda: [])
+    monkeypatch.setattr(tool, "SCENES", {"probe": tool.Scene(build, (), "막기 확인")})
+    with pytest.raises(Built):
+        tool.run_scene(SimpleNamespace(work=work, root=ROOT, scene="probe", out=str(tmp_path / "out")))
+    assert seen == [([[], []], [None, None])]  # 장면을 만들 때: 깔린 하모니 없음, 데이터베이스 뿌리는 없는 곳 (Mac·Windows)
+
+
+def test_harmony_block_leaves_a_checkout_without_the_harmony_modules_alone(tool, monkeypatch):
+    """--root로 하모니 기능이 없는 옛 체크아웃을 찍을 때는 막을 것이 없음 — 모듈이 없다고 실패하지 않음."""
+    import importlib.util as util
+
+    from yesoncheck import harmony_apps, harmony_scene
+
+    real_find_spec = util.find_spec
+    monkeypatch.setattr(util, "find_spec", lambda name, *args: None if name.startswith("yesoncheck.harmony") else real_find_spec(name, *args))
+    before = (harmony_apps.find_harmony_apps, harmony_scene.MAC_DB_ROOT, harmony_scene.DB_FOLDER_NAME)
+    tool.isolate_harmony()
+    assert (harmony_apps.find_harmony_apps, harmony_scene.MAC_DB_ROOT, harmony_scene.DB_FOLDER_NAME) == before

@@ -428,6 +428,28 @@ def check_isolated_environment(work, language="ko"):
     require(os.path.expanduser("~") == expected["HOME"], f"~가 임시 홈이 아님: {os.path.expanduser('~')}")
 
 
+NO_HARMONY_DATABASE = "yc_isolated_no_harmony_database"  # 하모니 데이터베이스 뿌리 대신 가리키는 없는 곳 (Mac `/<이름>`, Windows `<드라이브>\<이름>`)
+
+
+def isolate_harmony(apps=()):
+    """이 기계에 깔린 하모니·하모니 데이터베이스를 자식 프로세스가 보지 않게 — tests/conftest.py의 막이 자식에는 없음: 목록에 넣은
+    합성 영상은 하모니 이름 찾기 대상이라 하모니가 있으면 1초 뒤 데이터베이스를 훑고, 메뉴의 하모니 줄은 기계마다 달라짐.
+    깔린 하모니는 apps(기본 없음 — 장면 그림이 기계마다 같게; 매뉴얼 그림 도구는 가짜 하나), 데이터베이스 뿌리(Mac의 MAC_DB_ROOT·
+    Windows의 USA_DB 폴더 이름)는 없는 곳. 두 모듈 모두 부를 때 모듈 값을 읽음. 하모니 기능이 없는 체크아웃(--root로 찍는 옛 커밋)이면
+    막을 것이 없음. 장면을 만들기 전에 부름 (run_scene, tools/make_manual_screenshots.py)."""
+    import importlib.util
+
+    if importlib.util.find_spec("yesoncheck.harmony_apps") is not None:
+        from yesoncheck import harmony_apps
+
+        harmony_apps.find_harmony_apps = lambda platform=None, roots=None: list(apps)
+    if importlib.util.find_spec("yesoncheck.harmony_scene") is not None:
+        from yesoncheck import harmony_scene
+
+        harmony_scene.MAC_DB_ROOT = "/" + NO_HARMONY_DATABASE
+        harmony_scene.DB_FOLDER_NAME = NO_HARMONY_DATABASE
+
+
 def install_dialog_guards():
     """진짜 대화 상자를 띄우지 않고 기록만 (tests/conftest.py의 dialogs 픽스처와 같은 방식). 기록 목록을 돌려줌."""
     from PyQt5.QtWidgets import QDialog, QFileDialog, QInputDialog, QMessageBox
@@ -515,6 +537,7 @@ def run_scene(args):
 
     require(os.path.realpath(yesoncheck.__file__).startswith(os.path.realpath(root) + os.sep),
             f"다른 곳의 yesoncheck를 불러옴: {yesoncheck.__file__} (기대: {root} 아래)")
+    isolate_harmony()  # 이 기계의 하모니·데이터베이스를 보지 않게 (썸네일 모드 장면의 합성 영상은 이름 찾기 대상)
     dialogs = install_dialog_guards()
     scene = SCENES[args.scene]
 
