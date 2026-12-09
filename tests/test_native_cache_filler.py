@@ -1200,9 +1200,9 @@ class SteppedMonotonic:
 def test_file_change_seen_while_filling_stops_the_fill(fillers, monkeypatch):
     """채우는 도중에도 같은 간격으로 봄 — 31장째(30번)를 넣은 뒤 파일이 바뀌면 다 채울 때까지 미루지 않고 비우고 멈춤.
     깨지는 변경: 파일은 쉬는 바퀴에서만 봄(채우는 몇 초 동안 다시 쓰인 파일을 옛 애셋으로 계속 풀어 넣음).
-    시계는 가짜(SteppedMonotonic — 30번을 넣는 순간에만 HOLD_CHECK_S만큼 감): 예전에는 HOLD_CHECK_S 0.001초 + time.sleep(0.01)로 진짜
-    time.monotonic이 간격을 넘기기를 바랐는데, Windows의 monotonic은 약 16ms 단위라 두 확인이 같은 시각으로 읽혀 200장을 다 넣었음
-    (CI 48215807500 Windows)."""
+    시계는 가짜(SteppedMonotonic — 30번을 넣는 순간에만 HOLD_CHECK_S의 1.5배만큼 감 — 간격이 지났는지의 비교가 <든 <=든 넘게): 예전에는
+    HOLD_CHECK_S 0.001초 + time.sleep(0.01)로 진짜 time.monotonic이 간격을 넘기기를 바랐는데, Windows의 monotonic은 약 16ms 단위라 두
+    확인이 같은 시각으로 읽혀 200장을 다 넣었음 (CI 48215807500 Windows)."""
     clock = SteppedMonotonic()
     monkeypatch.setattr(native_cache_filler, "time", clock)
     changed = Changed()
@@ -1211,7 +1211,9 @@ def test_file_change_seen_while_filling_stops_the_fill(fillers, monkeypatch):
     def hook(n):  # 채움 스레드 안 — 넣은 바로 뒤, 다음 장을 꺼내기 전
         if n == 30:
             changed.result = "크기 1.0MB → 2.0MB"
-            clock.now += native_cache_filler.HOLD_CHECK_S  # 마지막 확인(0번을 넣은 뒤 — 시계가 멈춰 있어 그 뒤로는 안 봄)에서 꼭 한 간격
+            # 마지막 확인(0번을 넣은 뒤 — 시계가 멈춰 있어 그 뒤로는 안 봄)에서 한 간격 반: 꼭 한 간격이면 제품의 '<' 비교에 묶여 '<='로
+            # 바꾸는 무해한 수정에도 깨짐(검토 M2)
+            clock.now += native_cache_filler.HOLD_CHECK_S * 1.5
     store.hook = hook
     filler = fillers(store, opener, FakeClock(), changed=changed)
     filler.start()
