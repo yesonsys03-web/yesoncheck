@@ -8,6 +8,7 @@
   `i < (threads_busy if busy() else threads_idle)`인지 보고 아니면 `BUSY_POLL_S` 쉼 — 그래서 갈래 수는 읽던 폴더를 다 읽은 뒤에 바뀜(끊지 않음).
 - **읽기 오류**: frames·job의 `FileNotFoundError`·`NotADirectoryError`는 읽을 것 없음(렌더 없는 씬·jobs 안의 파일), 그 밖의 `OSError`는
   `unreadable`(경로, `Type: 글`), 예상 못 한 예외(`busy` 콜백의 예외 포함)는 `error`(트레이스백)로 끝 — 다른 갈래는 읽던 폴더를 끝내고 나감.
+  `unreadable`이 있는 결과는 믹스인이 옛 표와 합침(`merge_unreadable` — 읽지 못한 곳의 옛 연결은 남김).
   결과에 넣을 수 없는 예상 못 한 예외(이미 끝났거나 멈춘 뒤)는 stderr에 트레이스백째(조용히 사라지지 않게).
 - **열쇠**: `set_keys`는 잠금 안에서 바꿈 — 결과의 `keys`·`counts()`는 끝날 때의 열쇠(표는 열쇠와 상관없이 전체).
 - **멈춤**: `stop()`은 표지만(기다리지 않음) — 스레드는 읽던 폴더를 끝내고 나가고, 멈춘 뒤 `result()`는 None.
@@ -199,6 +200,25 @@ class SceneSearch:
             self._cond.notify_all()
         self._wake.set()  # 갈래 밖에서 쉬던 스레드가 곧바로 나가게
         return True
+
+
+def merge_unreadable(old: dict, result: SearchResult) -> dict:
+    """읽지 못한 폴더가 있는 다시 훑기의 표 — NAS가 잠깐 끊겨도 좋은 옛 연결을 잃지 않게: 새로 읽은 곳의 씬은 새 결과대로(옛 연결은
+    버림), 읽지 못한 job 폴더·frames 폴더 아래 씬의 옛 연결은 남김(경로는 엔진이 만든 그대로 `<뿌리>/jobs/<job>[/scene-<씬>/frames]`로 견줌).
+    읽지 못한 폴더가 없으면 새 표 그대로."""
+    unread = {path for path, _why in result.unreadable}
+    jobs = os.path.join(result.root, "jobs")
+
+    def not_read(ref):
+        job = os.path.join(jobs, ref.job)
+        return job in unread or os.path.join(job, SCENE_PREFIX + ref.scene, "frames") in unread
+
+    merged = {key: set(refs) for key, refs in result.table.items()}
+    for key, refs in old.items():
+        kept = {ref for ref in refs if not_read(ref)}
+        if kept:
+            merged.setdefault(key, set()).update(kept)
+    return {key: tuple(sorted(refs)) for key, refs in merged.items()}
 
 
 def describe_where(folders: list) -> str:

@@ -201,6 +201,7 @@ TEXTS = {
     "harmony.not_found": {"ko": "하모니로 씬 열기 — 하모니 씬을 찾지 못함", "en": "Open scene in Harmony — no Harmony scene found"},
     "harmony.not_found.tip": {"ko": "{root}/jobs/*/scene-*/frames 안에서 이름이 '{name}'인 렌더를 찾지 못했습니다",
                               "en": "No render named '{name}' in {root}/jobs/*/scene-*/frames"},
+    "harmony.unreadable.tip": {"ko": "읽지 못한 폴더 {count}개 — 기록 참고", "en": "{count} folder(s) could not be read — see the log"},
     "harmony.failed.tip": {"ko": "씬을 찾지 못했습니다: {reason}", "en": "Could not look up the scene: {reason}"},
     "harmony.not_scene": {"ko": "하모니로 씬 열기 — 하모니 씬 아님", "en": "Open scene in Harmony — not a Harmony scene"},
     "harmony.not_scene.tip": {"ko": "작품 목록의 이 항목은 …/<job>/scene-<씬>/frames/ 바로 안에 있지 않습니다",

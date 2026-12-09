@@ -425,6 +425,26 @@ def test_log_lines_exact():
     assert hss.memory_line(2, 0, 1, "/a/b") == "[하모니] 씬 찾기 없이 기억한 표로: 찾음 2개(여러 씬 0개)·못 찾음 1개 — /a/b"
 
 
+def test_merge_unreadable_keeps_old_links_only_under_folders_it_could_not_read():
+    """읽지 못한 폴더가 있는 다시 훑기 (끝 검토 M1 — NAS가 잠깐 끊김): 새로 읽은 곳의 씬은 새 결과대로(옛 연결은 버림), 읽지 못한 job·
+    frames 폴더 아래 씬의 옛 연결은 남김. 읽지 못한 폴더가 없으면 새 표 그대로."""
+    root = os.path.join(os.sep, "db")
+    a, b, c, d = SceneRef("JOB_A", "010"), SceneRef("JOB_B", "020"), SceneRef("JOB_C", "030"), SceneRef("JOB_B", "021")
+    old = {"kept": (a,), "moved": (b,), "both": (a, b), "gone": (b,), "frame": (d,)}
+    new = {"moved": (c,), "both": (b,)}
+
+    def result(*unread):
+        return SearchResult(root=root, table=new, keys=frozenset(), scenes=3, unreadable=tuple((path, "PermissionError: 막힘")
+                                                                                            for path in unread), seconds=0.1)
+
+    assert hss.merge_unreadable(old, result()) == new
+    job_a = os.path.join(root, "jobs", "JOB_A")
+    assert hss.merge_unreadable(old, result(job_a)) == {"kept": (a,), "moved": (c,), "both": (a, b)}  # JOB_A 폴더를 못 읽음
+    frames_d = os.path.join(root, "jobs", "JOB_B", "scene-021", "frames")
+    assert hss.merge_unreadable(old, result(frames_d)) == {"moved": (c,), "both": (b,), "frame": (d,)}  # 그 씬의 frames만 못 읽음
+    assert hss.merge_unreadable({}, result(job_a)) == new
+
+
 def test_constants():
     assert (hss.SEARCH_THREADS_IDLE, hss.SEARCH_THREADS_BUSY) == (4, 1)
     assert hss.BUSY_POLL_S == 0.05 and hss.UNREADABLE_LOG_LIMIT == 5 and hss.LOG_PREFIX == "[하모니]"

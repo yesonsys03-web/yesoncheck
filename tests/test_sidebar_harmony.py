@@ -157,8 +157,8 @@ class FakeSearch:
     def running(self):
         return self.started and not self.stopped and self._result is None
 
-    def finish(self, table, root="/db"):
-        self._result = harmony_scene_search.SearchResult(root, table, self.keys, 3, (), 0.1)
+    def finish(self, table, root="/db", unreadable=()):
+        self._result = harmony_scene_search.SearchResult(root, table, self.keys, 3, tuple(unreadable), 0.1)
 
 
 @pytest.fixture
@@ -402,6 +402,41 @@ def test_new_name_rescans_once_per_list(player, fake_harmony, fake_db, searches,
     drop_movie(player, tmp_path / "other", "new_1.mov")  # 새 목록 (같은 없는 이름)
     wait_until(lambda: len(searches) == 3)
     settle(player)
+
+
+def test_rescan_with_unreadable_folders_keeps_old_links_and_settles_nothing(player, fake_harmony, fake_searches, menus,  # noqa: F811
+                                                                           monkeypatch, tmp_path, capsys, slow_start):
+    """다시 훑기에 읽지 못한 폴더가 있으면(NAS가 잠깐 끊김 — 끝 검토 M1): 읽지 못한 폴더 아래 씬의 옛 연결은 남기고 새로 읽은 것은 새
+    것으로, 그 결과로 못 찾은 이름을 '이 목록에서 훑었는데 없던 이름'으로 굳히지 않고(그 목록에서 다시 훑음), 못 찾음 툴팁에 읽지 못한
+    폴더 수."""
+    a, b, c = SceneRef("JOB_A", "010"), SceneRef("JOB_B", "020"), SceneRef("JOB_C", "030")
+    for name in ("kept.mov", "moved.mov"):
+        write_test_video(str(tmp_path / "first" / name), frames=2, size=(32, 24))
+    drop_folder(player, "video", tmp_path / "first")
+    fire_start(player)
+    fake_searches[0].finish({"kept": (a,), "moved": (b,)}, root="/db")
+    wait_until(lambda: player._harmony_search is None)
+
+    second = tmp_path / "second"
+    for name in ("kept.mov", "moved.mov", "new.mov"):
+        write_test_video(str(second / name), frames=2, size=(32, 24))
+    drop_folder(player, "video", second)
+    fire_start(player)
+    assert len(fake_searches) == 2
+    unreadable = [(os.path.join("/db", "jobs", "JOB_A"), "PermissionError: [Errno 13] Permission denied")]
+    fake_searches[1].finish({"moved": (c,)}, root="/db", unreadable=unreadable)
+    wait_until(lambda: player._harmony_search is None)
+    assert player._harmony_table == {"kept": (a,), "moved": (c,)}
+    assert player._harmony_missed == set()
+    assert " · 읽지 못한 폴더 1개" in capsys.readouterr().out
+
+    text, enabled, tip, sub = harmony_menu(player, player.sidebar, mov_item(player, "new.mov"), menus, monkeypatch)
+    assert (text, enabled, sub) == (f"{HARMONY} — 하모니 씬을 찾지 못함", False, None)
+    assert tip == "/db/jobs/*/scene-*/frames 안에서 이름이 'new'인 렌더를 찾지 못했습니다\n읽지 못한 폴더 1개 — 기록 참고"
+    text, enabled, _tip, _sub = harmony_menu(player, player.sidebar, mov_item(player, "kept.mov"), menus, monkeypatch)
+    assert (text, enabled) == (HARMONY, True)  # 옛 연결 그대로
+    fire_start(player)
+    assert len(fake_searches) == 3 and fake_searches[2].keys == {"kept", "moved", "new"}  # 굳히지 않았으므로 이 목록에서 다시 훑음
 
 
 def test_list_replaced_mid_search_retargets_keys_and_resets_missed(player, fake_harmony, fake_searches, monkeypatch,  # noqa: F811

@@ -19,7 +19,8 @@
 잊고 찾는 중이면 찾을 열쇠를 비움(Seq만 다시 채워질 때는 새 목록이 아님). 찾는 동안 SEARCH_TICK_MS마다 GUI 틱이 바쁨 표지 `_harmony_busy`(재생 ∨ 슬라이더 누름 ∨ 재생 위치가
 idle_rule.IDLE_S 안에 바뀜 ∨ 사이드바 썸네일을 만드는 중 — 영상을 여는 중은 open_file 맨 앞의 `_harmony_search_pause` — 연 뒤 IDLE_S까지)를 갱신하고 결과를
 받음. 찾기 스레드가 부르는 busy 콜백은 이 값만 읽음(Qt 위젯·재생 캡처를 건드리지 않음). 시작·끝은 기록(stdout), 실패는 기록(stderr —
-트레이스백째)과 메뉴 툴팁 — 창·배지 없음. 창을 닫으면(`_harmony_close`) 멈춤(기다리지 않음 — 데몬 스레드).
+트레이스백째)과 메뉴 툴팁 — 창·배지 없음. 읽지 못한 폴더가 있는 결과는 옛 표와 합치고(그곳의 옛 연결은 남김 — merge_unreadable) 못 찾은
+이름을 '훑었는데 없던 이름'으로 굳히지 않으며, 못 찾음 툴팁에 읽지 못한 폴더 수. 창을 닫으면(`_harmony_close`) 멈춤(기다리지 않음 — 데몬 스레드).
 
 누르면(`_open_harmony_scene`): 하모니가 아직 있는지 → 데이터베이스 뿌리 → job 표(dbu — 창마다 한 번 읽고, 후보 job이 표에 없으면 한 번
 더) → 씬 후보가 여럿이면 고르기 창(고르지 않으면 열지 않음) → 열기 전 확인(prepare_open) → 띄우기(harmony_apps.launch_scene — 고칠 수
@@ -61,6 +62,7 @@ class SidebarHarmonyMixin:
         """상태·타이머를 만들고 Mov·Seq 목록 변화에 잇기 (VideoPlayerBase.initUI가 _init_all_tab_hooks 다음에 부름)."""
         self._harmony_table = None  # 열쇠 → (SceneRef, …) — 마지막으로 다 훑은 데이터베이스 전체 표 (창이 끝날 때까지)
         self._harmony_root = None  # 그 표를 훑은 데이터베이스 뿌리 (툴팁)
+        self._harmony_unreadable = 0  # 그 표를 만든 훑기에서 읽지 못한 폴더 수 (못 찾음 툴팁 — 사유는 기록에)
         self._harmony_missed = set()  # 이 목록에서 훑었는데 없던 열쇠 — 그 이름 때문에 다시 훑지 않음
         self._harmony_unsearched = []  # 이름으로 찾지 않는 곳 — 창을 열 때 받은 파일·이 PC의 작품 폴더(그 아래) (Mov 목록을 비우면 잊음)
         self._harmony_failure = None  # 이 목록에서 찾기 자체가 실패한 사유 (트레이스백 마지막 줄 — 툴팁)
@@ -203,10 +205,14 @@ class SidebarHarmonyMixin:
             self._harmony_failure = result.error.rstrip().splitlines()[-1]
             print(f"{harmony_scene_search.failure_line(result, self._harmony_where)}\n{result.error}", file=sys.stderr, flush=True)
         else:
-            self._harmony_table = result.table
+            if result.unreadable:  # 읽지 못한 폴더(NAS가 잠깐 끊김 등) — 그곳의 옛 연결은 남기고, 못 찾은 이름은 굳히지 않음(다음에 다시 훑음)
+                self._harmony_table = harmony_scene_search.merge_unreadable(self._harmony_table or {}, result)
+            else:
+                self._harmony_table = result.table
+                self._harmony_missed |= {key for key in result.keys if key not in result.table}
             self._harmony_root = result.root
+            self._harmony_unreadable = len(result.unreadable)
             self._harmony_failure = None
-            self._harmony_missed |= {key for key in result.keys if key not in result.table}
             print(harmony_scene_search.end_line(result, self._harmony_where), flush=True)
             for line in harmony_scene_search.unreadable_lines(result):
                 print(line, file=sys.stderr, flush=True)
@@ -263,7 +269,10 @@ class SidebarHarmonyMixin:
             self._harmony_off_line(menu, "harmony.not_found", ui_text.text("harmony.failed.tip", reason=link.detail))
         elif link.state == harmony_scene.NOT_FOUND:
             name = os.path.splitext(os.path.basename(path))[0]
-            self._harmony_off_line(menu, "harmony.not_found", ui_text.text("harmony.not_found.tip", root=link.detail, name=name))
+            tip = ui_text.text("harmony.not_found.tip", root=link.detail, name=name)
+            if self._harmony_unreadable:
+                tip += "\n" + ui_text.text("harmony.unreadable.tip", count=self._harmony_unreadable)
+            self._harmony_off_line(menu, "harmony.not_found", tip)
         else:
             submenu = menu.addMenu(ui_text.text("harmony.menu"))
             submenu.setToolTipsVisible(True)
