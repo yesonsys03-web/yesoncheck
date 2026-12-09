@@ -1026,7 +1026,10 @@ PAGES = (
                  "ahead). When A and B are both 4K H.264 they split it in half. Filling happens only after 0.3 seconds without playback "
                  "or dragging, starting right behind where you are. When only a part is loaded, that part follows playback (what you "
                  "just watched stays, frames far behind are released); after dragging far away it is chosen again once you are idle. "
-                 "Switching to another file, closing B or closing the window frees it. It is also freed when the file changes on disk "
+                 "Switching to another file, closing B or closing the window frees it. Opening the same file again (clicking the "
+                 "open video in the sidebar again, for example) keeps the loaded frames and fills only what is missing (if the file "
+                 "changed after it was opened, or filling stopped for lack of free memory as below, it is filled anew as before). "
+                 "It is also freed when the file changes on disk "
                  "after it was opened (re-rendered under the same name) — after that the file is read as it is without this feature, "
                  "so the notice that it was written again after opening appears; opening the file again fills it anew.",
                  "**Memory** — one 4K frame is about 33 MB. macOS cannot give this memory to other apps, so other apps get that much "

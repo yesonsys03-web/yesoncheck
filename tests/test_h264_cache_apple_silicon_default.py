@@ -1,8 +1,9 @@
 """4K H.264 메모리의 기본값 — Apple Silicon Mac은 기본 끔, Intel Mac은 기본 20% 그대로 (2026-12-09).
 
-판정은 하드웨어 기준: sysctlbyname("hw.optional.arm64")가 1이면 Apple Silicon (Intel 빌드를 Rosetta로 돌리는 M1도 1 — platform.machine()은
-그때 x86_64). 키가 없으면(ENOENT — Intel Mac) Apple Silicon 아님. 그 밖의 실패는 한 번 기록하고 기존 기본값(20%) — 실패를 Apple Silicon으로
-치지 않음. 저장한 값(prefs.json)·환경 변수는 그대로 기본값을 이김.
+판정은 하드웨어 기준: sysctlbyname("hw.optional.arm64")가 1이거나 sysctl.proc_translated가 1이면 Apple Silicon (Intel 빌드를 Rosetta로
+돌리는 M1은 proc_translated가 1 — 코드는 두 이름을 다 읽고 platform.machine()은 읽지 않음, 그때 그 값은 x86_64). 두 이름이 없으면(ENOENT —
+Intel Mac) Apple Silicon 아님. 그 밖의 실패는 한 번 기록하고 기존 기본값(20%) — 실패를 Apple Silicon으로 치지 않음. 저장한 값(prefs.json)·
+환경 변수는 그대로 기본값을 이김(저장한 값이 있으면 판정하지 않음). libSystem은 이름 찾기 없이 절대 경로로 엶(빌드한 앱).
 
 진짜 M1은 여기서 돌릴 수 없어 판정 부품(mac_h264_cache._sysctl_int)을 바꿔치기해 네 경우(Apple Silicon·Rosetta·Intel·판정 실패)를 본다.
 conftest의 자동 픽스처가 시험 앞뒤로 Intel로 고정해 두므로(M1 러너에서도 기존 시험이 같게) 여기서 필요한 경우만 바꾼다.
@@ -58,8 +59,9 @@ def test_default_follows_hardware(monkeypatch, answers, expected):
 
 
 def test_rosetta_is_apple_silicon_even_though_machine_says_x86(monkeypatch):
+    """Rosetta 아래의 모습 — 코드는 platform.machine()을 읽지 않음: 아래 바꿔치기는 그 상황(x86_64)을 보이려는 것일 뿐 판정에 닿지 않음."""
     monkeypatch.setattr(sys, "platform", "darwin")
-    monkeypatch.setattr(platform, "machine", lambda: "x86_64")
+    monkeypatch.setattr(platform, "machine", lambda: "x86_64")  # 읽지 않음을 보이려고 (판정은 sysctl만)
     set_hardware(monkeypatch, ROSETTA)
     assert mac_h264_cache.default_percent() == 0
 
