@@ -675,6 +675,20 @@ def test_busy_lasts_idle_s_after_a_slow_open(player, fake_harmony, fake_searches
     assert tick(0.2) is True and tick(0.2) is False  # 연 뒤부터 IDLE_S
 
 
+def test_busy_right_after_play_before_the_next_tick(player, fake_harmony, fake_searches, monkeypatch, tmp_path, fast_start):
+    """재생을 시작하면(Space — play_video) 다음 틱(SEARCH_TICK_MS) 전에도 곧바로 바쁨 — 재생 첫 100ms 동안 4갈래로 읽지 않게 (끝 검토 M6)."""
+    movie, _clock, tick, busy = busy_rig(player, fake_searches, monkeypatch, tmp_path)
+    assert player.open_file("A", movie)
+    tick()
+    tick(0.4)
+    assert tick(0.4) is False  # 연 뒤 IDLE_S가 지나 쉼
+    player.play_video()
+    try:
+        assert player.timer.isActive() and busy() is True  # 틱 없이 곧바로
+    finally:
+        player.pause_video()
+
+
 def test_window_close_stops_the_search(player, fake_harmony, fake_searches, tmp_path, fast_start):
     drop_movie(player, tmp_path / "renders", "one.mov")
     wait_until(lambda: len(fake_searches) == 1)

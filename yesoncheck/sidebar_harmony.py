@@ -17,7 +17,8 @@
 `_harmony_start_if_needed` — 이름 찾기 항목이 있고 하모니가 있고 표에도 '이 목록에서 훑었는데 없던 이름'에도 없는 열쇠가 있을 때만 시작
 (찾는 중이면 찾을 열쇠·폴더만 새 목록 것으로). Mov 목록이 비워지면(modelAboutToBeReset) 새 목록 — 없던 이름·찾기 실패를
 잊고 찾는 중이면 찾을 열쇠를 비움(Seq만 다시 채워질 때는 새 목록이 아님). 찾는 동안 SEARCH_TICK_MS마다 GUI 틱이 바쁨 표지 `_harmony_busy`(재생 ∨ 슬라이더 누름 ∨ 재생 위치가
-idle_rule.IDLE_S 안에 바뀜 ∨ 사이드바 썸네일을 만드는 중 — 영상을 여는 중은 open_file 맨 앞의 `_harmony_search_pause` — 연 뒤 IDLE_S까지)를 갱신하고 결과를
+idle_rule.IDLE_S 안에 바뀜 ∨ 사이드바 썸네일을 만드는 중 — 영상을 여는 중은 open_file 맨 앞의 `_harmony_search_pause` — 연 뒤 IDLE_S까지,
+재생을 시작하면 play_video가 곧바로 `_harmony_busy = True` — 다음 틱 전에도)를 갱신하고 결과를
 받음. 찾기 스레드가 부르는 busy 콜백은 이 값만 읽음(Qt 위젯·재생 캡처를 건드리지 않음). 시작·끝은 기록(stdout), 실패는 기록(stderr —
 트레이스백째)과 메뉴 툴팁 — 창·배지 없음. 읽지 못한 폴더가 있는 결과는 옛 표와 합치고(그곳의 옛 연결은 남김 — merge_unreadable) 못 찾은
 이름을 '훑었는데 없던 이름'으로 굳히지 않으며, 못 찾음 툴팁에 읽지 못한 폴더 수. 창을 닫으면(`_harmony_close`) 멈춤(기다리지 않음 — 데몬 스레드).
