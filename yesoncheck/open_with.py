@@ -18,7 +18,8 @@
   값으로 되돌림(뒤늦게 불러오는 이 앱의 DLL을 위해 — 띄우다 실패해도). 풀지 못하면 띄우지 않고 OSError, 띄운 뒤 되돌리지 못하면
   DllDirectoryRestoreError(열기는 됐음). 푼 동안 다른 스레드가 이 앱의 DLL을 이름으로 불러오면 못 찾을 수 있음(아주 짧음 — 알고 둠).
 - `launch(args)`·`run_captured(args, timeout_s)`: 하모니 씬 열기(`harmony_apps`)가 쓰는 공개 함수 — 명령 하나를 위 규칙 그대로 띄우기 / 끝나기를 기다려
-  출력 받기(dbu). 빌드 앱의 환경 정리·DLL 경로 풀기/되돌리기도 같음.
+  출력 받기(dbu). 빌드 앱의 환경 정리·DLL 경로 풀기/되돌리기도 같음. `run_captured`는 **Mac 빌드 앱에서도** 환경을 정리함(dbu는 `open`이 아니라
+  이 앱이 바로 띄우는 자식이라 이 앱의 환경을 물려받음 — QtCore 6을 링크하는 dbu에 번들의 Qt5 플러그인 경로가 가지 않게; Mac 규칙: 구분자 `:`).
 - QuickTime Player는 Mac에만 (Windows판은 Apple이 2016년에 지원을 끝냄 — 메뉴에 없음).
 
 등록한 앱 목록: 이 PC의 prefs.json `open_with_apps`(앱 경로 목록, 등록한 차례) — Mac ~/Library/Application Support/YesonCheck/prefs.json
@@ -29,6 +30,7 @@
 
 import ntpath
 import os
+import posixpath
 import subprocess
 import sys
 
@@ -173,16 +175,17 @@ def launch(args, platform=None, popen=subprocess.Popen, dll_directory=None) -> N
 
 
 def run_captured(args, timeout_s, platform=None, run=subprocess.run, dll_directory=None) -> subprocess.CompletedProcess:
-    """명령을 끝나기를 기다려 stdout·stderr를 글로 받음(예: dbu). Windows는 콘솔 창 없음·앱 폴더 cwd, 빌드 앱이면 `launch`와 같은 환경 정리·
-    DLL 검색 경로 풀기/되돌리기(실행이 성공했는데 되돌리지 못하면 DllDirectoryRestoreError). TimeoutExpired·OSError는 그대로 올림."""
+    """명령을 끝나기를 기다려 stdout·stderr를 글로 받음(예: dbu). 빌드 앱이면 `launch`의 Windows 길과 같은 환경 정리 — Mac에서도(모듈 설명).
+    Windows는 콘솔 창 없음·앱 폴더 cwd, 빌드 앱이면 DLL 검색 경로 풀기/되돌리기(실행이 성공했는데 되돌리지 못하면 DllDirectoryRestoreError).
+    TimeoutExpired·OSError는 그대로 올림."""
     platform = platform or sys.platform
     _check_platform(platform)
     kwargs = dict(stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                   encoding="utf-8", errors="replace", timeout=timeout_s)
-    if platform == "darwin":
-        return run(args, **kwargs)
-    kwargs.update(external_tools.subprocess_kwargs(), cwd=ntpath.dirname(args[0]))
     meipass = getattr(sys, "_MEIPASS", None) if getattr(sys, "frozen", False) else None
+    if platform == "darwin":
+        return run(args, **kwargs) if meipass is None else run(args, env=_clean_env(meipass, platform), **kwargs)
+    kwargs.update(external_tools.subprocess_kwargs(), cwd=ntpath.dirname(args[0]))
     if meipass is None:
         return run(args, **kwargs)
     dll = dll_directory or _WindowsDllDirectory()
@@ -262,21 +265,25 @@ def _launch_windows(commands, files, popen, dll_directory) -> None:
             raise DllDirectoryRestoreError(f"앱은 띄웠지만 DLL 검색 경로를 되돌리지 못했습니다 ({before}): {exc}") from exc
 
 
-def _clean_env(meipass) -> dict:
+def _clean_env(meipass, platform="win32") -> dict:
     """이 앱의 환경에서 PyInstaller·번들 라이브러리가 넣은 것을 뺀 사본 (모듈 설명) — 이 앱의 환경은 그대로.
-    PATH는 앱 폴더(_MEIPASS)와 그 아래 폴더(paddle이 불러올 때 넣는 paddle\\base 등)만 빼고, 다른 변수는 값(;로 나눈 어느 조각이든)이
-    앱 폴더 아래를 가리키면 통째로 뺌(런타임 훅의 QT_PLUGIN_PATH·TCL_LIBRARY 등). Windows 규칙(구분자 ;, 대소문자 무시, .. 풀기)."""
-    bundle = _windows_dir_key(meipass)
+    PATH는 앱 폴더(_MEIPASS)와 그 아래 폴더(paddle이 불러올 때 넣는 paddle\\base 등)만 빼고, 다른 변수는 값(구분자로 나눈 어느 조각이든)이
+    앱 폴더 아래를 가리키면 통째로 뺌(런타임 훅의 QT_PLUGIN_PATH·TCL_LIBRARY 등). 그 플랫폼의 규칙: Windows는 구분자 ;·대소문자 무시·
+    .. 풀기, Mac(run_captured만)은 구분자 :·.. 풀기."""
+    windows = platform != "darwin"
+    separator = ";" if windows else ":"
+    dir_key = _windows_dir_key if windows else posixpath.normpath
+    bundle = dir_key(meipass)
 
     def in_bundle(entry):
-        key = _windows_dir_key(entry)
-        return key == bundle or key.startswith(bundle + "\\")
+        key = dir_key(entry)
+        return key == bundle or key.startswith(bundle + ("\\" if windows else "/"))
 
     env = {}
     for key, value in os.environ.items():
         if key.upper() == "PATH":
-            env[key] = ";".join(entry for entry in value.split(";") if entry and not in_bundle(entry))
-        elif key not in PYINSTALLER_ENV_KEYS and not any(part and in_bundle(part) for part in value.split(";")):
+            env[key] = separator.join(entry for entry in value.split(separator) if entry and not in_bundle(entry))
+        elif key not in PYINSTALLER_ENV_KEYS and not any(part and in_bundle(part) for part in value.split(separator)):
             env[key] = value
     env[PYINSTALLER_RESET_ENV] = "1"
     return env

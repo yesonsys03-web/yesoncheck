@@ -486,6 +486,31 @@ def test_run_captured_returns_output_and_cleans_environment_when_frozen(monkeypa
     assert dll.calls == [None, meipass]
 
 
+def test_run_captured_on_a_mac_built_app_cleans_what_pyinstaller_changed(monkeypatch):
+    """Mac 빌드 앱도: dbu(QtCore 6을 링크)에 이 앱 번들의 Qt5 플러그인 경로가 가지 않게 Windows 길과 같은 환경 정리 — 앱 폴더(_MEIPASS)
+    아래를 가리키는 변수와 PATH 조각을 빼고 PYINSTALLER_RESET_ENVIRONMENT=1 (Mac 규칙: 구분자 ':'). DLL 검색 경로는 Windows만 (끝 검토 M3)."""
+    meipass = "/Applications/YesonCheck.app/Contents/Frameworks"
+    frozen(monkeypatch, meipass)
+    monkeypatch.setenv("QT_PLUGIN_PATH", meipass + "/PyQt5/Qt5/plugins")
+    monkeypatch.setenv("QML2_IMPORT_PATH", meipass + "/PyQt5/Qt5/qml")
+    monkeypatch.setenv("TCL_LIBRARY", "/usr/lib:" + meipass + "/tcl")  # ':'로 나눈 어느 조각이든 앱 폴더 아래면 통째로
+    monkeypatch.setenv("PATH", ":".join([meipass + "/", meipass + "/paddle/base/../libs", "/usr/bin", "/bin",
+                                         "/Applications/YesonCheck.app/Contents/FrameworksX"]))
+    monkeypatch.setenv("YC_SAFE", "/data:/other")
+    done = subprocess.CompletedProcess(["dbu"], 0, "out", "")
+    run = fake_run(done)
+    dll = FakeDllDirectory(None)
+    args = ["/Applications/Harmony.app/Contents/tba/macosx/bin/dbu", "-l"]
+    assert open_with.run_captured(args, 5, platform="darwin", run=run, dll_directory=dll) is done
+    kwargs = run.calls[0].kwargs
+    env = kwargs["env"]
+    assert "QT_PLUGIN_PATH" not in env and "QML2_IMPORT_PATH" not in env and "TCL_LIBRARY" not in env
+    assert env["PATH"].split(":") == ["/usr/bin", "/bin", "/Applications/YesonCheck.app/Contents/FrameworksX"]
+    assert env["YC_SAFE"] == "/data:/other" and env["PYINSTALLER_RESET_ENVIRONMENT"] == "1"
+    assert dll.calls == [] and "cwd" not in kwargs and "creationflags" not in kwargs  # Windows만의 것
+    assert os.environ["QT_PLUGIN_PATH"].endswith("plugins")  # 이 앱의 환경은 그대로
+
+
 def test_run_captured_restore_failure_after_success_is_reported(monkeypatch):
     meipass = r"C:\Program Files\YesonCheck\_internal"
     frozen(monkeypatch, meipass)
