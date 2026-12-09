@@ -1200,9 +1200,10 @@ def test_short_item_threshold_scales_with_its_length(qapp, silent, tiny_clip, av
     (그 자리의 알림은 길이보다 앞에서 온 진짜 끝일 수 있음 — 다시 재생하면 또 끝 → … ). 깨지는 변경: _late_note가 위치를 보지 않음(60%
     자리에서도 다시 재생) / 짧은 항목의 문턱이 길이를 따르지 않음(min(LATE_PAUSE_MIN_LEFT_S, 길이/2) 대신 0.25초 — 0 자리도 다시 재생 안 함).
 
-    시간에 기대지 않게(2026-12-09): ① 판정이 읽는 위치는 가짜 재생 머리(_Playhead)로 정함 — 예전에는 진짜 옮기기가 닿기를
-    spin_until(위치 == 목표, 10초)로 기다렸는데 CI 가상 머신에서 10초 안에 닿지 않은 일이 세 번(48024033889·48056626100 Apple Silicon,
-    48044772701 Intel — 둘째·셋째 자리, 그동안 기록 줄 없음). ② '앱 명령 창'(COMMAND_WINDOW_S 1초) 안이라는 전제는 알림을 처리하기 바로
+    시간에 기대지 않게(2026-12-09): ① 판정이 읽는 위치는 가짜 재생 머리(_Playhead)로 정함 — 예전에는 진짜 옮기기 뒤
+    spin_until(position() == 목표, 10초)로 기다렸는데 CI 가상 머신에서 그 등식이 10초 동안 서지 않은 일이 세 번(48024033889·48056626100
+    Apple Silicon, 48044772701 Intel — 둘째·셋째 자리, 그동안 기록 줄 없음; 옮기기가 닿지 않았는지 1ms 어긋난 자리에 닿았는지는 기록으로
+    가를 수 없음 — 어느 쪽이든 시험 준비 단계의 문제). ② '앱 명령 창'(COMMAND_WINDOW_S 1초) 안이라는 전제는 알림을 처리하기 바로
     앞에서 명령 시각을 지금으로 둠(알림이 메인 큐로 늦게 와도 창 안). ③ 알림을 처리한 뒤에 기록을 봄(고정 시간 대신 — 없음을 볼 때도)."""
     _opened(qapp, silent, tiny_clip)
     duration = _tiny_duration(silent)
@@ -1223,7 +1224,7 @@ def test_short_item_threshold_scales_with_its_length(qapp, silent, tiny_clip, av
         silent.setPosition(position)  # 재생 중 옮기기 = 앱 명령 — 진짜 옮기기도 그대로 감(닿기를 기다리지 않음)
         playhead.at_ms = position
         capsys.readouterr()
-        assert silent.state() == QMediaPlayer.PlayingState and silent.position() == position
+        assert silent.state() == QMediaPlayer.PlayingState
         count = len(handled)
         _post_end(avf, silent._player.currentItem())
         spin_until(qapp, lambda: len(handled) > count, timeout=10)  # 알림은 메인 큐로 옴 — 처리될 때까지
