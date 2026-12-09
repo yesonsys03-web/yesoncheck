@@ -90,6 +90,32 @@ def failed_runs(results):
     return [r.stdout[-1500:] + r.stderr[-1500:] for r in results if r.returncode != 0 or "FAILS 0" not in r.stdout]
 
 
+# AVFoundation -11821(Cannot Decode)로 리더가 죽은 도중 실패의 원인 줄 머리 (mac_native_source._reader_outcome·_reader_state의 글 그대로)
+CANNOT_DECODE = 'AVAssetReader가 정상 끝이 아닙니다: status=failed error=Error Domain=AVFoundationErrorDomain Code=-11821 "Cannot Decode"'
+
+
+def cannot_decode_only(result):
+    """two_threads 회차의 실패 사유가 정확히 AVFoundation -11821(Cannot Decode)뿐인가 — 그 회차는 두 스레드가 열기·첫 몇 장 읽기(이름
+    찾기가 일어나는 곳)를 마친 뒤 리더가 디코드에 실패한 것이라 이름 미리 찾기 경합과 무관(컨트롤러 판정 2026-12-09 — CI Apple Silicon
+    가상 머신의 VideoToolbox로 보임, 실제 M1에서 나는지는 모름). 참이려면 모두: 종료 코드 0 · 'FAILS n'(n ≥ 1) · 스레드의 실패 n개가 모두
+    맨 AssertionError(본문의 read가 False — 캡처가 죽음) · stderr의 네이티브 도중 실패 기록도 n개이고 원인 줄이 모두 CANNOT_DECODE로 시작 ·
+    stderr 어디에도 KeyError·AttributeError 없음. 하나라도 어긋나면(경합의 증거·열기 실패·다른 원인·비정상 종료) 거짓 — 그 회차는 실패로 셈."""
+    from yesoncheck.mac_native_source import NATIVE_FAILURE_HEADLINE
+
+    found = re.search(r"^FAILS (\d+)$", result.stdout, re.M)
+    if result.returncode != 0 or found is None or int(found.group(1)) < 1:
+        return False
+    failures = int(found.group(1))
+    heads = [line for line in result.stdout[found.end():].splitlines() if line and not line.startswith(" ")]
+    if heads != ["Traceback (most recent call last):", "AssertionError"] * failures:
+        return False
+    if "KeyError" in result.stderr or "AttributeError" in result.stderr:
+        return False
+    reports = result.stderr.split(NATIVE_FAILURE_HEADLINE)[1:]
+    reasons = [re.search(r"^원인: (.*)$", report, re.M) for report in reports]
+    return len(reports) == failures and all(reason is not None and reason.group(1).startswith(CANNOT_DECODE) for reason in reasons)
+
+
 def two_threads(first, second):
     """새 프로세스 코드: 두 스레드가 Barrier로 함께 출발해 first·second(본문 글)를 돌리고 실패 수를 'FAILS n'으로 찍음."""
     return (
@@ -267,13 +293,65 @@ def test_a_name_missing_on_this_system_fails_loudly():
     assert "PREFETCH False" in result.stdout, result.stdout + result.stderr
 
 
-def test_two_threads_opening_native_captures_at_once_never_race():
+def test_two_threads_opening_native_captures_at_once_never_race(capsys):
     """재현(진짜 앱의 버그): 새 프로세스에서 두 스레드가 동시에(Barrier) 깨우기 클립을 NativeVTCapture로 열고 몇 장 읽음 — RUNS번 모두 실패 0.
-    고치기 전에는 이 Mac에서 20번 중 20번 KeyError('CMSampleBufferGetImageBuffer'·'CMFormatDescriptionGetMediaSubType' …)로 한쪽이 실패."""
+    고치기 전에는 이 Mac에서 20번 중 20번 KeyError('CMSampleBufferGetImageBuffer'·'CMFormatDescriptionGetMediaSubType' …)로 한쪽이 실패.
+
+    사유가 정확히 AVFoundation -11821(Cannot Decode)뿐인 회차(cannot_decode_only — CI Apple Silicon에서 20번 중 1~2번, 리더가 3장을 준 뒤
+    죽음: 48044772701·48172434328)는 경합과 무관한 것으로 따로 세고 그 수를 CI 기록에 크게 찍음 — 건너뜀·통과로 숨기지 않음(컨트롤러 판정
+    2026-12-09; 사용자 결정으로 그 디코드 오류는 실제 M1에서 보일 때까지 둠). 경합의 증거(KeyError·AttributeError·열기 실패·멈춤·비정상
+    종료)는 그대로 실패, RUNS번 모두 -11821이면 경합을 본 회차가 없어 실패."""
     pytest.importorskip("AVFoundation")
     code = two_threads(NATIVE_OPEN.format(name="first"), NATIVE_OPEN.format(name="second"))
-    failed = failed_runs(run_many(code))
-    assert not failed, f"{len(failed)}/{RUNS}번 실패:\n" + "\n----\n".join(failed[:3])
+    results = run_many(code)
+    cannot_decode = [result for result in results if cannot_decode_only(result)]
+    failed = failed_runs([result for result in results if not cannot_decode_only(result)])
+    if cannot_decode:
+        reasons = "\n".join(re.findall(r"^원인: .*$", cannot_decode[0].stderr, re.M))
+        with capsys.disabled():
+            print(f"\n[!! -11821] {len(cannot_decode)}/{RUNS}번은 AVFoundation -11821(Cannot Decode)만으로 실패 — 이름 찾기 경합과 무관한 디코드 "
+                  f"실패로 따로 셈(실패로 치지 않음). 첫 회차의 원인:\n{reasons}")
+    assert not failed, (f"{len(failed)}/{RUNS}번 실패 (-11821만으로 실패한 {len(cannot_decode)}번은 따로 셈):\n"
+                        + "\n----\n".join(failed[:3]))
+    assert len(cannot_decode) < RUNS, f"{RUNS}번 모두 -11821(Cannot Decode)로 끝나 경합을 본 회차가 없습니다"
+
+
+def _run(returncode=0, stdout="FAILS 0\n\n", stderr=""):
+    return subprocess.CompletedProcess(["python"], returncode, stdout, stderr)
+
+
+def _thread_failure(exception="AssertionError"):
+    return f'Traceback (most recent call last):\n  File "<string>", line 8, in run\n  File "<string>", line 30, in second\n{exception}\n'
+
+
+def _death(reason):
+    from yesoncheck.mac_native_source import NATIVE_FAILURE_HEADLINE, NATIVE_LOG_PREFIX
+
+    return (f"{NATIVE_LOG_PREFIX} {NATIVE_FAILURE_HEADLINE}.\n파일: /tmp/warmup.mp4\n원인: {reason}\n(0번 프레임부터 연 리더가 3장을 준 뒤)\n\n"
+            '읽던 곳 (가장 최근 호출이 마지막):\n  File "threading.py", line 973, in _bootstrap\n')
+
+
+DECODE_REASON = (CANNOT_DECODE + ' UserInfo={NSLocalizedFailureReason=The media data could not be decoded. It may be damaged., '
+                 'NSUnderlyingError=0x6000 {Error Domain=NSOSStatusErrorDomain Code=-12137 "(null)"}}')
+
+
+@pytest.mark.parametrize("run, expected", [
+    (_run(stdout="FAILS 1\n" + _thread_failure() + "\n", stderr=_death(DECODE_REASON)), True),  # CI 48044772701 첫 회차의 꼴
+    (_run(stdout="FAILS 2\n" + _thread_failure() + "\n" + _thread_failure() + "\n", stderr=_death(DECODE_REASON) * 2), True),
+    (_run(), False),  # 실패 없음 — 따로 셀 것도 없음
+    (_run(returncode=-11, stdout="FAILS 1\n" + _thread_failure() + "\n", stderr=_death(DECODE_REASON)), False),  # 비정상 종료
+    (_run(stdout="FAILS 1\n" + _thread_failure("KeyError: 'CMSampleBufferGetImageBuffer'") + "\n"), False),  # 경합 그 자체
+    (_run(stdout="FAILS 2\n" + _thread_failure() + "\n" + _thread_failure("AttributeError: x") + "\n",
+          stderr=_death(DECODE_REASON)), False),  # 한쪽은 -11821, 다른 쪽은 다른 예외
+    (_run(stdout="FAILS 1\n" + _thread_failure() + "\n",
+          stderr=_death("읽기 스레드에서 예외: KeyError: 'CMSampleBufferGetImageBuffer'")), False),  # 읽기 스레드의 경합으로 죽음
+    (_run(stdout="FAILS 2\n" + _thread_failure() + "\n" + _thread_failure() + "\n", stderr=_death(DECODE_REASON)), False),  # 기록 하나 모자람
+    (_run(stdout="FAILS 1\n" + _thread_failure() + "\n", stderr=_death("리더가 334번 프레임 앞에서 끝났습니다")), False),  # 다른 원인
+])
+def test_cannot_decode_only_counts_just_the_decode_failure(run, expected):
+    """따로 세는 것은 사유가 -11821뿐인 회차만 — 경합의 증거가 하나라도 있으면 그대로 실패로 셈 (PyObjC 없이도 돎). 깨지는 변경: 실패한
+    회차를 모두 -11821로 봄(경합이 숨음) / -11821 회차를 실패로 봄(경합과 무관한 디코드 실패로 이 시험이 흔들림)."""
+    assert cannot_decode_only(run) is expected
 
 
 def test_two_threads_first_lookups_right_after_frameworks_never_race():
