@@ -88,6 +88,13 @@ NATIVE_READAHEAD 4장 + 링 keep_behind장(ProRes 8 — H.264는 keep_behind_for
 채움 리더의 선읽기 4장·손에 든 1장(4K 약 166MB)이 쉬는 동안 더해짐(VideoToolbox 쪽). 연 뒤 파일이 바뀌면(다시 렌더링 — 캡처가 연 때의
 모습 self._opened와 견줌): 채움 공장은 세션을 띄우지 않고(_FillSessions — 보관에 두 판이 섞이지 않게), 쥐는 동안의 감시(채움 스레드 —
 _change_probe)가 보관을 비우고 멈춤 → 그 뒤 읽기는 리더 길이라 아래 '실패 처리'의 '다시 쓰였습니다' 알림 길을 탐(끝 검토 I-6).
+같은 파일을 다시 열면 넘겨받음(2026-12-09 — native_store_handover): open_file이 이 캡처를 새 캡처로 바꿔 끼우며 놓기 직전에
+park_memory_cache(새 캡처)를 부르면, 열쇠(memory_handover_key — 경로·연 때 모습·장수·크기·한 장 바이트·번호 속도·코덱)가 같고 보관이 살아
+있고 안전장치로 멈추지 않았을 때만 보관을 닫지 않고 맡김 — _lock 안에서 보관·채움기·GC 길을 한꺼번에 떼고, _lock 밖에서 GC 길을
+detach(옛 캡처가 나중에 GC돼도 넘긴 보관을 닫지 않게)·채움기 stop(기다리지 않음)·맡김 자리에 둠. 새 캡처의 start_memory_cache는 새로
+만들기 전에 같은 열쇠의 맡김을 꺼내(native_store_handover.SLOT.take) 그 보관을 씀 — 장부에는 이미 올라 있어 다시 올리지 않고, 위치를 이
+캡처의 자리로 적은 뒤(note_position — 창 모드면 창은 기존 규칙(rewindow)대로 따라감) 새 채움기를 옛 채움기 스레드가 끝난 뒤 돌게(after —
+채움기 둘이 한 보관에 함께 넣지 않게) 띄움; 채움기는 빈 곳만 채움(모자란 장만). 기록은 만들기 줄 대신 `이어받음: <장수>장 <GB> — <파일>`.
 
 실패 처리 (B 방식 — 스펙 §5.3, 파이프와 같은 모양): NativeCaptureError(원인·파일)는 열 때만(생성자·open_native_capture) — AVFoundation이
 못 읽는 파일, 크기가 probe와 다름, 리더를 시작하지 못함, 첫 프레임이 NATIVE_READ_TIMEOUT_S 안에 안 옴·번호가 0이 아님, PyObjC 없음.
@@ -151,7 +158,7 @@ from fractions import Fraction
 import cv2
 
 from yesoncheck import (file_change, frame_cache_budget, h264_cache_rules, h264_gain, mac_fast_seek, mac_h264_cache, movie_pipe_source,
-                        native_cache_filler, ui_text)
+                        native_cache_filler, native_store_handover, ui_text)
 from yesoncheck.mac_pyobjc import _IMPORT_LOCK, PYOBJC_NAMES, _prefetch_names, cf_values  # noqa: F401 — 잠금·이름 묶음은 mac_pyobjc 한 곳(옛 이름으로도 읽힘)
 from yesoncheck.frame_handles import NativeHandle, wrap_native
 from yesoncheck.mac_native_gate import NATIVE_MODE_ENV
@@ -986,7 +993,11 @@ class NativeVTCapture:
         """(GUI 스레드, 여러 번 불러도 됨) 보관을 만듦 — 닫힘·죽음·이미 있음이면 아무것도 안 함, 설정이 끔(mac_h264_cache.active() 거짓)이면
         아무것도 안 함, 대상이 아니면(h264_cache_rules.target_reason) 기록 한 줄만(캡처마다 한 번). 만들면 장부에 올리고(몫·창이 정해짐)
         채움기(native_cache_filler.CacheFiller — 자기 애셋·리더는 _fill_session_factory, 쉬는 때는 NATIVE_READS, 스레드는 _track)를 만들고
-        GC 길(weakref.finalize — 캡처를 쥐지 않는 _close_memory_cache: 채움기 stop + store.close)을 건 뒤 기록 한 줄, 그다음 채움기를 띄움."""
+        GC 길(weakref.finalize — 캡처를 쥐지 않는 _close_memory_cache: 채움기 stop + store.close)을 건 뒤 기록 한 줄, 그다음 채움기를 띄움.
+        같은 파일의 맡긴 보관(native_store_handover.SLOT — 열쇠가 같음, 모듈 설명의 '같은 파일을 다시 열면')이 있으면 만들지 않고 그것을
+        넘겨받음: 장부에 다시 올리지 않고, 위치를 이 캡처의 자리로 적고, 새 채움기는 옛 채움기 스레드가 끝난 뒤(after) 빈 곳만 채움 —
+        기록은 `이어받음: <장수>장 <GB> — <파일>` (맡긴 뒤 안전장치에 걸린 보관은 SLOT.take가 닫고 None — 새로 만듦). 꺼내거나 만든 보관이
+        이 캡처의 것이 되기 전에 예외(채움기 만들기 등)면 그 보관을 닫고 예외는 그대로 올림 — 맡김 자리에도 캡처에도 없는 보관을 남기지 않음."""
         with self._lock:
             if self._session is None or self._store is not None:
                 return
@@ -999,30 +1010,86 @@ class NativeVTCapture:
                 self._store_reason_noted = True
                 print(f"{mac_h264_cache.LOG_PREFIX} 쓰지 않음 — {reason}: {name}", flush=True)
             return
-        store = NativeFrameStore(self.frame_bytes, self._count, name, dispose=_dispose_frames)  # 뺀 프레임은 놓기 스레드가 놓음
-        REGISTRY.register(store)  # 내놓기 전에 몫·창을 받음 (read가 빈 창을 보지 않게)
-        tags = native_cache_filler.SessionTags(frame=_FRAME, end=_END, failed=_FAILED, timeout=_TIMEOUT, stopped=_STOPPED)
-        sessions = _fill_session_factory(self._fw, self._path, self._probe, self._movie.color, self._opened, self._stamp_problem)
-        filler = native_cache_filler.CacheFiller(store, sessions, NATIVE_READS, name, tags=tags,
-                                                 changed=_change_probe(self._opened, self._stamp_problem, self._path), track=_track)
-        with self._lock:
-            lost = self._session is None or self._store is not None  # 만드는 사이 다른 스레드가 닫음·다른 보관이 생김
-            if not lost:
-                self._store = store
-                self._filler = filler
-                # atexit은 기본(True) 그대로 — 세션의 GC 길(weakref.finalize(self, session.stop))과 같은 정책 (task-6 보고)
-                self._store_finalizer = weakref.finalize(self, _close_memory_cache, filler, store)
+        store = None
+        owned = False  # 보관이 이 캡처의 것이 됨(_store·채움기·GC 길을 다 건 뒤) — 그 전의 예외면 꺼냈거나 만든 보관을 여기서 닫음
+        try:
+            parked = native_store_handover.SLOT.take(self.memory_handover_key())  # 같은 파일의 맡긴 보관 (없으면 None)
+            if parked is not None:
+                store = parked.store  # 장부에는 맡긴 동안에도 올라 있음 — 다시 올리지 않음
+            else:
+                store = NativeFrameStore(self.frame_bytes, self._count, name, dispose=_dispose_frames)  # 뺀 프레임은 놓기 스레드가 놓음
+                REGISTRY.register(store)  # 내놓기 전에 몫·창을 받음 (read가 빈 창을 보지 않게)
+            tags = native_cache_filler.SessionTags(frame=_FRAME, end=_END, failed=_FAILED, timeout=_TIMEOUT, stopped=_STOPPED)
+            sessions = _fill_session_factory(self._fw, self._path, self._probe, self._movie.color, self._opened, self._stamp_problem)
+            filler = native_cache_filler.CacheFiller(store, sessions, NATIVE_READS, name, tags=tags,
+                                                     changed=_change_probe(self._opened, self._stamp_problem, self._path), track=_track,
+                                                     after=None if parked is None else parked.previous)
+            with self._lock:
+                lost = self._session is None or self._store is not None  # 만드는 사이 다른 스레드가 닫음·다른 보관이 생김
+                if not lost:
+                    if parked is not None:  # 넘겨받은 보관의 위치는 옛 캡처의 자리 — 이 캡처가 보이는 자리로 (창은 기존 규칙이 따라감)
+                        store.note_position(self._shown_index_locked())
+                    # atexit은 기본(True) 그대로 — 세션의 GC 길(weakref.finalize(self, session.stop))과 같은 정책 (task-6 보고)
+                    finalizer = weakref.finalize(self, _close_memory_cache, filler, store)
+                    self._store, self._filler, self._store_finalizer = store, filler, finalizer
+                    owned = True
+        except BaseException:  # 꺼낸(또는 만든) 보관이 맡김 자리에도 이 캡처에도 없음 — wired 메모리를 쥔 채 남기지 않고 닫은 뒤 예외는 그대로
+            if store is not None and not owned:
+                store.close()
+            raise
         if lost:
             store.close()
             return
-        percent = mac_h264_cache.effective()[0]
-        window, share = store.window, store.share
-        frames = window.end - window.start
-        kind = "전체" if window.whole(self._count) else "창"
         gb = frame_cache_budget.gb
-        print(f"{mac_h264_cache.LOG_PREFIX} {kind} {frames}장 {gb(frames * self.frame_bytes)} (한도 {percent:g}% = {gb(REGISTRY.limit())}, "
-              f"몫 {gb(share)}) — {name}", flush=True)
+        if parked is not None:
+            print(f"{mac_h264_cache.LOG_PREFIX} 이어받음: {len(store)}장 {gb(store.held_bytes())} — {name}", flush=True)
+        else:
+            percent = mac_h264_cache.effective()[0]
+            window, share = store.window, store.share
+            frames = window.end - window.start
+            kind = "전체" if window.whole(self._count) else "창"
+            print(f"{mac_h264_cache.LOG_PREFIX} {kind} {frames}장 {gb(frames * self.frame_bytes)} (한도 {percent:g}% = "
+                  f"{gb(REGISTRY.limit())}, 몫 {gb(share)}) — {name}", flush=True)
         filler.start()  # _lock 밖 — 그사이 stop_memory_cache가 돌았으면 채움기가 멈춤 표지를 보고 곧바로 끝남
+
+    def _shown_index_locked(self):
+        """(_lock 아래) 이 캡처가 지금 보이는 자리 — 목표(set)가 있으면 그것, 아니면 마지막으로 내준 번호(pos − 1, 아직 안 읽었으면 0)."""
+        if self._target is not None:
+            return self._target
+        return max(self._pos - 1, 0)
+
+    def memory_handover_key(self):
+        """이 캡처가 연 파일의 넘겨받기 열쇠(native_store_handover.handover_key — 경로·연 때 모습·장수·크기·한 장 바이트·번호 속도·코덱).
+        연 때 모습을 적어 두지 못했으면 None(같은 파일인지 확인할 수 없음 — 넘기지도 받지도 않음)."""
+        return native_store_handover.handover_key(self._path, self._opened, count=self._count, width=self._width, height=self._height,
+                                                  frame_bytes=self.frame_bytes, rate=self._probe.r, codec=self.codec)
+
+    def park_memory_cache(self, successor):
+        """(GUI 스레드 — open_file이 같은 쪽을 successor로 바꿔 끼우며 이 캡처를 놓기 직전; player_h264_cache._h264_cache_release_replaced)
+        successor의 열쇠(native_store_handover.optional_key — 네이티브 캡처가 아니면 None)가 이 캡처의 열쇠와 같고, 보관이 살아 있고 안전장치로
+        멈추지 않았으면 보관을 닫지 않고 맡김 → 표(ticket — 부른 쪽이 다음 Qt 차례에 SLOT.discard), 아니면 None(아무것도 안 함 — 뒤이은
+        release가 지금처럼 보관을 닫음). 맡길 때: _lock 안에서 보관·채움기·GC 길·옮겨 두기 예약을 한꺼번에 떼고(죽음·다른 스레드의
+        stop_memory_cache와 겹쳐도 먼저 뗀 쪽만), _lock 밖에서 GC 길을 detach(이 캡처가 나중에 GC돼도 넘긴 보관을 닫지 않게) → 채움기 stop
+        (기다리지 않음 — 새 채움기가 그 스레드를 기다림) → 맡김 자리에(옛 채움기 스레드와 함께). 안전장치로 멈춘 보관을 넘기지 않는 까닭:
+        다시 열기가 지금처럼 새로 채우는 길로 남게(넘기면 rearm 전까지 채우지 않음)."""
+        key = self.memory_handover_key()
+        if key is None or native_store_handover.optional_key(successor) != key:
+            return None
+        with self._lock:
+            store, filler, finalizer = self._store, self._filler, self._store_finalizer
+            if store is None or store.closed or store.guard_stopped:
+                return None
+            self._store = None
+            self._filler = None
+            self._store_finalizer = None
+            self._cancel_park_locked()
+        try:
+            finalizer.detach()
+            filler.stop()
+            return native_store_handover.SLOT.park(key, store, filler.thread)
+        except BaseException:  # 맡기지 못함 — 쥔 채 남기지 않고 지금처럼 닫은 뒤 예외는 그대로 (다시 부른 stop이 또 예외여도 닫음)
+            _close_memory_cache(filler, store)
+            raise
 
     def stop_memory_cache(self):
         """(어느 스레드에서나, 여러 번) 보관·채움기를 떼어(_lock 안에서는 참조만) _lock 밖에서 채움기를 멈추고(기다리지 않음 — 채움 스레드와
@@ -1395,10 +1462,14 @@ class NativeVTCapture:
 
 
 def _close_memory_cache(filler, store):
-    """보관의 끝 길 (stop_memory_cache·GC — weakref.finalize가 부름): 채움기 stop(기다리지 않음) → store.close. 캡처를 쥐지 않음
-    (모듈 함수 — 인자는 채움기·보관뿐). 보관이 쥔 프레임은 store.close가 _dispose_frames에 넘김(부른 스레드에서 놓지 않음)."""
-    filler.stop()
-    store.close()
+    """보관의 끝 길 (stop_memory_cache·GC — weakref.finalize가 부름, park_memory_cache의 예외 길도): 채움기 stop(기다리지 않음) → store.close.
+    stop이 예외여도 보관은 닫고(finally — wired 메모리를 쥔 채 남기지 않음) 그 예외는 그대로 올림: park_memory_cache의 예외 길은 맡기다
+    실패한 같은 stop을 다시 부르므로, 그것이 또 예외면 예전에는 close를 건너뛰어 보관이 캡처에도 맡김 자리에도 없이 열린 채 남았음.
+    캡처를 쥐지 않음(모듈 함수 — 인자는 채움기·보관뿐). 보관이 쥔 프레임은 store.close가 _dispose_frames에 넘김(부른 스레드에서 놓지 않음)."""
+    try:
+        filler.stop()
+    finally:
+        store.close()
 
 
 def _interpreter_ending():

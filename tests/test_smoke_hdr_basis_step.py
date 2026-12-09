@@ -70,7 +70,8 @@ def test_default_basis_matches_fails_loudly_on_wrong_values():
 def test_step_is_registered_only_on_mac():
     assert smoke_test.platform_steps("darwin") == [("H.264 디코더 미리 깨우기", smoke_test.decoder_warmup),
                                                    ("HDR 색 기준", smoke_test.hdr_basis_matches),
-                                                   ("기본 색 기준", smoke_test.default_basis_matches)]
+                                                   ("기본 색 기준", smoke_test.default_basis_matches),
+                                                   ("4K H.264 메모리 칩 판정", smoke_test.h264_memory_chip_probe)]
     for platform in ("win32", "linux"):
         assert smoke_test.platform_steps(platform) == []
     assert sys.platform != "darwin" or smoke_test.platform_steps() == smoke_test.platform_steps("darwin")

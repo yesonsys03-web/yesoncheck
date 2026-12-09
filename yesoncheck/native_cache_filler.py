@@ -18,7 +18,9 @@ IDLE_FILL_DELAY_S 동안 read 없음. ffmpeg 방식 채움기와 같은 뜻(프�
 꺼내던 한 장을 마치고 꺼내기만 멈춘다 — 세션은 열어 둔다. 리더가 안에서 앞서 푸는 몇 장(NATIVE_READAHEAD 4장)까지는 막지 않는다:
 §3의 실험에서 쉬지 않고 도는 채움기도 재생 쪽을 밀지 않았다.
 
-차례(본문 — 스레드): ① 쉬는 때까지 기다림(멈춤·보관 닫힘이면 끝, 안전장치로 멈춘 보관(guard_stopped)이면 세션을 닫고 rearm()까지 기다림)
+차례(본문 — 스레드): ⓪ 넘겨받은 보관(같은 파일을 다시 연 캡처 — native_store_handover, 2026-12-09)이면 옛 채움기 스레드가 끝나기를
+FILL_TIMEOUT_S까지 기다림(after — 채움기 둘이 한 보관에 함께 넣지 않게; 넘으면 실패 규칙) — 보관이 이미 쥔 번호는 ③이 빈 곳으로 보지 않으므로
+모자란 장만 채움 ① 쉬는 때까지 기다림(멈춤·보관 닫힘이면 끝, 안전장치로 멈춘 보관(guard_stopped)이면 세션을 닫고 rearm()까지 기다림)
 ② store.rewindow_if_needed() ③ h264_cache_rules.fill_chunks(위치, 창, store.has, FILL_CHUNK)의 첫 덩어리 — 위치는 창 안으로 자른 값
 (그사이 GUI가 위치를 옮겨 창 밖이어도 창 범위를 벗어난 덩어리를 만들지 않게); 없으면 세션을 닫고 '채움 끝' 한 줄 뒤 store.wake를
 HOLD_CHECK_S까지 기다림. 기록 줄은 한 번의 채움에 한 줄씩: 채움 = 세션을 처음 연 때(`채움 시작: 창 a–b번, n번부터`)부터 빈 곳이 없어질
@@ -114,9 +116,13 @@ class CacheFiller:
     changed: 연 뒤 파일이 바뀌었는지 — 부르면 바뀐 것의 글(바뀜)·None(그대로), 확인하지 못하면 예외(캡처가 file_change로 만든 함수를
     넘김 — mac_native_source를 불러오지 않으려고 인자로); 기본 None이면 파일을 보지 않음,
     track: 스레드를 시작 전에 넘기는 함수(캡처가 mac_native_source._track을 넘김 — 끝날 때 기다림), 기본은 그대로 돌려줌.
+    after: 넘겨받은 보관(같은 파일을 다시 연 캡처 — native_store_handover)의 옛 채움기 스레드, 기본 None. 주면 이 채움기의 스레드는 보관을
+    건드리기 전에(쉬는 때 기다리기·감시·세션 열기 모두 앞) 그 스레드가 끝나기를 FILL_TIMEOUT_S까지 기다림 — 채움기 둘이 한 보관에 함께
+    넣지 않게(옛 채움기는 맡기기 전에 멈췄지만 stop은 기다리지 않으므로, 꺼내던 한 장을 마저 넣을 수 있음). 기다리는 동안 stop이면 조용히
+    끝, 한도를 넘으면 실패(FillFailure — 기록 한 번, 채우지 않음; 쥔 프레임은 그대로 쓰고 감시 고리는 돎 — 실패 규칙).
     시험용: state(STATES), failure(사유 글|None), fill_count(이 채움기가 넣은 장수), thread, open_session."""
 
-    def __init__(self, store, open_session, clock, name, *, tags, available=None, changed=None, track=None):
+    def __init__(self, store, open_session, clock, name, *, tags, available=None, changed=None, track=None, after=None):
         self.store = store
         self.open_session = open_session
         self.clock = clock
@@ -125,6 +131,7 @@ class CacheFiller:
         self.available = available if available is not None else (lambda: frame_cache_budget.memory_snapshot()[1])
         self.changed = changed
         self._track = track if track is not None else (lambda thread: thread)
+        self._after = after  # 넘겨받은 보관의 옛 채움기 스레드 — 끝나기를 기다린 뒤 놓음 (_wait_previous)
         self._lock = threading.Lock()  # _stopping·_session·state·failure
         self._stopping = False
         self._session = None  # 지금 채움 세션 (stop()이 멈출 것)
@@ -169,6 +176,7 @@ class CacheFiller:
     def _run(self):
         try:
             try:
+                self._wait_previous()
                 self._fill()
             except _Stopped:
                 return
@@ -185,6 +193,22 @@ class CacheFiller:
             with self._lock:
                 if self.state != "failed":
                     self.state = "stopped"
+
+    def _wait_previous(self):
+        """(스레드 맨 앞) after(옛 채움기 스레드)가 있으면 끝나기를 기다림 — FILL_POLL_S마다 멈춤·보관 닫힘을 봄(_check), FILL_TIMEOUT_S를
+        넘으면 FillFailure. 끝나면 참조를 놓음(끝난 스레드 객체를 쥐지 않음). 띄우지 않은 스레드(ident None)는 기다릴 것이 없음."""
+        previous, self._after = self._after, None
+        if previous is None or previous.ident is None:
+            return
+        timeout = FILL_TIMEOUT_S
+        deadline = time.monotonic() + timeout
+        while previous.is_alive():
+            self._check()
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise FillFailure(f"넘겨받은 보관의 옛 채움기({previous.name})가 {timeout:g}초 안에 끝나지 않아 채우지 않습니다 "
+                                  "(쥔 프레임은 그대로 씀)")
+            previous.join(min(remaining, FILL_POLL_S))
 
     def _check(self):
         """멈춤·보관 닫힘이면 _Stopped."""

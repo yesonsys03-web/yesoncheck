@@ -320,7 +320,7 @@ def load_fast_seek():
 
 def load_h264_cache():
     """(Mac) 4K H.264 메모리 설정(prefs.json의 "h264_memory_cache" — 물리 RAM 대비 %)을 시작 때 한 번 읽어 mac_h264_cache의 캐시에 둠.
-    load_fast_seek와 같은 규칙: 키가 없으면(파일이 없는 것 포함) 기본 20%(출처 "기본값"), 있으면 그 값(출처 "prefs.json"). 환경 변수
+    load_fast_seek와 같은 규칙: 키가 없으면(파일이 없는 것 포함) 그 Mac의 기본값 — Intel 20%(출처 "기본값")·Apple Silicon 끔(출처 "기본값 — Apple Silicon"), 있으면 그 값(출처 "prefs.json"). 환경 변수
     YESONCHECK_MAC_H264_CACHE가 auto가 아니면(off·숫자) 파일을 읽지 않음(덮음). 끝에 한 줄: `[H.264 메모리] 설정: 끔|n% (<출처>)`.
     나쁜 환경 변수 값은 ValueError 그대로 — 파일 읽기의 try 밖에서 먼저. 깨진 prefs.json(UserFileError)·허용 밖의 값(ValueError)은 기본값으로
     치지 않고 트레이스백·창 한 번 뒤 이 세션은 끔(SOURCE_READ_FAILED). 파일은 건드리지 않는다. 창의 끝 글은 둘: 나쁜 값은 메뉴로 고르면
@@ -331,7 +331,7 @@ def load_h264_cache():
         try:
             prefs = mac_prefs.read_prefs()
             mac_h264_cache.set_preferred(mac_h264_cache.read_percent(),
-                                         mac_h264_cache.SOURCE_PREFS if mac_h264_cache.PREF_KEY in prefs else mac_h264_cache.SOURCE_DEFAULT)
+                                         mac_h264_cache.SOURCE_PREFS if mac_h264_cache.PREF_KEY in prefs else mac_h264_cache.default_source())
         except (user_files.UserFileError, ValueError) as exc:
             traceback.print_exc()
             menu = f"{ui_text.text('settings.decoder')} → {ui_text.text(mac_h264_cache.MENU_KEY)}"

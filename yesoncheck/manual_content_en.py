@@ -800,7 +800,7 @@ PAGES = (
                   "The choice is applied to this window right away. Mac only. → [[prores/seek]]"),
                  ("{{settings.decoder}} → {{settings.decoder.h264_cache}}",
                   "While you are idle, loads the frames of 4K H.264 into memory so dragging anywhere is instant — "
-                  "{{settings.decoder.h264_cache.off}} / 10%–50% (a share of that Mac's physical memory, 20% by default). The GB and "
+                  "{{settings.decoder.h264_cache.off}} / 10%–50% (a share of that Mac's physical memory, 20% by default, off by default on Apple Silicon Macs). The GB and "
                   "‘4K about n s’ in each item are worked out from that Mac's memory. The choice is applied to this window right away. "
                   "macOS cannot give this memory to other apps. Mac only. → [[prores/h264mem]]"),
                  ("{{settings.qt_color}}",
@@ -1016,7 +1016,7 @@ PAGES = (
                    "measured before this feature.)"),
              ("list", (
                  "**Choosing** — Settings → {{settings.decoder}} → {{settings.decoder.h264_cache}}: {{settings.decoder.h264_cache.off}} "
-                 "or 10%–50% (20% by default). The percentage is a share of that Mac's physical memory; the GB in each item is that "
+                 "or 10%–50% (20% by default, off by default on Apple Silicon Macs). The percentage is a share of that Mac's physical memory; the GB in each item is that "
                  "much memory and ‘4K about n s’ is a rough length at 33.2 MB per 4K frame and 24 fps — the numbers differ with the "
                  "Mac's memory (for example, 20% on a 128 GB Mac is 27 GB · about 34 s). The choice is applied to this window right away "
                  "(lowering it releases the farthest frames first, raising it continues filling) and is saved on this Mac only. It is "
@@ -1026,7 +1026,10 @@ PAGES = (
                  "ahead). When A and B are both 4K H.264 they split it in half. Filling happens only after 0.3 seconds without playback "
                  "or dragging, starting right behind where you are. When only a part is loaded, that part follows playback (what you "
                  "just watched stays, frames far behind are released); after dragging far away it is chosen again once you are idle. "
-                 "Switching to another file, closing B or closing the window frees it. It is also freed when the file changes on disk "
+                 "Switching to another file, closing B or closing the window frees it. Opening the same file again (clicking the "
+                 "open video in the sidebar again, for example) keeps the loaded frames and fills only what is missing (if the file "
+                 "changed after it was opened, or filling stopped for lack of free memory as below, it is filled anew as before). "
+                 "It is also freed when the file changes on disk "
                  "after it was opened (re-rendered under the same name) — after that the file is read as it is without this feature, "
                  "so the notice that it was written again after opening appears; opening the file again fills it anew.",
                  "**Memory** — one 4K frame is about 33 MB. macOS cannot give this memory to other apps, so other apps get that much "

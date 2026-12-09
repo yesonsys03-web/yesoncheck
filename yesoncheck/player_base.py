@@ -1504,6 +1504,7 @@ class VideoPlayerBase(PlayerHoverThumbsMixin, PlayerColorMixin, PlayerFastSeekMi
                 self.cap_a.release()
             if hasattr(self, 'cap_b') and self.cap_b:
                 self.cap_b.release()
+            self._h264_cache_close_parked()  # (Mac) 같은 파일을 다시 연 직후라 아직 남은 4K H.264 보관의 맡김을 닫음 (PlayerH264CacheMixin)
             
             # 미디어 플레이어 정리 (만든 적이 없으면 만들지 않음 — mediaPlayer 속성은 처음 쓸 때 만듦)
             if getattr(self, '_media_player', None) is not None:

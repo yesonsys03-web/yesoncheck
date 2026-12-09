@@ -260,6 +260,31 @@ def _fresh_h264_cache_state():
     mac_h264_cache.set_preferred(mac_h264_cache.DEFAULT_PERCENT, mac_h264_cache.SOURCE_DEFAULT)
 
 
+@pytest.fixture(autouse=True)
+def _intel_hardware_default(monkeypatch):
+    """4K H.264 메모리의 기본값 판정(Apple Silicon이면 끔)을 시험마다 Intel로 고정 — Apple Silicon 러너·개발 Mac에서도 기존 시험의 '기본 20%'가 같게.
+    Apple Silicon·Rosetta·판정 실패를 보는 시험(test_h264_cache_apple_silicon_default)이 _sysctl_int를 다시 바꿈."""
+    from yesoncheck import mac_h264_cache
+
+    monkeypatch.setattr(mac_h264_cache, "_sysctl_int", lambda name: None)
+    mac_h264_cache.forget_hardware_default()
+    yield
+    mac_h264_cache.forget_hardware_default()
+
+
+@pytest.fixture(autouse=True)
+def _close_parked_handover_stores():
+    """4K H.264 보관의 맡김 자리(native_store_handover.SLOT — 프로세스에 하나)를 시험 끝마다 비움(보험) — 한 시험이 남긴 맡김이 다음 시험의
+    start_memory_cache에 '이어받음'을 주거나 그 시험의 '자리가 비었음' 단언을 깨지 않게. 모듈을 불러온 적이 없으면 맡김도 없으므로 불러오지
+    않음(atexit 등록도 없음). 맡김 자리가 비었는지 단언하는 시험 쪽 autouse(tests/test_h264_memory_keep_same_file.py의
+    _fresh_registry_and_slot)는 이 정리보다 먼저 걷힘(같은 범위의 autouse는 conftest 것이 먼저 서고 나중에 걷힘) — 그 시험이 남긴 진짜 빈틈은
+    그대로 잡힘. 닫다 예외면 close_all이 나머지도 닫은 뒤 그 예외를 올림(시험 오류로 드러남)."""
+    yield
+    handover = sys.modules.get("yesoncheck.native_store_handover")
+    if handover is not None:
+        handover.SLOT.close_all("시험 끝 — conftest")
+
+
 @pytest.fixture
 def h264_cache_auto(monkeypatch):
     """4K H.264 메모리 토글 auto — conftest의 YESONCHECK_MAC_H264_CACHE=off 고정을 풂 (prefs·기본값·set_preferred를 따르게). autouse 아님."""

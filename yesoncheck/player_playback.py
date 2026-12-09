@@ -395,7 +395,7 @@ class PlayerPlaybackMixin:
 
             if video_type == 'A':
                 mark = time.perf_counter()
-                if self.cap_a: self.cap_a.release()
+                if self.cap_a: self._h264_cache_release_replaced(self.cap_a, cap)  # 놓기 — (Mac) 같은 파일이면 4K H.264 보관은 맡겨 새 캡처가 넘겨받음 (PlayerH264CacheMixin)
                 steps.append(("옛 캡처 놓기", time.perf_counter() - mark))
                 self.filename_a = file_path
                 self.cap_a = cap
@@ -423,7 +423,7 @@ class PlayerPlaybackMixin:
 
             elif video_type == 'B':
                 mark = time.perf_counter()
-                if self.cap_b: self.cap_b.release()
+                if self.cap_b: self._h264_cache_release_replaced(self.cap_b, cap)  # 놓기 — (Mac) 같은 파일이면 4K H.264 보관은 맡겨 새 캡처가 넘겨받음 (PlayerH264CacheMixin)
                 steps.append(("옛 캡처 놓기", time.perf_counter() - mark))
                 self.filename_b = file_path
                 self.cap_b = cap
