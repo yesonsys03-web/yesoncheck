@@ -94,10 +94,20 @@ def test_read_job_table_failures_are_dbu_errors():
 
 
 def test_db_root_mac_uses_to_native(monkeypatch, tmp_path):
-    monkeypatch.setattr(hs, "MAC_DB_ROOT", str(tmp_path))
-    assert hs.db_root("darwin") == str(tmp_path)
+    """Mac 뿌리는 `paths.to_native(MAC_DB_ROOT)`를 거침 — 기록하는 대역으로 확인(OS·이 Mac의 마운트 맵에 기대지 않음)."""
+    real = tmp_path / "mounted"
+    real.mkdir()
+    seen = []
+
+    def fake_to_native(mac_path):
+        seen.append(mac_path)
+        return str(real)
+
+    monkeypatch.setattr(hs.paths, "to_native", fake_to_native)
+    assert hs.db_root("darwin") == str(real)
+    assert seen == [hs.MAC_DB_ROOT]
     gone = str(tmp_path / "none")
-    monkeypatch.setattr(hs, "MAC_DB_ROOT", gone)
+    monkeypatch.setattr(hs.paths, "to_native", lambda mac_path: gone)
     with pytest.raises(hs.HarmonyDbMissing) as e:
         hs.db_root("darwin")
     assert gone in str(e.value)
