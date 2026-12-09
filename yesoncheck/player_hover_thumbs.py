@@ -61,14 +61,14 @@ from PyQt5 import sip
 from PyQt5.QtCore import QTimer
 from PyQt5.QtWidgets import QMessageBox
 
-from yesoncheck import error_window, hover_strip, hover_strip_builder, ui_text, user_files, worker_lifecycle
+from yesoncheck import error_window, hover_strip, hover_strip_builder, idle_rule, ui_text, user_files, worker_lifecycle
 from yesoncheck.external_tools import ToolNotFoundError
 from yesoncheck.hover_strip import LOG_PREFIX, SETTINGS_TITLE, THUMB_WIDTH
+from yesoncheck.idle_rule import IDLE_S  # 다시 내보내기만 함 (바쁨 식은 idle_rule.is_busy): 기존 `player_hover_thumbs.IDLE_S` 접근이 같은 객체로 돌게
 from yesoncheck.sequence_scan import is_sequence_path
 from yesoncheck.slider_preview import LookupResult, SliderHoverFilter, SliderPreviewPopup, popup_parent
 
 START_DELAY_S = 1.0  # 열린 뒤 이만큼 지나야 워커를 띄움 (모듈 설명)
-IDLE_S = 0.3  # 재생 캡처의 위치가 이 안에 바뀌었으면 쉬는 때가 아님
 TICK_MS = 50  # 쉬는 때 판정 간격 — 띄울 워커가 있거나 돌고 있는 동안만 돎
 BUSY_LOG_S = 5.0  # 워커 없이 이만큼 넘게 바쁘면 진단 기록 한 줄 (계획마다 한 번)
 BUILDER_LABEL = "슬라이더 썸네일 띠"  # release_worker의 기록 이름
@@ -187,8 +187,9 @@ class PlayerHoverThumbsMixin:
         if position != self._hover_last_pos:
             self._hover_last_pos = position
             self._hover_moved_at = now
-        busy = (self.positionScroll.isSliderDown() or self.overlaySlider.isSliderDown()
-                or now - self._hover_moved_at < IDLE_S)  # 재생은 위에서 끝남, is_dragging은 보지 않음 (모듈 설명)
+        busy = idle_rule.is_busy(playing=False,  # 재생은 위에서 끝남, is_dragging은 보지 않음 (모듈 설명)
+                                 sliders_down=self.positionScroll.isSliderDown() or self.overlaySlider.isSliderDown(),
+                                 moved_at=self._hover_moved_at, now=now)
         worker = self._hover_builder
         if worker is not None:
             worker.paused = busy
