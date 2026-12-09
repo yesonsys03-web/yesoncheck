@@ -300,7 +300,7 @@ def test_two_threads_opening_native_captures_at_once_never_race(capsys):
     사유가 정확히 AVFoundation -11821(Cannot Decode)뿐인 회차(cannot_decode_only — CI Apple Silicon에서 20번 중 1~2번, 리더가 3장을 준 뒤
     죽음: 48044772701·48172434328)는 경합과 무관한 것으로 따로 세고 그 수를 CI 기록에 크게 찍음 — 건너뜀·통과로 숨기지 않음(컨트롤러 판정
     2026-12-09; 사용자 결정으로 그 디코드 오류는 실제 M1에서 보일 때까지 둠). 경합의 증거(KeyError·AttributeError·열기 실패·멈춤·비정상
-    종료)는 그대로 실패, RUNS번 모두 -11821이면 경합을 본 회차가 없어 실패."""
+    종료)는 그대로 실패, -11821만인 회차가 절반을 넘으면(cannot_decode_too_often — 모든 회차 포함) 미룬 제품 문제가 잦아진 것으로 실패."""
     pytest.importorskip("AVFoundation")
     code = two_threads(NATIVE_OPEN.format(name="first"), NATIVE_OPEN.format(name="second"))
     results = run_many(code)
@@ -310,10 +310,31 @@ def test_two_threads_opening_native_captures_at_once_never_race(capsys):
         reasons = "\n".join(re.findall(r"^원인: .*$", cannot_decode[0].stderr, re.M))
         with capsys.disabled():
             print(f"\n[!! -11821] {len(cannot_decode)}/{RUNS}번은 AVFoundation -11821(Cannot Decode)만으로 실패 — 이름 찾기 경합과 무관한 디코드 "
-                  f"실패로 따로 셈(실패로 치지 않음). 첫 회차의 원인:\n{reasons}")
+                  f"실패로 따로 셈(절반 {RUNS // 2}번까지는 실패로 치지 않음). 첫 회차의 원인:\n{reasons}")
     assert not failed, (f"{len(failed)}/{RUNS}번 실패 (-11821만으로 실패한 {len(cannot_decode)}번은 따로 셈):\n"
                         + "\n----\n".join(failed[:3]))
-    assert len(cannot_decode) < RUNS, f"{RUNS}번 모두 -11821(Cannot Decode)로 끝나 경합을 본 회차가 없습니다"
+    too_often = cannot_decode_too_often(len(cannot_decode))
+    assert too_often is None, too_often
+
+
+def cannot_decode_too_often(count):
+    """-11821만으로 실패한 회차 수 count의 판정 → 실패 글(절반을 넘으면 — count > RUNS // 2) 또는 None. 그 디코드 오류는 실제 M1에서 보일
+    때까지 미룬 제품 문제(사용자 결정 2026-12-09)라 따로 세지만, 잦아지면 시험이 조용히 흡수하지 않고 크게 실패함(컨트롤러 판정
+    2026-12-09 — CI에서 본 빈도 1~2/20이면 p=0.1에서 절반을 넘을 확률 ≈ 10⁻⁵이라 새 흔들림이 되지 않음). 모든 회차면 경합을 본 회차도 없음."""
+    if count <= RUNS // 2:
+        return None
+    return (f"{count}/{RUNS}번이 AVFoundation -11821(Cannot Decode)만으로 실패 — 절반({RUNS // 2}번)을 넘음: 실제 M1에서 보일 때까지 미룬 "
+            f"제품 문제(사용자 결정 2026-12-09)가 잦아졌습니다" + (" (모든 회차라 경합을 본 회차도 없음)" if count >= RUNS else ""))
+
+
+@pytest.mark.parametrize("count, fails", [(0, False), (1, False), (RUNS // 2, False), (RUNS // 2 + 1, True), (RUNS, True)])
+def test_cannot_decode_fails_only_past_half(count, fails):
+    """-11821만인 회차의 상한(PyObjC 없이도 돎): 절반 정확히는 통과, 절반 + 1부터 실패하고 글에 그 수와 미룬 제품 문제의 뜻 — 모든 회차도
+    같은 규칙으로 실패. 깨지는 변경: 상한 없음(잦아져도 조용히 흡수) / 상한을 절반 이하로 당김(CI 빈도 1~2/20에서 새 흔들림)."""
+    message = cannot_decode_too_often(count)
+    assert (message is not None) is fails, message
+    if fails:
+        assert f"{count}/{RUNS}번" in message and "미룬 제품 문제(사용자 결정 2026-12-09)가 잦아졌습니다" in message
 
 
 def _run(returncode=0, stdout="FAILS 0\n\n", stderr=""):
@@ -347,6 +368,11 @@ DECODE_REASON = (CANNOT_DECODE + ' UserInfo={NSLocalizedFailureReason=The media 
           stderr=_death("읽기 스레드에서 예외: KeyError: 'CMSampleBufferGetImageBuffer'")), False),  # 읽기 스레드의 경합으로 죽음
     (_run(stdout="FAILS 2\n" + _thread_failure() + "\n" + _thread_failure() + "\n", stderr=_death(DECODE_REASON)), False),  # 기록 하나 모자람
     (_run(stdout="FAILS 1\n" + _thread_failure() + "\n", stderr=_death("리더가 334번 프레임 앞에서 끝났습니다")), False),  # 다른 원인
+    # 올바른 -11821 죽음 기록 + stderr 다른 곳의 경합 흔적(검토 M3) — 기록 하나만 보면 -11821뿐으로 보임
+    (_run(stdout="FAILS 1\n" + _thread_failure() + "\n", stderr=_death(DECODE_REASON) + "Exception in thread Thread-3:\n"
+          + _thread_failure("KeyError: 'CMFormatDescriptionGetMediaSubType'")), False),
+    (_run(stdout="FAILS 1\n" + _thread_failure() + "\n", stderr=_thread_failure(
+        "AttributeError: module 'CoreMedia' has no attribute 'CMSampleBufferGetImageBuffer'") + _death(DECODE_REASON)), False),
 ])
 def test_cannot_decode_only_counts_just_the_decode_failure(run, expected):
     """따로 세는 것은 사유가 -11821뿐인 회차만 — 경합의 증거가 하나라도 있으면 그대로 실패로 셈 (PyObjC 없이도 돎). 깨지는 변경: 실패한
