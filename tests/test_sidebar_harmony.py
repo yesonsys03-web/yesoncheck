@@ -833,3 +833,30 @@ def test_scene_folder_missing_dbu_failure_and_launch_failure_show_errors(new_pla
     assert "Harmony 24 Premium(으)로 씬을 열지 못했습니다 — a.mov" in text
     assert reasons[failure] in text and "Traceback" in text
     assert len(launches.calls) == (1 if failure == "launch" else 0)
+
+
+@pytest.mark.parametrize("platform, hinted", [("darwin", True), ("win32", False)])
+def test_dbu_failure_gets_the_local_network_hint_only_on_mac(new_player, dialogs, work_area, fake_harmony, fake_db, job_tables,  # noqa: F811
+                                                             launches, menus, monkeypatch, platform, hinted):
+    add_job_list_scene(fake_db)
+    job_tables.fail = harmony_scene.DbuError("dbu가 실패했습니다\n명령: dbu -l -c -sh Name,Env jobs.db\n종료 코드 1")
+    player = job_list_player(new_player, work_area)
+    menus.pick = (HARMONY, "Harmony 24 Premium")
+    harmony_menu(player, player.sidebar, item_named(player.sidebar, "a.mov"), menus, monkeypatch, platform)
+    assert len(dialogs.criticals) == 1
+    text = dialogs.criticals[0]
+    assert (sidebar_harmony.LOCAL_NETWORK_HINT in text) is hinted
+    assert "dbu가 실패했습니다" in text and "Traceback" in text and "Harmony 24 Premium(으)로 씬을 열지 못했습니다" in text
+    if hinted:
+        assert "로컬 네트워크" in sidebar_harmony.LOCAL_NETWORK_HINT and "YesonCheck" in sidebar_harmony.LOCAL_NETWORK_HINT
+        assert text.startswith(sidebar_harmony.LOCAL_NETWORK_HINT)
+
+
+def test_other_failures_get_no_local_network_hint_on_mac(new_player, dialogs, work_area, fake_harmony, fake_db, job_tables,  # noqa: F811
+                                                         launches, menus, monkeypatch):
+    job_tables.tables = [{"job_01": "ENV_X"}]  # job은 있으나 씬 폴더가 없음 (fake_db에 job_01 씬을 만들지 않음)
+    player = job_list_player(new_player, work_area)
+    menus.pick = (HARMONY, "Harmony 24 Premium")
+    harmony_menu(player, player.sidebar, item_named(player.sidebar, "a.mov"), menus, monkeypatch, "darwin")
+    assert len(dialogs.criticals) == 1
+    assert "씬 폴더가 없습니다" in dialogs.criticals[0] and sidebar_harmony.LOCAL_NETWORK_HINT not in dialogs.criticals[0]

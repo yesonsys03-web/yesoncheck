@@ -1223,6 +1223,7 @@ UI를 건드린 변경은 소스 실행(`./run_app.sh`)으로 눈으로도 확�
 - 새 모듈 다섯: `sidebar_harmony`(믹스인)·`harmony_apps`·`harmony_scene`·`harmony_scene_search`·`idle_rule`(Qt 없음). `open_with`에 `launch`·`run_captured` 추가. 슬라이더 썸네일의 바쁨 식을 `idle_rule`로 옮김(동작 무변경).
 - 실패는 누를 때 오류 창(트레이스백째), 찾기의 시작·끝·실패는 기록 `[하모니] …`와 메뉴 툴팁만 — 새 창·배지 없음. 시험은 가짜 하모니·가짜 dbu·`tmp_path`의 가짜 데이터베이스만(conftest가 진짜 하모니·데이터베이스를 막음).
 - 문서: README·사용법 매뉴얼(한/영)·우클릭 메뉴 그림(`mov_menu`·`seq_menu` — 그림 도구가 하모니를 가짜 하나로 고정하고 데이터베이스 뿌리를 없는 곳으로 돌림).
+- **2026-12-10 로컬 네트워크 권한(Mac 빌드 앱)**: 실측(macOS 26.2, ad-hoc 서명 `com.yeson.check`) — 빌드 앱에서 처음 누르면 자식 `dbu`가 `Could not connect`로 실패(`DbuError`)하고 macOS가 '로컬 네트워크의 기기를 찾도록 허용' 창을 띄움, 허용 뒤 같은 명령이 성공; 소스 실행(터미널이 띄운 파이썬)·셸은 처음부터 됨(해당 없음). 그래서 `YesonCheck_Autocut.spec`의 `info_plist`에 `NSLocalNetworkUsageDescription`(한/영 설명)을 더했고(`tests/test_default_app.py`가 확인), `sidebar_harmony._open_harmony_scene`는 Mac(`platform == "darwin"`)에서 job 표 읽기가 `DbuError`로 실패하면 오류 창 맨 앞에 상수 `LOCAL_NETWORK_HINT`(원인을 단정하지 않는 안내 — 트레이스백·명령·출력은 그대로)를 붙임; Windows·다른 오류에는 없음.
 
 ### 2026-12-09 (시험 — 시간에 기대던 시험 흔들림 고치기, 제품 코드 무변경)
 

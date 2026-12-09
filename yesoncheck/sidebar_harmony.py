@@ -47,6 +47,9 @@ SEARCH_TICK_MS = 100  # 찾는 동안 바쁨 표지를 갱신하고 결과를 �
 LOG_PREFIX = "[하모니]"
 FAILURES = (OSError, RuntimeError, ValueError)  # 하모니 찾기·누를 때의 실패 (HarmonySceneError·DbuError는 RuntimeError)
 WHERE_LIST_CHANGED = "(목록이 바뀜)"  # 찾는 중에 새 목록이 뜬 뒤 아직 그 목록의 열쇠를 넘기지 않았을 때 기록 줄의 '— <폴더>' 자리
+LOCAL_NETWORK_HINT = ("하모니 데이터베이스에 연결하지 못했습니다. macOS의 로컬 네트워크 권한이 꺼져 있으면 이렇게 실패합니다 — "
+                      "시스템 설정 → 개인정보 보호 및 보안 → 로컬 네트워크에서 YesonCheck를 켠 뒤 다시 여세요. "
+                      "(데이터베이스 서버가 꺼져 있어도 같은 오류입니다.)")  # Mac에서 job 표 읽기(dbu)가 실패했을 때 오류 창 맨 앞
 DLL_RESTART_HINT = "이 창에서 나중에 불러오는 기능(OCR·애니매틱2 등)이 실패할 수 있으니 YesonCheck를 다시 켜세요"
 
 
@@ -339,6 +342,10 @@ class SidebarHarmonyMixin:
             else:
                 done = f"{app.label}의 dbu(job 표)를 실행했지만 이 창의 DLL 검색 경로를 되돌리지 못해 씬을 열지 않았습니다"
             error_window.show_unexpected(LOG_PREFIX, f"{done} — {DLL_RESTART_HINT}")
+            return
+        except harmony_scene.DbuError:
+            context = f"{app.label}(으)로 씬을 열지 못했습니다 — {name}"
+            error_window.show_unexpected(LOG_PREFIX, f"{LOCAL_NETWORK_HINT}\n\n{context}" if platform == "darwin" else context)
             return
         except FAILURES:
             error_window.show_unexpected(LOG_PREFIX, f"{app.label}(으)로 씬을 열지 못했습니다 — {name}")
