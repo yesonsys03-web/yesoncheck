@@ -996,7 +996,8 @@ class NativeVTCapture:
         GC 길(weakref.finalize — 캡처를 쥐지 않는 _close_memory_cache: 채움기 stop + store.close)을 건 뒤 기록 한 줄, 그다음 채움기를 띄움.
         같은 파일의 맡긴 보관(native_store_handover.SLOT — 열쇠가 같음, 모듈 설명의 '같은 파일을 다시 열면')이 있으면 만들지 않고 그것을
         넘겨받음: 장부에 다시 올리지 않고, 위치를 이 캡처의 자리로 적고, 새 채움기는 옛 채움기 스레드가 끝난 뒤(after) 빈 곳만 채움 —
-        기록은 `이어받음: <장수>장 <GB> — <파일>`."""
+        기록은 `이어받음: <장수>장 <GB> — <파일>` (맡긴 뒤 안전장치에 걸린 보관은 SLOT.take가 닫고 None — 새로 만듦). 꺼내거나 만든 보관이
+        이 캡처의 것이 되기 전에 예외(채움기 만들기 등)면 그 보관을 닫고 예외는 그대로 올림 — 맡김 자리에도 캡처에도 없는 보관을 남기지 않음."""
         with self._lock:
             if self._session is None or self._store is not None:
                 return
@@ -1009,26 +1010,33 @@ class NativeVTCapture:
                 self._store_reason_noted = True
                 print(f"{mac_h264_cache.LOG_PREFIX} 쓰지 않음 — {reason}: {name}", flush=True)
             return
-        parked = native_store_handover.SLOT.take(self.memory_handover_key())  # 같은 파일의 맡긴 보관 (없으면 None)
-        if parked is not None:
-            store = parked.store  # 장부에는 맡긴 동안에도 올라 있음 — 다시 올리지 않음
-        else:
-            store = NativeFrameStore(self.frame_bytes, self._count, name, dispose=_dispose_frames)  # 뺀 프레임은 놓기 스레드가 놓음
-            REGISTRY.register(store)  # 내놓기 전에 몫·창을 받음 (read가 빈 창을 보지 않게)
-        tags = native_cache_filler.SessionTags(frame=_FRAME, end=_END, failed=_FAILED, timeout=_TIMEOUT, stopped=_STOPPED)
-        sessions = _fill_session_factory(self._fw, self._path, self._probe, self._movie.color, self._opened, self._stamp_problem)
-        filler = native_cache_filler.CacheFiller(store, sessions, NATIVE_READS, name, tags=tags,
-                                                 changed=_change_probe(self._opened, self._stamp_problem, self._path), track=_track,
-                                                 after=None if parked is None else parked.previous)
-        with self._lock:
-            lost = self._session is None or self._store is not None  # 만드는 사이 다른 스레드가 닫음·다른 보관이 생김
-            if not lost:
-                if parked is not None:  # 넘겨받은 보관의 위치는 옛 캡처의 자리 — 이 캡처가 보이는 자리로 (창은 기존 규칙이 따라감)
-                    store.note_position(self._shown_index_locked())
-                self._store = store
-                self._filler = filler
-                # atexit은 기본(True) 그대로 — 세션의 GC 길(weakref.finalize(self, session.stop))과 같은 정책 (task-6 보고)
-                self._store_finalizer = weakref.finalize(self, _close_memory_cache, filler, store)
+        store = None
+        owned = False  # 보관이 이 캡처의 것이 됨(_store·채움기·GC 길을 다 건 뒤) — 그 전의 예외면 꺼냈거나 만든 보관을 여기서 닫음
+        try:
+            parked = native_store_handover.SLOT.take(self.memory_handover_key())  # 같은 파일의 맡긴 보관 (없으면 None)
+            if parked is not None:
+                store = parked.store  # 장부에는 맡긴 동안에도 올라 있음 — 다시 올리지 않음
+            else:
+                store = NativeFrameStore(self.frame_bytes, self._count, name, dispose=_dispose_frames)  # 뺀 프레임은 놓기 스레드가 놓음
+                REGISTRY.register(store)  # 내놓기 전에 몫·창을 받음 (read가 빈 창을 보지 않게)
+            tags = native_cache_filler.SessionTags(frame=_FRAME, end=_END, failed=_FAILED, timeout=_TIMEOUT, stopped=_STOPPED)
+            sessions = _fill_session_factory(self._fw, self._path, self._probe, self._movie.color, self._opened, self._stamp_problem)
+            filler = native_cache_filler.CacheFiller(store, sessions, NATIVE_READS, name, tags=tags,
+                                                     changed=_change_probe(self._opened, self._stamp_problem, self._path), track=_track,
+                                                     after=None if parked is None else parked.previous)
+            with self._lock:
+                lost = self._session is None or self._store is not None  # 만드는 사이 다른 스레드가 닫음·다른 보관이 생김
+                if not lost:
+                    if parked is not None:  # 넘겨받은 보관의 위치는 옛 캡처의 자리 — 이 캡처가 보이는 자리로 (창은 기존 규칙이 따라감)
+                        store.note_position(self._shown_index_locked())
+                    # atexit은 기본(True) 그대로 — 세션의 GC 길(weakref.finalize(self, session.stop))과 같은 정책 (task-6 보고)
+                    finalizer = weakref.finalize(self, _close_memory_cache, filler, store)
+                    self._store, self._filler, self._store_finalizer = store, filler, finalizer
+                    owned = True
+        except BaseException:  # 꺼낸(또는 만든) 보관이 맡김 자리에도 이 캡처에도 없음 — wired 메모리를 쥔 채 남기지 않고 닫은 뒤 예외는 그대로
+            if store is not None and not owned:
+                store.close()
+            raise
         if lost:
             store.close()
             return

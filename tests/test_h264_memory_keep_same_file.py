@@ -420,3 +420,57 @@ def test_capture_level_park_detaches_gc_path_and_take_over(numbered_h264, caps, 
     assert new.memory_cache is store and len(store) == 8
     assert native_store_handover.SLOT.discard(ticket) is False  # 이미 넘겨받음 — 닫지 않음
     assert not store.closed
+
+
+@pytest.fixture
+def capture_cache(h264_cache_auto, monkeypatch):
+    """캡처 수준 시험의 공통 바꿔치기 — 기준 폭 1·채움기 붙잡기·여유 0·메모리 10GiB."""
+    monkeypatch.setattr(h264_cache_rules, "TARGET_MIN_WIDTH", 1)
+    monkeypatch.setattr(native_cache_filler, "IDLE_FILL_DELAY_S", 1e9)
+    monkeypatch.setattr(frame_cache_budget, "FULL_CACHE_HEADROOM_BYTES", 0)
+    monkeypatch.setattr(frame_cache_budget, "memory_snapshot", lambda: (10 * GIB, 10 * GIB))
+
+
+def parked_pair(numbered_h264, caps, frames=6):
+    """옛 캡처(보관에 frames장)를 같은 파일의 새 캡처에 맡기고 놓음 → (새 캡처, 맡긴 보관)."""
+    old = caps(numbered_h264)
+    old.start_memory_cache()
+    store = old.memory_cache
+    read_forward(old, frames)
+    new = caps(numbered_h264)
+    assert old.park_memory_cache(new) is not None
+    old.release()
+    return new, store
+
+
+def test_start_failure_after_take_closes_the_taken_store(numbered_h264, caps, capture_cache, monkeypatch):
+    """맡김을 꺼낸 뒤 채움기를 만들다 예외면 꺼낸 보관은 자리에도 캡처에도 없으므로 닫고(장부에서 빠짐) 예외는 그대로 올림 — wired 메모리를
+    쥔 채 남기지 않음. 새로 만든 보관도 같은 길. (고침 1차 — 둘째)"""
+    from yesoncheck import mac_native_source, native_store_handover
+
+    new, store = parked_pair(numbered_h264, caps)
+
+    def broken_filler(*args, **kwargs):
+        raise RuntimeError("채움기를 만들지 못함")
+
+    monkeypatch.setattr(mac_native_source.native_cache_filler, "CacheFiller", broken_filler)
+    with pytest.raises(RuntimeError, match="채움기를 만들지 못함"):
+        new.start_memory_cache()
+    assert store.closed and new.memory_cache is None
+    assert native_store_handover.SLOT.parked() == [] and REGISTRY.live() == 0
+
+    fresh = caps(numbered_h264)
+    with pytest.raises(RuntimeError, match="채움기를 만들지 못함"):
+        fresh.start_memory_cache()
+    assert fresh.memory_cache is None and REGISTRY.live() == 0
+
+
+def test_store_guard_stopped_after_parking_is_not_taken_over(numbered_h264, caps, capture_cache):
+    """맡긴 뒤 안전장치가 선 보관(옛 채움기의 마지막 감시 등)은 넘겨받지 않음 — 닫고 새 보관을 만듦(안전장치에 걸리지 않은 새 보관 — 지금처럼
+    새로 채움). (고침 1차 — 넷째)"""
+    new, store = parked_pair(numbered_h264, caps)
+    store.stop_by_guard()
+    new.start_memory_cache()
+    assert store.closed
+    assert new.memory_cache is not None and new.memory_cache is not store and not new.memory_cache.guard_stopped
+    assert REGISTRY.live() == 1

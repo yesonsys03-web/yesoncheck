@@ -169,6 +169,61 @@ def test_take_skips_a_store_closed_while_parked():
     assert slot.take(key()) is None and slot.parked() == []
 
 
+def test_take_closes_a_store_the_guard_stopped_while_parked(capsys):
+    """맡긴 뒤 옛 채움기의 마지막 감시가 안전장치를 세울 수 있음 — 꺼낼 때 안전장치로 멈춘 보관은 넘기지 않고 닫음(기록 한 줄, 장부에서
+    빠짐) → 넘겨받는 캡처는 새 보관을 만듦(README '남은 메모리로 멈춘 파일은 새로 채움'이 참). (고침 1차 — 넷째)"""
+    slot = HandoverSlot()
+    store = live_store(frames=2)
+    slot.park(key(), store)
+    store.stop_by_guard()
+    assert slot.take(key()) is None
+    assert store.closed and slot.parked() == [] and REGISTRY.live() == 0
+    assert f"{PREFIX} 맡긴 보관을 닫음 (안전장치로 멈춘 보관이라 넘겨받지 않음): 2장" in capsys.readouterr().out
+
+
+def test_close_still_closes_when_the_log_line_fails(monkeypatch):
+    """닫기 기록 줄을 쓰다 예외(닫힌 stdout — atexit 등)여도 보관은 닫힘, 예외는 그대로 올라옴(조용히 삼키지 않음). (고침 1차 — 셋째)"""
+    slot = HandoverSlot()
+    store = live_store(frames=2)
+    ticket = slot.park(key(), store)
+
+    def broken_print(*args, **kwargs):
+        raise ValueError("I/O operation on closed file.")
+
+    monkeypatch.setattr(native_store_handover, "print", broken_print, raising=False)
+    with pytest.raises(ValueError, match="closed file"):
+        slot.discard(ticket)
+    assert store.closed and REGISTRY.live() == 0 and slot.parked() == []
+
+
+def test_release_failure_after_park_still_schedules_the_close(qapp):
+    """(플레이어 — open_file의 옛 캡처 놓기) 맡긴 뒤 old.release()가 예외여도 맡김을 닫는 일은 다음 Qt 차례에 예약됨 — 예외는 지금처럼
+    그대로 올라오고(open_file을 부른 쪽), 다음 차례에 보관이 닫힘(장부에서 빠짐·자리 빔). (고침 1차 — 첫째)"""
+    from yesoncheck.player_h264_cache import PlayerH264CacheMixin
+
+    store = live_store(frames=3)
+
+    class Old:
+        def park_memory_cache(self, successor):
+            return native_store_handover.SLOT.park(key(), store)
+
+        def release(self):
+            raise RuntimeError("release 실패")
+
+    class Player(PlayerH264CacheMixin):
+        pass
+
+    try:
+        with pytest.raises(RuntimeError, match="release 실패"):
+            Player()._h264_cache_release_replaced(Old(), object())
+        assert not store.closed and len(native_store_handover.SLOT.parked()) == 1
+        for _ in range(5):
+            qapp.processEvents()
+        assert store.closed and native_store_handover.SLOT.parked() == [] and REGISTRY.live() == 0
+    finally:
+        native_store_handover.SLOT.close_all("시험 끝")
+
+
 def test_module_is_in_source_imports():
     """새 모듈이 소스 import 모음에 있어(mac_native_source·player_h264_cache가 부름) 빌드 앱에 빠지면 대조에서 잡힘."""
     assert "yesoncheck.native_store_handover" in cfi.source_imports()

@@ -14,14 +14,14 @@ Qt·PyObjC·mac_native_source 없음 — 세 플랫폼에서 import·시험(보�
 넘겨받을 네이티브 캡처가 없으므로 저절로 넘기지 않음. 연 때 모습을 적어 두지 못한 캡처(stat 실패)는 열쇠가 None — 넘기지도 받지도 않음.
 
 맡김 자리(HandoverSlot — SLOT): park(열쇠, 보관, 옛 채움기 스레드) → 표(ticket), take(열쇠) → 같은 열쇠의 맡김 하나(먼저 맡긴 것부터 —
-꺼내면 자리에서 빠지므로 한 보관을 두 캡처가 함께 쥐지 않음) 또는 None, discard(표) → 아직 아무도 가져가지 않았으면 닫음(True),
+꺼내면 자리에서 빠지므로 한 보관을 두 캡처가 함께 쥐지 않음; 맡긴 뒤 안전장치에 걸린 보관은 닫고 None) 또는 None, discard(표) → 아직 아무도 가져가지 않았으면 닫음(True),
 close_all(사유) → 남은 맡김을 모두 닫음(창 닫기·프로세스 끝). 맡김은 open_file 한 번에 많아야 하나(바꿔 끼우는 쪽 — A·B 둘까지)이고
 그 열기가 다음 Qt 차례에 discard를 예약하므로(player_h264_cache) 한 Qt 차례보다 오래 살지 않음. 장부(native_frame_store.REGISTRY)의
 등록은 맡긴 동안에도 그대로(그 메모리를 실제로 쥐므로 다른 보관의 몫 셈에 들어감) — 넘겨받을 때 다시 올리지 않고, 닫을 때(store.close)만
 빠짐. 맡김 자리는 보관을 강하게 쥠(넘겨받거나 닫을 때까지 장부의 약한 참조가 사라지지 않게).
 
 닫기: store.close() 하나(쥔 프레임은 보관의 놓기 — mac_native_source._dispose_frames — 가 놓기 스레드로; 장부에서 빠짐) + 기록 한 줄(stdout)
-`[H.264 메모리] 맡긴 보관을 닫음 (<사유>): <장수>장 <GB> — <파일>`. 옛 채움기는 맡기기 전에 이미 멈춤(mac_native_source.park_memory_cache) —
+`[H.264 메모리] 맡긴 보관을 닫음 (<사유>): <장수>장 <GB> — <파일>` — 기록이 예외여도 닫기는 함(finally). 옛 채움기는 맡기기 전에 이미 멈춤(mac_native_source.park_memory_cache) —
 여기서는 보관만. 여러 맡김을 닫다 하나가 예외면 나머지도 닫은 뒤 첫 예외를 올림(나머지 예외는 stderr에 트레이스백 — 조용히 삼키지 않음).
 프로세스가 끝날 때 남은 맡김은 atexit이 close_all("프로세스 끝") — 정상 길(창 닫기)은 이미 비운 뒤라 보통은 할 일 없음.
 """
@@ -40,6 +40,7 @@ from yesoncheck.mac_h264_cache import LOG_PREFIX
 WHY_UNCLAIMED = "넘겨받은 캡처 없음"  # 다음 Qt 차례까지 아무도 가져가지 않음 (player_h264_cache의 discard)
 WHY_WINDOW_CLOSED = "창을 닫음"
 WHY_PROCESS_END = "프로세스 끝"
+WHY_GUARD_STOPPED = "안전장치로 멈춘 보관이라 넘겨받지 않음"  # take가 꺼낸 보관이 맡긴 뒤 안전장치에 걸려 있음
 
 
 class HandoverKey(NamedTuple):
@@ -92,7 +93,9 @@ class HandoverSlot:
 
     def take(self, key):
         """같은 열쇠의 맡김 하나를 꺼냄(먼저 맡긴 것부터) → Parked, 없거나 key가 None이면 None. 이미 닫힌 보관은 넘기지 않고 버림(맡긴
-        뒤 닫히는 길은 없지만 — 닫힌 보관을 새 캡처가 쥐면 아무것도 넣지 못함)."""
+        뒤 닫히는 길은 없지만 — 닫힌 보관을 새 캡처가 쥐면 아무것도 넣지 못함). 안전장치로 멈춘 보관(맡긴 뒤 옛 채움기의 마지막 감시가 세울
+        수 있음 — stop은 기다리지 않음)도 넘기지 않고 닫음(WHY_GUARD_STOPPED) → None: 넘기면 rearm 전까지 채우지 않아 '남은 메모리로 멈춘
+        파일은 다시 열면 새로 채움'(README)이 거짓이 됨 — 넘겨받으려던 캡처는 새 보관을 만듦."""
         if key is None:
             return None
         with self._lock:
@@ -103,6 +106,9 @@ class HandoverSlot:
             else:
                 return None
         if entry.store.closed:
+            return None
+        if entry.store.guard_stopped:
+            _close(entry, WHY_GUARD_STOPPED)
             return None
         return entry
 
@@ -143,11 +149,14 @@ class HandoverSlot:
 
 
 def _close(entry, why):
-    """맡김 하나를 닫음 — 기록 한 줄(닫기 전의 장수·바이트) 뒤 store.close()."""
+    """맡김 하나를 닫음 — 기록 한 줄(닫기 전의 장수·바이트) 뒤 store.close(). 기록 줄이 예외여도(닫힌 stdout — atexit 등) 보관은 닫고
+    (finally — wired 메모리를 쥔 채 남기지 않음) 그 예외는 그대로 올림."""
     store = entry.store
-    held, held_bytes = len(store), store.held_bytes()
-    print(f"{LOG_PREFIX} 맡긴 보관을 닫음 ({why}): {held}장 {frame_cache_budget.gb(held_bytes)} — {store.name}", flush=True)
-    store.close()
+    try:
+        held, held_bytes = len(store), store.held_bytes()
+        print(f"{LOG_PREFIX} 맡긴 보관을 닫음 ({why}): {held}장 {frame_cache_budget.gb(held_bytes)} — {store.name}", flush=True)
+    finally:
+        store.close()
 
 
 SLOT = HandoverSlot()

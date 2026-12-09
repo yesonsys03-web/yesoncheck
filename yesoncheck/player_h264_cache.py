@@ -186,16 +186,20 @@ class PlayerH264CacheMixin:
         """(open_file — 바꿔 끼울 쪽의 옛 캡처 old를 새 캡처 new를 연 뒤 놓는 자리) old가 보관을 맡길 줄 알면(park_memory_cache — 네이티브
         캡처) 먼저 맡겨 보고(같은 파일·살아 있는 보관일 때만 표를 줌 — 그 밖은 None이라 지금 그대로) old.release()(맡기다 예외여도 놓음 —
         예외는 그대로 올림: open_file을 부른 쪽의 길). 표가 있으면 _h264_cache_drop_parked를 다음 Qt 차례에 예약 — 새 캡처의 붙이기 예약
-        (새 캡처를 열 때 이미 넣음) 뒤라 넘겨받기가 먼저(모듈 설명의 '붙는 자리'). Windows·cv2·파이프·시퀀스 캡처는 release만."""
+        (새 캡처를 열 때 이미 넣음) 뒤라 넘겨받기가 먼저(모듈 설명의 '붙는 자리'). 그 예약은 release가 예외여도 함(안쪽 finally — 맡긴 보관은
+        채움기가 멈춰 지켜보는 스레드가 없는 wired 메모리라 창을 닫을 때까지 남기지 않게; release의 예외는 그대로 올라감).
+        Windows·cv2·파이프·시퀀스 캡처는 release만."""
         park = getattr(old, "park_memory_cache", None)
         ticket = None
         try:
             if park is not None:
                 ticket = park(new)
         finally:
-            old.release()
-        if ticket is not None:
-            QTimer.singleShot(0, lambda: self._h264_cache_drop_parked(ticket))
+            try:
+                old.release()
+            finally:
+                if ticket is not None:
+                    QTimer.singleShot(0, lambda: self._h264_cache_drop_parked(ticket))
 
     def _h264_cache_drop_parked(self, ticket) -> None:
         """(Qt 차례 — 맡긴 open_file 다음, 새 캡처의 붙이기 뒤) 그 맡김을 아무도 넘겨받지 않았으면 닫음(native_store_handover.SLOT.discard —
