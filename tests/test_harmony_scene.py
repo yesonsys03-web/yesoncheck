@@ -93,6 +93,24 @@ def test_read_job_table_failures_are_dbu_errors():
         assert e.value.__cause__ is not None
 
 
+def test_read_job_table_sets_returncode_only_on_nonzero_exit():
+    with pytest.raises(hs.DbuError) as e:
+        hs.read_job_table("/bin/dbu", "/root", lambda a, t: _done(2, "", "Could not connect"))
+    assert e.value.returncode == 2
+
+    def missing(a, t):
+        raise FileNotFoundError("x")
+
+    def slow(a, t):
+        raise subprocess.TimeoutExpired(a, t)
+
+    for runner in (missing, slow, lambda a, t: _done(0, "no comma")):
+        with pytest.raises(hs.DbuError) as e:
+            hs.read_job_table("/bin/dbu", "/root", runner)
+        assert e.value.returncode is None
+    assert hs.DbuError("x").returncode is None
+
+
 def test_db_root_mac_uses_to_native(monkeypatch, tmp_path):
     """Mac 뿌리는 `paths.to_native(MAC_DB_ROOT)`를 거침 — 기록하는 대역으로 확인(OS·이 Mac의 마운트 맵에 기대지 않음)."""
     real = tmp_path / "mounted"

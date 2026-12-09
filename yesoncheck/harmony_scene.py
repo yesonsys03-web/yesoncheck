@@ -42,7 +42,9 @@ class HarmonyDbMissing(HarmonySceneError):
 
 
 class DbuError(HarmonySceneError):
-    pass
+    def __init__(self, message, returncode=None):
+        super().__init__(message)
+        self.returncode = returncode  # dbu가 돌고 0이 아닌 코드로 끝났을 때만 (찾지 못함·시간 초과·해석 실패는 None)
 
 
 @dataclass(frozen=True)
@@ -116,7 +118,7 @@ def read_job_table(dbu: str, root: str, runner=None) -> JobTable:
         raise DbuError(f"dbu가 {DBU_TIMEOUT_S}초 안에 끝나지 않았습니다\n명령: {' '.join(command)}") from e
     detail = f"명령: {' '.join(command)}\n종료 코드 {done.returncode}\nstdout:\n{done.stdout}\nstderr:\n{done.stderr}"
     if done.returncode != 0:
-        raise DbuError(f"dbu가 실패했습니다\n{detail}")
+        raise DbuError(f"dbu가 실패했습니다\n{detail}", returncode=done.returncode)
     try:
         envs = parse_job_table(done.stdout)
     except ValueError as e:

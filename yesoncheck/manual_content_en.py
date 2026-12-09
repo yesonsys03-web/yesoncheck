@@ -552,7 +552,7 @@ PAGES = (
                  "The Harmony database must be connected (mounted) on this PC. The start, end and failure of a search are written to "
                  "the app log as lines starting with `[하모니]`; a failure to open is shown in an error window.",
                  "On a Mac, macOS asks you the first time to allow Local Network access — it must be allowed for the scene to open (the "
-                 "first attempt may fail; if you did not allow it, turn YesonCheck on in System Settings → Privacy & Security → Local Network).",
+                 "first attempt may fail; if you did not allow it, turn YesonCheck (listed as YesonCheck_Autocut_…) on in System Settings → Privacy & Security → Local Network).",
              )),
          )),
     Page("library", "Shows · folders · bookmarks", "Lists & files",
