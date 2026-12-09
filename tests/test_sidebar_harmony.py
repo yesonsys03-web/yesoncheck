@@ -21,7 +21,6 @@ from PyQt5.QtTest import QTest
 from PyQt5.QtWidgets import QInputDialog, QListWidgetItem, QMenu
 
 from tests.conftest import write_test_video
-from tests.test_open_folder_pick import pick_job
 from tests.test_sequence_capture import make_seq
 from tests.test_sidebar_all_tab import all_item, show_all_tab
 from tests.test_sidebar_open_with import OTHER_APPS, QUICKTIME, find_action, menus, mov_item, right_click  # noqa: F401 (menus: fixture)
@@ -29,7 +28,6 @@ from tests.test_sidebar_refresh import refresh
 from tests.test_sidebar_seq_tab import seq_item, shot
 from tests.test_thumbnails import drop_folder, wait_until
 from tests.test_work_paths_ui import make_config, new_player  # noqa: F401 (new_player: fixture)
-from tests.test_work_season_job import season_player
 from yesoncheck import harmony_apps, harmony_scene, harmony_scene_search, open_with, sidebar_harmony
 from yesoncheck.harmony_scene import SceneRef
 
@@ -201,11 +199,25 @@ def harmony_menu(player, widget, item, menus, monkeypatch, platform=None):  # no
     return harmony_row(menus.shown[-1])
 
 
-def job_list_player(new_player, work_area):  # noqa: F811
-    """작품 BB → BB_Season1 → job_01을 고른 창 (job_01/scene-001/frames/a.mov)."""
-    player = season_player(new_player, work_area)
-    pick_job(player)
+def job_list_player(new_player, work_area, extra=()):  # noqa: F811
+    """작품 SHOW_X → SEASON_A → job_01을 고른 창 (job_01/scene-001/frames/a.mov, 옆 job_02/scene-001/frames/b.mov) — 이름은 모두
+    지어낸 것. extra: 고르기 전에 job_01 안에 더 둘 영상 (job 폴더에서의 상대 경로)."""
+    season = os.path.join(work_area.local, "show_x", "SEASON_A")
+    write_test_video(os.path.join(season, "job_01", "scene-001", "frames", "a.mov"), frames=2, size=(32, 24))
+    write_test_video(os.path.join(season, "job_02", "scene-001", "frames", "b.mov"), frames=2, size=(32, 24))
+    for name in extra:
+        write_test_video(os.path.join(season, "job_01", name), frames=2, size=(32, 24))
+    player = new_player(make_config(work_area.local, {"SHOW_X": work_area.stored + "/show_x"}, work_area.path_map))
+    player.workComboBox.setCurrentText("SHOW_X")
+    player.seasonComboBox.setCurrentText("SEASON_A")
+    player.jobComboBox.setCurrentText("job_01")
     return player
+
+
+def fire_start(player):
+    """시작 타이머를 기다리지 않고 지금 돌림 (타이머는 멈춤) — 찾기가 끝나는 때와 타이머의 차례를 시험이 정할 때."""
+    player._harmony_start_timer.stop()
+    player._harmony_start_if_needed()
 
 
 def drop_movie(player, folder, name):
@@ -261,7 +273,7 @@ def test_looking_for_harmony_fails_shows_why_without_a_window(player, menus, mon
     assert "Traceback" in capsys.readouterr().err
 
 
-def test_two_selected_says_pick_one(player, fake_harmony, menus, monkeypatch, tmp_path):  # noqa: F811
+def test_two_selected_says_pick_one(player, fake_harmony, fake_db, menus, monkeypatch, tmp_path):  # noqa: F811
     folder = shot(tmp_path)
     write_test_video(str(folder / "tk3.mov"), frames=2, size=(32, 24))
     drop_folder(player, "video", folder)
@@ -290,9 +302,7 @@ def test_job_list_item_is_linked_without_search(new_player, dialogs, work_area, 
 
 def test_job_list_item_outside_scene_frames_is_not_a_scene(new_player, dialogs, work_area, fake_harmony, searches,  # noqa: F811
                                                            menus, monkeypatch, fast_start):
-    player = season_player(new_player, work_area)
-    write_test_video(os.path.join(work_area.local, "bb", "BB_Season1", "job_01", "direct.mov"), frames=2, size=(32, 24))
-    pick_job(player)
+    player = job_list_player(new_player, work_area, extra=["direct.mov"])  # job 폴더 바로 안 — scene-*/frames 밖
     text, enabled, tip, sub = harmony_menu(player, player.sidebar, item_named(player.sidebar, "direct.mov"), menus, monkeypatch)
     assert (text, enabled, sub) == (f"{HARMONY} — 하모니 씬 아님", False, None)
     assert tip == "작품 목록의 이 항목은 …/<job>/scene-<씬>/frames/ 바로 안에 있지 않습니다"
@@ -410,6 +420,83 @@ def test_list_replaced_mid_search_retargets_keys_and_resets_missed(player, fake_
     assert player._harmony_missed == {"two"}
 
 
+@pytest.fixture
+def slow_start(monkeypatch):
+    """시작 타이머가 시험 동안 저절로 돌지 않게 — 시작은 fire_start로."""
+    monkeypatch.setattr(sidebar_harmony, "START_DELAY_S", 60.0)
+
+
+def test_scan_ending_after_the_list_was_replaced_keeps_the_new_lists_rescan(player, fake_harmony, fake_searches, tmp_path,
+                                                                            capsys, slow_start):
+    """찾는 중에 새 목록이 뜨고 시작 타이머가 돌기 전에 찾기가 끝남 → 옛 목록의 못 찾은 이름이 새 목록의 '훑었는데 없던 이름'이 되지
+    않음 (같은 이름이 새 목록에 있으면 그 목록의 다시 훑기 한 번이 남음 — 검토 고침 1a)."""
+    drop_movie(player, tmp_path / "first", "one.mov")
+    fire_start(player)
+    search = fake_searches[0]
+    drop_movie(player, tmp_path / "second", "one.mov")  # 새 목록 — 같은 이름 (그사이 데이터베이스에 렌더됐을 수 있음)
+    assert player._harmony_start_timer.isActive() and search.key_sets[-1] == frozenset()
+    search.finish({"shot_a_v01": (SceneRef("JOB_A", "010"),)})
+    wait_until(lambda: player._harmony_search is None)
+    assert player._harmony_missed == set()
+    out = capsys.readouterr().out.splitlines()
+    assert [line for line in out if line.startswith("[하모니] 씬 찾기 끝: 찾음 0개(여러 씬 0개)·못 찾음 0개, ")
+            and line.endswith(" — (목록이 바뀜)")]
+    fire_start(player)
+    assert len(fake_searches) == 2 and fake_searches[1].keys == {"one"}
+
+
+def test_job_list_opened_mid_search_drops_the_old_names(new_player, dialogs, work_area, fake_harmony, fake_searches,  # noqa: F811
+                                                        tmp_path, capsys, slow_start):
+    """찾는 중에 이름으로 찾을 항목이 없는 작품 목록으로 바뀜 → 찾을 열쇠를 비움 — 그 목록에 나중에 따로 더한 파일은 다시 훑음 (검토 고침 1b)."""
+    player = job_list_player(new_player, work_area)
+    folder = tmp_path / "renders"
+    drop_movie(player, folder, "one.mov")
+    fire_start(player)
+    search = fake_searches[0]
+    player.jobComboBox.setCurrentText("job_02")  # 작품 목록 — scene-*/frames 안의 항목뿐
+    fire_start(player)
+    assert search.key_sets[-1] == frozenset()
+    search.finish({})
+    wait_until(lambda: player._harmony_search is None)
+    assert player._harmony_missed == set()
+    assert [line for line in capsys.readouterr().out.splitlines()
+            if line.startswith("[하모니] 씬 찾기 끝: ") and line.endswith(" — (목록이 바뀜)")]
+    player.add_files_to_sidebar([str(folder / "one.mov")])  # 그 목록에 따로 더한 파일
+    fire_start(player)
+    assert len(fake_searches) == 2 and fake_searches[1].keys == {"one"}
+
+
+def test_search_that_cannot_start_is_reported_not_left_searching(player, fake_harmony, fake_searches, menus, monkeypatch,  # noqa: F811
+                                                                 tmp_path, dialogs, capsys, slow_start):
+    """찾기 스레드를 띄우지 못하면 '찾는 중'에 머물지 않음: 기록(stderr)에 트레이스백, 메뉴는 '찾지 못함' + 사유, 창 없음 (검토 고침 4)."""
+    started = []
+
+    def cannot_start(self):
+        started.append(self)
+        raise RuntimeError("can't start new thread")
+
+    monkeypatch.setattr(FakeSearch, "start", cannot_start)
+    drop_movie(player, tmp_path / "renders", "one.mov")
+    dialogs.messages.clear()
+    fire_start(player)
+    assert len(started) == 1 and started[0].stopped  # 띄운 갈래가 있으면 멈추게
+    assert player._harmony_search is None and not player._harmony_tick_timer.isActive()
+    text, enabled, tip, sub = harmony_menu(player, player.sidebar, mov_item(player, "one.mov"), menus, monkeypatch)
+    assert (text, enabled, sub) == (f"{HARMONY} — 하모니 씬을 찾지 못함", False, None)
+    assert tip == "씬을 찾지 못했습니다: RuntimeError: can't start new thread"
+    err = capsys.readouterr().err
+    assert "[하모니] 씬 찾기를 시작하지 못했습니다" in err and "Traceback" in err
+    assert dialogs.messages == []
+
+
+def test_conftest_hides_this_machines_harmony_and_database():
+    """시험마다 이 기계의 하모니·데이터베이스를 보지 않음 — Mac(MAC_DB_ROOT)·Windows(%SystemDrive% 자리) 모두 없는 곳 (검토 고침 3)."""
+    assert harmony_apps.find_harmony_apps("darwin") == [] and harmony_apps.find_harmony_apps("win32") == []
+    for platform, missing in (("darwin", "no_such_usa_db"), ("win32", "no_such_system_drive")):
+        with pytest.raises(harmony_scene.HarmonyDbMissing, match=missing):
+            harmony_scene.db_root(platform)
+
+
 def test_no_search_without_harmony(player, fake_db, searches, tmp_path, fast_start):
     drop_movie(player, tmp_path / "renders", "one.mov")
     settle(player)
@@ -420,13 +507,14 @@ def test_no_search_without_harmony(player, fake_db, searches, tmp_path, fast_sta
 # ---------------------------------------------------------------- 바쁨 · 닫기
 
 
-def test_busy_follows_playback_sliders_position_opening_and_thumbnails(player, fake_harmony, fake_searches, monkeypatch,  # noqa: F811
-                                                                       tmp_path, fast_start):
+def busy_rig(player, fake_searches, monkeypatch, tmp_path):
+    """가짜 찾기 하나를 띄우고 sidebar_harmony.time을 시험 시계로 → (영상 경로, 시계, tick, busy). tick(advance)는 시계를 advance초
+    옮기고 틱 하나를 돌린 뒤 찾기 스레드가 볼 바쁨(busy())을 돌려줌. 틱 타이머는 멈춤(틱은 시험이 직접)."""
     movie = write_test_video(str(tmp_path / "renders" / "one.mov"), frames=2, size=(32, 24))
-    player.add_files_to_sidebar([movie])  # 열지 않고 목록에만 (재생 캡처 없음 — 위치는 아래 가짜 캡처로)
+    player.add_files_to_sidebar([movie])  # 열지 않고 목록에만 (재생 캡처 없음 — 위치는 가짜 캡처로)
     wait_until(lambda: len(fake_searches) == 1)
     busy = fake_searches[0].busy
-    player._harmony_tick_timer.stop()  # 틱은 시험이 시계와 함께 직접
+    player._harmony_tick_timer.stop()
     clock = SimpleNamespace(now=time.monotonic() + 1000.0)  # 진짜 시계로 적힌 움직임보다 늘 뒤
     monkeypatch.setattr(sidebar_harmony, "time", SimpleNamespace(monotonic=lambda: clock.now))
 
@@ -435,6 +523,12 @@ def test_busy_follows_playback_sliders_position_opening_and_thumbnails(player, f
         player._harmony_tick()
         return busy()
 
+    return movie, clock, tick, busy
+
+
+def test_busy_follows_playback_sliders_position_opening_and_thumbnails(player, fake_harmony, fake_searches, monkeypatch,  # noqa: F811
+                                                                       tmp_path, fast_start):
+    movie, _clock, tick, busy = busy_rig(player, fake_searches, monkeypatch, tmp_path)
     assert tick() is False  # 쉼
     player.timer.start(1000)
     assert tick() is True  # 재생
@@ -467,7 +561,7 @@ def test_busy_follows_playback_sliders_position_opening_and_thumbnails(player, f
     monkeypatch.setattr(player, "_open_movie_capture", open_capture)
     assert player.open_file("A", movie) is False
     assert seen == [True]  # 여는 중 (GUI가 막힌 동안은 틱이 돌지 못함 — open_file 맨 앞에서)
-    assert tick(0.4) is False
+    assert tick() is True and tick(0.4) is False  # 연 뒤 IDLE_S
 
     player.thumbnail_workers.append(SimpleNamespace(isRunning=lambda: False))
     try:
@@ -477,6 +571,22 @@ def test_busy_follows_playback_sliders_position_opening_and_thumbnails(player, f
     assert tick(0.4) is False
 
 
+def test_busy_lasts_idle_s_after_a_slow_open(player, fake_harmony, fake_searches, monkeypatch, tmp_path, fast_start):
+    """여는 데 IDLE_S보다 오래 걸려도(NAS·4K) 연 뒤 IDLE_S 동안 바쁨 — 새 파일의 첫 화면·채움과 찾기 4갈래가 겹치지 않게. ↑↓로 파일을
+    넘기면 재생 위치는 늘 처음이라 위치 변화로는 잡히지 않음 (검토 고침 2)."""
+    movie, clock, tick, _busy = busy_rig(player, fake_searches, monkeypatch, tmp_path)
+    assert tick() is False
+
+    def slow_open(path):
+        clock.now += 1.0  # 여는 동안 GUI가 막힘 — 틱이 돌지 못함
+        return None
+
+    monkeypatch.setattr(player, "_open_movie_capture", slow_open)
+    player.open_file("A", movie)
+    assert tick() is True  # 연 뒤 첫 틱
+    assert tick(0.2) is True and tick(0.2) is False  # 연 뒤부터 IDLE_S
+
+
 def test_window_close_stops_the_search(player, fake_harmony, fake_searches, tmp_path, fast_start):
     drop_movie(player, tmp_path / "renders", "one.mov")
     wait_until(lambda: len(fake_searches) == 1)
@@ -484,7 +594,9 @@ def test_window_close_stops_the_search(player, fake_harmony, fake_searches, tmp_
     player.close()
     assert search.stopped and player._harmony_search is None
     assert not player._harmony_start_timer.isActive() and not player._harmony_tick_timer.isActive()
-    player.sidebar.addItem(QListWidgetItem("late.mov"))  # 닫힌 뒤 목록 변화
+    late = QListWidgetItem("late.mov")  # 닫힌 뒤 목록 변화 — 이름으로 찾을 항목 (닫힘 확인이 없으면 새 찾기가 생김)
+    late.setData(Qt.UserRole, str(tmp_path / "renders" / "late.mov"))
+    player.sidebar.addItem(late)
     player._harmony_start_if_needed()
     assert not player._harmony_start_timer.isActive() and len(fake_searches) == 1
 

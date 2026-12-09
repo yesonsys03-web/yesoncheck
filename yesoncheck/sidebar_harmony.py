@@ -12,9 +12,9 @@
 
 뒤에서 찾기(harmony_scene_search.SceneSearch — 창마다 하나): Mov·Seq 목록이 바뀌면(rowsInserted·modelReset) START_DELAY_S 뒤 한 번
 `_harmony_start_if_needed` — 이름 찾기 항목이 있고 하모니가 있고 표에도 '이 목록에서 훑었는데 없던 이름'에도 없는 열쇠가 있을 때만 시작
-(찾는 중이면 찾을 열쇠·폴더만 새 목록 것으로). Mov 목록이 비워지면(modelAboutToBeReset) 새 목록 — 없던 이름·찾기 실패를 잊음(Seq만 다시
-채워질 때는 새 목록이 아님). 찾는 동안 SEARCH_TICK_MS마다 GUI 틱이 바쁨 표지 `_harmony_busy`(재생 ∨ 슬라이더 누름 ∨ 재생 위치가
-idle_rule.IDLE_S 안에 바뀜 ∨ 사이드바 썸네일을 만드는 중 — 영상을 여는 중은 open_file 맨 앞의 `_harmony_search_pause`)를 갱신하고 결과를
+(찾는 중이면 찾을 열쇠·폴더만 새 목록 것으로). Mov 목록이 비워지면(modelAboutToBeReset) 새 목록 — 없던 이름·찾기 실패를
+잊고 찾는 중이면 찾을 열쇠를 비움(Seq만 다시 채워질 때는 새 목록이 아님). 찾는 동안 SEARCH_TICK_MS마다 GUI 틱이 바쁨 표지 `_harmony_busy`(재생 ∨ 슬라이더 누름 ∨ 재생 위치가
+idle_rule.IDLE_S 안에 바뀜 ∨ 사이드바 썸네일을 만드는 중 — 영상을 여는 중은 open_file 맨 앞의 `_harmony_search_pause` — 연 뒤 IDLE_S까지)를 갱신하고 결과를
 받음. 찾기 스레드가 부르는 busy 콜백은 이 값만 읽음(Qt 위젯·재생 캡처를 건드리지 않음). 시작·끝은 기록(stdout), 실패는 기록(stderr —
 트레이스백째)과 메뉴 툴팁 — 창·배지 없음. 창을 닫으면(`_harmony_close`) 멈춤(기다리지 않음 — 데몬 스레드).
 
@@ -41,6 +41,7 @@ START_DELAY_S = 1.0  # 목록이 바뀐 뒤 찾기를 시작하기까지 (그사
 SEARCH_TICK_MS = 100  # 찾는 동안 바쁨 표지를 갱신하고 결과를 보는 간격
 LOG_PREFIX = "[하모니]"
 FAILURES = (OSError, RuntimeError, ValueError)  # 하모니 찾기·누를 때의 실패 (HarmonySceneError·DbuError는 RuntimeError)
+WHERE_LIST_CHANGED = "(목록이 바뀜)"  # 찾는 중에 새 목록이 뜬 뒤 아직 그 목록의 열쇠를 넘기지 않았을 때 기록 줄의 '— <폴더>' 자리
 DLL_RESTART_HINT = "이 창에서 나중에 불러오는 기능(OCR·애니매틱2 등)이 실패할 수 있으니 YesonCheck를 다시 켜세요"
 
 
@@ -64,6 +65,7 @@ class SidebarHarmonyMixin:
         self._harmony_last_keys = frozenset()  # 마지막으로 찾기·기억한 표 기록에 쓴 열쇠 (같은 목록의 되풀이 기록을 막음)
         self._harmony_busy = False  # 찾기 스레드가 읽는 바쁨 표지 — GUI 스레드만 씀
         self._harmony_moved_at = 0.0  # time.monotonic()
+        self._harmony_opening = False  # open_file이 열기를 시작함 — 연 뒤 첫 바쁨 갱신이 그때를 '움직임'으로 적고 내림
         self._harmony_last_pos = None  # 앞 틱에서 읽은 재생 캡처 위치
         self._harmony_job_table = None  # dbu로 읽은 job → 환경 표 (harmony_scene.JobTable)
         self._harmony_closed = False
@@ -86,10 +88,14 @@ class SidebarHarmonyMixin:
             self._harmony_start_timer.start(int(START_DELAY_S * 1000))
 
     def _harmony_forget_list(self):
-        """Mov 목록을 비움 = 새 목록: 이 목록에서 없던 이름·찾기 실패를 잊음 (기억한 표는 그대로)."""
+        """Mov 목록을 비움 = 새 목록: 이 목록에서 없던 이름·찾기 실패를 잊음 (기억한 표는 그대로). 찾는 중이면 찾을 열쇠를 비움 — 옛 목록의
+        이름이 새 목록의 '훑었는데 없던 이름'이 되지 않게 (새 목록의 열쇠는 시작 타이머가 넘김; 이름으로 찾을 항목이 없는 목록이면 빈 채)."""
         self._harmony_missed.clear()
         self._harmony_failure = None
         self._harmony_last_keys = frozenset()  # 새 목록은 기억한 표로 이어도 기록 한 줄
+        if self._harmony_search is not None:
+            self._harmony_search.set_keys(())
+            self._harmony_where = WHERE_LIST_CHANGED
 
     def _harmony_from_job_list(self, path):
         """path가 작품 목록(job)으로 넣은 곳 아래인지 — 그런 항목은 이름으로 찾지 않음."""
@@ -138,9 +144,16 @@ class SidebarHarmonyMixin:
             return
         self._harmony_update_busy()  # 시작할 때의 바쁨 (첫 틱 전에도 맞는 값)
         search = harmony_scene_search.SceneSearch(keys, lambda: self._harmony_busy)
+        try:
+            search.start()
+        except FAILURES:  # 스레드를 띄우지 못함 — '찾는 중'에 머물지 않고 찾기 실패로 (기록·메뉴 툴팁, 창 없음)
+            search.stop()  # 먼저 띄운 갈래가 있으면 나가게
+            error = traceback.format_exc()
+            self._harmony_failure = error.rstrip().splitlines()[-1]
+            print(f"{LOG_PREFIX} 씬 찾기를 시작하지 못했습니다 — {self._harmony_where}\n{error}", file=sys.stderr, flush=True)
+            return
         self._harmony_search = search
         self._harmony_last_keys = keys
-        search.start()
         print(harmony_scene_search.start_line(len(keys), self._harmony_where), flush=True)
         self._harmony_tick_timer.start()
 
@@ -148,7 +161,8 @@ class SidebarHarmonyMixin:
         """바쁨 표지 갱신 (GUI 스레드): 재생·썸네일을 만드는 중이면 그때를 '움직임'으로 적고, 아니면 재생 캡처 위치가 앞 틱과 다를 때."""
         now = time.monotonic()
         playing = self.timer.isActive()
-        if playing or self._sidebar_thumbnails_busy():
+        opened, self._harmony_opening = self._harmony_opening, False  # 열기 뒤 첫 갱신: 열기가 끝난 때부터 IDLE_S
+        if playing or opened or self._sidebar_thumbnails_busy():
             self._harmony_moved_at = now
         else:
             cap = self.cap_a
@@ -186,9 +200,11 @@ class SidebarHarmonyMixin:
         self._harmony_tick_timer.stop()
 
     def _harmony_search_pause(self):
-        """open_file 맨 앞: 여는 동안은 GUI가 막혀 틱이 못 돌므로 그 자리에서 바쁨 — 연 뒤 IDLE_S 동안 이어짐."""
+        """open_file 맨 앞: 여는 동안은 GUI가 막혀 틱이 못 돌므로 그 자리에서 바쁨. 연 뒤 첫 바쁨 갱신이 그때를 다시 '움직임'으로 적어
+        (_harmony_opening) 열기가 끝난 뒤 IDLE_S 동안 이어짐 — 여는 데 IDLE_S보다 오래 걸려도(NAS·4K), ↑↓로 넘겨 재생 위치가 그대로여도."""
         self._harmony_busy = True
         self._harmony_moved_at = time.monotonic()
+        self._harmony_opening = True
 
     def _harmony_close(self):
         """창을 닫음: 두 타이머를 멈추고 찾기를 멈춤 (기다리지 않음 — 데몬 스레드). 그 뒤 목록 변화로 새 찾기 없음."""

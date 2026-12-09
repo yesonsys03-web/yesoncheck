@@ -194,12 +194,18 @@ def _no_real_harmony(monkeypatch):
     """이 기계에 깔린 하모니와 하모니 데이터베이스(/USA_DB)를 시험이 보지 않게 — 사이드바 '하모니로 씬 열기'(sidebar_harmony)는 메뉴를 만들 때마다
     하모니를 찾고, 하모니가 있으면 목록이 바뀐 뒤 데이터베이스를 훑으므로 이 기계에 따라 메뉴 글·찾기가 달라짐. 두 모듈 모두 부를 때 모듈 값을 읽음.
     없는 곳은 일부러 상대 경로: '하모니가 없습니다' 줄의 툴팁(찾아본 곳)이 화면 글자 기준 파일(tests/data/main_window_texts_ko.json)에 적히므로
-    저장소를 어디에 두든 같은 글이 되게. 하모니를 겨누는 시험은 이 값을 다시 바꿈 (tests/test_sidebar_harmony.py의 fake_harmony·fake_db)."""
+    저장소를 어디에 두든 같은 글이 되게. Windows의 데이터베이스 뿌리는 MAC_DB_ROOT가 아니라 %SystemDrive%\\USA_DB라 db_root의 드라이브 뿌리도
+    없는 곳으로 (path_map_setup.system_drive는 다른 기능도 써서 그대로 둠). 하모니를 겨누는 시험은 이 값을 다시 바꿈
+    (tests/test_sidebar_harmony.py의 fake_harmony·fake_db)."""
+    import functools
+
     from yesoncheck import harmony_apps, harmony_scene
 
     monkeypatch.setattr(harmony_apps, "MAC_INSTALL_ROOT", os.path.join("tests", "no_such_harmony_root"))
     monkeypatch.setattr(harmony_apps, "WINDOWS_ROOT_ENVS", ())
     monkeypatch.setattr(harmony_scene, "MAC_DB_ROOT", os.path.join("tests", "no_such_usa_db"))
+    monkeypatch.setattr(harmony_scene, "db_root", functools.partial(harmony_scene.db_root,
+                                                                    drive_root=os.path.join("tests", "no_such_system_drive")))
 
 
 @pytest.fixture(autouse=True)
