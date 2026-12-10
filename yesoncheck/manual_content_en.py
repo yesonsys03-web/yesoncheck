@@ -322,7 +322,9 @@ PAGES = (
          (
              ("h", "Right-click menu", "context"),
              ("fig", "context_menu", "Right-clicking the video area", ()),
-             ("p", "Right-click the video area and all the menus of the menu bar ({{menu.file}} … Help) appear — so every feature is "
+             ("p", "Right-click the video area and {{harmony.menu}} ▸ appears at the top (it opens the scene of the video shown in A in Harmony "
+                   "→ [[sidebar/harmony|Opening the scene in Harmony]]); below the separator all the menus of the menu bar "
+                   "({{menu.file}} … Help) appear — so every feature is "
                    "within reach even when the controls are hidden with {V} or the video is in video-only full screen."),
              ("h", "Zoom in · zoom out · pan", "zoom"),
              ("keys", (
@@ -536,6 +538,7 @@ PAGES = (
                  "`(not found)` — remove it and register it again.",
              )),
              ("h", "Opening the scene in Harmony", "harmony"),
+             ("fig", "harmony_menu", "Right-click a video and open {{harmony.menu}} ▸ → the Harmony ▸ — the first line is the current version, the scene's versions follow", ()),
              ("list", (
                  "{{harmony.menu}} ▸ sits right below {{open_with.menu}} ▸ and has one entry for **each** Harmony version installed on "
                  "this PC. The scene opens ready to edit — if someone else has it open, Harmony tells you. Only one scene can be "

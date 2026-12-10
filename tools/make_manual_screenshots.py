@@ -471,6 +471,73 @@ def shot_mov_menu(st):
     st.save("mov_menu", image, crop_to=sidebar_crop(player).united(QRect(at.x(), at.y(), int(width) + 14, int(height))), pad=6)
 
 
+def pin_scene_versions():
+    """씬 버전 읽기를 합성 결과로 바꿈 — 진짜 dbu·데이터베이스를 부르지 않음 (버전 이름은 지어낸 것)."""
+    from yesoncheck import harmony_scene
+
+    versions = harmony_scene.SceneVersions(
+        versions=(harmony_scene.SceneVersion(3, "take_c"), harmony_scene.SceneVersion(2, "take_b"), harmony_scene.SceneVersion(1, "")),
+        current=3, commands=((), ()), seconds=0.0)
+    harmony_scene.db_root = lambda platform=None, **kwargs: "/synthetic/db"
+    harmony_scene.read_scene_versions = lambda dbu, root, ref, runner=None, clock=None: versions
+
+
+def shot_harmony_menu(st):
+    """사이드바 항목 우클릭 → 하모니로 씬 열기 ▸ → Harmony 24 Premium ▸ 까지 펼친 모습 (세 메뉴를 차례로 띄워 겹쳐 얹음)."""
+    from PyQt5.QtCore import QPoint, QRect
+    from PyQt5.QtGui import QCursor
+    from PyQt5.QtWidgets import QMenu
+
+    pin_harmony_scene()
+    pin_scene_versions()
+    player = st.player()
+    st.open_job(player)
+    player.sidebar.clearSelection()
+    player.sidebar.item(1).setSelected(True)
+    image = st.grab(player)
+    item_rect = player.sidebar.visualItemRect(player.sidebar.item(1))
+    click = item_rect.center()
+    click.setX(item_rect.left() + 150)
+    QCursor.setPos(player.sidebar.viewport().mapToGlobal(click))
+    at = player.sidebar.viewport().mapTo(player, click)
+    shots = []  # (그림, 플레이어 안의 논리 좌표) — 화면 없는 화면(800×600)이 메뉴를 밀어 올리므로 자리는 앞 메뉴의 항목 자리에서 계산
+
+    def fake_exec(menu, *args):
+        menu.popup(args[0] if args else QCursor.pos())
+        st.pump(0.4)
+        shots.append((menu.grab().toImage(), at))
+        harmony = next(a for a in menu.actions() if a.menu() is not None and a.menu().actions() and "(H)" in a.menu().actions()[0].text())
+        sub = harmony.menu()
+        sub.popup(menu.mapToGlobal(QPoint(menu.width() - 2, menu.actionGeometry(harmony).top())))
+        st.pump(0.4)
+        sub_at = QPoint(at.x() + menu.width() - 2, at.y() + menu.actionGeometry(harmony).top())
+        shots.append((sub.grab().toImage(), sub_at))
+        app_action = sub.actions()[0]
+        app_menu = app_action.menu()
+        app_menu.popup(sub.mapToGlobal(QPoint(sub.width() - 2, sub.actionGeometry(app_action).top())))
+        st.pump(0.8)  # 버전 읽기(합성)가 틱으로 들어와 줄이 채워질 때까지
+        app_at = QPoint(sub_at.x() + sub.width() - 2, sub_at.y() + sub.actionGeometry(app_action).top())
+        shots.append((app_menu.grab().toImage(), app_at))
+        for shown in (app_menu, sub, menu):
+            shown.close()
+
+    original = QMenu.exec_
+    QMenu.exec_ = fake_exec
+    try:
+        player.show_sidebar_context_menu(click)
+    finally:
+        QMenu.exec_ = original
+    for overlay, pos in shots:
+        paste(image, overlay, pos.x(), pos.y())
+    draw_cursor(image, at.x() - 2, at.y() - 2)
+    rect = QRect(sidebar_crop(player).left(), at.y() - 90, 1, 1)  # 고른 줄 위로 몇 줄만 (사이드바 전체는 필요 없음)
+    for overlay, pos in shots:
+        width, height = logical_size(overlay)
+        rect = rect.united(QRect(pos.x(), pos.y(), int(width) + 14, int(height)))
+    rect = rect.united(QRect(rect.left(), at.y() + 40, 1, 1)).united(QRect(rect.left(), rect.top(), 160, 1))
+    st.save("harmony_menu", image, crop_to=rect, pad=6)
+
+
 def shot_menus(st):
     """메뉴 막대의 Playback 메뉴를 펼친 그림 (메뉴마다의 항목은 매뉴얼의 표)."""
     from yesoncheck import ui_text
@@ -483,6 +550,7 @@ def shot_context_menu(st):
     from PyQt5.QtCore import QPoint, QRect
     from PyQt5.QtGui import QCursor
 
+    pin_harmony_scene()
     player = st.player()
     st.open_job(player)
     image = st.grab(player)
@@ -999,6 +1067,7 @@ SHOTS = {
     "mov_menu": shot_mov_menu,
     "menus": shot_menus,
     "context_menu": shot_context_menu,
+    "harmony_menu": shot_harmony_menu,
     "playbar": shot_playbar,
     "hover": shot_hover,
     "wipe": shot_wipe,
