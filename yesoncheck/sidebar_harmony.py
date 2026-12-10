@@ -400,7 +400,9 @@ class SidebarHarmonyMixin:
 
     def _harmony_key_app(self, apps, platform, log=False):
         """H가 쓸 하모니 (메뉴의 ' (H)' 표시도) — 기억한 하모니가 지금 있으면 그것, 아니면 가장 높은 버전(harmony_apps.key_app).
-        기억을 읽지 못하면(깨진 설정 파일·글자가 아닌 값) 트레이스백 기록 + 가장 높은 버전 — 파일은 덮지 않음(다음 메뉴 열기가 고쳐 씀).
+        기억을 읽지 못하면(깨진 설정 파일·글자가 아닌 값) 트레이스백 기록 + 가장 높은 버전 — 여기서는 파일을 덮지 않음: 고쳐 쓰는 것은 메뉴에서
+        하모니를 고를 때뿐(_harmony_open_from_menu — 글자가 아닌 값은 그때 바뀜), 깨진 JSON이면 그때도 고치지 못하고(기록만) 같은 파일을
+        읽는 '다른 앱으로 열기'의 꺼진 줄('설정 파일을 읽지 못했습니다')로 드러남.
         log: 기억한 하모니가 없어 다른 것으로 열 때 기록 한 줄 (H로 열 때만 — 메뉴를 만들 때마다 적지 않게)."""
         try:
             remembered = harmony_apps.read_last_app(platform)

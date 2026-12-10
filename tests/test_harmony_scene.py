@@ -376,3 +376,37 @@ def test_failure_reason_of_other_errors_and_the_dbu_stderr_kept_on_the_error():
     error = _versions_failure("exit")
     assert error.returncode == 2 and "Could not connect to server" in error.stderr
     assert hs.DbuError("x").stderr == ""
+
+
+# dbu가 성공해도 stderr에 내는 안내 두 줄 (12-08·12-10 이 Mac에서 본 그대로 — Toon Boom 기본 경로·설치 안내 제목)
+DBU_NOTICE_LINES = ('Expecting configuration file "/Users/Shared/Toon Boom Animation/shortcuts.conf"\n'
+                    "Look at Installation guide: Harmony Server > Database Client > macOS > Changing Mount Point Location > "
+                    "Configuring Shortcuts File\n")
+
+
+@pytest.mark.parametrize("err, expected", [
+    (DBU_NOTICE_LINES + "DB ERROR: Could not connect\n", "DbuError: dbu가 실패했습니다 — 종료 코드 1: DB ERROR: Could not connect"),
+    (DBU_NOTICE_LINES, "DbuError: dbu가 실패했습니다 — 종료 코드 1"),
+])
+def test_failure_reason_skips_both_dbu_notice_lines(err, expected):
+    """툴팁 사유는 dbu 안내 두 줄(shortcuts.conf·'Look at Installation guide')을 고르지 않음 — 안내 뒤에 오류 줄이 있으면 그 줄, 안내만이면
+    종료 코드까지 (끝 검토 2 M2 — 전에는 첫 줄만 걸러 둘째 안내 줄이 사유로 보였음)."""
+    def runner(args, timeout_s):
+        return _done(1, "", err)
+
+    with pytest.raises(hs.DbuError) as e:
+        hs.read_job_table("/bin/dbu", "/root", runner)
+    assert hs.failure_reason(e.value) == expected
+
+
+class UnprintableError(RuntimeError):
+    """str()이 예외를 내는 예외 (그런 예외 클래스가 섞여 와도 사유 글을 만들다 멈추지 않게)."""
+
+    def __str__(self):
+        raise ValueError("str 고장")
+
+
+def test_failure_reason_does_not_raise_when_str_of_the_error_fails():
+    """failure_reason은 예외를 밖으로 내지 않음 — str(exc)가 실패하면 그 사실을 글로 (끝 검토 2 M3: 찾기 갈래·버전 틱이 사유를 만들다
+    멈추지 않게)."""
+    assert hs.failure_reason(UnprintableError()) == "UnprintableError: <str() 실패: ValueError>"

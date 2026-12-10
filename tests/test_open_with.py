@@ -446,28 +446,54 @@ def test_launch_other_platform_is_refused():
         open_with.launch(["x"], platform="linux", popen=FakePopen())
 
 
-def fake_run(result=None):
-    calls = []
+class CapturedProc:
+    """run_captured가 띄운 자식(dbu)의 대역 — communicate(timeout)이 (stdout, stderr), hang이면 kill되기 전까지 TimeoutExpired.
+    log를 주면 기다릴 때마다 ("wait", 그때의 DLL 검색 경로 dll.current)를 거기 적음."""
 
-    def run(args, **kwargs):
+    def __init__(self, args, returncode=0, stdout="", stderr="", hang=False, dll=None):
+        self.args, self.returncode, self.stdout, self.stderr, self.hang, self.dll = args, returncode, stdout, stderr, hang, dll
+        self.waits = []  # communicate에 넘긴 timeout들
+        self.killed = False
+
+    def communicate(self, timeout=None):
+        self.waits.append(timeout)
+        if self.dll is not None:
+            self.dll.log.append(("wait", self.dll.current))
+        if self.hang and not self.killed:
+            raise subprocess.TimeoutExpired(self.args, timeout)
+        return self.stdout, self.stderr
+
+    def kill(self):
+        self.killed = True
+
+
+def captured_popen(dll=None, **proc):
+    """run_captured의 popen 대역 — 부른 인자를 calls에, 띄운 자식(CapturedProc)을 procs에. dll(RecordingDll)을 주면 띄울 때
+    ("popen", 그때의 DLL 검색 경로 — 자식이 물려받을 값)를 dll.log에 적음."""
+    calls, procs = [], []
+
+    def popen(args, **kwargs):
         calls.append(SimpleNamespace(args=args, kwargs=kwargs))
-        return result
+        if dll is not None:
+            dll.log.append(("popen", dll.current))
+        procs.append(CapturedProc(args, dll=dll, **proc))
+        return procs[-1]
 
-    run.calls = calls
-    return run
+    popen.calls, popen.procs = calls, procs
+    return popen
 
 
 def test_run_captured_returns_output_and_cleans_environment_when_frozen(monkeypatch):
     from yesoncheck import external_tools
 
-    done = subprocess.CompletedProcess(["dbu"], 0, "out", "err")
     args = [r"C:\Harmony\bin\dbu.exe", "-list"]
     # 소스 실행: 환경을 건드리지 않음
     monkeypatch.delattr(sys, "frozen", raising=False)
-    run = fake_run(done)
-    assert open_with.run_captured(args, 12.5, platform="darwin", run=run) is done
-    kwargs = run.calls[0].kwargs
-    assert kwargs["timeout"] == 12.5 and kwargs.get("env") is None
+    popen = captured_popen(returncode=3, stdout="out", stderr="err")
+    done = open_with.run_captured(args, 12.5, platform="darwin", popen=popen)
+    assert (done.args, done.returncode, done.stdout, done.stderr) == (args, 3, "out", "err")
+    kwargs = popen.calls[0].kwargs
+    assert popen.procs[0].waits == [12.5] and "timeout" not in kwargs and kwargs.get("env") is None
     assert kwargs["stdin"] == subprocess.DEVNULL and kwargs["stdout"] == subprocess.PIPE
     assert kwargs["stderr"] == subprocess.PIPE and kwargs["encoding"] == "utf-8" and kwargs["errors"] == "replace"
     assert "creationflags" not in kwargs
@@ -477,13 +503,15 @@ def test_run_captured_returns_output_and_cleans_environment_when_frozen(monkeypa
     monkeypatch.setenv("QT_PLUGIN_PATH", meipass + r"\plugins")
     monkeypatch.setattr(external_tools, "IS_WINDOWS", True)
     monkeypatch.setattr(subprocess, "CREATE_NO_WINDOW", 0x08000000, raising=False)
-    run = fake_run(done)
+    popen = captured_popen(stdout="out", stderr="err")
     dll = FakeDllDirectory(meipass)
-    assert open_with.run_captured(args, 5, platform="win32", run=run, dll_directory=dll) is done
-    kwargs = run.calls[0].kwargs
+    done = open_with.run_captured(args, 5, platform="win32", popen=popen, dll_directory=dll)
+    assert (done.args, done.returncode, done.stdout, done.stderr) == (args, 0, "out", "err")
+    kwargs = popen.calls[0].kwargs
     assert "QT_PLUGIN_PATH" not in kwargs["env"] and kwargs["env"]["PYINSTALLER_RESET_ENVIRONMENT"] == "1"
     assert kwargs["creationflags"] == 0x08000000
     assert kwargs["cwd"] == r"C:\Harmony\bin"
+    assert popen.procs[0].waits == [5]
     assert dll.calls == [None, meipass]
 
 
@@ -498,12 +526,12 @@ def test_run_captured_on_a_mac_built_app_cleans_what_pyinstaller_changed(monkeyp
     monkeypatch.setenv("PATH", ":".join([meipass + "/", meipass + "/paddle/base/../libs", "/usr/bin", "/bin",
                                          "/Applications/YesonCheck.app/Contents/FrameworksX"]))
     monkeypatch.setenv("YC_SAFE", "/data:/other")
-    done = subprocess.CompletedProcess(["dbu"], 0, "out", "")
-    run = fake_run(done)
+    popen = captured_popen(stdout="out")
     dll = FakeDllDirectory(None)
     args = ["/Applications/Harmony.app/Contents/tba/macosx/bin/dbu", "-l"]
-    assert open_with.run_captured(args, 5, platform="darwin", run=run, dll_directory=dll) is done
-    kwargs = run.calls[0].kwargs
+    done = open_with.run_captured(args, 5, platform="darwin", popen=popen, dll_directory=dll)
+    assert (done.returncode, done.stdout, done.stderr) == (0, "out", "")
+    kwargs = popen.calls[0].kwargs
     env = kwargs["env"]
     assert "QT_PLUGIN_PATH" not in env and "QML2_IMPORT_PATH" not in env and "TCL_LIBRARY" not in env
     assert env["PATH"].split(":") == ["/usr/bin", "/bin", "/Applications/YesonCheck.app/Contents/FrameworksX"]
@@ -512,20 +540,61 @@ def test_run_captured_on_a_mac_built_app_cleans_what_pyinstaller_changed(monkeyp
     assert os.environ["QT_PLUGIN_PATH"].endswith("plugins")  # 이 앱의 환경은 그대로
 
 
-def test_run_captured_restore_failure_after_success_is_reported(monkeypatch):
+def test_run_captured_restore_failure_after_success_is_reported(monkeypatch, capsys):
     meipass = r"C:\Program Files\YesonCheck\_internal"
     frozen(monkeypatch, meipass)
-    run = fake_run(subprocess.CompletedProcess(["x"], 0, "", ""))
+    popen = captured_popen()
     with pytest.raises(open_with.DllDirectoryRestoreError):
-        open_with.run_captured([r"C:\H\dbu.exe"], 5, platform="win32", run=run,
+        open_with.run_captured([r"C:\H\dbu.exe"], 5, platform="win32", popen=popen,
                                dll_directory=FakeDllDirectory(meipass, fail_restore=True))
-    # 실행이 실패했으면 원래 예외
+    assert popen.procs[0].waits == [5]  # 되돌리지 못해도 dbu는 끝까지 기다림 ('실행은 했지만')
+    # 실행이 실패했으면 원래 예외 — 되돌리기 실패는 기록에 (띄우지 못함·시간 초과 모두)
     def broken(args, **kwargs):
-        raise subprocess.TimeoutExpired(args, 5)
+        raise FileNotFoundError(2, "No such file or directory", args[0])
 
-    with pytest.raises(subprocess.TimeoutExpired):
-        open_with.run_captured([r"C:\H\dbu.exe"], 5, platform="win32", run=broken,
-                               dll_directory=FakeDllDirectory(meipass, fail_restore=True))
+    for failing, error in ((broken, FileNotFoundError), (captured_popen(hang=True), subprocess.TimeoutExpired)):
+        with pytest.raises(error):
+            open_with.run_captured([r"C:\H\dbu.exe"], 5, platform="win32", popen=failing,
+                                   dll_directory=FakeDllDirectory(meipass, fail_restore=True))
+        assert "실행이 실패한 데다 DLL 검색 경로도 되돌리지 못했습니다" in capsys.readouterr().err
+
+
+def test_run_captured_restores_the_dll_directory_right_after_starting_the_child(monkeypatch):
+    """(Windows 빌드 앱) 풀기 → 띄우기 → 되돌리기 → 기다리기: 자식은 띄울 때(CreateProcess) 풀린 경로를 물려받고, dbu가 끝나기를
+    기다리는 동안(서버에 닿지 않으면 30초까지)은 이 앱의 DLL 검색 경로가 원래 값 (끝 검토 2 M1 — 전에는 dbu가 끝날 때까지 풀린 채)."""
+    meipass = r"C:\Program Files\YesonCheck\_internal"
+    frozen(monkeypatch, meipass)
+    dll = RecordingDll(meipass)
+    popen = captured_popen(dll=dll, stdout="JOB_A,ENV_X\n")
+    done = open_with.run_captured([r"C:\Harmony\bin\dbu.exe", "-l"], 30, platform="win32", popen=popen, dll_directory=dll)
+    assert dll.log == [("get", meipass), ("set", None), ("popen", None), ("set", meipass), ("wait", meipass)]
+    assert done.stdout == "JOB_A,ENV_X\n" and done.returncode == 0
+
+
+@pytest.mark.parametrize("built", [False, True])
+@pytest.mark.parametrize("platform", ["darwin", "win32"])
+def test_run_captured_timeout_kills_and_reaps_the_child(monkeypatch, built, platform):
+    """시간 초과: 자식을 끝내고(kill) 거둔 뒤(communicate — 남은 출력도) subprocess.run과 같은 TimeoutExpired(명령, 한도) — DLL 검색
+    경로는 기다리기 전에 이미 되돌림."""
+    meipass = r"C:\Program Files\YesonCheck\_internal"
+    if built:
+        frozen(monkeypatch, meipass)
+    else:
+        monkeypatch.delattr(sys, "frozen", raising=False)
+    dll = RecordingDll(meipass)
+    popen = captured_popen(dll=dll, hang=True, stdout="part", stderr="err")
+    args = [r"C:\Harmony\bin\dbu.exe", "-l"]
+    with pytest.raises(subprocess.TimeoutExpired) as err:
+        open_with.run_captured(args, 7, platform=platform, popen=popen, dll_directory=dll)
+    assert err.value.cmd == args and err.value.timeout == 7
+    assert (err.value.stdout, err.value.stderr) == ("part", "err")
+    proc = popen.procs[0]
+    assert proc.killed and proc.waits == [7, None]  # 끝낸 뒤 한 번 더 — 거둠
+    assert dll.current == meipass
+    if built and platform == "win32":
+        assert dll.log == [("get", meipass), ("set", None), ("popen", None), ("set", meipass), ("wait", meipass), ("wait", meipass)]
+    else:
+        assert [entry for entry in dll.log if entry[0] in ("get", "set")] == []
 
 
 # ---------------------------------------------------------------- DLL 검색 경로 — 겹친 실행·띄우기 (하모니 씬 버전은 dbu를 뒤 스레드에서 돌림)
@@ -563,11 +632,8 @@ class Gate:
 
 
 def start_windows_child(kind, gate, dll, errors):
-    """kind 'run'이면 run_captured(dbu 같은 출력 받기), 'launch'면 launch(하모니 띄우기)를 뒤 스레드에서 — 자식은 gate에서 기다림."""
-    def run(args, **kwargs):
-        gate.wait()
-        return subprocess.CompletedProcess(args, 0, "", "")
-
+    """kind 'run'이면 run_captured(dbu 같은 출력 받기), 'launch'면 launch(하모니 띄우기)를 뒤 스레드에서 — 자식을 띄우는 자리(popen)가
+    gate에서 기다림 (run_captured도 popen으로 띄운 뒤 되돌리고 기다림 — 끝 검토 2 M1)."""
     def popen(args, **kwargs):
         gate.wait()
         return FakeProc()
@@ -575,7 +641,7 @@ def start_windows_child(kind, gate, dll, errors):
     def body():
         try:
             if kind == "run":
-                open_with.run_captured([r"C:\Harmony\bin\dbu.exe", "-l"], 5, platform="win32", run=run, dll_directory=dll)
+                open_with.run_captured([r"C:\Harmony\bin\dbu.exe", "-l"], 5, platform="win32", popen=popen, dll_directory=dll)
             else:
                 open_with.launch([r"C:\Harmony\bin\HarmonyPremium.exe", "-scene", "S"], platform="win32", popen=popen,
                                  dll_directory=dll)

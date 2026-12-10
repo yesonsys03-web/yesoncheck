@@ -19,9 +19,10 @@
   DllDirectoryRestoreError(열기는 됐음). **겹친 실행**(2026-12-10 — 하모니 씬 버전 읽기가 dbu를 뒤 스레드에서 돌려 GUI 스레드의 job 표
   dbu·띄우기와 겹칠 수 있음): DLL 검색 경로는 프로세스에 하나라 모듈 잠금 `_DLL_LOCK` + 쓰는 수 `_dll_users`로 — 처음 들어온 것만 앞 값을
   읽어 두고 풀고, 마지막으로 나가는 것만 그 값으로 되돌림(잠금 없이는 두 번째가 풀린 None을 앞 값으로 읽어 끝에 None으로 남기거나, 먼저
-  나간 쪽이 되돌린 뒤 띄운 자식이 이 앱의 경로를 물려받았음). 잠금은 읽기·풀기·되돌리기 동안만 — 자식을 기다리는 동안은 쥐지 않음(dbu는
-  30초까지). 그래서 겹친 실행이 모두 끝날 때까지 풀린 채이고, 그동안 다른 스레드가 이 앱의 DLL을 이름으로 불러오면 못 찾을 수 있음(알고 둠
-  — 실행·띄우기가 도는 동안만).
+  나간 쪽이 되돌린 뒤 띄운 자식이 이 앱의 경로를 물려받았음). 잠금은 읽기·풀기·되돌리기 동안만. **풀린 시간은 자식을 띄우는 동안뿐**:
+  `run_captured`도 띄운 직후 되돌리고 dbu가 끝나기(30초까지)는 그 밖에서 기다림(끝 검토 2 — 전에는 dbu가 끝날 때까지 풀린 채; 자식은
+  띄울 때 CreateProcess가 그때의 경로를 물려줌). 그래서 겹친 띄우기가 모두 돌아올 때까지만 풀린 채이고, 그 짧은 동안 다른 스레드가 이 앱의
+  DLL을 이름으로 불러오면 못 찾을 수 있음(알고 둠).
 - `launch(args)`·`run_captured(args, timeout_s)`: 하모니 씬 열기(`harmony_apps`)가 쓰는 공개 함수 — 명령 하나를 위 규칙 그대로 띄우기 / 끝나기를 기다려
   출력 받기(dbu). 빌드 앱의 환경 정리·DLL 경로 풀기/되돌리기도 같음. `run_captured`는 **Mac 빌드 앱에서도** 환경을 정리함(dbu는 `open`이 아니라
   이 앱이 바로 띄우는 자식이라 이 앱의 환경을 물려받음 — QtCore 6을 링크하는 dbu에 번들의 Qt5 플러그인 경로가 가지 않게; Mac 규칙: 구분자 `:`).
@@ -180,35 +181,61 @@ def launch(args, platform=None, popen=subprocess.Popen, dll_directory=None) -> N
         _launch_windows([args], [args[-1]], popen, dll_directory)
 
 
-def run_captured(args, timeout_s, platform=None, run=subprocess.run, dll_directory=None) -> subprocess.CompletedProcess:
+def run_captured(args, timeout_s, platform=None, popen=subprocess.Popen, dll_directory=None) -> subprocess.CompletedProcess:
     """명령을 끝나기를 기다려 stdout·stderr를 글로 받음(예: dbu). 빌드 앱이면 `launch`의 Windows 길과 같은 환경 정리 — Mac에서도(모듈 설명).
-    Windows는 콘솔 창 없음·앱 폴더 cwd, 빌드 앱이면 DLL 검색 경로 풀기/되돌리기(실행이 성공했는데 되돌리지 못하면 DllDirectoryRestoreError).
-    TimeoutExpired·OSError는 그대로 올림."""
+    Windows는 콘솔 창 없음·앱 폴더 cwd, 빌드 앱이면 DLL 검색 경로를 **띄우는 동안만** 풀었다 띄운 직후 되돌리고 기다리기는 그 밖에서
+    (자식은 띄울 때 경로를 물려받음 — dbu가 서버에 닿지 않아 30초를 기다려도 이 앱의 경로는 풀려 있지 않음; 띄우기·기다리기가 실패하면
+    그 예외가 먼저(되돌리기 실패는 기록에), 실행이 끝났는데 되돌리지 못했으면 DllDirectoryRestoreError). 시간 초과면 자식을 끝내고 거둔 뒤
+    subprocess.run과 같은 TimeoutExpired(명령, 한도). TimeoutExpired·OSError는 그대로 올림."""
     platform = platform or sys.platform
     _check_platform(platform)
-    kwargs = dict(stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                  encoding="utf-8", errors="replace", timeout=timeout_s)
+    kwargs = dict(stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, encoding="utf-8", errors="replace")
     meipass = getattr(sys, "_MEIPASS", None) if getattr(sys, "frozen", False) else None
     if platform == "darwin":
-        return run(args, **kwargs) if meipass is None else run(args, env=_clean_env(meipass, platform), **kwargs)
+        proc = popen(args, **kwargs) if meipass is None else popen(args, env=_clean_env(meipass, platform), **kwargs)
+        return _wait_captured(proc, args, timeout_s)
     kwargs.update(external_tools.subprocess_kwargs(), cwd=ntpath.dirname(args[0]))
     if meipass is None:
-        return run(args, **kwargs)
+        return _wait_captured(popen(args, **kwargs), args, timeout_s)
+    env = _clean_env(meipass)  # 풀기 전에 (_launch_windows와 같음)
     dll = dll_directory or _WindowsDllDirectory()
-    before = _dll_unset(dll)
-    ran = False
+    before = _dll_unset(dll)  # 실패하면 OSError — 띄우지 않음
+    started = False
+    restore_error = None
     try:
-        result = run(args, env=_clean_env(meipass), **kwargs)
-        ran = True
-        return result
+        proc = popen(args, env=env, **kwargs)
+        started = True
     finally:
         try:
-            _dll_restore(dll)
+            _dll_restore(dll)  # 띄운 직후 — 기다리는 동안은 풀지 않음
         except OSError as exc:
-            if not ran:  # 원래 예외(TimeoutExpired 등)가 그대로 올라가게 — 되돌리기 실패는 기록에 남김
-                print(f"[다른 앱으로 열기] 실행이 실패한 데다 DLL 검색 경로도 되돌리지 못했습니다 ({before}): {exc}", file=sys.stderr)
-            else:
-                raise DllDirectoryRestoreError(f"실행은 했지만 DLL 검색 경로를 되돌리지 못했습니다 ({before}): {exc}") from exc
+            if not started:  # 띄우기 실패(FileNotFoundError 등)가 그대로 올라가게 — 되돌리기 실패는 기록에 남김
+                _print_restore_failure(before, exc)
+            restore_error = exc
+    try:
+        done = _wait_captured(proc, args, timeout_s)
+    except BaseException:
+        if restore_error is not None:  # 원래 예외(TimeoutExpired 등)가 그대로 올라가게
+            _print_restore_failure(before, restore_error)
+        raise
+    if restore_error is not None:
+        raise DllDirectoryRestoreError(f"실행은 했지만 DLL 검색 경로를 되돌리지 못했습니다 ({before}): {restore_error}") from restore_error
+    return done
+
+
+def _wait_captured(proc, args, timeout_s) -> subprocess.CompletedProcess:
+    """띄운 자식이 끝나기를 기다려 출력을 받음 (subprocess.run과 같은 꼴) — 시간 초과면 끝내고(kill) 남은 출력과 함께 거둔 뒤 TimeoutExpired."""
+    try:
+        stdout, stderr = proc.communicate(timeout=timeout_s)
+    except subprocess.TimeoutExpired as exc:
+        proc.kill()
+        exc.stdout, exc.stderr = proc.communicate()
+        raise
+    return subprocess.CompletedProcess(args, proc.returncode, stdout, stderr)
+
+
+def _print_restore_failure(before, exc) -> None:
+    print(f"[다른 앱으로 열기] 실행이 실패한 데다 DLL 검색 경로도 되돌리지 못했습니다 ({before}): {exc}", file=sys.stderr)
 
 
 def _launch_each(commands, files, launch) -> None:
@@ -270,7 +297,7 @@ def _launch_windows(commands, files, popen, dll_directory) -> None:
 
 
 _DLL_LOCK = threading.Lock()  # DLL 검색 경로(프로세스에 하나)를 풀고 되돌리는 차례 — 읽기·풀기·되돌리기 동안만 쥠 (모듈 설명 '겹친 실행')
-_dll_users = 0  # 지금 풀린 경로로 자식을 띄우거나 기다리는 실행·띄우기 수
+_dll_users = 0  # 지금 풀린 경로로 자식을 띄우는 중인 실행·띄우기 수
 _dll_saved = None  # 처음 들어온 것이 읽어 둔 앞 값 — 마지막으로 나가는 것이 되돌림
 
 

@@ -447,6 +447,6 @@ if not IS_WINDOWS:
                                                'LSHandlerRank': 'Alternate',
                                                'LSItemContentTypes': ['com.apple.quicktime-movie', 'public.mpeg-4']}],
                     # 하모니로 씬 열기: 빌드 앱이 띄운 dbu가 데이터베이스 서버에 연결할 때 macOS 로컬 네트워크 권한 창에 보이는 이유
-                    'NSLocalNetworkUsageDescription': '하모니로 씬 열기: 하모니 데이터베이스 서버에 연결해 씬의 환경을 읽습니다. (Open scene in Harmony: connects to the Harmony database server to read the scene\'s environment.)'},
+                    'NSLocalNetworkUsageDescription': '하모니로 씬 열기: 하모니 데이터베이스 서버에 연결해 씬의 환경과 버전을 읽습니다. (Open scene in Harmony: connects to the Harmony database server to read the scene\'s environment and versions.)'},
     )
 

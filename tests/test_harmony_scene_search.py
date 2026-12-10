@@ -269,6 +269,35 @@ def test_unexpected_error_in_a_worker_ends_the_search_with_error(tmp_path, searc
     wait_until(lambda: not search.running, SAFETY_S, "실패한 찾기의 스레드가 끝나지 않았습니다")
 
 
+class UnprintableError(RuntimeError):
+    """str()이 예외를 내는 예외."""
+
+    def __str__(self):
+        raise ValueError("str 고장")
+
+
+def test_error_whose_message_cannot_be_read_still_ends_the_search(tmp_path, searches):
+    """갈래의 예상 못 한 예외가 str()마저 실패해도 사유를 만들다 갈래가 죽지 않음 — 찾기가 끝나고(결과의 error·reason) '찾는 중'에
+    갇히지 않음 (끝 검토 2 M3)."""
+    db = twelve_scene_db(tmp_path)
+    broken = frames_dir(db, "JOB_A", "003")
+
+    def listdir(path):
+        if path == broken:
+            raise UnprintableError()
+        return os.listdir(path)
+
+    search = SceneSearch({"shot_001"}, lambda: False, root_of=lambda: str(db), listdir=listdir)
+    searches.append((search, None))
+    search.start()
+    wait_until(lambda: search.result() is not None, SAFETY_S, "찾기가 끝나지 않았습니다 ('찾는 중'에 갇힘)")
+    result = search.result()
+    assert result.reason == "UnprintableError: <str() 실패: ValueError>"
+    assert "Traceback" in result.error and "UnprintableError" in result.error
+    assert result.table == {}
+    wait_until(lambda: not search.running, SAFETY_S, "실패한 찾기의 스레드가 끝나지 않았습니다")
+
+
 def test_four_threads_when_idle_one_when_busy(tmp_path, searches):
     db = twelve_scene_db(tmp_path)
     listdir, busy = GatedListdir(), FakeBusy(False)

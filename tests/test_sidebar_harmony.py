@@ -1080,6 +1080,35 @@ def test_versions_read_failure_is_a_disabled_line_with_the_reason(new_player, di
     assert len(versions_dbu.calls) == {"no_db": 0, "scene_missing": 2}.get(kind, 1)
 
 
+class UnprintableError(RuntimeError):
+    """str()이 예외를 내는 예외."""
+
+    def __str__(self):
+        raise ValueError("str 고장")
+
+
+def test_versions_read_failure_whose_message_cannot_be_read_still_shows_the_failed_line(new_player, dialogs, work_area,  # noqa: F811
+                                                                                       fake_harmony, fake_db, versions_dbu,
+                                                                                       held, monkeypatch, capsys):
+    """버전 읽기의 예외가 str()마저 실패해도 GUI 틱이 사유를 만들다 멈추지 않음 — 꺼진 '버전을 읽지 못함' + 그 사실의 사유, 슬롯 밖으로
+    예외 없음 (끝 검토 2 M3 — 전에는 '버전 읽는 중…'에 머물고 예외가 Qt 슬롯을 빠져나갔음)."""
+    hooked = []
+    monkeypatch.setattr(sys, "excepthook", lambda *exc_info: hooked.append(exc_info))  # 슬롯을 빠져나간 예외 (PyQt5가 abort하지 않게)
+    player = job_list_player(new_player, work_area)
+    versions_dbu.fail = UnprintableError()
+    dialogs.messages.clear()
+    _menu, harmony = open_harmony(player, item_named(player.sidebar, "a.mov"), held, monkeypatch)
+    versions_dbu.gate.set()
+    versions_settled(player)
+    QTest.qWait(sidebar_harmony.VERSIONS_TICK_MS * 2)
+    assert hooked == []
+    for _label, _on, _tip, rows in menu_tree(harmony):
+        assert [(text, on) for text, on, *_ in rows] == [(CURRENT, True), (VERSIONS_FAILED, False)]
+        assert rows[1][2].splitlines()[0] == "버전을 읽지 못했습니다: UnprintableError: <str() 실패: ValueError>"
+    assert "[하모니] 씬 버전을 읽지 못함 — job_01 / 001" in capsys.readouterr().err
+    assert dialogs.messages == []
+
+
 @pytest.mark.parametrize("kind", ["exit", "dll_restore"])
 def test_versions_failure_tooltip_follows_the_language(new_player, dialogs, work_area, fake_harmony, fake_db,  # noqa: F811
                                                        versions_dbu, held, monkeypatch, kind):

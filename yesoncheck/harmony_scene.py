@@ -24,7 +24,9 @@ DB_JOBS_DIR = "db_jobs"  # 씬 표·버전 표가 있는 곳 (`<뿌리>/db_jobs/
 VERSIONS_FIELDS = "ID,Name"
 CURRENT_VERSION_FIELDS = "Name,CurrentVersion"
 OUTPUT_LINES_SHOWN = 20
-DBU_NOTICE_MARK = "shortcuts.conf"  # 성공해도 dbu의 stderr에 나오는 안내 줄의 표지 (실패 사유가 아님)
+# 성공해도 dbu의 stderr에 나오는 안내 두 줄의 표지 (실패 사유가 아님 — 12-08·12-10 이 Mac에서 본 그대로: `Expecting configuration file
+# "…/shortcuts.conf"`와 `Look at Installation guide: Harmony Server > … > Configuring Shortcuts File`)
+DBU_NOTICE_MARKS = ("shortcuts.conf", "Look at Installation guide")
 
 LINKED, NOT_SCENE, SEARCHING, NOT_FOUND, FAILED = "linked", "not_scene", "searching", "not_found", "failed"
 NOT_SEARCHED = "not_searched"  # 경로 규칙에 안 맞고 이름으로도 찾지 않는 항목 (창을 열 때 받은 파일·이 PC의 작품 목록 — 스펙 §5.2)
@@ -56,13 +58,19 @@ class DbuError(HarmonySceneError):
 
 def failure_reason(exc: BaseException) -> str:
     """툴팁에 보일 실패 사유 한 줄 — `<예외 이름>: <글 첫 줄>`(트레이스백 마지막 줄은 stderr가 비면 `stderr:`, 시간 초과면 명령 줄, 씬 표에
-    씬이 없으면 다른 씬의 줄이라 사유가 아님). 0 아닌 코드로 끝난 dbu면 ` — 종료 코드 N`과 stderr의 마지막 말(빈 줄·shortcuts.conf 안내 빼고).
-    전문은 기록(트레이스백)에."""
-    lines = str(exc).strip().splitlines()
+    씬이 없으면 다른 씬의 줄이라 사유가 아님). 0 아닌 코드로 끝난 dbu면 ` — 종료 코드 N`과 stderr의 마지막 말(빈 줄·안내 두 줄 빼고 —
+    DBU_NOTICE_MARKS). 예외를 밖으로 내지 않음: str(exc)가 실패하면 글 자리에 `<str() 실패: 종류>`(찾기 갈래·버전 틱이 사유를 만들다
+    멈추지 않게). 전문은 기록(트레이스백)에."""
+    try:
+        text = str(exc)
+    except Exception as failed:  # noqa: BLE001 — 사유 한 줄일 뿐: 부른 쪽을 멈추지 않고 그 사실을 글로 (트레이스백은 기록에)
+        text = f"<str() 실패: {type(failed).__name__}>"
+    lines = text.strip().splitlines()
     reason = f"{type(exc).__name__}: {lines[0]}" if lines else type(exc).__name__
     if isinstance(exc, DbuError) and exc.returncode is not None:
         reason += f" — 종료 코드 {exc.returncode}"
-        said = [line.strip() for line in (exc.stderr or "").splitlines() if line.strip() and DBU_NOTICE_MARK not in line]
+        said = [line.strip() for line in (exc.stderr or "").splitlines()
+                if line.strip() and not any(mark in line for mark in DBU_NOTICE_MARKS)]
         if said:
             reason += f": {said[-1]}"
     return reason
