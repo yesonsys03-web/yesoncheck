@@ -24,6 +24,7 @@ DB_JOBS_DIR = "db_jobs"  # 씬 표·버전 표가 있는 곳 (`<뿌리>/db_jobs/
 VERSIONS_FIELDS = "ID,Name"
 CURRENT_VERSION_FIELDS = "Name,CurrentVersion"
 OUTPUT_LINES_SHOWN = 20
+DBU_NOTICE_MARK = "shortcuts.conf"  # 성공해도 dbu의 stderr에 나오는 안내 줄의 표지 (실패 사유가 아님)
 
 LINKED, NOT_SCENE, SEARCHING, NOT_FOUND, FAILED = "linked", "not_scene", "searching", "not_found", "failed"
 NOT_SEARCHED = "not_searched"  # 경로 규칙에 안 맞고 이름으로도 찾지 않는 항목 (창을 열 때 받은 파일·이 PC의 작품 목록 — 스펙 §5.2)
@@ -47,9 +48,24 @@ class HarmonyDbMissing(HarmonySceneError):
 
 
 class DbuError(HarmonySceneError):
-    def __init__(self, message, returncode=None):
+    def __init__(self, message, returncode=None, stderr=""):
         super().__init__(message)
         self.returncode = returncode  # dbu가 돌고 0이 아닌 코드로 끝났을 때만 (찾지 못함·시간 초과·해석 실패는 None)
+        self.stderr = stderr  # 그때의 stderr (툴팁 사유 — failure_reason)
+
+
+def failure_reason(exc: BaseException) -> str:
+    """툴팁에 보일 실패 사유 한 줄 — `<예외 이름>: <글 첫 줄>`(트레이스백 마지막 줄은 stderr가 비면 `stderr:`, 시간 초과면 명령 줄, 씬 표에
+    씬이 없으면 다른 씬의 줄이라 사유가 아님). 0 아닌 코드로 끝난 dbu면 ` — 종료 코드 N`과 stderr의 마지막 말(빈 줄·shortcuts.conf 안내 빼고).
+    전문은 기록(트레이스백)에."""
+    lines = str(exc).strip().splitlines()
+    reason = f"{type(exc).__name__}: {lines[0]}" if lines else type(exc).__name__
+    if isinstance(exc, DbuError) and exc.returncode is not None:
+        reason += f" — 종료 코드 {exc.returncode}"
+        said = [line.strip() for line in (exc.stderr or "").splitlines() if line.strip() and DBU_NOTICE_MARK not in line]
+        if said:
+            reason += f": {said[-1]}"
+    return reason
 
 
 @dataclass(frozen=True)
@@ -144,7 +160,7 @@ def _run_dbu(dbu: str, command: list, runner):
     except subprocess.TimeoutExpired as e:
         raise DbuError(f"dbu가 {DBU_TIMEOUT_S}초 안에 끝나지 않았습니다\n명령: {' '.join(command)}") from e
     if done.returncode != 0:
-        raise DbuError(f"dbu가 실패했습니다\n{_dbu_detail(command, done)}", returncode=done.returncode)
+        raise DbuError(f"dbu가 실패했습니다\n{_dbu_detail(command, done)}", returncode=done.returncode, stderr=done.stderr)
     return done
 
 

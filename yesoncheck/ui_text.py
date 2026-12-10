@@ -226,6 +226,15 @@ TEXTS = {
     "harmony.versions_loading": {"ko": "버전 읽는 중…", "en": "Reading versions…"},
     "harmony.versions_failed": {"ko": "버전을 읽지 못함", "en": "Could not read versions"},
     "harmony.versions_failed.tip": {"ko": "버전을 읽지 못했습니다: {reason}", "en": "Could not read the scene versions: {reason}"},
+    # 실패 툴팁에 붙는 안내 — 한국어 글은 오류 창의 상수(sidebar_harmony.LOCAL_NETWORK_HINT·DLL_RESTART_HINT)와 같은 출처 (오류 창은 한국어)
+    "harmony.local_network.tip": {"ko": "하모니 데이터베이스를 읽지 못했습니다. macOS의 로컬 네트워크 권한이 꺼져 있으면 이렇게 실패합니다 — "
+                                        "시스템 설정 → 개인정보 보호 및 보안 → 로컬 네트워크에서 YesonCheck(목록에는 YesonCheck_Autocut_… 이름)를 켠 뒤 "
+                                        "다시 여세요. (데이터베이스 서버가 꺼져 있어도 같은 오류입니다.)",
+                                  "en": "Could not read the Harmony database. This is how it fails when macOS Local Network access is off — "
+                                        "turn YesonCheck (listed as YesonCheck_Autocut_…) on in System Settings → Privacy & Security → "
+                                        "Local Network, then open it again. (The same error appears when the database server is down.)"},
+    "harmony.dll_restart.tip": {"ko": "이 창에서 나중에 불러오는 기능(OCR·애니매틱2 등)이 실패할 수 있으니 YesonCheck를 다시 켜세요",
+                                "en": "Features this window loads later (OCR, Animatic2, etc.) may fail — restart YesonCheck"},
     # 창 제목의 꼬리 (앞은 'Yeson Checker <버전>' — 언어와 무관)
     "title.loading": {"ko": " — 공유 설정 불러오는 중…", "en": " — loading shared settings…"},
     "title.path_map_problem": {"ko": " — 변환표 오류", "en": " — path map error"},

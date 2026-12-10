@@ -329,3 +329,50 @@ def test_read_scene_versions_scene_missing_from_scene_table():
         hs.read_scene_versions("/bin/dbu", "/db", REF, runner, clock=lambda: 0.0)
     assert not isinstance(e.value, hs.DbuError)
     assert " ".join(hs.current_version_command("/bin/dbu", "/db", REF)) in str(e.value) and "009,4" in str(e.value)
+
+
+def _versions_failure(kind):
+    """read_scene_versions가 kind 갈래로 실패할 때의 예외 (가짜 runner)."""
+    def runner(args, timeout_s):
+        listing = "ID,Name" in args
+        if kind == "timeout":
+            raise subprocess.TimeoutExpired(args, timeout_s)
+        if kind == "exit_empty":
+            return _done(1, "", "")
+        if kind == "exit_notice_only":
+            return _done(2, "OUT", NOTICE)
+        if kind == "exit":
+            return _done(2, "OUT", NOTICE + "Could not connect to server\n\n")
+        if kind == "parse":
+            return _done(0, "garbage\n" if listing else CURRENT_OUT, NOTICE)
+        return _done(0, VERSIONS_OUT if listing else "009,4\n011,2\n", NOTICE)  # scene_missing
+
+    with pytest.raises(hs.HarmonySceneError) as e:
+        hs.read_scene_versions("/bin/dbu", "/db", REF, runner, clock=lambda: 0.0)
+    return e.value
+
+
+@pytest.mark.parametrize("kind, expected", [
+    ("exit_empty", "DbuError: dbu가 실패했습니다 — 종료 코드 1"),
+    ("exit_notice_only", "DbuError: dbu가 실패했습니다 — 종료 코드 2"),
+    ("exit", "DbuError: dbu가 실패했습니다 — 종료 코드 2: Could not connect to server"),
+    ("timeout", "DbuError: dbu가 30초 안에 끝나지 않았습니다"),
+    ("parse", "DbuError: dbu 출력을 해석하지 못했습니다: 버전 줄을 해석하지 못했습니다: 'garbage'"),
+    ("scene_missing", "HarmonySceneError: 데이터베이스 씬 표에 010이(가) 없습니다"),
+])
+def test_failure_reason_is_the_first_message_line_with_the_dbu_exit(kind, expected):
+    """툴팁 한 줄 사유: 트레이스백 마지막 줄(stderr가 비면 `stderr:`, 시간 초과면 명령 줄, 씬이 없으면 다른 씬의 줄, 해석 실패면
+    shortcuts.conf 안내)이 아니라 `<예외 이름>: <글 첫 줄>` — 0 아닌 종료면 종료 코드와 stderr의 마지막 말(빈 줄·안내 빼고) (검토 고침)."""
+    assert hs.failure_reason(_versions_failure(kind)) == expected
+
+
+def test_failure_reason_of_other_errors_and_the_dbu_stderr_kept_on_the_error():
+    assert hs.failure_reason(hs.HarmonyDbMissing("하모니 데이터베이스(/x)를 찾지 못했습니다")) == \
+        "HarmonyDbMissing: 하모니 데이터베이스(/x)를 찾지 못했습니다"
+    assert hs.failure_reason(FileNotFoundError(2, "No such file or directory", "/x")) == \
+        "FileNotFoundError: [Errno 2] No such file or directory: '/x'"
+    assert hs.failure_reason(RuntimeError()) == "RuntimeError"
+    assert hs.failure_reason(hs.DbuError("dbu를 찾지 못했습니다: /bin/dbu\n더")) == "DbuError: dbu를 찾지 못했습니다: /bin/dbu"
+    error = _versions_failure("exit")
+    assert error.returncode == 2 and "Could not connect to server" in error.stderr
+    assert hs.DbuError("x").stderr == ""

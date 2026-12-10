@@ -16,7 +16,12 @@
   (PyQt5 런타임 훅의 QT_PLUGIN_PATH·QML2_IMPORT_PATH, TCL_LIBRARY 등)를 빼고, PYINSTALLER_RESET_ENVIRONMENT=1(띄우는 앱이 PyInstaller
   앱일 때 — new_window와 같은 이유), 부트로더가 정한 DLL 검색 경로(SetDllDirectoryW — 자식이 물려받음)를 띄우는 동안만 풀었다 띄우기 전
   값으로 되돌림(뒤늦게 불러오는 이 앱의 DLL을 위해 — 띄우다 실패해도). 풀지 못하면 띄우지 않고 OSError, 띄운 뒤 되돌리지 못하면
-  DllDirectoryRestoreError(열기는 됐음). 푼 동안 다른 스레드가 이 앱의 DLL을 이름으로 불러오면 못 찾을 수 있음(아주 짧음 — 알고 둠).
+  DllDirectoryRestoreError(열기는 됐음). **겹친 실행**(2026-12-10 — 하모니 씬 버전 읽기가 dbu를 뒤 스레드에서 돌려 GUI 스레드의 job 표
+  dbu·띄우기와 겹칠 수 있음): DLL 검색 경로는 프로세스에 하나라 모듈 잠금 `_DLL_LOCK` + 쓰는 수 `_dll_users`로 — 처음 들어온 것만 앞 값을
+  읽어 두고 풀고, 마지막으로 나가는 것만 그 값으로 되돌림(잠금 없이는 두 번째가 풀린 None을 앞 값으로 읽어 끝에 None으로 남기거나, 먼저
+  나간 쪽이 되돌린 뒤 띄운 자식이 이 앱의 경로를 물려받았음). 잠금은 읽기·풀기·되돌리기 동안만 — 자식을 기다리는 동안은 쥐지 않음(dbu는
+  30초까지). 그래서 겹친 실행이 모두 끝날 때까지 풀린 채이고, 그동안 다른 스레드가 이 앱의 DLL을 이름으로 불러오면 못 찾을 수 있음(알고 둠
+  — 실행·띄우기가 도는 동안만).
 - `launch(args)`·`run_captured(args, timeout_s)`: 하모니 씬 열기(`harmony_apps`)가 쓰는 공개 함수 — 명령 하나를 위 규칙 그대로 띄우기 / 끝나기를 기다려
   출력 받기(dbu). 빌드 앱의 환경 정리·DLL 경로 풀기/되돌리기도 같음. `run_captured`는 **Mac 빌드 앱에서도** 환경을 정리함(dbu는 `open`이 아니라
   이 앱이 바로 띄우는 자식이라 이 앱의 환경을 물려받음 — QtCore 6을 링크하는 dbu에 번들의 Qt5 플러그인 경로가 가지 않게; Mac 규칙: 구분자 `:`).
@@ -33,6 +38,7 @@ import os
 import posixpath
 import subprocess
 import sys
+import threading
 
 from yesoncheck import external_tools, mac_prefs, paths
 from yesoncheck.update_install import PYINSTALLER_RESET_ENV
@@ -189,8 +195,7 @@ def run_captured(args, timeout_s, platform=None, run=subprocess.run, dll_directo
     if meipass is None:
         return run(args, **kwargs)
     dll = dll_directory or _WindowsDllDirectory()
-    before = dll.get()
-    dll.set(None)
+    before = _dll_unset(dll)
     ran = False
     try:
         result = run(args, env=_clean_env(meipass), **kwargs)
@@ -198,7 +203,7 @@ def run_captured(args, timeout_s, platform=None, run=subprocess.run, dll_directo
         return result
     finally:
         try:
-            dll.set(before)
+            _dll_restore(dll)
         except OSError as exc:
             if not ran:  # 원래 예외(TimeoutExpired 등)가 그대로 올라가게 — 되돌리기 실패는 기록에 남김
                 print(f"[다른 앱으로 열기] 실행이 실패한 데다 DLL 검색 경로도 되돌리지 못했습니다 ({before}): {exc}", file=sys.stderr)
@@ -249,8 +254,7 @@ def _launch_windows(commands, files, popen, dll_directory) -> None:
         _launch_each(commands, files, lambda args: popen(args, **kwargs))
         return
     dll = dll_directory or _WindowsDllDirectory()
-    before = dll.get()
-    dll.set(None)  # 실패하면 OSError — 정리하지 못한 채 띄우지 않음
+    before = _dll_unset(dll)  # 실패하면 OSError — 정리하지 못한 채 띄우지 않음
     launched = False
     env = _clean_env(meipass)
     try:
@@ -258,11 +262,41 @@ def _launch_windows(commands, files, popen, dll_directory) -> None:
         launched = True
     finally:
         try:
-            dll.set(before)
+            _dll_restore(dll)
         except OSError as exc:
             if not launched:
                 raise  # 띄우기 실패가 __context__로 남음
             raise DllDirectoryRestoreError(f"앱은 띄웠지만 DLL 검색 경로를 되돌리지 못했습니다 ({before}): {exc}") from exc
+
+
+_DLL_LOCK = threading.Lock()  # DLL 검색 경로(프로세스에 하나)를 풀고 되돌리는 차례 — 읽기·풀기·되돌리기 동안만 쥠 (모듈 설명 '겹친 실행')
+_dll_users = 0  # 지금 풀린 경로로 자식을 띄우거나 기다리는 실행·띄우기 수
+_dll_saved = None  # 처음 들어온 것이 읽어 둔 앞 값 — 마지막으로 나가는 것이 되돌림
+
+
+def _dll_unset(dll):
+    """풀린 DLL 검색 경로로 자식을 띄우기 시작 — 처음 들어온 것만 지금 값을 읽어 두고 풂(실패하면 OSError, 쓰는 수에 넣지 않음).
+    돌려줌: 되돌릴 앞 값 (늦게 들어온 것도 처음 것이 읽어 둔 값 — 풀린 None이 아님). 어느 dll 객체든 같은 프로세스 상태를 다룸."""
+    global _dll_users, _dll_saved
+    with _DLL_LOCK:
+        if _dll_users == 0:
+            saved = dll.get()
+            dll.set(None)
+            _dll_saved = saved
+        _dll_users += 1
+        return _dll_saved
+
+
+def _dll_restore(dll) -> None:
+    """다 썼음 — 마지막으로 나가는 것만 읽어 둔 값으로 되돌림(다른 실행이 아직 쓰는 중이면 그쪽이 나갈 때). 되돌리기 실패는 OSError 그대로
+    (쓰는 수는 0으로 — 다음 실행이 다시 읽고 풂)."""
+    global _dll_users, _dll_saved
+    with _DLL_LOCK:
+        _dll_users -= 1
+        if _dll_users:
+            return
+        saved, _dll_saved = _dll_saved, None
+        dll.set(saved)
 
 
 def _clean_env(meipass, platform="win32") -> dict:

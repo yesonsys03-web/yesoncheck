@@ -8,6 +8,7 @@ import json
 import os
 import subprocess
 import sys
+import threading
 from types import SimpleNamespace
 
 import pytest
@@ -525,3 +526,97 @@ def test_run_captured_restore_failure_after_success_is_reported(monkeypatch):
     with pytest.raises(subprocess.TimeoutExpired):
         open_with.run_captured([r"C:\H\dbu.exe"], 5, platform="win32", run=broken,
                                dll_directory=FakeDllDirectory(meipass, fail_restore=True))
+
+
+# ---------------------------------------------------------------- DLL 검색 경로 — 겹친 실행·띄우기 (하모니 씬 버전은 dbu를 뒤 스레드에서 돌림)
+
+
+class RecordingDll:
+    """get·set을 차례로 적는 가짜 DLL 검색 경로 (두 스레드가 함께 부름) — log: [("get", 돌려준 값) | ("set", 값)]."""
+
+    def __init__(self, current):
+        self.current = current
+        self.log = []
+        self._lock = threading.Lock()
+
+    def get(self):
+        with self._lock:
+            self.log.append(("get", self.current))
+            return self.current
+
+    def set(self, path):
+        with self._lock:
+            self.log.append(("set", path))
+            self.current = path
+
+
+class Gate:
+    """자식 하나 띄우기의 대역: 들어오면 entered, go가 열릴 때까지 기다린 뒤 그때의 DLL 검색 경로(자식이 물려받을 값)를 seen에."""
+
+    def __init__(self, dll):
+        self.dll, self.entered, self.go, self.seen = dll, threading.Event(), threading.Event(), []
+
+    def wait(self):
+        self.entered.set()
+        assert self.go.wait(10), "시험이 go를 열지 않았습니다"
+        self.seen.append(self.dll.current)
+
+
+def start_windows_child(kind, gate, dll, errors):
+    """kind 'run'이면 run_captured(dbu 같은 출력 받기), 'launch'면 launch(하모니 띄우기)를 뒤 스레드에서 — 자식은 gate에서 기다림."""
+    def run(args, **kwargs):
+        gate.wait()
+        return subprocess.CompletedProcess(args, 0, "", "")
+
+    def popen(args, **kwargs):
+        gate.wait()
+        return FakeProc()
+
+    def body():
+        try:
+            if kind == "run":
+                open_with.run_captured([r"C:\Harmony\bin\dbu.exe", "-l"], 5, platform="win32", run=run, dll_directory=dll)
+            else:
+                open_with.launch([r"C:\Harmony\bin\HarmonyPremium.exe", "-scene", "S"], platform="win32", popen=popen,
+                                 dll_directory=dll)
+        except BaseException as exc:  # noqa: BLE001 — 시험이 errors로 봄
+            errors.append(exc)
+
+    thread = threading.Thread(target=body, daemon=True)
+    thread.start()
+    assert gate.entered.wait(10)
+    return thread
+
+
+@pytest.mark.parametrize("first, second", [("run", "run"), ("run", "launch"), ("launch", "run"), ("launch", "launch")])
+@pytest.mark.parametrize("first_leaves_first", [True, False])
+def test_overlapping_children_keep_the_dll_directory_unset_and_restore_it_once(monkeypatch, first, second, first_leaves_first):
+    """dbu(run_captured)·띄우기(launch)가 두 스레드에서 겹쳐도: 처음 들어온 것만 앞 값을 읽고 풀며(두 번째가 None을 '앞 값'으로 삼지
+    않음), 두 자식 모두 풀린 경로를 물려받고, 마지막으로 나가는 것만 원래 값으로 되돌림 — 끝 값은 원래 값 (검토 고침 — 잠금 없이는 끝이
+    None으로 남거나 늦게 띄운 자식이 이 앱의 DLL 검색 경로를 물려받았음)."""
+    meipass = r"C:\Program Files\YesonCheck\_internal"
+    frozen(monkeypatch, meipass)
+    dll = RecordingDll(meipass)
+    errors = []
+    gates = [Gate(dll), Gate(dll)]
+    threads = [start_windows_child(first, gates[0], dll, errors), start_windows_child(second, gates[1], dll, errors)]
+    for index in ((0, 1) if first_leaves_first else (1, 0)):
+        gates[index].go.set()
+        threads[index].join(10)
+        assert not threads[index].is_alive()
+    assert errors == []
+    assert gates[0].seen == [None] and gates[1].seen == [None]
+    assert dll.log == [("get", meipass), ("set", None), ("set", meipass)]
+    assert dll.current == meipass
+
+
+def test_failed_unset_is_not_counted_as_a_user(monkeypatch):
+    """풀지 못한 실행(OSError — 띄우지 않음)은 쓰는 중으로 세지 않음: 다음 실행이 다시 읽고 풀고 되돌림."""
+    meipass = r"C:\Program Files\YesonCheck\_internal"
+    frozen(monkeypatch, meipass)
+    with pytest.raises(OSError, match="SetDllDirectoryW"):
+        open_with.launch([r"C:\H\HarmonyPremium.exe"], platform="win32", popen=FakePopen(),
+                         dll_directory=FakeDllDirectory(meipass, fail_reset=True))
+    dll = FakeDllDirectory(meipass)
+    open_with.launch([r"C:\H\HarmonyPremium.exe"], platform="win32", popen=FakePopen(), dll_directory=dll)
+    assert dll.calls == [None, meipass]

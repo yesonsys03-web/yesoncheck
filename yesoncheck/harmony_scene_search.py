@@ -44,6 +44,7 @@ class SearchResult:
     unreadable: tuple  # ((경로, "Type: 글"), …) 경로 순
     seconds: float  # 시작~끝 (쉰 시간 포함)
     error: str = None  # 찾기 자체의 실패 (트레이스백 글 — 이때 table == {})
+    reason: str = None  # 그 실패의 사유 한 줄 (harmony_scene.failure_reason — 메뉴 툴팁)
 
     def counts(self) -> tuple:
         """(찾음, 그중 여러 씬, 못 찾음) — keys 기준."""
@@ -116,9 +117,9 @@ class SceneSearch:
                     return
                 self._read(item)
                 self._item_done()
-        except BaseException:
+        except BaseException as exc:
             text = traceback.format_exc()
-            if not self._finish(error=text):
+            if not self._finish(error=text, reason=harmony_scene.failure_reason(exc)):
                 print(f"{LOG_PREFIX} 씬 찾기 갈래에서 예상 못 한 오류가 났습니다 (이미 끝났거나 멈춘 뒤라 결과에 넣지 못함)\n{text}",
                       file=sys.stderr, flush=True)
 
@@ -188,7 +189,7 @@ class SceneSearch:
         if last:
             self._finish()
 
-    def _finish(self, error: str = None) -> bool:
+    def _finish(self, error: str = None, reason: str = None) -> bool:
         """결과를 한 번만 만듦 — 이미 결과가 있거나 멈췄으면 False."""
         ended = self._clock()
         with self._cond:
@@ -196,7 +197,8 @@ class SceneSearch:
                 return False
             table = {} if error else {key: tuple(sorted(refs)) for key, refs in self._found.items()}
             self._result = SearchResult(root=self._root, table=table, keys=self._keys, scenes=self._scenes,
-                                        unreadable=tuple(sorted(self._unreadable)), seconds=ended - self._started_at, error=error)
+                                        unreadable=tuple(sorted(self._unreadable)), seconds=ended - self._started_at, error=error,
+                                        reason=reason)
             self._cond.notify_all()
         self._wake.set()  # 갈래 밖에서 쉬던 스레드가 곧바로 나가게
         return True

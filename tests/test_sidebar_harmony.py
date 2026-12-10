@@ -34,7 +34,7 @@ from tests.test_sidebar_seq_tab import seq_item, shot
 from tests.test_thumbnails import drop_folder, wait_until
 from tests.test_work_paths_ui import make_config, new_player  # noqa: F401 (new_player: fixture)
 from yesoncheck import app as app_module
-from yesoncheck import harmony_apps, harmony_scene, harmony_scene_search, open_with, sidebar_harmony
+from yesoncheck import harmony_apps, harmony_scene, harmony_scene_search, open_with, sidebar_harmony, ui_text
 from yesoncheck.harmony_scene import SceneRef
 
 HARMONY = "하모니로 씬 열기"
@@ -358,7 +358,7 @@ def test_search_failure_is_a_tooltip_not_a_window(player, fake_harmony, fake_db,
     settle(player)
     text, enabled, tip, sub = harmony_menu(player, player.sidebar, mov_item(player, "one.mov"), menus, monkeypatch)
     assert (text, enabled, sub) == (f"{HARMONY} — 하모니 씬을 찾지 못함", False, None)
-    assert tip.startswith("씬을 찾지 못했습니다: ") and tip.endswith(f"하모니 데이터베이스({fake_db})를 찾지 못했습니다")
+    assert tip == f"씬을 찾지 못했습니다: HarmonyDbMissing: 하모니 데이터베이스({fake_db})를 찾지 못했습니다"  # 글 첫 줄 (검토 고침)
     assert dialogs.messages == []
     err = capsys.readouterr().err
     assert "[하모니] 씬 찾기 실패: " in err and "Traceback" in err
@@ -921,7 +921,7 @@ def open_harmony(player, item, held, monkeypatch, platform=None, show=True):
     player.sidebar.clearSelection()
     right_click(player, player.sidebar, item, platform or sys.platform, monkeypatch)
     menu = held[-1]
-    harmony = next(action.menu() for action in menu.actions() if action.menu() and action.text() == HARMONY)
+    harmony = next(action.menu() for action in menu.actions() if action.menu() and action.text() == ui_text.text("harmony.menu"))
     if show:
         harmony.aboutToShow.emit()
     return menu, harmony
@@ -954,7 +954,7 @@ def test_single_scene_rows_show_current_version_then_the_scene_versions(new_play
     player = job_list_player(new_player, work_area)
     applied = []
     apply = player._harmony_versions_apply
-    monkeypatch.setattr(player, "_harmony_versions_apply", lambda read: (applied.append(threading.get_ident()), apply(read)))
+    monkeypatch.setattr(player, "_harmony_versions_apply", lambda *args: (applied.append(threading.get_ident()), apply(*args)))
     menu, harmony = open_harmony(player, item_named(player.sidebar, "a.mov"), held, monkeypatch, show=False)
     tree = menu_tree(harmony)
     assert [(label, on) for label, on, _tip, _rows in tree] == [(label, True) for label in APPS]
@@ -1010,20 +1010,42 @@ def test_version_rows_open_that_version_and_current_version_opens_without(new_pl
     assert dialogs.errors() == []
 
 
-@pytest.mark.parametrize("platform, kind, hinted", [("darwin", "exit", True), ("darwin", "missing", False),
-                                                    ("darwin", "no_db", False), ("win32", "exit", False)])
+DLL_RESTORE = "실행은 했지만 DLL 검색 경로를 되돌리지 못했습니다 (C:\\YC\\_internal): 오류 5"
+
+
+def set_versions_failure(versions_dbu, fake_db, kind):
+    """versions_dbu(가짜 dbu)·가짜 데이터베이스로 버전 읽기를 kind 갈래로 실패하게."""
+    if kind == "exit":
+        versions_dbu.code, versions_dbu.err = 1, 'Expecting configuration file "x/shortcuts.conf"\nCould not connect to server\n'
+    elif kind == "exit_empty":
+        versions_dbu.code = 1
+    elif kind == "missing":
+        versions_dbu.fail = FileNotFoundError(2, "No such file or directory")
+    elif kind == "timeout":
+        versions_dbu.fail = subprocess.TimeoutExpired(["dbu"], harmony_scene.DBU_TIMEOUT_S)
+    elif kind == "scene_missing":
+        versions_dbu.current = "000,3\n002,5\n"
+    elif kind == "parse":
+        versions_dbu.versions, versions_dbu.err = "garbage\n", 'Expecting configuration file "x/shortcuts.conf"\n'
+    elif kind == "dll_restore":
+        versions_dbu.fail = open_with.DllDirectoryRestoreError(DLL_RESTORE)
+    else:
+        shutil.rmtree(fake_db)
+
+
+@pytest.mark.parametrize("platform, kind, hinted", [("darwin", "exit", True), ("darwin", "exit_empty", True),
+                                                    ("darwin", "missing", False), ("darwin", "timeout", False),
+                                                    ("darwin", "scene_missing", False), ("darwin", "parse", False),
+                                                    ("darwin", "no_db", False), ("darwin", "dll_restore", False),
+                                                    ("win32", "exit", False)])
 def test_versions_read_failure_is_a_disabled_line_with_the_reason(new_player, dialogs, work_area, fake_harmony,  # noqa: F811
                                                                   fake_db, versions_dbu, held, monkeypatch, capsys, platform,
                                                                   kind, hinted):
-    """읽기 실패: 꺼진 '버전을 읽지 못함' + 툴팁에 사유 마지막 줄(Mac에서 dbu가 0 아닌 코드로 끝났으면 로컬 네트워크 안내도),
+    """읽기 실패: 꺼진 '버전을 읽지 못함' + 툴팁 첫 줄에 사유 = 예외 글의 첫 줄(0 아닌 종료면 종료 코드·stderr의 마지막 말 — 트레이스백 마지막
+    줄이 아님, 검토 고침), Mac에서 dbu가 0 아닌 코드로 끝났으면 로컬 네트워크 안내, DLL 검색 경로를 되돌리지 못했으면 다시 켜라는 안내.
     트레이스백은 기록(stderr), 창 없음. Current Version은 그대로 누를 수 있음."""
     player = job_list_player(new_player, work_area)
-    if kind == "exit":
-        versions_dbu.code, versions_dbu.err = 1, 'Expecting configuration file "x/shortcuts.conf"\nCould not connect to server'
-    elif kind == "missing":
-        versions_dbu.fail = FileNotFoundError(2, "No such file or directory")
-    else:
-        shutil.rmtree(fake_db)
+    set_versions_failure(versions_dbu, fake_db, kind)
     dialogs.messages.clear()
     _menu, harmony = open_harmony(player, item_named(player.sidebar, "a.mov"), held, monkeypatch, platform, show=False)
     qt_calls = qt_menu_calls(monkeypatch)
@@ -1032,17 +1054,88 @@ def test_versions_read_failure_is_a_disabled_line_with_the_reason(new_player, di
     versions_settled(player)
     assert qt_calls and {thread for _name, thread in qt_calls} == {threading.main_thread().ident}
     app = harmony_apps.find_harmony_apps(platform)[0]
-    reason = {"exit": "Could not connect to server", "missing": f"dbu를 찾지 못했습니다: {app.dbu}",
-              "no_db": f"하모니 데이터베이스({fake_db})를 찾지 못했습니다"}[kind]
+    reason = {"exit": "DbuError: dbu가 실패했습니다 — 종료 코드 1: Could not connect to server",
+              "exit_empty": "DbuError: dbu가 실패했습니다 — 종료 코드 1",
+              "missing": f"DbuError: dbu를 찾지 못했습니다: {app.dbu}",
+              "timeout": f"DbuError: dbu가 {harmony_scene.DBU_TIMEOUT_S}초 안에 끝나지 않았습니다",
+              "scene_missing": "HarmonySceneError: 데이터베이스 씬 표에 001이(가) 없습니다",
+              "parse": "DbuError: dbu 출력을 해석하지 못했습니다: 버전 줄을 해석하지 못했습니다: 'garbage'",
+              "dll_restore": f"DllDirectoryRestoreError: {DLL_RESTORE}",
+              "no_db": f"HarmonyDbMissing: 하모니 데이터베이스({fake_db})를 찾지 못했습니다"}[kind]
     for _label, _on, _tip, rows in menu_tree(harmony):
         assert [(text, on) for text, on, *_ in rows] == [(CURRENT, True), (VERSIONS_FAILED, False)]
         tip = rows[1][2]
-        assert tip.startswith("버전을 읽지 못했습니다: ") and tip.splitlines()[0].endswith(reason)
+        assert tip.splitlines()[0] == f"버전을 읽지 못했습니다: {reason}"
         assert (sidebar_harmony.LOCAL_NETWORK_HINT in tip) is hinted
+        assert (sidebar_harmony.DLL_RESTART_HINT in tip) is (kind == "dll_restore")
     assert dialogs.messages == []
     err = capsys.readouterr().err
     assert "[하모니] 씬 버전을 읽지 못함 — job_01 / 001" in err and "Traceback" in err
-    assert len(versions_dbu.calls) == (0 if kind == "no_db" else 1)
+    assert len(versions_dbu.calls) == {"no_db": 0, "scene_missing": 2}.get(kind, 1)
+
+
+@pytest.mark.parametrize("kind", ["exit", "dll_restore"])
+def test_versions_failure_tooltip_follows_the_language(new_player, dialogs, work_area, fake_harmony, fake_db,  # noqa: F811
+                                                       versions_dbu, held, monkeypatch, kind):
+    """English 화면: 실패 줄·툴팁 머리·안내(로컬 네트워크·다시 켜기)가 English — 한국어 상수(LOCAL_NETWORK_HINT·DLL_RESTART_HINT)는 오류
+    창 몫 (검토 고침). 사유(예외 글)는 그대로."""
+    player = job_list_player(new_player, work_area)
+    set_versions_failure(versions_dbu, fake_db, kind)
+    versions_dbu.gate.set()
+    ui_text.set_language("en")
+    _menu, harmony = open_harmony(player, item_named(player.sidebar, "a.mov"), held, monkeypatch, "darwin")
+    versions_settled(player)
+    rows = menu_tree(harmony)[0][3]
+    assert [(text, on) for text, on, *_ in rows] == [("Current Version", True), ("Could not read versions", False)]
+    tip = rows[1][2]
+    assert tip.startswith("Could not read the scene versions: ")
+    hint = {"exit": "harmony.local_network.tip", "dll_restore": "harmony.dll_restart.tip"}[kind]
+    assert ui_text.text(hint) in tip and ui_text.korean(hint) not in tip
+    assert sidebar_harmony.LOCAL_NETWORK_HINT not in tip and sidebar_harmony.DLL_RESTART_HINT not in tip
+    assert sidebar_harmony.LOCAL_NETWORK_HINT == ui_text.korean("harmony.local_network.tip")
+    assert sidebar_harmony.DLL_RESTART_HINT == ui_text.korean("harmony.dll_restart.tip")
+
+
+@pytest.mark.parametrize("first_closed", [False, True])
+def test_a_menu_opened_while_the_same_read_runs_joins_it(new_player, dialogs, work_area, fake_harmony, fake_db,  # noqa: F811
+                                                         job_tables, launches, versions_dbu, held, monkeypatch, capsys,
+                                                         first_closed):
+    """같은 dbu·씬의 읽기가 도는 동안 메뉴를 또 열면 새로 띄우지 않고 그 읽기에 붙음(그 읽기는 이번 열기 무렵 시작했으므로 '열 때마다 새로'
+    그대로) — 결과는 아직 열린 메뉴마다(먼저 닫힌 메뉴는 그대로), 기록은 한 줄, 붙은 메뉴의 버전도 그 메뉴의 항목으로 엶 (검토 고침)."""
+    add_job_list_scene(fake_db)
+    job_tables.tables = [{"job_01": "ENV_X"}]
+    player = job_list_player(new_player, work_area)
+    item = item_named(player.sidebar, "a.mov")
+    first_menu, first = open_harmony(player, item, held, monkeypatch)
+    wait_until(lambda: len(versions_dbu.calls) == 1)
+    if first_closed:
+        first_menu.aboutToHide.emit()
+    second_menu, second = open_harmony(player, item, held, monkeypatch)
+    assert len(player._harmony_version_reads) == 1
+    versions_dbu.gate.set()
+    versions_settled(player)
+    assert len(versions_dbu.calls) == 2  # 읽기 하나 (버전 표·씬 표)
+    filled = [CURRENT, "17 take_c *", "16 take_b", "2", "1"]
+    assert [[text for text, *_ in rows] for *_, rows in menu_tree(second)] == [filled] * 2
+    assert [[text for text, *_ in rows] for *_, rows in menu_tree(first)] == [[CURRENT, LOADING] if first_closed else filled] * 2
+    assert len([line for line in capsys.readouterr().out.splitlines() if line.startswith("[하모니] 씬 버전 읽음: ")]) == 1
+    find_action(second_menu, (HARMONY, APPS[0], "16 take_b")).trigger()
+    assert launches.calls == [(fake_harmony.path(APPS[0]), "ENV_X", "job_01", "001")] and launches.versions == [16]
+
+
+def test_menus_for_different_scenes_read_separately(player, fake_harmony, fake_db, versions_dbu, held, monkeypatch,  # noqa: F811
+                                                    tmp_path):
+    """붙는 것은 같은 dbu·**같은 씬**의 읽기뿐 — 다른 씬의 메뉴는 따로 읽음(그 씬의 버전을 다른 씬 메뉴에 놓지 않게)."""
+    for job, scene, name in (("JOB_A", "010", "a.mov"), ("JOB_B", "020", "b.mov")):
+        write_test_video(str(tmp_path / "work" / job / f"scene-{scene}" / "frames" / name), frames=2, size=(32, 24))
+    player.add_files_to_sidebar([str(tmp_path / "work" / "JOB_A" / "scene-010" / "frames" / "a.mov"),
+                                 str(tmp_path / "work" / "JOB_B" / "scene-020" / "frames" / "b.mov")], announce=False)
+    open_harmony(player, mov_item(player, "a.mov"), held, monkeypatch)
+    open_harmony(player, mov_item(player, "b.mov"), held, monkeypatch)
+    assert [read.ref for read in player._harmony_version_reads] == [SceneRef("JOB_A", "010"), SceneRef("JOB_B", "020")]
+    versions_dbu.gate.set()
+    versions_settled(player)
+    assert len(versions_dbu.calls) == 4
 
 
 def test_several_candidate_scenes_keep_plain_harmony_rows_without_versions(player, fake_harmony, fake_db, searches,  # noqa: F811
