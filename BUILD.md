@@ -140,7 +140,7 @@ git 저장소가 아닌 폴더(직접 복사한 폴더)에서는 버전을 정�
 ## 4. Windows 빌드 (GitHub Actions)
 
 - 빌드는 GitHub Actions의 `build (Windows·Mac)` 워크플로(파일 `.github/workflows/windows-build.yml`)의 `build` job이 합니다. Windows PC에서 직접 빌드할 필요는 없습니다.
-- 실행: GitHub 저장소 → Actions → build (Windows·Mac) → **Run workflow** (또는 `gh workflow run windows-build.yml --ref main`). `v*` 태그를 푸시해도 실행됩니다.
+- 실행: GitHub 저장소 → Actions → build (Windows·Mac) → **Run workflow** (또는 `gh workflow run windows-build.yml --ref main`). 수동 실행은 입력 `platforms`(`all` 기본·`windows`·`mac`)로 한 플랫폼만 돌릴 수 있음(예: `-f platforms=windows`). `v*` 태그를 푸시하면 입력과 무관하게 늘 전부 실행됩니다.
   한 번 실행하면 Windows와 Mac 두 종류(5절)를 함께 빌드합니다.
 - 하는 일: Windows lock 설치 → ffmpeg(gyan 9.0.2) 받기 → 시험용 SMB 공유를 만들어 경로 시험 → PyInstaller 빌드 → `_internal`에 msvcp140.dll·msvcp140_1.dll 확인 → 모듈 검사 → 빌드된 exe로 실행 시험(한글 UNC 경로의 작품 목록·ffprobe·OpenCV·OCR·애니매틱2·내보내기·병합) → 설치 파일 시험(무음 설치·제거와, 그 바로 뒤 동영상 연결 프로그램 등록·제거를 레지스트리에서 다시 읽어 확인 — 8-2절).
 - Windows lock은 `--override requirements-build-windows.overrides.txt`(protobuf 3.20.3)와 함께 설치해야 합니다:
