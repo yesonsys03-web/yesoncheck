@@ -883,6 +883,25 @@ def test_dbu_failure_gets_the_local_network_hint_only_for_a_nonzero_exit_on_mac(
         assert "로컬 네트워크" in sidebar_harmony.LOCAL_NETWORK_HINT and "YesonCheck_Autocut_" in sidebar_harmony.LOCAL_NETWORK_HINT
 
 
+def test_dbu_failure_logs_the_full_output_while_the_window_shows_the_first_lines(
+        new_player, dialogs, work_area, fake_harmony, fake_db, job_tables, launches, menus, monkeypatch, capsys):  # noqa: F811
+    add_job_list_scene(fake_db)
+    out = "\n".join(f"JOB_{i},ENV_X" for i in range(152)) + "\n"
+    command = ["dbu", "-l"]
+    done = SimpleNamespace(returncode=0, stdout=out, stderr="err text")
+    job_tables.fail = harmony_scene.DbuError(
+        f"dbu 출력을 해석하지 못했습니다: x\n{harmony_scene._dbu_detail(command, done)}", stderr="err text", stdout=out)
+    player = job_list_player(new_player, work_area)
+    menus.pick = (HARMONY, "Harmony 24 Premium", CURRENT)
+    capsys.readouterr()
+    harmony_menu(player, player.sidebar, item_named(player.sidebar, "a.mov"), menus, monkeypatch)
+    text = dialogs.criticals[0]
+    assert "dbu 출력을 해석하지 못했습니다" in text and "종료 코드 0" in text and "err text" in text and "… 외 132줄" in text
+    assert "JOB_20,ENV_X" not in text
+    err = capsys.readouterr().err
+    assert all(f"JOB_{i},ENV_X" in err for i in range(152)) and "err text" in err
+
+
 def test_other_failures_get_no_local_network_hint_on_mac(new_player, dialogs, work_area, fake_harmony, fake_db, job_tables,  # noqa: F811
                                                          launches, menus, monkeypatch):
     job_tables.tables = [{"job_01": "ENV_X"}]  # job은 있으나 씬 폴더가 없음 (fake_db에 job_01 씬을 만들지 않음)

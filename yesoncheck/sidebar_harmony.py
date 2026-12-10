@@ -562,6 +562,9 @@ class SidebarHarmonyMixin:
             error_window.show_unexpected(LOG_PREFIX, f"{done} — {DLL_RESTART_HINT}")
             return
         except harmony_scene.DbuError as exc:
+            # 창에는 출력의 앞 줄만 들어가므로(예외 글) 전체 stdout·stderr는 기록에 한 번
+            print(f"{LOG_PREFIX} dbu 출력 전체 — 종료 코드 {exc.returncode}\nstdout:\n{exc.stdout}\nstderr:\n{exc.stderr}",
+                  file=sys.stderr, flush=True)
             context = f"{app.label}(으)로 씬을 열지 못했습니다 — {name}"
             if platform == "darwin" and exc.returncode is not None:
                 context = f"{LOCAL_NETWORK_HINT}\n\n{context}"

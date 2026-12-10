@@ -24,9 +24,10 @@ DB_JOBS_DIR = "db_jobs"  # 씬 표·버전 표가 있는 곳 (`<뿌리>/db_jobs/
 VERSIONS_FIELDS = "ID,Name"
 CURRENT_VERSION_FIELDS = "Name,CurrentVersion"
 OUTPUT_LINES_SHOWN = 20
-# 성공해도 dbu의 stderr에 나오는 안내 두 줄의 표지 (실패 사유가 아님 — 12-08·12-10 이 Mac에서 본 그대로: `Expecting configuration file
-# "…/shortcuts.conf"`와 `Look at Installation guide: Harmony Server > … > Configuring Shortcuts File`)
-DBU_NOTICE_MARKS = ("shortcuts.conf", "Look at Installation guide")
+# 성공해도 dbu가 내는 안내 줄의 표지 (실패 사유가 아님) — Mac은 stderr에 두 줄(12-08·12-10 본 그대로: `Expecting configuration file
+# "…/shortcuts.conf"`와 `Look at Installation guide: Harmony Server > … > Configuring Shortcuts File`), Windows dbu.exe는 **stdout 첫 줄**에
+# `Load configuration root folder shortcut files`(12-10 Windows 실기 — 자료 줄 앞). 파서는 쉼표 없는 줄만 안내로 건너뜀(`is_dbu_notice`)
+DBU_NOTICE_MARKS = ("shortcuts.conf", "Look at Installation guide", "Load configuration root folder shortcut files")
 
 LINKED, NOT_SCENE, SEARCHING, NOT_FOUND, FAILED = "linked", "not_scene", "searching", "not_found", "failed"
 NOT_SEARCHED = "not_searched"  # 경로 규칙에 안 맞고 이름으로도 찾지 않는 항목 (창을 열 때 받은 파일·이 PC의 작품 목록 — 스펙 §5.2)
@@ -50,8 +51,9 @@ class HarmonyDbMissing(HarmonySceneError):
 
 
 class DbuError(HarmonySceneError):
-    def __init__(self, message, returncode=None, stderr=""):
+    def __init__(self, message, returncode=None, stderr="", stdout=""):
         super().__init__(message)
+        self.stdout = stdout  # 전체 stdout (글에는 앞 줄만 — 열기 실패를 기록하는 쪽이 전부 남김)
         self.returncode = returncode  # dbu가 돌고 0이 아닌 코드로 끝났을 때만 (찾지 못함·시간 초과·해석 실패는 None)
         self.stderr = stderr  # 그때의 stderr (툴팁 사유 — failure_reason)
 
@@ -138,10 +140,24 @@ def frames_keys(names: Iterable[str]) -> set:
     return keys
 
 
+def is_dbu_notice(line: str) -> bool:
+    """dbu의 안내 줄인가 — 표지(DBU_NOTICE_MARKS)가 들고 쉼표가 없는 줄만 (쉼표가 든 줄은 진짜 자료일 수 있어 버리지 않음)."""
+    return "," not in line and any(mark in line for mark in DBU_NOTICE_MARKS)
+
+
+def shown_output(text: str) -> str:
+    """오류 글에 넣을 출력 — 앞 OUTPUT_LINES_SHOWN줄 + `… 외 n줄` (오류 창은 글의 끝만 보여 주므로 원인·종료 코드가 밀려나지 않게; 전체는 기록에)."""
+    lines = text.splitlines()
+    shown = "\n".join(lines[:OUTPUT_LINES_SHOWN])
+    if len(lines) > OUTPUT_LINES_SHOWN:
+        shown += f"\n… 외 {len(lines) - OUTPUT_LINES_SHOWN}줄"
+    return shown
+
+
 def parse_job_table(stdout: str) -> dict:
     envs = {}
     for line in stdout.splitlines():
-        if not line.strip():
+        if not line.strip() or is_dbu_notice(line):
             continue
         if "," not in line:
             raise ValueError(f"job 표 줄을 해석하지 못했습니다: {line!r}")
@@ -155,7 +171,8 @@ def job_table_command(dbu: str, root: str) -> list:
 
 
 def _dbu_detail(command, done) -> str:
-    return f"명령: {' '.join(command)}\n종료 코드 {done.returncode}\nstdout:\n{done.stdout}\nstderr:\n{done.stderr}"
+    return (f"명령: {' '.join(command)}\n종료 코드 {done.returncode}\n"
+            f"stdout(앞 {OUTPUT_LINES_SHOWN}줄):\n{shown_output(done.stdout)}\nstderr(앞 {OUTPUT_LINES_SHOWN}줄):\n{shown_output(done.stderr)}")
 
 
 def _run_dbu(dbu: str, command: list, runner):
@@ -168,7 +185,8 @@ def _run_dbu(dbu: str, command: list, runner):
     except subprocess.TimeoutExpired as e:
         raise DbuError(f"dbu가 {DBU_TIMEOUT_S}초 안에 끝나지 않았습니다\n명령: {' '.join(command)}") from e
     if done.returncode != 0:
-        raise DbuError(f"dbu가 실패했습니다\n{_dbu_detail(command, done)}", returncode=done.returncode, stderr=done.stderr)
+        raise DbuError(f"dbu가 실패했습니다\n{_dbu_detail(command, done)}", returncode=done.returncode, stderr=done.stderr,
+                       stdout=done.stdout)
     return done
 
 
@@ -178,7 +196,8 @@ def read_job_table(dbu: str, root: str, runner=None) -> JobTable:
     try:
         envs = parse_job_table(done.stdout)
     except ValueError as e:
-        raise DbuError(f"dbu 출력을 해석하지 못했습니다: {e}\n{_dbu_detail(command, done)}") from e
+        raise DbuError(f"dbu 출력을 해석하지 못했습니다: {e}\n{_dbu_detail(command, done)}", stderr=done.stderr,
+                       stdout=done.stdout) from e
     return JobTable(envs, tuple(command), done.stdout)
 
 
@@ -194,7 +213,7 @@ def parse_versions(stdout: str) -> list:
     """`<ID>,<Name>` 줄들 → [SceneVersion] (dbu 차례 그대로 — 정렬은 부르는 쪽). 이름에 쉼표가 있을 수 있어 첫 쉼표로 나눔."""
     versions = []
     for line in stdout.splitlines():
-        if not line.strip():
+        if not line.strip() or is_dbu_notice(line):
             continue
         if "," not in line:
             raise ValueError(f"버전 줄을 해석하지 못했습니다: {line!r}")
@@ -210,7 +229,7 @@ def parse_current_version(stdout: str, scene: str, command=()) -> int:
     """`<씬 이름>,<현재 버전 ID>` 줄들(job의 모든 씬)에서 scene 줄의 번호 — 씬 이름에 쉼표가 있을 수 있어 마지막 쉼표로 나눔.
     그 씬 줄이 없으면 HarmonySceneError(명령·출력 앞 OUTPUT_LINES_SHOWN줄), 줄 모양·번호가 틀리면 ValueError."""
     for line in stdout.splitlines():
-        if not line.strip():
+        if not line.strip() or is_dbu_notice(line):
             continue
         if "," not in line:
             raise ValueError(f"씬 표 줄을 해석하지 못했습니다: {line!r}")
@@ -220,9 +239,8 @@ def parse_current_version(stdout: str, scene: str, command=()) -> int:
                 return int(current.strip())
             except ValueError as e:
                 raise ValueError(f"현재 버전 번호를 해석하지 못했습니다: {line!r}") from e
-    shown = "\n".join(stdout.splitlines()[:OUTPUT_LINES_SHOWN])
     raise HarmonySceneError(f"데이터베이스 씬 표에 {scene}이(가) 없습니다\n명령: {' '.join(command)}\n"
-                            f"출력(앞 {OUTPUT_LINES_SHOWN}줄):\n{shown}")
+                            f"출력(앞 {OUTPUT_LINES_SHOWN}줄):\n{shown_output(stdout)}")
 
 
 def read_scene_versions(dbu: str, root: str, ref: SceneRef, runner=None, clock=time.monotonic) -> SceneVersions:
@@ -234,13 +252,15 @@ def read_scene_versions(dbu: str, root: str, ref: SceneRef, runner=None, clock=t
     try:
         versions = parse_versions(done.stdout)
     except ValueError as e:
-        raise DbuError(f"dbu 출력을 해석하지 못했습니다: {e}\n{_dbu_detail(listing, done)}") from e
+        raise DbuError(f"dbu 출력을 해석하지 못했습니다: {e}\n{_dbu_detail(listing, done)}", stderr=done.stderr,
+                       stdout=done.stdout) from e
     current_command = current_version_command(dbu, root, ref)
     done = _run_dbu(dbu, current_command, runner)
     try:
         current = parse_current_version(done.stdout, ref.scene, current_command)
     except ValueError as e:
-        raise DbuError(f"dbu 출력을 해석하지 못했습니다: {e}\n{_dbu_detail(current_command, done)}") from e
+        raise DbuError(f"dbu 출력을 해석하지 못했습니다: {e}\n{_dbu_detail(current_command, done)}", stderr=done.stderr,
+                       stdout=done.stdout) from e
     versions.sort(key=lambda version: version.id, reverse=True)
     return SceneVersions(tuple(versions), current, (tuple(listing), tuple(current_command)), clock() - started)
 
@@ -280,7 +300,7 @@ def stage_path(root: str, ref: SceneRef) -> str:
 
 def prepare_open(ref: SceneRef, table: JobTable, root: str, stat=os.stat) -> str:
     """열기 전 확인 — 환경을 돌려줌. 씬 폴더 stat의 FileNotFoundError만 '없음', 그 밖의 OSError는 그대로."""
-    shown = "\n".join(table.output.splitlines()[:OUTPUT_LINES_SHOWN])
+    shown = shown_output(table.output)
     if ref.job not in table.envs:
         raise HarmonySceneError(f"데이터베이스 job 표에 {ref.job}이(가) 없습니다\n명령: {' '.join(table.command)}\n"
                                 f"출력(앞 {OUTPUT_LINES_SHOWN}줄):\n{shown}")

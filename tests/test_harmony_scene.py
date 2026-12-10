@@ -410,3 +410,61 @@ def test_failure_reason_does_not_raise_when_str_of_the_error_fails():
     """failure_reason은 예외를 밖으로 내지 않음 — str(exc)가 실패하면 그 사실을 글로 (끝 검토 2 M3: 찾기 갈래·버전 틱이 사유를 만들다
     멈추지 않게)."""
     assert hs.failure_reason(UnprintableError()) == "UnprintableError: <str() 실패: ValueError>"
+
+
+# ---------------------------------------------------------------- Windows dbu의 stdout 안내 줄 (2026-12-10 Windows 실기)
+
+WIN_NOTICE = "Load configuration root folder shortcut files"
+
+
+def test_parsers_skip_the_windows_stdout_notice_with_crlf_line_ends():
+    assert hs.parse_job_table(f"{WIN_NOTICE}\r\nJOB_A,ENV_X\r\nJOB_B,ENV_Y\r\n") == {"JOB_A": "ENV_X", "JOB_B": "ENV_Y"}
+    versions = hs.parse_versions(f"{WIN_NOTICE}\r\n3,final\r\n2,\r\n")
+    assert [(v.id, v.name) for v in versions] == [(3, "final"), (2, "")]
+    assert hs.parse_current_version(f"{WIN_NOTICE}\r\nshot_a,3\r\nshot_b,1\r\n", "shot_b") == 1
+
+
+@pytest.mark.parametrize("parse", [lambda text: hs.parse_job_table(text), lambda text: hs.parse_versions(text),
+                                   lambda text: hs.parse_current_version(text, "shot_a")])
+def test_unknown_lines_without_a_comma_still_fail_and_notice_marks_with_a_comma_are_data(parse):
+    with pytest.raises(ValueError):
+        parse("something else entirely\nshot_a,1\n")
+    with pytest.raises(ValueError):
+        parse("unknown notice\nshot_a,1\n")
+
+
+def test_a_data_line_containing_a_notice_mark_and_a_comma_is_data():
+    assert hs.parse_job_table(f"{WIN_NOTICE},ENV_X\n") == {WIN_NOTICE: "ENV_X"}
+
+
+def test_failure_reason_skips_the_windows_notice_too():
+    def runner(args, timeout_s):
+        return _done(1, "", f"{WIN_NOTICE}\nDB ERROR: Could not connect\n")
+
+    with pytest.raises(hs.DbuError) as e:
+        hs.read_job_table("/bin/dbu", "/root", runner)
+    assert hs.failure_reason(e.value).endswith("종료 코드 1: DB ERROR: Could not connect")
+
+
+def test_parse_failure_text_shows_first_20_lines_cause_exit_code_and_stderr_and_keeps_full_output():
+    out = "\n".join(["unknown first line"] + [f"JOB_{i},ENV_X" for i in range(151)]) + "\n"
+    assert len(out.splitlines()) == 152
+
+    def runner(args, timeout_s):
+        return _done(0, out, "some stderr")
+
+    with pytest.raises(hs.DbuError) as e:
+        hs.read_job_table("/bin/dbu", "/root", runner)
+    text = str(e.value)
+    assert text.splitlines()[0].startswith("dbu 출력을 해석하지 못했습니다: ")
+    assert "종료 코드 0" in text and "some stderr" in text
+    assert "JOB_18,ENV_X" in text and "JOB_19,ENV_X" not in text
+    assert "… 외 132줄" in text
+    assert e.value.stdout == out and e.value.stderr == "some stderr"
+
+
+def test_prepare_open_error_shows_only_the_first_lines_and_the_rest_count():
+    table = hs.JobTable({"JOB_A": "ENV_X"}, ("dbu", "-l"), "\n".join(f"JOB_{i},E" for i in range(30)) + "\n")
+    with pytest.raises(hs.HarmonySceneError) as e:
+        hs.prepare_open(SceneRef("JOB_Z", "010"), table, "/root")
+    assert "JOB_19,E" in str(e.value) and "JOB_20,E" not in str(e.value) and "… 외 10줄" in str(e.value)
