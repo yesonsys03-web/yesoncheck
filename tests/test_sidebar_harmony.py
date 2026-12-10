@@ -10,6 +10,8 @@ harmony_apps.launch_scene 기록기(launches). 이름은 모두 지어낸 것(JO
 
 import functools
 import os
+import pathlib
+import re
 import shutil
 import subprocess
 import sys
@@ -19,9 +21,10 @@ from types import SimpleNamespace
 
 import pytest
 from PyQt5 import sip
-from PyQt5.QtCore import Qt
+from PyQt5.QtCore import QEvent, Qt
+from PyQt5.QtGui import QKeyEvent
 from PyQt5.QtTest import QTest
-from PyQt5.QtWidgets import QAction, QInputDialog, QListWidgetItem, QMenu
+from PyQt5.QtWidgets import QAction, QApplication, QInputDialog, QListWidgetItem, QMenu
 
 from tests.conftest import write_test_video
 from tests.test_local_works_ui import outside, pick, register  # noqa: F401 (outside: fixture)
@@ -34,11 +37,14 @@ from tests.test_sidebar_seq_tab import seq_item, shot
 from tests.test_thumbnails import drop_folder, wait_until
 from tests.test_work_paths_ui import make_config, new_player  # noqa: F401 (new_player: fixture)
 from yesoncheck import app as app_module
-from yesoncheck import harmony_apps, harmony_scene, harmony_scene_search, open_with, sidebar_harmony, ui_text
+from yesoncheck import (harmony_apps, harmony_scene, harmony_scene_search, mac_prefs, manual_content, manual_content_en,
+                        open_with, player_menus, sidebar_harmony, ui_text)
 from yesoncheck.harmony_scene import SceneRef
 
 HARMONY = "하모니로 씬 열기"
 APPS = ["Harmony 24 Premium", "Harmony 27 Premium"]
+H_MARK = " (H)"  # 단축키 H가 쓸 하모니 줄 끝 (2026-12-10)
+SHOWN = [APPS[0], APPS[1] + H_MARK]  # 메뉴의 하모니 줄 — 기억한 하모니가 없으면 가장 높은 버전에 (H)
 ENV_LATER = "(환경은 열 때 읽음)"
 CURRENT = "Current Version"  # 하모니 열기 창의 버전 목록 첫 줄과 같은 글 (한/영 같음 — 사용자 결정 2026-12-10)
 LOADING = "버전 읽는 중…"
@@ -304,7 +310,7 @@ def test_job_list_item_is_linked_without_search(new_player, dialogs, work_area, 
     player = job_list_player(new_player, work_area)
     text, enabled, _tip, sub = harmony_menu(player, player.sidebar, item_named(player.sidebar, "a.mov"), menus, monkeypatch)
     assert (text, enabled) == (HARMONY, True)
-    assert [(label, on) for label, on, _tip, _sub in sub] == [(label, True) for label in APPS]
+    assert [(label, on) for label, on, _tip, _sub in sub] == [(label, True) for label in SHOWN]
     assert sub[0][2] == f"{ENV_LATER} / job_01 / 001\n{fake_harmony.path('Harmony 24 Premium')}"
     assert sub[1][2] == f"{ENV_LATER} / job_01 / 001\n{fake_harmony.path('Harmony 27 Premium')}"
     QTest.qWait(int((sidebar_harmony.START_DELAY_S + 0.3) * 1000))
@@ -338,7 +344,7 @@ def test_folder_items_are_found_by_name_after_start_delay(player, fake_harmony, 
     wait_until(lambda: len(searches) == 1)
     settle(player)
     text, enabled, _tip, sub = harmony_menu(player, player.sidebar, mov_item(player, "shot_a_v01.mov"), menus, monkeypatch)
-    assert (text, enabled) == (HARMONY, True) and [row[0] for row in sub] == APPS
+    assert (text, enabled) == (HARMONY, True) and [row[0] for row in sub] == SHOWN
     assert sub[0][2] == f"{ENV_LATER} / JOB_A / 010\n{fake_harmony.path('Harmony 24 Premium')}"
     text, enabled, tip, sub = harmony_menu(player, player.seq_sidebar, seq_item(player, "shot_b"), menus, monkeypatch)
     assert (text, enabled, sub) == (f"{HARMONY} — 하모니 씬을 찾지 못함", False, None)
@@ -372,7 +378,7 @@ def test_remembered_table_links_next_list_without_scanning(player, fake_harmony,
     second = tmp_path / "second"
     drop_movie(player, second, "shot_a_v01.mov")
     text, enabled, _tip, sub = harmony_menu(player, player.sidebar, mov_item(player, "shot_a_v01.mov"), menus, monkeypatch)
-    assert (text, enabled) == (HARMONY, True) and [row[0] for row in sub] == APPS  # 곧바로 (시작 타이머가 돌기 전에도)
+    assert (text, enabled) == (HARMONY, True) and [row[0] for row in sub] == SHOWN  # 곧바로 (시작 타이머가 돌기 전에도)
     settle(player)
     assert len(searches) == 1
     out = capsys.readouterr().out.splitlines()
@@ -957,7 +963,7 @@ def test_single_scene_rows_show_current_version_then_the_scene_versions(new_play
     monkeypatch.setattr(player, "_harmony_versions_apply", lambda *args: (applied.append(threading.get_ident()), apply(*args)))
     menu, harmony = open_harmony(player, item_named(player.sidebar, "a.mov"), held, monkeypatch, show=False)
     tree = menu_tree(harmony)
-    assert [(label, on) for label, on, _tip, _rows in tree] == [(label, True) for label in APPS]
+    assert [(label, on) for label, on, _tip, _rows in tree] == [(label, True) for label in SHOWN]
     assert tree[1][2] == f"{ENV_LATER} / job_01 / 001\n{fake_harmony.path('Harmony 27 Premium')}"  # 툴팁은 그대로
     for _label, _on, _tip, rows in tree:
         assert [(text, on, sub) for text, on, _tip, sub in rows] == [(CURRENT, True, None), (LOADING, False, None)]
@@ -1146,7 +1152,7 @@ def test_several_candidate_scenes_keep_plain_harmony_rows_without_versions(playe
     wait_until(lambda: len(searches) == 1)
     settle(player)
     _menu, harmony = open_harmony(player, mov_item(player, "shot_x.mov"), held, monkeypatch)
-    assert [(label, rows) for label, _on, _tip, rows in menu_tree(harmony)] == [(label, None) for label in APPS]
+    assert [(label, rows) for label, _on, _tip, rows in menu_tree(harmony)] == [(label, None) for label in SHOWN]
     QTest.qWait(sidebar_harmony.VERSIONS_TICK_MS * 2)
     assert player._harmony_version_reads == [] and versions_dbu.calls == []
 
@@ -1218,3 +1224,405 @@ def test_versions_read_that_cannot_start_is_a_failure_line(new_player, dialogs, 
     assert [(text, on) for text, on, *_ in rows] == [(CURRENT, True), (VERSIONS_FAILED, False)]
     assert rows[1][2] == "버전을 읽지 못했습니다: RuntimeError: can't start new thread"
     assert "Traceback" in capsys.readouterr().err and versions_dbu.calls == [] and dialogs.messages == []
+
+
+# ---------------------------------------------------------------- 단축키 H(ㅗ) — 고른 항목을 Current Version으로, 마지막으로 고른 하모니 (2026-12-10)
+
+
+def key_event(key, text, modifiers=Qt.NoModifier, repeat=False):
+    return QKeyEvent(QEvent.KeyPress, key, modifiers, text, repeat)
+
+
+def press_h(player, text="h"):
+    """메인 창 포커스에서 H(또는 한글 자판 ㅗ — 키 값 없이 글자만)."""
+    player.keyPressEvent(key_event(Qt.Key_H if text in ("h", "H") else 0, text))
+
+
+def remember(label):
+    mac_prefs.update_pref(harmony_apps.LAST_APP_PREF, label, open_with.prefs_path(sys.platform))
+
+
+def prefs_file():
+    return open_with.prefs_path(sys.platform)
+
+
+def write_prefs(text):
+    os.makedirs(os.path.dirname(prefs_file()), exist_ok=True)
+    with open(prefs_file(), "w", encoding="utf-8") as fh:
+        fh.write(text)
+
+
+def read_prefs_text():
+    with open(prefs_file(), encoding="utf-8") as fh:
+        return fh.read()
+
+
+def only(widget, item):
+    widget.clearSelection()
+    item.setSelected(True)
+
+
+@pytest.fixture
+def scene_folder(player, qapp, tmp_path):
+    """경로 규칙으로 이어진 항목 — <작업>/JOB_A/scene-010/frames 안의 a.mov와 시퀀스 b(fake_db의 JOB_A 010; 끌어다 놓은 폴더라도 경로
+    규칙이 먼저라 이름으로 찾지 않음)."""
+    folder = tmp_path / "work" / "JOB_A" / "scene-010" / "frames"
+    write_test_video(str(folder / "a.mov"), frames=2, size=(32, 24))
+    make_seq(str(folder), "b", [1, 2])
+    drop_folder(player, "video", folder)
+    return folder
+
+
+def pick_in_tab(player, qapp, tab):
+    """tab(sidebar·seq_sidebar·all_sidebar)을 보이고 scene_folder의 항목 하나만 고름 → 그 목록."""
+    widget = getattr(player, tab)
+    if widget is player.all_sidebar:
+        show_all_tab(player, qapp)
+        item = all_item(player, "seq", "b")  # All 탭의 시퀀스 항목도 메뉴와 같이
+    else:
+        player.sidebar_tabs.setCurrentWidget(widget)
+        qapp.processEvents()
+        item = mov_item(player, "a.mov") if widget is player.sidebar else seq_item(player, "b")
+    only(widget, item)
+    return widget
+
+
+@pytest.mark.parametrize("text", ["h", "ㅗ"])
+@pytest.mark.parametrize("focus", ["window", "list"])
+@pytest.mark.parametrize("tab", ["sidebar", "seq_sidebar", "all_sidebar"])
+def test_h_opens_the_selected_item_at_current_version(player, fake_harmony, fake_db, job_tables, launches, scene_folder, qapp,
+                                                      dialogs, capsys, tab, focus, text):
+    """H·ㅗ — 메인 창 포커스(keyPressEvent)·목록 포커스(eventFilter) 어디서든: 지금 탭에서 고른 항목의 씬을 Current Version(-version
+    없음)으로, 기억한 하모니가 없으면 가장 높은 버전으로 — 메뉴의 Current Version과 같은 길(job 표·기록 줄)."""
+    widget = pick_in_tab(player, qapp, tab)
+    dialogs.messages.clear()  # 끌어다 놓기의 알림
+    capsys.readouterr()
+    event = key_event(Qt.Key_H if text == "h" else 0, text)
+    if focus == "window":
+        player.keyPressEvent(event)
+    else:
+        assert player.eventFilter(widget, event) is True  # 목록의 글자 찾기(타이핑으로 줄 고르기)로 가지 않음
+    assert launches.calls == [(fake_harmony.path(APPS[1]), "ENV_X", "JOB_A", "010")] and launches.versions == [None]
+    assert len(job_tables.calls) == 1
+    name = "a.mov" if tab == "sidebar" else "b.seq"
+    assert f"[하모니] 씬 열기: Harmony 27 Premium — ENV_X / JOB_A / 010 ({name})" in capsys.readouterr().out.splitlines()
+    assert dialogs.messages == []
+
+
+def test_h_typed_into_a_text_field_is_text_not_the_shortcut(player, qapp, monkeypatch):
+    """글자를 치는 칸(프레임 번호·OCR 패턴)에서 친 h·H·ㅗ는 그 칸의 것 — 창까지 오지 않음 (기존 단축키와 같은 조건)."""
+    called = []
+    monkeypatch.setattr(player, "_harmony_open_for_key", lambda: called.append(True))
+    player.resize(1400, 860)
+    player.show()
+    QApplication.setActiveWindow(player)
+    QTest.qWait(250)
+    player.show_tool_panel("ocr")
+    player.ocrPatternLineEdit.setVisible(True)  # 사용자 패턴 방식에서만 보이는 칸 — 키가 어디로 가는지만 봄
+    player.ocrPatternLineEdit.setEnabled(True)
+    qapp.processEvents()
+    for field in (player.transportBar.frameField, player.ocrPatternLineEdit):
+        field.setFocus()
+        qapp.processEvents()
+        assert field.hasFocus(), field.objectName()
+        QTest.keyClicks(field, "hH")
+        QApplication.sendEvent(field, key_event(0, "ㅗ"))
+    assert called == []
+    assert player.ocrPatternLineEdit.text().endswith("hHㅗ")
+
+
+@pytest.mark.parametrize("modifier", [Qt.ControlModifier, Qt.AltModifier, Qt.MetaModifier])
+def test_h_with_cmd_ctrl_or_alt_is_left_to_the_system(player, monkeypatch, modifier):
+    """수식 키 없이 누른 H만: ⌘H(Mac 앱 가리기 — Qt의 ControlModifier)·Ctrl+H(Mac은 MetaModifier)·Alt+H(Windows 메뉴 &Help의 니모닉)는
+    받지 않고 지나가게(창의 필터가 False) — 받으면 가리기·Help 메뉴가 깨짐."""
+    called = []
+    monkeypatch.setattr(player, "_harmony_open_for_key", lambda: called.append(True))
+    player.keyPressEvent(key_event(Qt.Key_H, "h", modifier))
+    for source in (player, player.sidebar, player.seq_sidebar, player.all_sidebar):
+        assert player.eventFilter(source, key_event(Qt.Key_H, "h", modifier)) is False
+        assert player.eventFilter(source, key_event(0, "ㅗ", modifier)) is False
+    assert called == []
+
+
+def test_a_held_h_opens_once(player, monkeypatch):
+    """누르고 있을 때의 자동 반복은 삼킴 — 하모니가 거듭 뜨지 않게 (다른 단축키와 같은 규칙)."""
+    called = []
+    monkeypatch.setattr(player, "_harmony_open_for_key", lambda: called.append(True))
+    player.keyPressEvent(key_event(Qt.Key_H, "h"))
+    player.keyPressEvent(key_event(Qt.Key_H, "h", repeat=True))
+    assert player.eventFilter(player.sidebar, key_event(Qt.Key_H, "h", repeat=True)) is True
+    assert called == [True]
+
+
+@pytest.mark.parametrize("remembered, opened, logged", [
+    (None, APPS[1], None),
+    (APPS[0], APPS[0], None),
+    (APPS[1], APPS[1], None),
+    ("Harmony 22 Premium", APPS[1], "[하모니] 기억한 Harmony 22 Premium이 없어 Harmony 27 Premium로 엶"),
+])
+def test_h_uses_the_remembered_harmony_or_the_highest(player, fake_harmony, fake_db, job_tables, launches, scene_folder, qapp,
+                                                      capsys, remembered, opened, logged):
+    if remembered:
+        remember(remembered)
+    pick_in_tab(player, qapp, "sidebar")
+    capsys.readouterr()
+    press_h(player)
+    assert launches.calls == [(fake_harmony.path(opened), "ENV_X", "JOB_A", "010")]
+    out = capsys.readouterr().out.splitlines()
+    assert [line for line in out if "기억한" in line] == ([logged] if logged else [])
+
+
+@pytest.mark.parametrize("content", ['{"harmony_last_app": 24}', '{"harmony_last_app": null}', '{"harmony_last_app": ["x"]}',
+                                     "{not json"])
+def test_h_with_a_broken_remembered_value_uses_the_highest_and_keeps_the_file(player, fake_harmony, fake_db, job_tables,
+                                                                             launches, scene_folder, qapp, dialogs, capsys,
+                                                                             content):
+    """깨진 설정(글자가 아닌 값·JSON이 아님): 트레이스백 기록 + 가장 높은 버전으로 엶, 창 없음, 설정 파일은 덮지 않음 (다음 메뉴 열기가
+    값을 고쳐 씀)."""
+    write_prefs(content)
+    pick_in_tab(player, qapp, "sidebar")
+    dialogs.messages.clear()
+    capsys.readouterr()
+    press_h(player)
+    assert launches.calls == [(fake_harmony.path(APPS[1]), "ENV_X", "JOB_A", "010")]
+    err = capsys.readouterr().err
+    assert "[하모니] 기억한 하모니를 읽지 못해 가장 높은 버전으로 엶" in err and "Traceback" in err
+    assert dialogs.messages == []
+    assert read_prefs_text() == content
+
+
+@pytest.mark.parametrize("pick, version", [(CURRENT, None), ("16 take_b", 16)])
+def test_opening_from_the_menu_remembers_that_harmony_for_h(new_player, dialogs, work_area, fake_harmony, fake_db,  # noqa: F811
+                                                            job_tables, launches, versions_dbu, held, monkeypatch, pick, version):
+    """메뉴에서 어느 버전(Current Version이든 씬 버전이든)으로 열든 그 하모니를 기억 → H는 그 하모니로 Current Version, 메뉴의 (H)도 그 줄로."""
+    add_job_list_scene(fake_db)
+    job_tables.tables = [{"job_01": "ENV_X"}]
+    remember(APPS[1])
+    player = job_list_player(new_player, work_area)
+    versions_dbu.gate.set()
+    item = item_named(player.sidebar, "a.mov")
+    menu, _harmony = open_harmony(player, item, held, monkeypatch)
+    versions_settled(player)
+    find_action(menu, (HARMONY, APPS[0], pick)).trigger()
+    assert launches.calls == [(fake_harmony.path(APPS[0]), "ENV_X", "job_01", "001")] and launches.versions == [version]
+    assert harmony_apps.read_last_app(sys.platform) == APPS[0]
+
+    press_h(player)  # a.mov는 고른 채
+    assert launches.calls[-1] == (fake_harmony.path(APPS[0]), "ENV_X", "job_01", "001") and launches.versions[-1] is None
+    _menu, harmony = open_harmony(player, item, held, monkeypatch, show=False)
+    assert [label for label, *_ in menu_tree(harmony)] == [APPS[0] + H_MARK, APPS[1]]
+    assert dialogs.errors() == []
+
+
+@pytest.mark.parametrize("failure", ["broken_file", "lock_timeout"])
+def test_menu_still_opens_when_remembering_the_harmony_fails(new_player, dialogs, work_area, fake_harmony, fake_db,  # noqa: F811
+                                                             job_tables, launches, menus, monkeypatch, capsys, failure):
+    """기억하지 못해도(깨진 설정 파일·잠금 시간 초과) 열기는 그대로 — 트레이스백 기록만, 창 없음(상태 저장일 뿐), 깨진 파일은 덮지 않음."""
+    add_job_list_scene(fake_db)
+    job_tables.tables = [{"job_01": "ENV_X"}]
+    if failure == "broken_file":
+        write_prefs("{not json")
+    else:
+        def locked(*_args, **_kwargs):
+            raise TimeoutError("잠금을 잡지 못했습니다: prefs.json.lock")
+
+        monkeypatch.setattr(mac_prefs, "update_pref", locked)
+    player = job_list_player(new_player, work_area)
+    dialogs.messages.clear()
+    capsys.readouterr()
+    menus.pick = (HARMONY, APPS[0], CURRENT)
+    harmony_menu(player, player.sidebar, item_named(player.sidebar, "a.mov"), menus, monkeypatch)
+    assert launches.calls == [(fake_harmony.path(APPS[0]), "ENV_X", "job_01", "001")]
+    err = capsys.readouterr().err
+    assert f"[하모니] 고른 하모니를 기억하지 못함 ({APPS[0]}) — 열기는 그대로" in err and "Traceback" in err
+    assert dialogs.messages == []
+    if failure == "broken_file":
+        assert read_prefs_text() == "{not json"
+
+
+@pytest.mark.parametrize("remembered, shown", [(None, SHOWN), (APPS[0], [APPS[0] + H_MARK, APPS[1]]),
+                                               ("Harmony 22 Premium", SHOWN), (APPS[1], SHOWN)])
+def test_menu_marks_only_the_harmony_line_h_will_use(new_player, dialogs, work_area, fake_harmony, versions_dbu, held,  # noqa: F811
+                                                     monkeypatch, remembered, shown):
+    """'하모니로 씬 열기' 안의 하모니 줄 중 H가 쓸 하모니 글 끝에만 ` (H)` (기존 메뉴의 `파일 복사 (C)` 꼴) — 툴팁·Current Version·
+    버전 줄은 그대로."""
+    if remembered:
+        remember(remembered)
+    player = job_list_player(new_player, work_area)
+    _menu, harmony = open_harmony(player, item_named(player.sidebar, "a.mov"), held, monkeypatch, show=False)
+    tree = menu_tree(harmony)
+    assert [label for label, *_ in tree] == shown
+    assert tree[0][2] == f"{ENV_LATER} / job_01 / 001\n{fake_harmony.path(APPS[0])}"
+    for _label, _on, _tip, rows in tree:
+        assert [text for text, *_ in rows] == [CURRENT, LOADING]
+
+
+def test_several_candidates_menu_marks_the_line_and_h_asks_then_opens_current_version(player, fake_harmony, fake_db, searches,
+                                                                                    job_tables, launches, menus, monkeypatch,
+                                                                                    tmp_path, dialogs, fast_start):
+    """이름 찾기가 여러 씬을 찾은 항목: 메뉴의 하모니 줄(하위 메뉴 없음)에도 (H), 누르면 기억 → H는 메뉴처럼 씬 고르기 → Current Version."""
+    drop_movie(player, tmp_path / "renders", "shot_x.mov")
+    wait_until(lambda: len(searches) == 1)
+    settle(player)
+    item = mov_item(player, "shot_x.mov")
+    _text, _on, _tip, sub = harmony_menu(player, player.sidebar, item, menus, monkeypatch)
+    assert [(label, rows) for label, _on, _tip, rows in sub] == [(label, None) for label in SHOWN]
+    asked = []
+
+    def get_item(parent, title, label, items, current, editable):
+        asked.append(list(items))
+        return items[1], True
+
+    monkeypatch.setattr(QInputDialog, "getItem", get_item)
+    menus.pick = (HARMONY, APPS[0])
+    harmony_menu(player, player.sidebar, item, menus, monkeypatch)
+    assert harmony_apps.read_last_app(sys.platform) == APPS[0]
+    menus.pick = None
+    _text, _on, _tip, sub = harmony_menu(player, player.sidebar, item, menus, monkeypatch)
+    assert [label for label, *_ in sub] == [APPS[0] + H_MARK, APPS[1]]
+
+    press_h(player, "ㅗ")
+    assert asked == [["ENV_X / JOB_A / 011", "ENV_Y / JOB_B / 020"]] * 2
+    assert launches.calls == [(fake_harmony.path(APPS[0]), "ENV_Y", "JOB_B", "020")] * 2 and launches.versions == [None, None]
+    assert dialogs.errors() == []
+
+
+def test_h_failure_shows_the_same_error_window_as_the_menu(new_player, dialogs, work_area, fake_harmony, fake_db,  # noqa: F811
+                                                           job_tables, launches, monkeypatch):
+    """H는 메뉴의 Current Version과 같은 길 — dbu가 실패하면 같은 오류 창(트레이스백째)."""
+    add_job_list_scene(fake_db)
+    job_tables.fail = harmony_scene.DbuError("dbu가 실패했습니다\n명령: dbu -l -c -sh Name,Env jobs.db\n종료 코드 1")
+    player = job_list_player(new_player, work_area)
+    only(player.sidebar, item_named(player.sidebar, "a.mov"))
+    press_h(player)
+    assert launches.calls == [] and len(dialogs.criticals) == 1
+    assert "Harmony 27 Premium(으)로 씬을 열지 못했습니다 — a.mov" in dialogs.criticals[0] and "Traceback" in dialogs.criticals[0]
+
+
+# H로 열 수 없을 때: 메뉴의 꺼진 줄과 같은 글(+ 그 툴팁의 사유)을 작은 안내 창으로 — 키를 눌렀는데 아무 일 없이 지나가지 않게
+
+
+def h_notice_matches_menu(player, widget, item, menus, monkeypatch, dialogs, capsys, select=True, log=None):  # noqa: F811
+    """item(select면 그것 하나만 고르고, 아니면 지금 선택 그대로) 위 우클릭 메뉴의 꺼진 하모니 줄 → H의 안내 창 글 == 그 줄 + 툴팁
+    (툴팁이 없는 줄은 Qt가 글을 툴팁으로 돌려줌 — 그때는 줄만), 제목은 메뉴 칸의 글, 기록 한 줄(한국어 — log, 없으면 줄 글), 열지 않음.
+    → (줄, 툴팁 — 없으면 "")."""
+    if select:
+        widget.clearSelection()
+    right_click(player, widget, item, sys.platform, monkeypatch)
+    text, enabled, tip, sub = next(row for row in menus.shown[-1] if row[0].startswith(ui_text.text("harmony.menu")))
+    assert not enabled and sub is None
+    tip = "" if tip == text else tip
+    dialogs.messages.clear()
+    capsys.readouterr()
+    press_h(player)
+    assert dialogs.messages == [("information", ui_text.text("harmony.menu"), text + (f"\n\n{tip}" if tip else ""))]
+    out = capsys.readouterr().out.splitlines()
+    assert [line for line in out if line.startswith(f"[하모니] H 키: 열지 않음 — {log or text}")], out
+    return text, tip
+
+
+def test_h_without_harmony_says_so(player, menus, monkeypatch, tmp_path, dialogs, capsys):  # noqa: F811
+    drop_folder(player, "video", shot(tmp_path))
+    text, tip = h_notice_matches_menu(player, player.sidebar, mov_item(player, "tk1.mov"), menus, monkeypatch, dialogs, capsys)
+    assert text == f"{HARMONY} — 하모니가 없습니다" and tip.startswith("찾아본 곳: ")
+
+
+def test_h_when_looking_for_harmony_fails_says_so(player, menus, monkeypatch, tmp_path, dialogs, capsys):  # noqa: F811
+    def broken(platform=None, roots=None):
+        raise PermissionError(13, "Permission denied", "/Applications")
+
+    monkeypatch.setattr(harmony_apps, "find_harmony_apps", broken)
+    drop_folder(player, "video", shot(tmp_path))
+    text, tip = h_notice_matches_menu(player, player.sidebar, mov_item(player, "tk1.mov"), menus, monkeypatch, dialogs, capsys)
+    assert text == f"{HARMONY} — 하모니를 찾아보지 못했습니다" and tip.startswith("PermissionError: ")
+
+
+def test_h_with_two_selected_or_none_says_select_one(player, fake_harmony, fake_db, menus, monkeypatch, tmp_path, dialogs,  # noqa: F811
+                                                     capsys):
+    folder = shot(tmp_path)
+    write_test_video(str(folder / "tk3.mov"), frames=2, size=(32, 24))
+    drop_folder(player, "video", folder)
+    player.sidebar.clearSelection()
+    mov_item(player, "tk1.mov").setSelected(True)
+    mov_item(player, "tk3.mov").setSelected(True)
+    text, tip = h_notice_matches_menu(player, player.sidebar, mov_item(player, "tk1.mov"), menus, monkeypatch, dialogs, capsys,
+                                      select=False)
+    assert (text, tip) == (f"{HARMONY} — 하나만 고르세요", "")
+    player.sidebar.clearSelection()  # 고른 것 없음 — 메뉴는 항목 위에서만 뜨지만 같은 줄(하나만 고르세요)
+    dialogs.messages.clear()
+    press_h(player)
+    assert dialogs.messages == [("information", HARMONY, text)]
+
+
+def test_h_on_a_job_list_item_outside_scene_frames_says_not_a_scene(new_player, dialogs, work_area, fake_harmony, menus,  # noqa: F811
+                                                                    monkeypatch, capsys, slow_start):
+    player = job_list_player(new_player, work_area, extra=["direct.mov"])
+    text, tip = h_notice_matches_menu(player, player.sidebar, item_named(player.sidebar, "direct.mov"), menus, monkeypatch,
+                                      dialogs, capsys)
+    assert text == f"{HARMONY} — 하모니 씬 아님" and tip == ui_text.text("harmony.not_scene.tip")
+
+
+def test_h_on_a_file_not_looked_up_by_name_says_so(player, fake_harmony, fake_db, menus, monkeypatch, tmp_path, dialogs,  # noqa: F811
+                                                   capsys, slow_start):
+    movie = write_test_video(str(tmp_path / "renders" / "shot_a_v01.mov"), frames=2, size=(32, 24))
+    app_module.open_startup_file(player, movie)
+    text, tip = h_notice_matches_menu(player, player.sidebar, mov_item(player, "shot_a_v01.mov"), menus, monkeypatch, dialogs,
+                                      capsys)
+    assert text == f"{HARMONY} — 하모니 씬 아님" and tip == NOT_SEARCHED_TIP
+
+
+def test_h_while_the_scene_is_being_found_says_so(player, fake_harmony, fake_db, menus, monkeypatch, tmp_path, dialogs,  # noqa: F811
+                                                  capsys, slow_start):
+    drop_movie(player, tmp_path / "renders", "shot_a_v01.mov")
+    assert player._harmony_start_timer.isActive()
+    text, _tip = h_notice_matches_menu(player, player.sidebar, mov_item(player, "shot_a_v01.mov"), menus, monkeypatch, dialogs,
+                                       capsys)
+    assert text == f"{HARMONY} — 씬 찾는 중…"
+
+
+def test_h_when_no_scene_was_found_says_so(player, fake_harmony, fake_db, searches, menus, monkeypatch, tmp_path, dialogs,  # noqa: F811
+                                           capsys, fast_start):
+    drop_movie(player, tmp_path / "renders", "nowhere.mov")
+    wait_until(lambda: len(searches) == 1)
+    settle(player)
+    text, tip = h_notice_matches_menu(player, player.sidebar, mov_item(player, "nowhere.mov"), menus, monkeypatch, dialogs, capsys)
+    assert text == f"{HARMONY} — 하모니 씬을 찾지 못함" and "'nowhere'" in tip
+
+
+def test_h_when_the_search_failed_says_why(player, fake_harmony, fake_db, searches, menus, monkeypatch, tmp_path, dialogs,  # noqa: F811
+                                           capsys, fast_start):
+    shutil.rmtree(fake_db)
+    drop_movie(player, tmp_path / "renders", "one.mov")
+    wait_until(lambda: len(searches) == 1)
+    settle(player)
+    text, tip = h_notice_matches_menu(player, player.sidebar, mov_item(player, "one.mov"), menus, monkeypatch, dialogs, capsys)
+    assert text == f"{HARMONY} — 하모니 씬을 찾지 못함" and tip.startswith("씬을 찾지 못했습니다: HarmonyDbMissing")
+
+
+def test_h_notice_follows_the_language(player, menus, monkeypatch, tmp_path, dialogs, capsys):  # noqa: F811
+    """English 화면: 안내 창의 제목·글은 메뉴처럼 English (기록 줄은 한국어)."""
+    drop_folder(player, "video", shot(tmp_path))
+    ui_text.set_language("en")
+    text, _tip = h_notice_matches_menu(player, player.sidebar, mov_item(player, "tk1.mov"), menus, monkeypatch, dialogs, capsys,
+                                       log=f"{HARMONY} — 하모니가 없습니다")
+    assert text == "Open scene in Harmony — Harmony is not installed"
+
+
+def test_h_is_the_only_single_key_shortcut_on_h_and_the_manual_lists_it():
+    """새로 더한 H가 다른 처리를 가리지 않음(사용자 요청 '단축키 겹치는 거 없는지도'): 키 표에 H·ㅗ는 하나뿐, 코드에서 H·ㅗ를 받는
+    곳은 그 표 하나(Qt.Key_H·'ㅗ' 비교·QKeySequence/setShortcut("H") 없음 — Key_Home 등은 아님), 매뉴얼(한/영) 단축키 표에 H는
+    `H (ㅗ)` 한 줄."""
+    rows = [*player_menus.KEY_SHORTCUTS, *player_menus.ITEM_KEY_SHORTCUTS, player_menus.HARMONY_KEY_SHORTCUT]
+    assert [row[0] for row in rows].count(Qt.Key_H) == 1 and [row[1] for row in rows].count("ㅗ") == 1
+    assert player_menus.HARMONY_KEY_SHORTCUT == (Qt.Key_H, "ㅗ", "harmony.menu", "_harmony_open_for_key")
+    hits = {}
+    for path in sorted(pathlib.Path(sidebar_harmony.__file__).parent.glob("*.py")):
+        text = path.read_text(encoding="utf-8")
+        for pattern in (r"Key_H\b", r"""["']ㅗ["']""", r"""(QKeySequence|setShortcut)\(\s*["']H["']"""):
+            hits.setdefault(path.name, []).extend(pattern for _ in re.finditer(pattern, text))
+    assert {name: found for name, found in hits.items() if found} == {"player_menus.py": [r"Key_H\b", r"""["']ㅗ["']"""]}
+    for content in (manual_content, manual_content_en):
+        page = next(item for item in content.PAGES if item.key == "shortcuts")
+        specs = [spec for block in page.blocks if block[0] == "keys" for row_spec, _text in block[1]
+                 for spec in ((row_spec,) if isinstance(row_spec, str) else row_spec)]
+        assert [spec for spec in specs if re.match(r"H\b", spec)] == ["H (ㅗ)"], content.__name__

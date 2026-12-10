@@ -211,6 +211,9 @@ PAGES = (
                        "left/right if neither split is on — if the same item is already open as B, turns the wipe off (B closes too) "
                        "(same as the **B** button on a list row — {{side_menu.open_b}} in the right-click menu only opens; not during "
                        "selected playback)"),
+                 ("H (ㅗ)", "Open the scene of the item selected in the list in Harmony — at {{harmony.current_version}}, with the Harmony "
+                            "you last opened from the menu (at first the highest version — its line in {{harmony.menu}} ▸ in the "
+                            "right-click menu ends with `(H)`) → [[sidebar/harmony|Opening the scene in Harmony]]"),
                  ("F5", "Refresh the list"),
                  ("F1", "User guide (this manual)"),
              )),
@@ -552,6 +555,10 @@ PAGES = (
                  "it up).",
                  "If the same render name exists in several scenes, you choose from an `environment / job / scene` list after "
                  "clicking. Cancel and nothing opens.",
+                 "The {H} key (ㅗ on a Korean keyboard) opens the scene of the one item selected in the list at "
+                 "{{harmony.current_version}} with the Harmony you last opened from the menu (remembered on this PC — at first the "
+                 "highest version; its line in the menu ends with `(H)`), and if it cannot open, a small window shows the same text "
+                 "as the menu's disabled line.",
                  "What the disabled lines mean — `Harmony is not installed` (the places looked in are in the tooltip), `select only "
                  "one`, `not a Harmony scene` (a show-list item that is not inside `scene-*/frames`, or an item that is not looked up by "
                  "name), `finding the scene…`, `no Harmony scene found`.",

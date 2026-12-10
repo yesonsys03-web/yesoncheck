@@ -57,6 +57,10 @@ ITEM_KEY_SHORTCUTS = (
     (Qt.Key_BracketLeft, "[", "side_menu.open_a", "open_in_a_for_key"),
     (Qt.Key_BracketRight, "]", "side_menu.open_b", "open_in_b_for_key"),
 )
+# 하모니로 씬 열기 — H(한글 자판의 같은 자리 글자도): 고른 항목의 씬을 Current Version으로, 마지막으로 고른 하모니 (사용자 요청 2026-12-10;
+# 할 일은 sidebar_harmony). 받는 규칙은 위 표와 같음(Ctrl·Alt·Meta와 함께면 아님 — ⌘H 가리기·Alt+H &Help는 그대로). 위 표와 따로 둔
+# 까닭: 키 표시 `(H)`가 항목 이름 끝이 아니라 메뉴에서 H가 쓸 하모니 줄 끝에 붙음
+HARMONY_KEY_SHORTCUT = (Qt.Key_H, "ㅗ", "harmony.menu", "_harmony_open_for_key")
 _KEY_MARK = re.compile(r" \([A-Z\[\]]\)$")  # 메뉴 글자 끝의 키 표시 "(C)"·"([)"
 
 
@@ -156,7 +160,7 @@ class PlayerMenusMixin:
         처리기는 부를 때 찾음 — 다른 키(Space·화살표 …)마다 찾지 않고, 찾다가 난 오류도 run_key_shortcut의 try 안에서 알림."""
         for qt_key, hangul, text_key in KEY_SHORTCUTS:
             yield qt_key, hangul, text_key, lambda text_key=text_key: self._run_menu_item(self._menu_handlers()[text_key])
-        for qt_key, hangul, text_key, name in ITEM_KEY_SHORTCUTS:
+        for qt_key, hangul, text_key, name in (*ITEM_KEY_SHORTCUTS, HARMONY_KEY_SHORTCUT):
             yield qt_key, hangul, text_key, lambda name=name: getattr(self, name)()
 
     def _run_menu_item(self, run):

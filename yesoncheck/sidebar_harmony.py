@@ -45,6 +45,13 @@ stderr의 마지막 말; Mac에서 dbu가 0 아닌 코드로 끝났으면 로컬
 더) → 씬 후보가 여럿이면 고르기 창(고르지 않으면 열지 않음) → 열기 전 확인(prepare_open) → 띄우기(harmony_apps.launch_scene — 고칠 수
 있게, 한 번에 한 씬). 실패는 트레이스백째 오류 창(error_window).
 
+단축키 H(한글 자판 ㅗ — 2026-12-10, 사용자 요청 '씬 선택하고 H 누르면 커런트버전으로', 어느 하모니는 사용자 결정 '마지막으로 고른 하모니'):
+키는 player_menus.HARMONY_KEY_SHORTCUT(run_key_shortcut의 규칙 — 수식 키 없이·자동 반복 삼킴)이 `_harmony_open_for_key`로 넘김. 지금 탭에서
+고른 항목 하나를 메뉴와 같은 판정(`_harmony_target`)으로 보고, 열 수 있으면 H가 쓸 하모니(`_harmony_key_app` — 메뉴에서 마지막으로 연
+하모니, 이 PC의 prefs.json `harmony_last_app`; 없거나 없어졌으면 가장 높은 버전)로 `_open_harmony_scene`(version 없음 = Current Version),
+아니면 메뉴의 꺼진 줄과 같은 글(+ 툴팁 사유)을 안내 창으로. 메뉴에서 하모니를 누르면(`_harmony_open_from_menu`) 그 하모니를 기억하고
+(실패는 기록만), 메뉴의 그 하모니 줄 끝에 ` (H)`.
+
 시험이 바꿔치기하는 이름은 그 모듈의 속성으로 부름 (harmony_apps.find_harmony_apps·launch_scene, harmony_scene.read_job_table·db_root·
 read_scene_versions, harmony_scene_search.SceneSearch, threading.Thread), START_DELAY_S도 부를 때 읽음. player_sidebar·player_base를 모듈
 수준에서 import하지 않음 (순환).
@@ -59,10 +66,12 @@ import traceback
 import cv2
 from PyQt5 import sip
 from PyQt5.QtCore import Qt, QTimer
-from PyQt5.QtWidgets import QInputDialog
+from PyQt5.QtWidgets import QInputDialog, QMessageBox
 
 from yesoncheck import error_window, harmony_apps, harmony_scene, harmony_scene_search, idle_rule, open_with, ui_text, video_list
+from yesoncheck.user_files import UserFileError
 
+KEY_MARK = " (H)"  # 메뉴에서 단축키 H가 쓸 하모니 줄 끝 (기존 메뉴의 `파일 복사 (C)` 꼴)
 START_DELAY_S = 1.0  # 목록이 바뀐 뒤 찾기를 시작하기까지 (그사이 또 바뀌면 다시 셈)
 SEARCH_TICK_MS = 100  # 찾는 동안 바쁨 표지를 갱신하고 결과를 보는 간격
 VERSIONS_TICK_MS = 50  # 씬 버전 읽기가 도는 동안 결과를 보는 간격 (GUI 스레드)
@@ -306,74 +315,138 @@ class SidebarHarmonyMixin:
 
     # ---------------------------------------------------------------- 메뉴
 
-    def _add_harmony_actions(self, menu, entries):
-        """menu 끝에 '하모니로 씬 열기' 줄 하나 — 하위 메뉴(하모니마다) 또는 꺼진 줄 + 툴팁 사유. entries: [(종류, 값)] (목록 순서)."""
-        platform = sys.platform
+    def _harmony_target(self, entries, platform):
+        """메뉴와 단축키 H가 함께 쓰는 판정 → (하모니들, 항목, 연결, 꺼짐): 열 수 있으면 꺼짐이 None, 아니면 (꺼진 줄의 글 키, 툴팁 사유 —
+        없으면 None)이고 그때 항목·연결은 None일 수 있음. 하모니를 찾다 실패하면 기록(stderr)에 트레이스백."""
         try:
             apps = harmony_apps.find_harmony_apps(platform)
         except FAILURES as exc:
             print(f"{LOG_PREFIX} {ui_text.korean('harmony.apps_problem')}\n{traceback.format_exc()}", file=sys.stderr, flush=True)
-            self._harmony_off_line(menu, "harmony.apps_problem", f"{type(exc).__name__}: {exc}")
-            return
+            return None, None, None, ("harmony.apps_problem", f"{type(exc).__name__}: {exc}")
         if not apps:
             places = ", ".join(harmony_apps.search_places(platform))
-            self._harmony_off_line(menu, "harmony.no_apps", ui_text.text("harmony.no_apps.tip", places=places))
-            return
+            return apps, None, None, ("harmony.no_apps", ui_text.text("harmony.no_apps.tip", places=places))
         if len(entries) != 1:
-            self._harmony_off_line(menu, "harmony.pick_one")
-            return
+            return apps, None, None, ("harmony.pick_one", None)
         entry = entries[0]
         path = _entry_path(entry)
         link = harmony_scene.link_for(path, from_job_list=self._harmony_from_job_list(path), table=self._harmony_table,
                                       searching=self._harmony_search is not None or self._harmony_start_timer.isActive(),
                                       failure=self._harmony_failure, root=self._harmony_root,
                                       name_search=not self._harmony_name_search_skipped(path))
+        off = None
         if link.state == harmony_scene.NOT_SCENE:
-            self._harmony_off_line(menu, "harmony.not_scene", ui_text.text("harmony.not_scene.tip"))
+            off = ("harmony.not_scene", ui_text.text("harmony.not_scene.tip"))
         elif link.state == harmony_scene.NOT_SEARCHED:
-            self._harmony_off_line(menu, "harmony.not_scene", ui_text.text("harmony.not_searched.tip"))
+            off = ("harmony.not_scene", ui_text.text("harmony.not_searched.tip"))
         elif link.state == harmony_scene.SEARCHING:
-            self._harmony_off_line(menu, "harmony.searching", ui_text.text("harmony.searching.tip"))
+            off = ("harmony.searching", ui_text.text("harmony.searching.tip"))
         elif link.state == harmony_scene.FAILED:
-            self._harmony_off_line(menu, "harmony.not_found", ui_text.text("harmony.failed.tip", reason=link.detail))
+            off = ("harmony.not_found", ui_text.text("harmony.failed.tip", reason=link.detail))
         elif link.state == harmony_scene.NOT_FOUND:
             name = os.path.splitext(os.path.basename(path))[0]
             tip = ui_text.text("harmony.not_found.tip", root=link.detail, name=name)
             if self._harmony_unreadable:
                 tip += "\n" + ui_text.text("harmony.unreadable.tip", count=self._harmony_unreadable)
-            self._harmony_off_line(menu, "harmony.not_found", tip)
-        else:
-            submenu = menu.addMenu(ui_text.text("harmony.menu"))
-            submenu.setToolTipsVisible(True)
-            if len(link.scenes) > 1:  # 씬을 고르기 전에는 버전을 모름 — 하모니 줄이 바로 동작 (누르면 씬 고르기 → 현재 버전)
-                for app in apps:
-                    action = submenu.addAction(app.label)
-                    action.setToolTip(ui_text.text("harmony.choices.tip", count=len(link.scenes), app=app.path))
-                    action.triggered.connect(lambda _checked=False, app=app: self._open_harmony_scene(app, entry, link, platform))
-                return
-            ref = link.scenes[0]
-            envs = self._harmony_job_table.envs if self._harmony_job_table is not None else {}
-            env = envs[ref.job] if ref.job in envs else ui_text.text("harmony.env_later")
-            view = _VersionView(ref, apps[0].dbu, platform, entry, link)
+            off = ("harmony.not_found", tip)
+        return apps, entry, link, off
+
+    def _add_harmony_actions(self, menu, entries):
+        """menu 끝에 '하모니로 씬 열기' 줄 하나 — 하위 메뉴(하모니마다 — H가 쓸 하모니 줄 끝에 ' (H)') 또는 꺼진 줄 + 툴팁 사유.
+        entries: [(종류, 값)] (목록 순서)."""
+        platform = sys.platform
+        apps, entry, link, off = self._harmony_target(entries, platform)
+        if off is not None:
+            self._harmony_off_line(menu, *off)
+            return
+        key_app = self._harmony_key_app(apps, platform)
+
+        def label(app):
+            return app.label + KEY_MARK if app == key_app else app.label
+
+        submenu = menu.addMenu(ui_text.text("harmony.menu"))
+        submenu.setToolTipsVisible(True)
+        if len(link.scenes) > 1:  # 씬을 고르기 전에는 버전을 모름 — 하모니 줄이 바로 동작 (누르면 씬 고르기 → 현재 버전)
             for app in apps:
-                app_menu = submenu.addMenu(app.label)
-                app_menu.setToolTipsVisible(True)
-                app_menu.menuAction().setToolTip(ui_text.text("harmony.scene.tip", env=env, job=ref.job, scene=ref.scene, app=app.path))
-                current = app_menu.addAction(ui_text.text("harmony.current_version"))
-                current.setCheckable(True)
-                current.setChecked(True)
-                current.triggered.connect(lambda _checked=False, app=app: self._open_harmony_scene(app, entry, link, platform))
-                loading = app_menu.addAction(ui_text.text("harmony.versions_loading"))
-                loading.setEnabled(False)
-                view.rows.append((app, app_menu, loading))
-            submenu.aboutToShow.connect(lambda: self._harmony_versions_start(view))
-            menu.aboutToHide.connect(lambda: self._harmony_versions_drop(view))
+                action = submenu.addAction(label(app))
+                action.setToolTip(ui_text.text("harmony.choices.tip", count=len(link.scenes), app=app.path))
+                action.triggered.connect(lambda _checked=False, app=app: self._harmony_open_from_menu(app, entry, link, platform))
+            return
+        ref = link.scenes[0]
+        envs = self._harmony_job_table.envs if self._harmony_job_table is not None else {}
+        env = envs[ref.job] if ref.job in envs else ui_text.text("harmony.env_later")
+        view = _VersionView(ref, apps[0].dbu, platform, entry, link)
+        for app in apps:
+            app_menu = submenu.addMenu(label(app))
+            app_menu.setToolTipsVisible(True)
+            app_menu.menuAction().setToolTip(ui_text.text("harmony.scene.tip", env=env, job=ref.job, scene=ref.scene, app=app.path))
+            current = app_menu.addAction(ui_text.text("harmony.current_version"))
+            current.setCheckable(True)
+            current.setChecked(True)
+            current.triggered.connect(lambda _checked=False, app=app: self._harmony_open_from_menu(app, entry, link, platform))
+            loading = app_menu.addAction(ui_text.text("harmony.versions_loading"))
+            loading.setEnabled(False)
+            view.rows.append((app, app_menu, loading))
+        submenu.aboutToShow.connect(lambda: self._harmony_versions_start(view))
+        menu.aboutToHide.connect(lambda: self._harmony_versions_drop(view))
 
     def _harmony_off_line(self, menu, key, tip=None):
         action = menu.addAction(ui_text.text(key))
         action.setEnabled(False)
         if tip:
             action.setToolTip(tip)
+
+    # ---------------------------------------------------------------- 단축키 H(ㅗ) · 마지막으로 고른 하모니
+
+    def _harmony_key_app(self, apps, platform, log=False):
+        """H가 쓸 하모니 (메뉴의 ' (H)' 표시도) — 기억한 하모니가 지금 있으면 그것, 아니면 가장 높은 버전(harmony_apps.key_app).
+        기억을 읽지 못하면(깨진 설정 파일·글자가 아닌 값) 트레이스백 기록 + 가장 높은 버전 — 파일은 덮지 않음(다음 메뉴 열기가 고쳐 씀).
+        log: 기억한 하모니가 없어 다른 것으로 열 때 기록 한 줄 (H로 열 때만 — 메뉴를 만들 때마다 적지 않게)."""
+        try:
+            remembered = harmony_apps.read_last_app(platform)
+        except (UserFileError, ValueError):
+            print(f"{LOG_PREFIX} 기억한 하모니를 읽지 못해 가장 높은 버전으로 엶\n{traceback.format_exc()}", file=sys.stderr, flush=True)
+            remembered = None
+        app = harmony_apps.key_app(apps, remembered)
+        if log and remembered is not None and app.label != remembered:
+            print(f"{LOG_PREFIX} 기억한 {remembered}이 없어 {app.label}로 엶", flush=True)
+        return app
+
+    def _harmony_open_from_menu(self, app, entry, link, platform, version=None):
+        """메뉴에서 하모니(Current Version·씬 버전·후보가 여럿인 항목의 하모니 줄)를 누름: 그 하모니를 H용으로 기억한 뒤 엶. 기억하지
+        못해도(깨진 설정 파일·잠금 시간 초과·쓰기 실패) 트레이스백 기록만 — 창 없음(상태 저장일 뿐), 열기는 그대로."""
+        try:
+            harmony_apps.save_last_app(app, platform)
+        except (UserFileError, OSError):
+            print(f"{LOG_PREFIX} 고른 하모니를 기억하지 못함 ({app.label}) — 열기는 그대로\n{traceback.format_exc()}",
+                  file=sys.stderr, flush=True)
+        self._open_harmony_scene(app, entry, link, platform, version=version)
+
+    def _harmony_open_for_key(self):
+        """H 키(한글 ㅗ — player_menus.HARMONY_KEY_SHORTCUT): 지금 탭에서 고른 항목 하나의 씬을 메뉴와 같은 판정으로, H가 쓸 하모니로
+        Current Version(-version 없음)으로 엶 — 메뉴의 Current Version과 같은 길. 열 수 없으면 메뉴의 꺼진 줄과 같은 글(+ 툴팁 사유)을
+        안내 창(키를 눌렀으므로 아무 일 없이 지나가지 않게)과 기록 한 줄로."""
+        platform = sys.platform
+        entries = self._harmony_key_entries(self._key_tab())
+        apps, entry, link, off = self._harmony_target(entries, platform)
+        if off is not None:
+            key, tip = off
+            names = ", ".join(os.path.basename(_entry_path(item)) for item in entries)
+            print(f"{LOG_PREFIX} H 키: 열지 않음 — {ui_text.korean(key)}" + (f" ({names})" if names else ""), flush=True)
+            text = ui_text.text(key) + (f"\n\n{tip}" if tip else "")
+            QMessageBox.information(self, ui_text.text("harmony.menu"), text)
+            return
+        self._open_harmony_scene(self._harmony_key_app(apps, platform, log=True), entry, link, platform)
+
+    def _harmony_key_entries(self, tab):
+        """H가 볼 항목 [(종류, 값)] — 지금 탭에서 **고른 것만**(현재 항목으로 대신하지 않음 — 사이드바 키 규칙), 목록 순서. 메뉴에 넘기는
+        것과 같은 모양(Mov는 경로, Seq는 SeqInfo, All은 종류대로)."""
+        if tab is self.seq_sidebar:
+            widget = self.seq_sidebar
+            return [("seq", widget.item(i).data(Qt.UserRole)) for i in range(widget.count()) if widget.item(i).isSelected()]
+        if tab is self.all_sidebar:
+            return self._all_open_entries()
+        return self._mov_open_entries()
 
     # ---------------------------------------------------------------- 씬 버전
 
@@ -437,7 +510,7 @@ class SidebarHarmonyMixin:
             app_menu.removeAction(loading)
             for version in read.result.versions:
                 action = app_menu.addAction(version.label() + (" *" if version.id == current else ""))
-                action.triggered.connect(lambda _checked=False, app=app, number=version.id: self._open_harmony_scene(
+                action.triggered.connect(lambda _checked=False, app=app, number=version.id: self._harmony_open_from_menu(
                     app, view.entry, view.link, view.platform, version=number))
 
     # ---------------------------------------------------------------- 누르기

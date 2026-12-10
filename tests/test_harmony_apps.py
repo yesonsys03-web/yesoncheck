@@ -1,10 +1,12 @@
 """하모니 찾기·열기 명령 (harmony_apps — Qt 없음). tmp_path의 가짜 설치 폴더만 읽고, 진짜 하모니·dbu는 부르지 않음."""
 
+import json
 import os
 
 import pytest
 
 from yesoncheck import harmony_apps, open_with
+from yesoncheck.user_files import UserFileError
 
 
 def mac_app(root, folder, app):
@@ -159,3 +161,63 @@ def test_launch_scene_passes_the_version(monkeypatch):
     app = app_of("/A/H.app")
     harmony_apps.launch_scene(app, "E", "J", "S", platform="darwin", version=9)
     assert len(seen) == 1 and seen[0][0][0] == harmony_apps.scene_command(app, "E", "J", "S", "darwin", version=9)
+
+
+# ---------------------------------------------------------------- 단축키 H(ㅗ)가 쓸 하모니 (사용자 요청 2026-12-10 — 마지막으로 고른 하모니)
+
+
+def labeled(label, version):
+    return harmony_apps.HarmonyApp(label, version, "Premium", f"/A/{label}.app", f"/A/{label}.app/dbu")
+
+
+APPS = [labeled("Harmony 22 Premium", (22,)), labeled("Harmony 24 Premium", (24,)), labeled("Harmony 27 Premium", (27,))]
+
+
+@pytest.mark.parametrize("remembered, expected", [(None, "Harmony 27 Premium"), ("Harmony 24 Premium", "Harmony 24 Premium"),
+                                                  ("Harmony 22 Premium", "Harmony 22 Premium"),
+                                                  ("Harmony 21 Premium", "Harmony 27 Premium")])
+def test_key_app_is_the_remembered_harmony_if_it_is_here_else_the_highest(remembered, expected):
+    """기억한 label의 하모니가 지금 있으면 그것, 기억이 없거나 그 하모니가 없어졌으면 가장 높은 버전(find_harmony_apps의 마지막)."""
+    assert harmony_apps.key_app(APPS, remembered).label == expected
+
+
+@pytest.mark.parametrize("platform", ["darwin", "win32"])
+def test_last_app_is_kept_in_this_pcs_prefs_next_to_other_keys(platform, tmp_path, monkeypatch):
+    """이 PC의 prefs.json(open_with와 같은 파일 — Mac ~/Library/…, Windows %LOCALAPPDATA%)의 harmony_last_app에 label — 다른 키는 그대로."""
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "localappdata"))
+    path = open_with.prefs_path(platform)
+    assert harmony_apps.read_last_app(platform) is None  # 파일 없음
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "w", encoding="utf-8") as fh:
+        json.dump({open_with.PREF_KEY: ["/A/DJV.app"]}, fh)
+    assert harmony_apps.read_last_app(platform) is None  # 키 없음
+    harmony_apps.save_last_app(APPS[1], platform)
+    assert harmony_apps.read_last_app(platform) == "Harmony 24 Premium"
+    with open(path, encoding="utf-8") as fh:
+        assert json.load(fh) == {open_with.PREF_KEY: ["/A/DJV.app"], harmony_apps.LAST_APP_PREF: "Harmony 24 Premium"}
+    harmony_apps.save_last_app(APPS[2], platform)
+    assert harmony_apps.read_last_app(platform) == "Harmony 27 Premium"
+
+
+@pytest.mark.parametrize("value", [27, None, ["Harmony 24 Premium"], {"label": "Harmony 24 Premium"}])
+def test_last_app_that_is_not_text_is_an_error_not_a_guess(value):
+    """깨진 값(글자가 아님 — null도)은 ValueError — 없는 셈 치지 않음(부른 쪽이 트레이스백을 남기고 가장 높은 버전으로)."""
+    path = open_with.prefs_path("darwin")
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "w", encoding="utf-8") as fh:
+        json.dump({harmony_apps.LAST_APP_PREF: value}, fh)
+    with pytest.raises(ValueError, match=harmony_apps.LAST_APP_PREF):
+        harmony_apps.read_last_app("darwin")
+
+
+def test_broken_prefs_file_is_an_error_and_is_not_overwritten():
+    path = open_with.prefs_path("darwin")
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "w", encoding="utf-8") as fh:
+        fh.write("{not json")
+    with pytest.raises(UserFileError):
+        harmony_apps.read_last_app("darwin")
+    with pytest.raises(UserFileError):
+        harmony_apps.save_last_app(APPS[1], "darwin")
+    with open(path, encoding="utf-8") as fh:
+        assert fh.read() == "{not json"

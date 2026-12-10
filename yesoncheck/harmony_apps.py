@@ -4,6 +4,8 @@
 - Windows: `<Program Files>\\Toon Boom Animation\\Toon Boom Harmony <버전> <판>\\win64\\bin\\Harmony<판>.exe` (dbu는 같은 폴더의 dbu.exe).
 설치 뿌리(`MAC_INSTALL_ROOT`·`WINDOWS_ROOT_ENVS`)는 부를 때마다 모듈 값을 읽음 — 시험이 바꿔 이 기계의 진짜 하모니를 보지 않게.
 뿌리가 없으면 그 뿌리는 0개, 그 밖의 읽기 오류(권한 등)는 그대로 올림. 하모니·dbu는 여기서 실행하지 않음(띄우기는 `open_with.launch`).
+단축키 H(ㅗ)가 쓸 하모니(2026-12-10 — 사용자 결정 '마지막으로 고른 하모니'): 메뉴에서 연 하모니의 label을 이 PC의 prefs.json
+`harmony_last_app`에 기억(`save_last_app`), `key_app`이 기억한 것이 지금 있으면 그것·아니면 가장 높은 버전.
 """
 
 import os
@@ -11,8 +13,9 @@ import re
 import sys
 from dataclasses import dataclass
 
-from yesoncheck import open_with
+from yesoncheck import mac_prefs, open_with
 
+LAST_APP_PREF = "harmony_last_app"  # prefs.json — 메뉴에서 마지막으로 연 하모니의 label (단축키 H가 씀)
 EDITIONS = ("Premium", "Advanced", "Essentials")
 MAC_INSTALL_ROOT = "/Applications"
 WINDOWS_ROOT_ENVS = ("ProgramFiles", "ProgramFiles(x86)")
@@ -105,6 +108,33 @@ def find_harmony_apps(platform=None, roots=None) -> list:
 
 def app_missing(app, platform) -> bool:
     return not (os.path.isdir(app.path) if platform == "darwin" else os.path.isfile(app.path))
+
+
+def key_app(apps, remembered):
+    """단축키 H(ㅗ)가 쓸 하모니: 기억한 label(remembered)의 하모니가 apps에 있으면 그것, 기억이 없거나(None) 그 하모니가 없어졌으면
+    가장 높은 버전(apps의 마지막 — find_harmony_apps의 차례). apps는 비어 있지 않음."""
+    for app in apps:
+        if app.label == remembered:
+            return app
+    return apps[-1]
+
+
+def read_last_app(platform):
+    """이 PC의 prefs.json(open_with와 같은 파일)에 기억한 하모니 label — 키가 없으면 None. 깨진 파일은 UserFileError, 값이 글자가 아니면
+    ValueError (없는 셈 치지 않음 — 부른 쪽이 트레이스백을 남기고 가장 높은 버전으로; 파일은 덮지 않음)."""
+    path = open_with.prefs_path(platform)
+    prefs = mac_prefs.read_prefs(path)
+    if LAST_APP_PREF not in prefs:
+        return None
+    value = prefs[LAST_APP_PREF]
+    if not isinstance(value, str):
+        raise ValueError(f"설정 파일의 {LAST_APP_PREF}가 하모니 이름(글자)이 아닙니다: {path} ({value!r})")
+    return value
+
+
+def save_last_app(app, platform) -> None:
+    """메뉴에서 고른 하모니를 기억 (그 키만 — 잠금 안에서 다시 읽고 고침). 실패는 mac_prefs.update_pref 그대로 (UserFileError·OSError)."""
+    mac_prefs.update_pref(LAST_APP_PREF, app.label, open_with.prefs_path(platform))
 
 
 def scene_command(app, env, job, scene, platform, version=None) -> list:
