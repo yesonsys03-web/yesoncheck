@@ -538,7 +538,7 @@ PAGES = (
                  "`(not found)` — remove it and register it again.",
              )),
              ("h", "Opening the scene in Harmony", "harmony"),
-             ("fig", "harmony_menu", "Right-click a video and open {{harmony.menu}} ▸ → the Harmony ▸ — the first line is the current version, the scene's versions follow", ()),
+             ("fig", "harmony_menu", "Right-click a video in the sidebar and open {{harmony.menu}} ▸ → the Harmony version ▸ — the first line is the current version, the scene's versions follow (`*` marks the current version)", ()),
              ("list", (
                  "{{harmony.menu}} ▸ sits right below {{open_with.menu}} ▸ and has one entry for **each** Harmony version installed on "
                  "this PC. The scene opens ready to edit — if someone else has it open, Harmony tells you. Only one scene can be "
