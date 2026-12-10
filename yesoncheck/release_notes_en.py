@@ -40,7 +40,7 @@ RELEASES = (
                 ("Mac — 4K H.264 memory", (
                     "Clicking **the same file again** in the sidebar takes over the frames already in memory instead of loading them "
                     "again (switching to another file still frees them). Checked on an Intel Mac.",
-                    "**Off by default on Apple Silicon Macs** (Intel Macs keep the 20% default). Dragging is fast enough on Apple Silicon "
+                    "**`Off` by default on Apple Silicon Macs** (Intel Macs keep the 20% default). Dragging is fast enough on Apple Silicon "
                     "without memory (confirmed by a user on an M1 Mac mini). An Apple Silicon Mac where a percentage was chosen in the "
                     "menu in 2.4.0 keeps that value; to turn it off, choose Settings → Playback decoder (Mac) → 4K H.264 memory ▸ `Off` "
                     "yourself.",
