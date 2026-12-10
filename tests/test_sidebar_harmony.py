@@ -80,7 +80,7 @@ def fake_harmony(tmp_path, monkeypatch):
 @pytest.fixture
 def fake_db(tmp_path, monkeypatch):
     """가짜 하모니 데이터베이스: JOB_A/scene-010(shot_a_v01.mov)·JOB_B/scene-020(shot_x.mov)·JOB_A/scene-011(shot_x.mov), 씬마다 stage/.
-    Mac은 MAC_DB_ROOT가 이 폴더, Windows는 db_root의 드라이브 뿌리(%SystemDrive%\\ 자리)를 이 폴더의 부모로."""
+    Mac은 MAC_DB_ROOT가 이 폴더(실행 OS와 상관없이 — to_native도 이 뿌리는 그대로), Windows는 db_root의 드라이브 뿌리(%SystemDrive%\\ 자리)를 이 폴더의 부모로."""
     db = tmp_path / "drive" / harmony_scene.DB_FOLDER_NAME
     for job, scene, render in (("JOB_A", "010", "shot_a_v01.mov"), ("JOB_B", "020", "shot_x.mov"), ("JOB_A", "011", "shot_x.mov")):
         scene_dir = db / "jobs" / job / f"scene-{scene}"
@@ -88,6 +88,10 @@ def fake_db(tmp_path, monkeypatch):
         (scene_dir / "frames" / render).write_bytes(b"")
         (scene_dir / "stage").mkdir()
     monkeypatch.setattr(harmony_scene, "MAC_DB_ROOT", str(db))
+    # paths.to_native는 실행 중인 OS(IS_WINDOWS)를 봐서 Windows에서는 Mac 경로를 못 풂 — Mac 흉내가 실행 OS에 기대지 않게 이 뿌리만 그대로 돌려줌
+    real_to_native = harmony_scene.paths.to_native
+    monkeypatch.setattr(harmony_scene.paths, "to_native",
+                        lambda path, *a, **k: path if path == str(db) else real_to_native(path, *a, **k))
     monkeypatch.setattr(harmony_scene, "db_root", functools.partial(harmony_scene.db_root, drive_root=str(db.parent)))
     return db
 
