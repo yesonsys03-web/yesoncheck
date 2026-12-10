@@ -7,6 +7,49 @@ entry for entry (no Qt). The deploy notes (GitHub Release, update banner) still 
 from yesoncheck.release_notes import Release
 
 RELEASES = (
+    Release("2.5.0", "2026-12-10",
+            "Open a Toon Boom Harmony scene straight from the right-click menu of the sidebar and of the video area (pick a scene "
+            "version, or press H). On a Mac, opening the same 4K H.264 file again reuses the frames already in memory, and 4K H.264 "
+            "memory is off by default on Apple Silicon Macs.",
+            (
+                ("Open scene in Harmony (new — Mac and Windows)", (
+                    "Right-click a video or sequence in the sidebar (Mov, Seq, All): `Open scene in Harmony ▸` sits right below `Open "
+                    "with another app`, with one item for each Harmony version installed on this PC. The video area's right-click menu "
+                    "has the same item at the top (for the A file shown in the video area).",
+                    "Inside a Harmony version ▸ it looks like Harmony's own open dialog: first `Current Version`, then that scene's "
+                    "versions (`<number> <name>`, highest first, `*` on the current one). It opens the version you click, editable (if "
+                    "someone else has the scene open, Harmony tells you).",
+                    "Shortcut **H** (ㅗ on a Korean keyboard): opens at `Current Version` — the selected item in a sidebar list, or the "
+                    "video shown when pressed in the video area. It uses the Harmony you last opened from the menu (the highest version "
+                    "at first), marked `(H)` at the end of that line in the menu.",
+                    "A video from the show list (inside `…/<job>/scene-<scene>/frames/`) knows its scene from its path right away. Videos "
+                    "added with `Open folder` or by dragging are matched by file name: after the list appears, the Harmony database is "
+                    "scanned in the background (with a single thread while playing or dragging — meanwhile the menu shows `finding the "
+                    "scene…`). If the name is in several scenes, you choose after clicking. Videos opened from the Finder or Explorer are "
+                    "not looked up by name (open their folder with `Open folder` to look them up).",
+                    "Without Harmony, the menu shows a disabled `Harmony is not installed` (the places looked in are in the tooltip). A "
+                    "Harmony that is not connected to the database (offline) cannot open database scenes — Harmony itself says so.",
+                    "**Mac**: the first time, macOS asks to allow 'Local Network' access — **it opens only after you allow it** (the "
+                    "first try may fail; if you did not allow it, turn on YesonCheck (listed as YesonCheck_Autocut_…) in System Settings "
+                    "→ Privacy & Security → Local Network). It may ask again after an update (not checked).",
+                    "Checked on: one Intel Mac and one Windows PC with Harmony 24 Premium — opening, choosing a version, H and the video "
+                    "area menu. On the development Mac, opening and playing a 4K video while the search ran was as fast as without it "
+                    "(3 runs each, alternating, app run from source). **Not checked**: Apple Silicon Macs, macOS 12–14, where Harmony 25 "
+                    "and later install on Windows.",
+                )),
+                ("Mac — 4K H.264 memory", (
+                    "Clicking **the same file again** in the sidebar takes over the frames already in memory instead of loading them "
+                    "again (switching to another file still frees them). Checked on an Intel Mac.",
+                    "**`Off` by default on Apple Silicon Macs** (Intel Macs keep the 20% default). Dragging is fast enough on Apple Silicon "
+                    "without memory (confirmed by a user on an M1 Mac mini). An Apple Silicon Mac where a percentage was chosen in the "
+                    "menu in 2.4.0 keeps that value; to turn it off, choose Settings → Playback decoder (Mac) → 4K H.264 memory ▸ `Off` "
+                    "yourself.",
+                    "Not checked: the menu on a real Apple Silicon Mac at first launch, macOS 12–14, the take-over in a built app.",
+                )),
+                ("Windows", (
+                    "Nothing else has changed besides Open scene in Harmony.",
+                )),
+            )),
     Release("2.4.0", "2026-12-08",
             "On a Mac, 4K H.264 videos are now loaded into memory while idle, so dragging the slider backward or rewinding is fast "
             "too, and the part in memory shows as a green line above the slider. The Mac option for choosing the playback decoder is "

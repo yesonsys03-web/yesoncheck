@@ -97,10 +97,13 @@ def test_newest_release_is_the_ui_redesign():
     from yesoncheck import release_notes_en
 
     for notes in (release_notes, release_notes_en):
-        assert [(r.version, r.date) for r in notes.RELEASES[:10]] == [
+        assert [(r.version, r.date) for r in notes.RELEASES[:11]] == [
+            ("2.5.0", "2026-12-10"),
             ("2.4.0", "2026-12-08"), ("2.3.0", "2026-12-05"), ("2.2.1", "2026-12-02"), ("2.2.0", "2026-11-30"),
             ("2.1.3", "2026-11-25"), ("2.1.2", "2026-11-24"), ("2.1.1", "2026-11-23"), ("2.1.0", "2026-11-20"),
             ("2.0.1", "2026-11-18"), ("2.0.0", "2026-11-17")], notes.__name__
+    text = release_notes.notes_text("2.5.0")  # 2.5.0 — 하모니로 씬 열기·씬 버전·H, 같은 파일 다시 열기·Apple Silicon 기본 끔 (사용자 지시 2026-12-10 '배포까지 진행해')
+    assert "하모니로 씬 열기" in text and "Current Version" in text and "로컬 네트워크" in text and "Apple Silicon" in text
     text = release_notes.notes_text("2.0.0")
     assert "화면 언어" in text and "재생 줄" in text
     text = release_notes.notes_text("2.0.1")  # 2.0.1 — 사이드바 키·와이프를 끄면 B를 닫음·매뉴얼 설치 쪽 (사용자 지시 2026-11-18)
@@ -146,8 +149,13 @@ def test_newest_release_is_the_ui_redesign():
     assert "재생 디코더 (Mac) → 4K H.264 메모리" in text and "초록 줄" in text and "YESONCHECK_MAC_H264_CACHE" in text
     assert "YESONCHECK_MAC_NATIVE=off" in text and "macOS 12~14" in text and "HDR 모드" in text
     assert "확인하지 못했습니다" in text and "Windows는 바뀐 것이 없습니다" in text
-    newest = release_notes_en.RELEASES[0]
+    newest = next(r for r in release_notes_en.RELEASES if r.version == "2.4.0")
     english = newest.summary + " ".join(item for _title, items in newest.groups for item in items)
     assert newest.version == "2.4.0" and "Playback decoder (Mac) → 4K H.264 memory" in english and "green line" in english
     assert "YESONCHECK_MAC_NATIVE=off" in english and "macOS 12–14" in english and "HDR mode" in english
     assert "were not checked" in english and "Nothing has changed on Windows" in english
+    # 2.5.0 영어 — 맨 위 항목
+    newest = release_notes_en.RELEASES[0]
+    english = newest.summary + " ".join(item for _title, items in newest.groups for item in items)
+    assert newest.version == "2.5.0" and "Open scene in Harmony" in english and "Current Version" in english
+    assert "Apple Silicon" in english
