@@ -170,15 +170,16 @@ def open_with_app(app, files, platform=None, popen=subprocess.Popen, dll_directo
         _launch_windows(commands, files, popen, dll_directory)
 
 
-def launch(args, platform=None, popen=subprocess.Popen, dll_directory=None) -> None:
+def launch(args, platform=None, popen=subprocess.Popen, dll_directory=None, no_console=False) -> None:
     """명령 하나를 띄움(하모니 씬 열기 등). Mac은 `open`이 끝나기를 기다림(RuntimeError), Windows는 기다리지 않고 앱 폴더에서(cwd) —
-    빌드 앱이면 위 '띄우기'의 환경 정리·DLL 검색 경로 풀기/되돌리기를 그대로 씀."""
+    빌드 앱이면 위 '띄우기'의 환경 정리·DLL 검색 경로 풀기/되돌리기를 그대로 씀.
+    no_console=True면 Windows에서 콘솔 창 없이(하모니 — 콘솔 하위 시스템 exe가 이 앱에서 새 콘솔을 만들지 않게; 등록한 앱은 기본 False 그대로)."""
     platform = platform or sys.platform
     _check_platform(platform)
     if platform == "darwin":
         _run_mac_open(args, popen)
     else:
-        _launch_windows([args], [args[-1]], popen, dll_directory)
+        _launch_windows([args], [args[-1]], popen, dll_directory, no_console)
 
 
 def run_captured(args, timeout_s, platform=None, popen=subprocess.Popen, dll_directory=None) -> subprocess.CompletedProcess:
@@ -272,11 +273,13 @@ class DllDirectoryRestoreError(OSError):
     못 찾을 수 있어 알림 (메뉴는 '열었지만 …, 앱을 다시 켜세요')."""
 
 
-def _launch_windows(commands, files, popen, dll_directory) -> None:
+def _launch_windows(commands, files, popen, dll_directory, no_console=False) -> None:
     """파일마다의 명령을 차례로 띄움 — 빌드 앱이면 DLL 검색 경로를 한 번 풀고 다 띄운 뒤 한 번 되돌림 (모듈 설명)."""
     meipass = getattr(sys, "_MEIPASS", None) if getattr(sys, "frozen", False) else None
     kwargs = dict(stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                   cwd=ntpath.dirname(commands[0][0]))  # 앱 폴더에서 — 자기 폴더 기준으로 파일을 찾는 앱
+    if no_console:
+        kwargs.update(external_tools.subprocess_kwargs())
     if meipass is None:  # 소스 실행: 바꾼 것이 없음
         _launch_each(commands, files, lambda args: popen(args, **kwargs))
         return

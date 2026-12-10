@@ -13,7 +13,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from yesoncheck import open_with
+from yesoncheck import external_tools, open_with
 from yesoncheck.user_files import UserFileError
 
 
@@ -439,6 +439,25 @@ def test_launch_on_windows_built_app_cleans_environment_and_restores_dll_directo
     assert call.kwargs["env"]["PYINSTALLER_RESET_ENVIRONMENT"] == "1"
     assert call.kwargs["cwd"] == r"C:\Harmony\bin"
     assert dll.calls == [None, meipass]
+
+
+def test_launch_no_console_passes_create_no_window_on_windows_only_when_asked(monkeypatch):
+    monkeypatch.setattr(external_tools, "IS_WINDOWS", True)
+    monkeypatch.setattr(subprocess, "CREATE_NO_WINDOW", 0x08000000, raising=False)
+    args = [r"C:\Harmony\bin\HarmonyPremium.exe", "-env", "E", "-job", "J", "-scene", "S"]
+    popen = FakePopen()
+    open_with.launch(args, platform="win32", popen=popen, no_console=True)
+    assert popen.calls[0].kwargs["creationflags"] == 0x08000000
+    assert popen.calls[0].kwargs["cwd"] == r"C:\Harmony\bin"
+    plain = FakePopen()
+    open_with.launch(args, platform="win32", popen=plain)
+    assert "creationflags" not in plain.calls[0].kwargs
+    registered = FakePopen()
+    open_with.open_with_app(r"C:\Djv\djv.exe", [r"C:\a.mov"], platform="win32", popen=registered)
+    assert "creationflags" not in registered.calls[0].kwargs
+    mac = FakePopen()
+    open_with.launch(["/usr/bin/open", "-n", "-a", "/A.app"], platform="darwin", popen=mac, no_console=True)
+    assert "creationflags" not in mac.calls[0].kwargs
 
 
 def test_launch_other_platform_is_refused():

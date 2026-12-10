@@ -152,4 +152,4 @@ def scene_command(app, env, job, scene, platform, version=None) -> list:
 def launch_scene(app, env, job, scene, platform=None, popen=None, dll_directory=None, version=None) -> None:
     platform = platform or sys.platform
     kwargs = {} if popen is None else {"popen": popen}
-    open_with.launch(scene_command(app, env, job, scene, platform, version), platform, dll_directory=dll_directory, **kwargs)
+    open_with.launch(scene_command(app, env, job, scene, platform, version), platform, dll_directory=dll_directory, no_console=True, **kwargs)

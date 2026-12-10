@@ -127,6 +127,13 @@ def test_launch_scene_goes_through_open_with_launch(monkeypatch):
     assert marker in args or marker in kwargs.values()
 
 
+def test_launch_scene_asks_for_no_console(monkeypatch):
+    seen = []
+    monkeypatch.setattr(open_with, "launch", lambda *args, **kwargs: seen.append(kwargs))
+    harmony_apps.launch_scene(app_of(r"C:\H\HarmonyPremium.exe"), "E", "J", "S", platform="win32")
+    assert seen[0]["no_console"] is True
+
+
 def test_app_missing(tmp_path):
     folder = tmp_path / "H.app"
     folder.mkdir()

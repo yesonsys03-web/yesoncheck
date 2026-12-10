@@ -791,7 +791,7 @@ def test_open_hands_the_scene_command_to_open_with(new_player, dialogs, work_are
     menus.pick = (HARMONY, "Harmony 27 Premium", CURRENT)
     harmony_menu(player, player.sidebar, item_named(player.sidebar, "a.mov"), menus, monkeypatch)
     app = harmony_apps.find_harmony_apps(sys.platform)[1]
-    assert calls == [(harmony_apps.scene_command(app, "ENV_X", "job_01", "001", sys.platform), sys.platform, {"dll_directory": None})]
+    assert calls == [(harmony_apps.scene_command(app, "ENV_X", "job_01", "001", sys.platform), sys.platform, {"dll_directory": None, "no_console": True})]
     assert dialogs.errors() == []
 
 
