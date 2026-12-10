@@ -902,6 +902,21 @@ def test_dbu_failure_logs_the_full_output_while_the_window_shows_the_first_lines
     assert all(f"JOB_{i},ENV_X" in err for i in range(152)) and "err text" in err
 
 
+def test_job_missing_from_table_logs_the_full_table_output_while_the_window_shows_20_lines(
+        new_player, dialogs, work_area, fake_harmony, fake_db, job_tables, launches, menus, monkeypatch, capsys):  # noqa: F811
+    add_job_list_scene(fake_db)
+    job_tables.tables = [{f"JOB_{i}": "ENV_X" for i in range(152)}]
+    player = job_list_player(new_player, work_area)
+    menus.pick = (HARMONY, "Harmony 24 Premium", CURRENT)
+    capsys.readouterr()
+    harmony_menu(player, player.sidebar, item_named(player.sidebar, "a.mov"), menus, monkeypatch)
+    text = dialogs.criticals[0]
+    assert "데이터베이스 job 표에 job_01이(가) 없습니다" in text and "… 외 132줄" in text and "JOB_20,ENV_X" not in text
+    err = capsys.readouterr().err
+    assert all(f"JOB_{i},ENV_X" in err for i in range(152))
+    assert err.count("JOB_100,ENV_X") == 1  # 전체 출력은 한 번 (트레이스백의 예외 글에는 앞 줄만)
+
+
 def test_other_failures_get_no_local_network_hint_on_mac(new_player, dialogs, work_area, fake_harmony, fake_db, job_tables,  # noqa: F811
                                                          launches, menus, monkeypatch):
     job_tables.tables = [{"job_01": "ENV_X"}]  # job은 있으나 씬 폴더가 없음 (fake_db에 job_01 씬을 만들지 않음)
@@ -1101,6 +1116,21 @@ def test_versions_read_failure_is_a_disabled_line_with_the_reason(new_player, di
     err = capsys.readouterr().err
     assert "[하모니] 씬 버전을 읽지 못함 — job_01 / 001" in err and "Traceback" in err
     assert len(versions_dbu.calls) == {"no_db": 0, "scene_missing": 2}.get(kind, 1)
+
+
+def test_versions_read_failure_logs_the_full_dbu_output_while_the_tooltip_stays_one_line(
+        new_player, dialogs, work_area, fake_harmony, fake_db, versions_dbu, held, monkeypatch, capsys):  # noqa: F811
+    player = job_list_player(new_player, work_area)
+    versions_dbu.current = "".join(f"shot_{i},3\n" for i in range(152))  # 001 이 없는 씬 표
+    _menu, harmony = open_harmony(player, item_named(player.sidebar, "a.mov"), held, monkeypatch, show=False)
+    capsys.readouterr()
+    harmony.aboutToShow.emit()
+    versions_dbu.gate.set()
+    versions_settled(player)
+    for _label, _on, _tip, rows in menu_tree(harmony):
+        assert len(rows[1][2].splitlines()[0]) < 200 and "shot_100" not in rows[1][2]
+    err = capsys.readouterr().err
+    assert all(f"shot_{i},3" in err for i in range(152)) and err.count("shot_100,3") == 1
 
 
 class UnprintableError(RuntimeError):

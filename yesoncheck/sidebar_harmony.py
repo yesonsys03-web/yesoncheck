@@ -99,6 +99,15 @@ class _VersionView:
         self.dropped = False  # 메뉴가 닫혔거나 창이 닫힘 — 결과를 놓지 않음 (기록은 읽기마다 한 줄)
 
 
+def _full_output_text(exc):
+    """기록에 남길 dbu 출력 전체(오류 글에는 앞 줄만 들어감) — DbuError는 stdout·stderr, 출력을 들고 온 HarmonySceneError는 그 출력, 그 밖은 ""."""
+    if isinstance(exc, harmony_scene.DbuError):
+        return f"dbu 출력 전체 — 종료 코드 {exc.returncode}\nstdout:\n{exc.stdout}\nstderr:\n{exc.stderr}"
+    if isinstance(exc, harmony_scene.HarmonySceneError) and exc.full_output:
+        return f"dbu 출력 전체:\n{exc.full_output}"
+    return ""
+
+
 class _VersionRead:
     """dbu 읽기 하나 — 뒤 스레드는 result·error·exc·done만 씀(Qt 객체를 건드리지 않음), views(기다리는 메뉴들)는 GUI 스레드만."""
 
@@ -482,7 +491,9 @@ class SidebarHarmonyMixin:
         for read in [read for read in self._harmony_version_reads if read.done.is_set()]:
             self._harmony_version_reads.remove(read)
             if read.result is None:
-                print(f"{LOG_PREFIX} 씬 버전을 읽지 못함 — {read.ref}\n{read.error}", file=sys.stderr, flush=True)
+                full = _full_output_text(read.exc) if read.exc is not None else ""
+                print(f"{LOG_PREFIX} 씬 버전을 읽지 못함 — {read.ref}\n{read.error}" + (f"\n{full}" if full else ""),
+                      file=sys.stderr, flush=True)
             else:
                 versions = read.result
                 print(f"{LOG_PREFIX} 씬 버전 읽음: {len(versions.versions)}개(현재 {versions.current}) {versions.seconds:.2f}초 — "
@@ -562,15 +573,15 @@ class SidebarHarmonyMixin:
             error_window.show_unexpected(LOG_PREFIX, f"{done} — {DLL_RESTART_HINT}")
             return
         except harmony_scene.DbuError as exc:
-            # 창에는 출력의 앞 줄만 들어가므로(예외 글) 전체 stdout·stderr는 기록에 한 번
-            print(f"{LOG_PREFIX} dbu 출력 전체 — 종료 코드 {exc.returncode}\nstdout:\n{exc.stdout}\nstderr:\n{exc.stderr}",
-                  file=sys.stderr, flush=True)
+            print(f"{LOG_PREFIX} {_full_output_text(exc)}", file=sys.stderr, flush=True)  # 창 글에는 앞 줄만 — 전체는 기록에 한 번
             context = f"{app.label}(으)로 씬을 열지 못했습니다 — {name}"
             if platform == "darwin" and exc.returncode is not None:
                 context = f"{LOCAL_NETWORK_HINT}\n\n{context}"
             error_window.show_unexpected(LOG_PREFIX, context)
             return
-        except FAILURES:
+        except FAILURES as exc:
+            if _full_output_text(exc):
+                print(f"{LOG_PREFIX} {_full_output_text(exc)}", file=sys.stderr, flush=True)
             error_window.show_unexpected(LOG_PREFIX, f"{app.label}(으)로 씬을 열지 못했습니다 — {name}")
             return
         chosen_version = "" if version is None else f" · 버전 {version}"

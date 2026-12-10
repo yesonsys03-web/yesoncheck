@@ -43,7 +43,9 @@ class SceneRef:
 
 
 class HarmonySceneError(RuntimeError):
-    pass
+    def __init__(self, message, full_output=""):
+        super().__init__(message)
+        self.full_output = full_output  # 글에는 앞 줄만 넣은 dbu 출력의 전체 (기록용 — 없으면 "")
 
 
 class HarmonyDbMissing(HarmonySceneError):
@@ -240,7 +242,7 @@ def parse_current_version(stdout: str, scene: str, command=()) -> int:
             except ValueError as e:
                 raise ValueError(f"현재 버전 번호를 해석하지 못했습니다: {line!r}") from e
     raise HarmonySceneError(f"데이터베이스 씬 표에 {scene}이(가) 없습니다\n명령: {' '.join(command)}\n"
-                            f"출력(앞 {OUTPUT_LINES_SHOWN}줄):\n{shown_output(stdout)}")
+                            f"출력(앞 {OUTPUT_LINES_SHOWN}줄):\n{shown_output(stdout)}", full_output=stdout)
 
 
 def read_scene_versions(dbu: str, root: str, ref: SceneRef, runner=None, clock=time.monotonic) -> SceneVersions:
@@ -303,11 +305,11 @@ def prepare_open(ref: SceneRef, table: JobTable, root: str, stat=os.stat) -> str
     shown = shown_output(table.output)
     if ref.job not in table.envs:
         raise HarmonySceneError(f"데이터베이스 job 표에 {ref.job}이(가) 없습니다\n명령: {' '.join(table.command)}\n"
-                                f"출력(앞 {OUTPUT_LINES_SHOWN}줄):\n{shown}")
+                                f"출력(앞 {OUTPUT_LINES_SHOWN}줄):\n{shown}", full_output=table.output)
     env = table.envs[ref.job]
     if not env:
         raise HarmonySceneError(f"데이터베이스 job 표에서 {ref.job}의 환경이 비어 있습니다\n명령: {' '.join(table.command)}\n"
-                                f"출력(앞 {OUTPUT_LINES_SHOWN}줄):\n{shown}")
+                                f"출력(앞 {OUTPUT_LINES_SHOWN}줄):\n{shown}", full_output=table.output)
     stage = stage_path(root, ref)
     try:
         stat(stage)
