@@ -16,7 +16,16 @@
   (PyQt5 런타임 훅의 QT_PLUGIN_PATH·QML2_IMPORT_PATH, TCL_LIBRARY 등)를 빼고, PYINSTALLER_RESET_ENVIRONMENT=1(띄우는 앱이 PyInstaller
   앱일 때 — new_window와 같은 이유), 부트로더가 정한 DLL 검색 경로(SetDllDirectoryW — 자식이 물려받음)를 띄우는 동안만 풀었다 띄우기 전
   값으로 되돌림(뒤늦게 불러오는 이 앱의 DLL을 위해 — 띄우다 실패해도). 풀지 못하면 띄우지 않고 OSError, 띄운 뒤 되돌리지 못하면
-  DllDirectoryRestoreError(열기는 됐음). 푼 동안 다른 스레드가 이 앱의 DLL을 이름으로 불러오면 못 찾을 수 있음(아주 짧음 — 알고 둠).
+  DllDirectoryRestoreError(열기는 됐음). **겹친 실행**(2026-12-10 — 하모니 씬 버전 읽기가 dbu를 뒤 스레드에서 돌려 GUI 스레드의 job 표
+  dbu·띄우기와 겹칠 수 있음): DLL 검색 경로는 프로세스에 하나라 모듈 잠금 `_DLL_LOCK` + 쓰는 수 `_dll_users`로 — 처음 들어온 것만 앞 값을
+  읽어 두고 풀고, 마지막으로 나가는 것만 그 값으로 되돌림(잠금 없이는 두 번째가 풀린 None을 앞 값으로 읽어 끝에 None으로 남기거나, 먼저
+  나간 쪽이 되돌린 뒤 띄운 자식이 이 앱의 경로를 물려받았음). 잠금은 읽기·풀기·되돌리기 동안만. **풀린 시간은 자식을 띄우는 동안뿐**:
+  `run_captured`도 띄운 직후 되돌리고 dbu가 끝나기(30초까지)는 그 밖에서 기다림(끝 검토 2 — 전에는 dbu가 끝날 때까지 풀린 채; 자식은
+  띄울 때 CreateProcess가 그때의 경로를 물려줌). 그래서 겹친 띄우기가 모두 돌아올 때까지만 풀린 채이고, 그 짧은 동안 다른 스레드가 이 앱의
+  DLL을 이름으로 불러오면 못 찾을 수 있음(알고 둠).
+- `launch(args)`·`run_captured(args, timeout_s)`: 하모니 씬 열기(`harmony_apps`)가 쓰는 공개 함수 — 명령 하나를 위 규칙 그대로 띄우기 / 끝나기를 기다려
+  출력 받기(dbu). 빌드 앱의 환경 정리·DLL 경로 풀기/되돌리기도 같음. `run_captured`는 **Mac 빌드 앱에서도** 환경을 정리함(dbu는 `open`이 아니라
+  이 앱이 바로 띄우는 자식이라 이 앱의 환경을 물려받음 — QtCore 6을 링크하는 dbu에 번들의 Qt5 플러그인 경로가 가지 않게; Mac 규칙: 구분자 `:`).
 - QuickTime Player는 Mac에만 (Windows판은 Apple이 2016년에 지원을 끝냄 — 메뉴에 없음).
 
 등록한 앱 목록: 이 PC의 prefs.json `open_with_apps`(앱 경로 목록, 등록한 차례) — Mac ~/Library/Application Support/YesonCheck/prefs.json
@@ -27,8 +36,10 @@
 
 import ntpath
 import os
+import posixpath
 import subprocess
 import sys
+import threading
 
 from yesoncheck import external_tools, mac_prefs, paths
 from yesoncheck.update_install import PYINSTALLER_RESET_ENV
@@ -159,6 +170,75 @@ def open_with_app(app, files, platform=None, popen=subprocess.Popen, dll_directo
         _launch_windows(commands, files, popen, dll_directory)
 
 
+def launch(args, platform=None, popen=subprocess.Popen, dll_directory=None, no_console=False) -> None:
+    """명령 하나를 띄움(하모니 씬 열기 등). Mac은 `open`이 끝나기를 기다림(RuntimeError), Windows는 기다리지 않고 앱 폴더에서(cwd) —
+    빌드 앱이면 위 '띄우기'의 환경 정리·DLL 검색 경로 풀기/되돌리기를 그대로 씀.
+    no_console=True면 Windows에서 콘솔 창 없이(하모니 — 콘솔 하위 시스템 exe가 이 앱에서 새 콘솔을 만들지 않게; 등록한 앱은 기본 False 그대로)."""
+    platform = platform or sys.platform
+    _check_platform(platform)
+    if platform == "darwin":
+        _run_mac_open(args, popen)
+    else:
+        _launch_windows([args], [args[-1]], popen, dll_directory, no_console)
+
+
+def run_captured(args, timeout_s, platform=None, popen=subprocess.Popen, dll_directory=None) -> subprocess.CompletedProcess:
+    """명령을 끝나기를 기다려 stdout·stderr를 글로 받음(예: dbu). 빌드 앱이면 `launch`의 Windows 길과 같은 환경 정리 — Mac에서도(모듈 설명).
+    Windows는 콘솔 창 없음·앱 폴더 cwd, 빌드 앱이면 DLL 검색 경로를 **띄우는 동안만** 풀었다 띄운 직후 되돌리고 기다리기는 그 밖에서
+    (자식은 띄울 때 경로를 물려받음 — dbu가 서버에 닿지 않아 30초를 기다려도 이 앱의 경로는 풀려 있지 않음; 띄우기·기다리기가 실패하면
+    그 예외가 먼저(되돌리기 실패는 기록에), 실행이 끝났는데 되돌리지 못했으면 DllDirectoryRestoreError). 시간 초과면 자식을 끝내고 거둔 뒤
+    subprocess.run과 같은 TimeoutExpired(명령, 한도). TimeoutExpired·OSError는 그대로 올림."""
+    platform = platform or sys.platform
+    _check_platform(platform)
+    kwargs = dict(stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, encoding="utf-8", errors="replace")
+    meipass = getattr(sys, "_MEIPASS", None) if getattr(sys, "frozen", False) else None
+    if platform == "darwin":
+        proc = popen(args, **kwargs) if meipass is None else popen(args, env=_clean_env(meipass, platform), **kwargs)
+        return _wait_captured(proc, args, timeout_s)
+    kwargs.update(external_tools.subprocess_kwargs(), cwd=ntpath.dirname(args[0]))
+    if meipass is None:
+        return _wait_captured(popen(args, **kwargs), args, timeout_s)
+    env = _clean_env(meipass)  # 풀기 전에 (_launch_windows와 같음)
+    dll = dll_directory or _WindowsDllDirectory()
+    before = _dll_unset(dll)  # 실패하면 OSError — 띄우지 않음
+    started = False
+    restore_error = None
+    try:
+        proc = popen(args, env=env, **kwargs)
+        started = True
+    finally:
+        try:
+            _dll_restore(dll)  # 띄운 직후 — 기다리는 동안은 풀지 않음
+        except OSError as exc:
+            if not started:  # 띄우기 실패(FileNotFoundError 등)가 그대로 올라가게 — 되돌리기 실패는 기록에 남김
+                _print_restore_failure(before, exc)
+            restore_error = exc
+    try:
+        done = _wait_captured(proc, args, timeout_s)
+    except BaseException:
+        if restore_error is not None:  # 원래 예외(TimeoutExpired 등)가 그대로 올라가게
+            _print_restore_failure(before, restore_error)
+        raise
+    if restore_error is not None:
+        raise DllDirectoryRestoreError(f"실행은 했지만 DLL 검색 경로를 되돌리지 못했습니다 ({before}): {restore_error}") from restore_error
+    return done
+
+
+def _wait_captured(proc, args, timeout_s) -> subprocess.CompletedProcess:
+    """띄운 자식이 끝나기를 기다려 출력을 받음 (subprocess.run과 같은 꼴) — 시간 초과면 끝내고(kill) 남은 출력과 함께 거둔 뒤 TimeoutExpired."""
+    try:
+        stdout, stderr = proc.communicate(timeout=timeout_s)
+    except subprocess.TimeoutExpired as exc:
+        proc.kill()
+        exc.stdout, exc.stderr = proc.communicate()
+        raise
+    return subprocess.CompletedProcess(args, proc.returncode, stdout, stderr)
+
+
+def _print_restore_failure(before, exc) -> None:
+    print(f"[다른 앱으로 열기] 실행이 실패한 데다 DLL 검색 경로도 되돌리지 못했습니다 ({before}): {exc}", file=sys.stderr)
+
+
 def _launch_each(commands, files, launch) -> None:
     """commands를 차례로 띄움 — 실패하면 거기서 멈춤. 앞에서 띄운 것이 있으면 몇 개를 열었는지 담은 RuntimeError(원인은 __cause__)."""
     for index, args in enumerate(commands):
@@ -193,46 +273,81 @@ class DllDirectoryRestoreError(OSError):
     못 찾을 수 있어 알림 (메뉴는 '열었지만 …, 앱을 다시 켜세요')."""
 
 
-def _launch_windows(commands, files, popen, dll_directory) -> None:
+def _launch_windows(commands, files, popen, dll_directory, no_console=False) -> None:
     """파일마다의 명령을 차례로 띄움 — 빌드 앱이면 DLL 검색 경로를 한 번 풀고 다 띄운 뒤 한 번 되돌림 (모듈 설명)."""
     meipass = getattr(sys, "_MEIPASS", None) if getattr(sys, "frozen", False) else None
     kwargs = dict(stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                   cwd=ntpath.dirname(commands[0][0]))  # 앱 폴더에서 — 자기 폴더 기준으로 파일을 찾는 앱
+    if no_console:
+        kwargs.update(external_tools.subprocess_kwargs())
     if meipass is None:  # 소스 실행: 바꾼 것이 없음
         _launch_each(commands, files, lambda args: popen(args, **kwargs))
         return
+    env = _clean_env(meipass)  # 풀기 전에 — 여기서 난 예외가 풀린 경로·쓰는 수를 남기지 않게
     dll = dll_directory or _WindowsDllDirectory()
-    before = dll.get()
-    dll.set(None)  # 실패하면 OSError — 정리하지 못한 채 띄우지 않음
+    before = _dll_unset(dll)  # 실패하면 OSError — 정리하지 못한 채 띄우지 않음
     launched = False
-    env = _clean_env(meipass)
     try:
         _launch_each(commands, files, lambda args: popen(args, env=env, **kwargs))
         launched = True
     finally:
         try:
-            dll.set(before)
+            _dll_restore(dll)
         except OSError as exc:
             if not launched:
                 raise  # 띄우기 실패가 __context__로 남음
             raise DllDirectoryRestoreError(f"앱은 띄웠지만 DLL 검색 경로를 되돌리지 못했습니다 ({before}): {exc}") from exc
 
 
-def _clean_env(meipass) -> dict:
+_DLL_LOCK = threading.Lock()  # DLL 검색 경로(프로세스에 하나)를 풀고 되돌리는 차례 — 읽기·풀기·되돌리기 동안만 쥠 (모듈 설명 '겹친 실행')
+_dll_users = 0  # 지금 풀린 경로로 자식을 띄우는 중인 실행·띄우기 수
+_dll_saved = None  # 처음 들어온 것이 읽어 둔 앞 값 — 마지막으로 나가는 것이 되돌림
+
+
+def _dll_unset(dll):
+    """풀린 DLL 검색 경로로 자식을 띄우기 시작 — 처음 들어온 것만 지금 값을 읽어 두고 풂(실패하면 OSError, 쓰는 수에 넣지 않음).
+    돌려줌: 되돌릴 앞 값 (늦게 들어온 것도 처음 것이 읽어 둔 값 — 풀린 None이 아님). 어느 dll 객체든 같은 프로세스 상태를 다룸."""
+    global _dll_users, _dll_saved
+    with _DLL_LOCK:
+        if _dll_users == 0:
+            saved = dll.get()
+            dll.set(None)
+            _dll_saved = saved
+        _dll_users += 1
+        return _dll_saved
+
+
+def _dll_restore(dll) -> None:
+    """다 썼음 — 마지막으로 나가는 것만 읽어 둔 값으로 되돌림(다른 실행이 아직 쓰는 중이면 그쪽이 나갈 때). 되돌리기 실패는 OSError 그대로
+    (쓰는 수는 0으로 — 다음 실행이 다시 읽고 풂)."""
+    global _dll_users, _dll_saved
+    with _DLL_LOCK:
+        _dll_users -= 1
+        if _dll_users:
+            return
+        saved, _dll_saved = _dll_saved, None
+        dll.set(saved)
+
+
+def _clean_env(meipass, platform="win32") -> dict:
     """이 앱의 환경에서 PyInstaller·번들 라이브러리가 넣은 것을 뺀 사본 (모듈 설명) — 이 앱의 환경은 그대로.
-    PATH는 앱 폴더(_MEIPASS)와 그 아래 폴더(paddle이 불러올 때 넣는 paddle\\base 등)만 빼고, 다른 변수는 값(;로 나눈 어느 조각이든)이
-    앱 폴더 아래를 가리키면 통째로 뺌(런타임 훅의 QT_PLUGIN_PATH·TCL_LIBRARY 등). Windows 규칙(구분자 ;, 대소문자 무시, .. 풀기)."""
-    bundle = _windows_dir_key(meipass)
+    PATH는 앱 폴더(_MEIPASS)와 그 아래 폴더(paddle이 불러올 때 넣는 paddle\\base 등)만 빼고, 다른 변수는 값(구분자로 나눈 어느 조각이든)이
+    앱 폴더 아래를 가리키면 통째로 뺌(런타임 훅의 QT_PLUGIN_PATH·TCL_LIBRARY 등). 그 플랫폼의 규칙: Windows는 구분자 ;·대소문자 무시·
+    .. 풀기, Mac(run_captured만)은 구분자 :·.. 풀기."""
+    windows = platform != "darwin"
+    separator = ";" if windows else ":"
+    dir_key = _windows_dir_key if windows else posixpath.normpath
+    bundle = dir_key(meipass)
 
     def in_bundle(entry):
-        key = _windows_dir_key(entry)
-        return key == bundle or key.startswith(bundle + "\\")
+        key = dir_key(entry)
+        return key == bundle or key.startswith(bundle + ("\\" if windows else "/"))
 
     env = {}
     for key, value in os.environ.items():
         if key.upper() == "PATH":
-            env[key] = ";".join(entry for entry in value.split(";") if entry and not in_bundle(entry))
-        elif key not in PYINSTALLER_ENV_KEYS and not any(part and in_bundle(part) for part in value.split(";")):
+            env[key] = separator.join(entry for entry in value.split(separator) if entry and not in_bundle(entry))
+        elif key not in PYINSTALLER_ENV_KEYS and not any(part and in_bundle(part) for part in value.split(separator)):
             env[key] = value
     env[PYINSTALLER_RESET_ENV] = "1"
     return env

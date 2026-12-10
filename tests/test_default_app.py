@@ -601,6 +601,15 @@ def test_spec_declares_video_document_types():
         EXPECTED_DOCUMENT_TYPES
 
 
+def test_spec_explains_the_local_network_permission():
+    """빌드 앱이 하모니 데이터베이스(dbu)에 연결할 때 macOS 로컬 네트워크 권한 창에 이유가 보이게: NSLocalNetworkUsageDescription."""
+    info_plist = _spec_info_plist()
+    text = ast.literal_eval(info_plist["NSLocalNetworkUsageDescription"])
+    assert text == ("하모니로 씬 열기: 하모니 데이터베이스 서버에 연결해 씬의 환경과 버전을 읽습니다. "
+                    "(Open scene in Harmony: connects to the Harmony database server to read the scene's environment and versions.)")
+    assert plistlib.loads(plistlib.dumps({"NSLocalNetworkUsageDescription": text}))["NSLocalNetworkUsageDescription"] == text
+
+
 # ---- 진짜 LaunchServices (읽기만) ----
 
 

@@ -211,6 +211,9 @@ PAGES = (
                        "left/right if neither split is on — if the same item is already open as B, turns the wipe off (B closes too) "
                        "(same as the **B** button on a list row — {{side_menu.open_b}} in the right-click menu only opens; not during "
                        "selected playback)"),
+                 ("H (ㅗ)", "Open a scene in Harmony (in the sidebar: the selected item; in the video area: the video shown) — at {{harmony.current_version}}, with the Harmony "
+                            "you last opened from the menu (at first the highest version — its line in {{harmony.menu}} ▸ in the "
+                            "right-click menu ends with `(H)`) → [[sidebar/harmony|Opening the scene in Harmony]]"),
                  ("F5", "Refresh the list"),
                  ("F1", "User guide (this manual)"),
              )),
@@ -319,7 +322,9 @@ PAGES = (
          (
              ("h", "Right-click menu", "context"),
              ("fig", "context_menu", "Right-clicking the video area", ()),
-             ("p", "Right-click the video area and all the menus of the menu bar ({{menu.file}} … Help) appear — so every feature is "
+             ("p", "Right-click the video area and {{harmony.menu}} ▸ appears at the top (it opens the scene of the video shown in A in Harmony "
+                   "→ [[sidebar/harmony|Opening the scene in Harmony]]); below the separator all the menus of the menu bar "
+                   "({{menu.file}} … Help) appear — so every feature is "
                    "within reach even when the controls are hidden with {V} or the video is in video-only full screen."),
              ("h", "Zoom in · zoom out · pan", "zoom"),
              ("keys", (
@@ -503,7 +508,7 @@ PAGES = (
                  "When you go to another app and come back, the list is read again automatically.",
              )),
              ("h", "Right-click menu", "menu"),
-             ("fig", "mov_menu", "The menu shown when you select videos and right-click", ()),
+             ("fig", "mov_menu", "The menu shown when you select a video and right-click", ()),
              ("table", None, (
                  ("{{side_menu.open_a}} · {{side_menu.open_b}}", "Opens that video in A or B."),
                  ("{{side_menu.merge}}",
@@ -515,6 +520,7 @@ PAGES = (
                  ("{{side_menu.info}}", "Shows file information such as codec, resolution and frame count."),
                  ("Open with QuickTime Player", "Opens the selected videos in QuickTime Player (Mac only)."),
                  ("{{open_with.menu}} ▸", "Opens them with an app you have registered."),
+                 ("{{harmony.menu}} ▸", "Opens the Harmony scene of the selected video in a Harmony installed on this PC (one entry per Harmony version)."),
              )),
              ("h", "Media info", "mediainfo"),
              ("fig", "media_info", "Media info window", ()),
@@ -530,6 +536,41 @@ PAGES = (
                  "20, YesonCheck asks first.",
                  "Registered apps are saved **on this PC only**. If an app has been deleted or moved, it appears in the menu with "
                  "`(not found)` — remove it and register it again.",
+             )),
+             ("h", "Opening the scene in Harmony", "harmony"),
+             ("fig", "harmony_menu", "Right-click a video in the sidebar and open {{harmony.menu}} ▸ → the Harmony version ▸ — the first line is the current version, the scene's versions follow (`*` marks the current version)", ()),
+             ("list", (
+                 "{{harmony.menu}} ▸ sits right below {{open_with.menu}} ▸ and has one entry for **each** Harmony version installed on "
+                 "this PC. The scene opens ready to edit — if someone else has it open, Harmony tells you. Only one scene can be "
+                 "opened at a time, so the item is disabled when you select several.",
+                 "When the item is linked to one scene, each Harmony entry is itself a submenu — like Harmony's own open dialog, "
+                 "{{harmony.current_version}} comes first (Harmony's current version), then the scene's versions (`<number> <name>`, "
+                 "highest number first, `*` after the current one); the version you click is the one that opens. The versions are "
+                 "read from the database each time the menu opens ({{harmony.versions_loading}} meanwhile, {{harmony.versions_failed}} "
+                 "with the reason in the tooltip if they cannot be read); an item whose name was found in several scenes has no "
+                 "version list — you choose the scene and it opens at the current version.",
+                 "The right-click menu of the video area has the same {{harmony.menu}} ▸ at the very top — it opens the scene of the "
+                 "file shown as A (disabled when no video is open).",
+                 "Items from a show list (inside `…/<job>/scene-<scene>/frames/`) open straight away, from the path alone.",
+                 "Items brought in with {{sidebar.open_folder}} or by drag and drop are looked up in the Harmony database by file name. The "
+                 "search starts in the background 1 second after the list appears; it reads with one thread while you are playing, "
+                 "dragging the slider, opening a video or while thumbnails are being made, and with four threads when idle.",
+                 "A video opened from Finder or File Explorer (double-click or Open With) and the list of [[library/local|that PC's "
+                 "own shows]] are not looked up by name (`not a Harmony scene` — open its folder with {{sidebar.open_folder}} to look "
+                 "it up).",
+                 "If the same render name exists in several scenes, you choose from an `environment / job / scene` list after "
+                 "clicking. Cancel and nothing opens.",
+                 "The {H} key (ㅗ on a Korean keyboard) opens the scene of the one item selected in the sidebar list (pressed in the list) or of the video shown (pressed in the video area, like the right-click menu) at "
+                 "{{harmony.current_version}} with the Harmony you last opened from the menu (remembered on this PC — at first the "
+                 "highest version; its line in the menu ends with `(H)`), and if it cannot open, a small window shows the same text "
+                 "as the menu's disabled line.",
+                 "What the disabled lines mean — `Harmony is not installed` (the places looked in are in the tooltip), `select only "
+                 "one`, `not a Harmony scene` (a show-list item that is not inside `scene-*/frames`, or an item that is not looked up by "
+                 "name), `finding the scene…`, `no Harmony scene found`.",
+                 "The Harmony database must be connected (mounted) on this PC. The start, end and failure of a search are written to "
+                 "the app log as lines starting with `[하모니]`; a failure to open is shown in an error window.",
+                 "On a Mac, macOS asks you the first time to allow Local Network access — it must be allowed for the scene to open (the "
+                 "first attempt may fail; if you did not allow it, turn YesonCheck (listed as YesonCheck_Autocut_…) on in System Settings → Privacy & Security → Local Network).",
              )),
          )),
     Page("library", "Shows · folders · bookmarks", "Lists & files",
@@ -638,7 +679,7 @@ PAGES = (
                  "OCR / cut detection, playing the selected videos in a row and the slider preview cannot be used with sequences.",
              )),
              ("h", "Right-click menu", "menu"),
-             ("fig", "seq_menu", "The menu shown when you select sequences and right-click", ()),
+             ("fig", "seq_menu", "The menu shown when you select a sequence and right-click", ()),
              ("table", None, (
                  ("{{side_menu.seq.open_a}} · {{side_menu.seq.open_b}}", "Opens that sequence in A or B."),
                  ("{{side_menu.seq.export}}", "Creates a mov file for each selected sequence (see below)."),
@@ -646,6 +687,7 @@ PAGES = (
                  ("{{side_menu.seq.info}}", "Shows information about that sequence."),
                  ("{{open_with.menu}} ▸",
                   "Passes the first frame file to a registered app. → [[sidebar/openwith|Opening with another app]]"),
+                 ("{{harmony.menu}} ▸", "Opens the Harmony scene of the selected sequence. → [[sidebar/harmony|Opening the scene in Harmony]]"),
              )),
              ("h", "Making MOV files from selected sequences", "export"),
              ("steps", (

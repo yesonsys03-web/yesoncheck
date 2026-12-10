@@ -3,6 +3,12 @@ name: build (Windows·Mac)
 
 on:
   workflow_dispatch:
+    inputs:
+      platforms:
+        description: "수동 실행에서 돌릴 플랫폼 (v* 태그 푸시는 이 값과 무관하게 늘 전부 — 배포가 한 플랫폼을 빼지 않게)"
+        type: choice
+        options: [all, windows, mac]
+        default: all
   push:
     tags: ["v*"]
 
@@ -11,6 +17,8 @@ permissions:
 
 jobs:
   build:
+    # 태그 푸시(inputs가 없음)는 늘 실행, 수동 실행은 all·windows일 때
+    if: github.event_name != 'workflow_dispatch' || inputs.platforms != 'mac'
     runs-on: windows-latest
     timeout-minutes: 150
     defaults:
@@ -265,6 +273,8 @@ jobs:
           if-no-files-found: error
 
   mac:
+    # 태그 푸시는 늘 실행, 수동 실행은 all·mac일 때
+    if: github.event_name != 'workflow_dispatch' || inputs.platforms != 'windows'
     # PyInstaller는 다른 아키텍처용으로 빌드할 수 없음 → 아키텍처마다 그 러너에서 build_app.sh (BUILD.md 5절)
     name: mac (${{ matrix.label }})
     strategy:

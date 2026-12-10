@@ -192,6 +192,50 @@ TEXTS = {
     "open_with.no_apps": {"ko": "(등록한 앱 없음)", "en": "(no registered apps)"},
     "open_with.missing": {"ko": "{app} (찾을 수 없음)", "en": "{app} (not found)"},
     "open_with.prefs_problem": {"ko": "설정 파일을 읽지 못했습니다", "en": "Could not read the settings file"},
+    # 그 바로 아래의 '하모니로 씬 열기' (sidebar_harmony) — 꺼진 줄은 '<메뉴> — <사유>' 한 줄 + 툴팁
+    "harmony.menu": {"ko": "하모니로 씬 열기", "en": "Open scene in Harmony"},
+    "harmony.searching": {"ko": "하모니로 씬 열기 — 씬 찾는 중…", "en": "Open scene in Harmony — finding the scene…"},
+    "harmony.searching.tip": {"ko": "폴더로 가져온 항목이라 하모니 데이터베이스에서 이름으로 씬을 찾는 중입니다 — 잠시 뒤 다시 여세요",
+                              "en": "This item came from a folder, so its scene is being looked up by name in the Harmony database "
+                                    "— open the menu again shortly"},
+    "harmony.not_found": {"ko": "하모니로 씬 열기 — 하모니 씬을 찾지 못함", "en": "Open scene in Harmony — no Harmony scene found"},
+    "harmony.not_found.tip": {"ko": "{root}/jobs/*/scene-*/frames 안에서 이름이 '{name}'인 렌더를 찾지 못했습니다",
+                              "en": "No render named '{name}' in {root}/jobs/*/scene-*/frames"},
+    "harmony.unreadable.tip": {"ko": "읽지 못한 폴더 {count}개 — 기록 참고", "en": "{count} folder(s) could not be read — see the log"},
+    "harmony.failed.tip": {"ko": "씬을 찾지 못했습니다: {reason}", "en": "Could not look up the scene: {reason}"},
+    "harmony.not_scene": {"ko": "하모니로 씬 열기 — 하모니 씬 아님", "en": "Open scene in Harmony — not a Harmony scene"},
+    "harmony.not_scene.tip": {"ko": "작품 목록의 이 항목은 …/<job>/scene-<씬>/frames/ 바로 안에 있지 않습니다",
+                              "en": "This item from the show list is not directly inside …/<job>/scene-<scene>/frames/"},
+    "harmony.not_searched.tip": {"ko": "이 항목은 …/<job>/scene-<씬>/frames/ 바로 안에 있지 않고, 이름으로 씬 찾기는 폴더 열기·끌어다 놓기로 "
+                                       "넣은 항목만 합니다 — 그 폴더를 폴더 열기로 열면 찾습니다",
+                                 "en": "This item is not directly inside …/<job>/scene-<scene>/frames/, and scenes are looked up by name "
+                                       "only for items added with Open folder or drag and drop — open its folder with Open folder to look it up"},
+    "harmony.pick_one": {"ko": "하모니로 씬 열기 — 하나만 고르세요", "en": "Open scene in Harmony — select only one"},
+    "harmony.no_video": {"ko": "하모니로 씬 열기 — 열린 영상이 없습니다", "en": "Open scene in Harmony — no video is open"},
+    "harmony.no_apps": {"ko": "하모니로 씬 열기 — 하모니가 없습니다", "en": "Open scene in Harmony — Harmony is not installed"},
+    "harmony.no_apps.tip": {"ko": "찾아본 곳: {places}", "en": "Looked in: {places}"},
+    "harmony.apps_problem": {"ko": "하모니로 씬 열기 — 하모니를 찾아보지 못했습니다", "en": "Open scene in Harmony — could not look for Harmony"},
+    "harmony.scene.tip": {"ko": "{env} / {job} / {scene}\n{app}", "en": "{env} / {job} / {scene}\n{app}"},
+    "harmony.env_later": {"ko": "(환경은 열 때 읽음)", "en": "(environment is read when opening)"},
+    "harmony.choices.tip": {"ko": "씬 후보 {count}개 — 누른 뒤 고릅니다\n{app}", "en": "{count} candidate scenes — choose after clicking\n{app}"},
+    "harmony.choose.title": {"ko": "하모니로 열 씬 고르기", "en": "Choose the scene to open in Harmony"},
+    "harmony.choose.label": {"ko": "이 이름의 렌더가 여러 씬에 있습니다. 열 씬을 고르세요:",
+                             "en": "Renders with this name are in several scenes. Choose the scene to open:"},
+    "harmony.not_in_table": {"ko": "(job 표에 없음)", "en": "(not in the job table)"},
+    # 하모니 버전 ▸ 첫 줄 — 하모니 열기 창의 버전 목록과 똑같이 보이게 두 언어 모두 영어 그대로 (사용자 결정 2026-12-10)
+    "harmony.current_version": {"ko": "Current Version", "en": "Current Version"},
+    "harmony.versions_loading": {"ko": "버전 읽는 중…", "en": "Reading versions…"},
+    "harmony.versions_failed": {"ko": "버전을 읽지 못함", "en": "Could not read versions"},
+    "harmony.versions_failed.tip": {"ko": "버전을 읽지 못했습니다: {reason}", "en": "Could not read the scene versions: {reason}"},
+    # 실패 툴팁에 붙는 안내 — 한국어 글은 오류 창의 상수(sidebar_harmony.LOCAL_NETWORK_HINT·DLL_RESTART_HINT)와 같은 출처 (오류 창은 한국어)
+    "harmony.local_network.tip": {"ko": "하모니 데이터베이스를 읽지 못했습니다. macOS의 로컬 네트워크 권한이 꺼져 있으면 이렇게 실패합니다 — "
+                                        "시스템 설정 → 개인정보 보호 및 보안 → 로컬 네트워크에서 YesonCheck(목록에는 YesonCheck_Autocut_… 이름)를 켠 뒤 "
+                                        "다시 여세요. (데이터베이스 서버가 꺼져 있어도 같은 오류입니다.)",
+                                  "en": "Could not read the Harmony database. This is how it fails when macOS Local Network access is off — "
+                                        "turn YesonCheck (listed as YesonCheck_Autocut_…) on in System Settings → Privacy & Security → "
+                                        "Local Network, then open it again. (The same error appears when the database server is down.)"},
+    "harmony.dll_restart.tip": {"ko": "이 창에서 나중에 불러오는 기능(OCR·애니매틱2 등)이 실패할 수 있으니 YesonCheck를 다시 켜세요",
+                                "en": "Features this window loads later (OCR, Animatic2, etc.) may fail — restart YesonCheck"},
     # 창 제목의 꼬리 (앞은 'Yeson Checker <버전>' — 언어와 무관)
     "title.loading": {"ko": " — 공유 설정 불러오는 중…", "en": " — loading shared settings…"},
     "title.path_map_problem": {"ko": " — 변환표 오류", "en": " — path map error"},

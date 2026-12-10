@@ -26,8 +26,8 @@ from yesoncheck.sequence_export_worker import SequenceExportWorker
 from yesoncheck.sequence_scan import group_sequences
 from yesoncheck.sidebar_sequences import SequenceExportDialog
 
-# 맨 아래는 '다른 앱으로 열기' 무리 (sidebar_open_with — QuickTime Player 항목은 Mac에만)
-OPEN_WITH_TEXTS = (["QuickTime Player로 열기"] if sys.platform == "darwin" else []) + ["다른 앱으로 열기"]
+# 맨 아래는 '다른 앱으로 열기' 무리 (sidebar_open_with — QuickTime Player 항목은 Mac에만)와 그 아래 '하모니로 씬 열기' 줄(sidebar_harmony — 시험에는 하모니가 없음)
+OPEN_WITH_TEXTS = (["QuickTime Player로 열기"] if sys.platform == "darwin" else []) + ["다른 앱으로 열기", "하모니로 씬 열기 — 하모니가 없습니다"]
 MENU_TEXTS = ["비디오 A로 열기 ([)", "비디오 B로 열기 (])", "선택한 시퀀스로 MOV 만들기…", "썸네일 다시 만들기 (R)", "정보 보기 (M)",
               *OPEN_WITH_TEXTS]
 JOB_LABEL = "시퀀스 MOV 만들기"

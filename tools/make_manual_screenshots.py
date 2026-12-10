@@ -449,10 +449,11 @@ def shot_thumbnails(st):
 
 
 def shot_mov_menu(st):
+    pin_harmony_scene()
     player = st.player()
     st.open_job(player)
-    for row in (0, 1, 2):
-        player.sidebar.item(row).setSelected(True)
+    player.sidebar.clearSelection()
+    player.sidebar.item(1).setSelected(True)  # 하모니 줄은 하나만 골랐을 때 `▸` 줄 (여럿이면 꺼진 '하나만 고르세요')
     image = st.grab(player)
     item_rect = player.sidebar.visualItemRect(player.sidebar.item(1))
     click = item_rect.center()
@@ -470,6 +471,73 @@ def shot_mov_menu(st):
     st.save("mov_menu", image, crop_to=sidebar_crop(player).united(QRect(at.x(), at.y(), int(width) + 14, int(height))), pad=6)
 
 
+def pin_scene_versions():
+    """씬 버전 읽기를 합성 결과로 바꿈 — 진짜 dbu·데이터베이스를 부르지 않음 (버전 이름은 지어낸 것)."""
+    from yesoncheck import harmony_scene
+
+    versions = harmony_scene.SceneVersions(
+        versions=(harmony_scene.SceneVersion(3, "take_c"), harmony_scene.SceneVersion(2, "take_b"), harmony_scene.SceneVersion(1, "")),
+        current=3, commands=((), ()), seconds=0.0)
+    harmony_scene.db_root = lambda platform=None, **kwargs: "/synthetic/db"
+    harmony_scene.read_scene_versions = lambda dbu, root, ref, runner=None, clock=None: versions
+
+
+def shot_harmony_menu(st):
+    """사이드바 항목 우클릭 → 하모니로 씬 열기 ▸ → Harmony 24 Premium ▸ 까지 펼친 모습 (세 메뉴를 차례로 띄워 겹쳐 얹음)."""
+    from PyQt5.QtCore import QPoint, QRect
+    from PyQt5.QtGui import QCursor
+    from PyQt5.QtWidgets import QMenu
+
+    pin_harmony_scene()
+    pin_scene_versions()
+    player = st.player()
+    st.open_job(player)
+    player.sidebar.clearSelection()
+    player.sidebar.item(1).setSelected(True)
+    image = st.grab(player)
+    item_rect = player.sidebar.visualItemRect(player.sidebar.item(1))
+    click = item_rect.center()
+    click.setX(item_rect.left() + 150)
+    QCursor.setPos(player.sidebar.viewport().mapToGlobal(click))
+    at = player.sidebar.viewport().mapTo(player, click)
+    shots = []  # (그림, 플레이어 안의 논리 좌표) — 화면 없는 화면(800×600)이 메뉴를 밀어 올리므로 자리는 앞 메뉴의 항목 자리에서 계산
+
+    def fake_exec(menu, *args):
+        menu.popup(args[0] if args else QCursor.pos())
+        st.pump(0.4)
+        shots.append((menu.grab().toImage(), at))
+        harmony = next(a for a in menu.actions() if a.menu() is not None and a.menu().actions() and "(H)" in a.menu().actions()[0].text())
+        sub = harmony.menu()
+        sub.popup(menu.mapToGlobal(QPoint(menu.width() - 2, menu.actionGeometry(harmony).top())))
+        st.pump(0.4)
+        sub_at = QPoint(at.x() + menu.width() - 2, at.y() + menu.actionGeometry(harmony).top())
+        shots.append((sub.grab().toImage(), sub_at))
+        app_action = sub.actions()[0]
+        app_menu = app_action.menu()
+        app_menu.popup(sub.mapToGlobal(QPoint(sub.width() - 2, sub.actionGeometry(app_action).top())))
+        st.pump(0.8)  # 버전 읽기(합성)가 틱으로 들어와 줄이 채워질 때까지
+        app_at = QPoint(sub_at.x() + sub.width() - 2, sub_at.y() + sub.actionGeometry(app_action).top())
+        shots.append((app_menu.grab().toImage(), app_at))
+        for shown in (app_menu, sub, menu):
+            shown.close()
+
+    original = QMenu.exec_
+    QMenu.exec_ = fake_exec
+    try:
+        player.show_sidebar_context_menu(click)
+    finally:
+        QMenu.exec_ = original
+    for overlay, pos in shots:
+        paste(image, overlay, pos.x(), pos.y())
+    draw_cursor(image, at.x() - 2, at.y() - 2)
+    rect = QRect(sidebar_crop(player).left(), at.y() - 90, 1, 1)  # 고른 줄 위로 몇 줄만 (사이드바 전체는 필요 없음)
+    for overlay, pos in shots:
+        width, height = logical_size(overlay)
+        rect = rect.united(QRect(pos.x(), pos.y(), int(width) + 14, int(height)))
+    rect = rect.united(QRect(rect.left(), at.y() + 40, 1, 1)).united(QRect(rect.left(), rect.top(), 160, 1))
+    st.save("harmony_menu", image, crop_to=rect, pad=6)
+
+
 def shot_menus(st):
     """메뉴 막대의 Playback 메뉴를 펼친 그림 (메뉴마다의 항목은 매뉴얼의 표)."""
     from yesoncheck import ui_text
@@ -482,6 +550,7 @@ def shot_context_menu(st):
     from PyQt5.QtCore import QPoint, QRect
     from PyQt5.QtGui import QCursor
 
+    pin_harmony_scene()
     player = st.player()
     st.open_job(player)
     image = st.grab(player)
@@ -678,11 +747,11 @@ def shot_seq_menu(st):
     from PyQt5.QtCore import QRect
     from PyQt5.QtGui import QCursor
 
+    pin_harmony_scene()
     player = st.player()
     st.open_job(player)
     player.sidebar_tabs.setCurrentIndex(1)
-    for row in (0, 1):
-        player.seq_sidebar.item(row).setSelected(True)
+    player.seq_sidebar.item(1).setSelected(True)  # 하나만 고름 — 하모니 줄이 `▸`
     image = st.grab(player)
     item_rect = player.seq_sidebar.visualItemRect(player.seq_sidebar.item(1))
     click = item_rect.center()
@@ -998,6 +1067,7 @@ SHOTS = {
     "mov_menu": shot_mov_menu,
     "menus": shot_menus,
     "context_menu": shot_context_menu,
+    "harmony_menu": shot_harmony_menu,
     "playbar": shot_playbar,
     "hover": shot_hover,
     "wipe": shot_wipe,
@@ -1052,6 +1122,7 @@ def run_shot(args):
     from yesoncheck import app as app_module
 
     app_module.load_language()  # 앱이 켤 때처럼 화면 언어를 정함 — YESONCHECK_LANGUAGE(부모가 이 샷의 언어로)
+    isolate_harmony()
     dialogs = sc.install_dialog_guards()
     stage = Stage(app, work, os.path.join(os.path.abspath(args.out), args.child_language), args.child_language)
     SHOTS[args.child](stage)
@@ -1065,6 +1136,30 @@ def run_shot(args):
     sys.stdout.flush()
     sys.stderr.flush()
     os._exit(0)
+
+
+def isolate_harmony():
+    """하모니 줄이 기계마다 달라지지 않게, 또 이 기계의 진짜 하모니 데이터베이스를 읽지 않게 (tests/conftest.py의 막이 이 자식 프로세스에는 없음):
+    ci/screenshot_check.py의 장면 자식과 같은 막기(sc.isolate_harmony) — 깔린 하모니는 가짜 `Harmony 24 Premium` 하나(메뉴 그림에 하위
+    메뉴가 보이게), 데이터베이스 뿌리는 없는 곳."""
+    from yesoncheck import harmony_apps
+
+    fake = harmony_apps.HarmonyApp(label="Harmony 24 Premium", version=(24,), edition="Premium",
+                                   path="/Applications/Harmony 24 Premium.app", dbu="/Applications/Harmony 24 Premium.app/dbu")
+    sc.isolate_harmony([fake])
+
+
+def pin_harmony_scene():
+    """합성 영상(/tmp/MyShow 아래)을 경로 규칙에 맞는 씬으로 보게 함 — 우클릭 메뉴가 `하모니로 씬 열기 ▸`(하모니 버전 하위 메뉴)로 찍히게
+    (진짜 데이터베이스·작품 이름 없음; 합성 영상은 `<job>/scene-<씬>/frames/` 모양이 아니라서)."""
+    from yesoncheck import harmony_scene
+
+    original = harmony_scene.scene_from_path
+
+    def scene_from_path(path):
+        return harmony_scene.SceneRef("EP101", "SC001") if path.startswith(MEDIA_LINK + "/") else original(path)
+
+    harmony_scene.scene_from_path = scene_from_path
 
 
 def own_link(path):

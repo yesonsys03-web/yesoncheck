@@ -6,6 +6,7 @@
                                    ─────
                                    앱 등록…            Mac .app / Windows .exe를 고름 → 이 PC의 prefs.json (open_with)
                                    앱 지우기 ▸ DJV …
+  하모니로 씬 열기 ▸               Harmony 24 Premium … 그 PC의 하모니마다 — 고른 항목 하나의 하모니 씬 (sidebar_harmony)
 
 넘기는 파일(목록 순서): 영상은 경로, 시퀀스는 첫 프레임 파일. 세 목록 모두 메뉴를 연 항목이 고른 것 밖이면 그 항목만 고른 상태로 맞춘
 뒤 고른 항목(show_*_context_menu — 같은 메뉴의 다른 동작과 같은 선택). 넘길 것은 메뉴를 만들 때 정함 — All 메뉴가 원본 목록에 비춘
@@ -93,6 +94,7 @@ class SidebarOpenWithMixin:
         submenu = menu.addMenu(_with_count(ui_text.text("open_with.menu"), len(entries)))
         submenu.setToolTipsVisible(True)
         self._fill_open_with_menu(submenu, entries, platform)
+        self._add_harmony_actions(menu, entries)  # 바로 아래 '하모니로 씬 열기' 줄 (sidebar_harmony)
 
     def _fill_open_with_menu(self, submenu, entries, platform):
         try:

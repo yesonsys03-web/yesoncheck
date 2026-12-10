@@ -342,6 +342,13 @@ class SidebarThumbnailsMixin:
         뜨지 않았음 (3개마다 0.2초 쉬는 동안 끝난 빠른 실패. 메서드로 이은 thumbnail_ready·save_failed는 전달됐음)."""
         print(f"워커 정리 완료: 현재 워커 수 {len(self.thumbnail_workers)}")
 
+    def _sidebar_thumbnails_busy(self):
+        """사이드바 썸네일을 만들거나 읽는 중인지 — 영상 썸네일 워커·썸네일 파일 읽기 워커·시퀀스 썸네일(만들기·읽기). 하모니 씬 찾기의
+        바쁨에 들어감 (sidebar_harmony — 첫 화면·썸네일과 NAS를 다투지 않게)."""
+        loader = self.thumbnail_loader_worker
+        return (bool(self.thumbnail_workers) or (loader is not None and loader.isRunning())
+                or self._seq_generating is not None or bool(self._seq_thumbnail_workers))
+
     def cleanup_background_threads(self):
         """모든 백그라운드 스레드를 안전하게 정리합니다."""
         try:

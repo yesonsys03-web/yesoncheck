@@ -35,6 +35,14 @@ def menu_titles(player):
     return [action.text() for action in player.menuBar().actions()]
 
 
+HARMONY_NO_VIDEO = "하모니로 씬 열기 — 열린 영상이 없습니다"
+
+
+def video_menu_titles(player):
+    """영상 영역 우클릭 메뉴의 항목 글자: 맨 위 하모니 줄(열린 영상 없음) + 구분선 + 메뉴 막대."""
+    return [HARMONY_NO_VIDEO, ""] + menu_titles(player)
+
+
 def open_menu(player, key):
     """메뉴를 연 것처럼 — aboutToShow가 체크·켜짐을 맞춤."""
     player.main_menus[key].aboutToShow.emit()
@@ -310,13 +318,16 @@ def test_right_click_menu_offers_every_top_menu_as_a_submenu(player):
     """영상 영역에서 우클릭하면 메뉴 막대의 메뉴 전부가 하위 메뉴로 — 같은 메뉴 객체라 항목·체크·처리기가 그대로."""
     menu = player.build_video_context_menu()
     try:
-        assert [action.text() for action in menu.actions()] == menu_titles(player)
-        assert [action.text() for action in menu.actions()] == ["&File", "&View", "&Playback", "&Compare", "&Tools",
-                                                                "&Settings", "&Help"]
-        for action, bar_action in zip(menu.actions(), player.menuBar().actions()):
+        actions = menu.actions()  # 맨 위 '하모니로 씬 열기' 줄(2026-12-10)과 구분선 아래가 메뉴 막대 그대로
+        assert actions[0].text() == HARMONY_NO_VIDEO and actions[1].isSeparator()
+        bar_actions = actions[2:]
+        assert [action.text() for action in bar_actions] == menu_titles(player)
+        assert [action.text() for action in bar_actions] == ["&File", "&View", "&Playback", "&Compare", "&Tools",
+                                                             "&Settings", "&Help"]
+        for action, bar_action in zip(bar_actions, player.menuBar().actions()):
             assert action is bar_action and action.menu() is not None
-        assert menu.actions()[2].menu() is player.main_menus["playback"]
-        assert player.menu_actions["menu.playback.play"] in menu.actions()[2].menu().actions()
+        assert bar_actions[2].menu() is player.main_menus["playback"]
+        assert player.menu_actions["menu.playback.play"] in bar_actions[2].menu().actions()
     finally:
         menu.deleteLater()
 
@@ -340,7 +351,7 @@ def test_right_click_on_the_video_pops_the_menu_at_the_cursor(shown, monkeypatch
 
     point = QPoint(120, 90)
     menus = right_click(shown, monkeypatch, point)
-    assert menus == [(menu_titles(shown), shown.videoWidget.viewport().mapToGlobal(point))]
+    assert menus == [(video_menu_titles(shown), shown.videoWidget.viewport().mapToGlobal(point))]
 
 
 def test_right_click_menu_works_while_the_controls_are_hidden(shown, qapp, monkeypatch):
@@ -350,7 +361,7 @@ def test_right_click_menu_works_while_the_controls_are_hidden(shown, qapp, monke
     press(shown, Qt.Key_V)
     qapp.processEvents()
     assert right_click(shown, monkeypatch, QPoint(40, 40)) == [
-        (menu_titles(shown), shown.videoWidget.viewport().mapToGlobal(QPoint(40, 40)))]
+        (video_menu_titles(shown), shown.videoWidget.viewport().mapToGlobal(QPoint(40, 40)))]
     shown.menu_actions["menu.view.controls"].trigger()
     qapp.processEvents()
     assert shown.controls_visible and not shown.transportBar.isHidden()
