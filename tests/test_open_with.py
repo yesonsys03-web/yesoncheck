@@ -620,3 +620,32 @@ def test_failed_unset_is_not_counted_as_a_user(monkeypatch):
     dll = FakeDllDirectory(meipass)
     open_with.launch([r"C:\H\HarmonyPremium.exe"], platform="win32", popen=FakePopen(), dll_directory=dll)
     assert dll.calls == [None, meipass]
+
+
+@pytest.mark.parametrize("how", ["launch", "open_with_app"])
+def test_environment_cleanup_failure_leaves_the_dll_directory_untouched(monkeypatch, how):
+    """빌드 앱의 환경 정리(_clean_env)가 예외를 내면 DLL 검색 경로를 풀지 않고 쓰는 수도 0 그대로 — 풀린 뒤 try 밖에서 실패하면 쓰는 수가
+    영구히 남아 그 뒤 모든 실행·띄우기가 되돌리지 않았음 (버전 고침 다시 검토의 Minor). 다음 띄우기는 다시 읽고 풀고 되돌림."""
+    meipass = r"C:\Program Files\YesonCheck\_internal"
+    frozen(monkeypatch, meipass)
+    monkeypatch.setattr(open_with, "_dll_users", open_with._dll_users)  # 고치기 전 실패해도 끝나면 되돌려 다른 시험에 남지 않게
+    monkeypatch.setattr(open_with, "_dll_saved", open_with._dll_saved)
+    real_clean_env = open_with._clean_env
+
+    def broken(*args, **kwargs):
+        raise KeyError("PATH")
+
+    monkeypatch.setattr(open_with, "_clean_env", broken)
+    dll = RecordingDll(meipass)
+    exe = r"C:\H\HarmonyPremium.exe"
+    with pytest.raises(KeyError, match="PATH"):
+        if how == "launch":
+            open_with.launch([exe, "-scene", "S"], platform="win32", popen=FakePopen(), dll_directory=dll)
+        else:
+            open_with.open_with_app(exe, [r"\\nas\x.mov"], platform="win32", popen=FakePopen(), dll_directory=dll)
+    assert dll.log == [] and open_with._dll_users == 0 and dll.current == meipass
+
+    monkeypatch.setattr(open_with, "_clean_env", real_clean_env)
+    again = FakeDllDirectory(meipass)
+    open_with.launch([exe], platform="win32", popen=FakePopen(), dll_directory=again)
+    assert again.calls == [None, meipass] and again.current == meipass

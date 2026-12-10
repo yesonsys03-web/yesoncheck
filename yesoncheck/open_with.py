@@ -253,10 +253,10 @@ def _launch_windows(commands, files, popen, dll_directory) -> None:
     if meipass is None:  # 소스 실행: 바꾼 것이 없음
         _launch_each(commands, files, lambda args: popen(args, **kwargs))
         return
+    env = _clean_env(meipass)  # 풀기 전에 — 여기서 난 예외가 풀린 경로·쓰는 수를 남기지 않게
     dll = dll_directory or _WindowsDllDirectory()
     before = _dll_unset(dll)  # 실패하면 OSError — 정리하지 못한 채 띄우지 않음
     launched = False
-    env = _clean_env(meipass)
     try:
         _launch_each(commands, files, lambda args: popen(args, env=env, **kwargs))
         launched = True
