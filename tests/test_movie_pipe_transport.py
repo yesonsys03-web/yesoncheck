@@ -84,10 +84,10 @@ def in_recv(thread):
 
 def recv_calls_limit(frames):
     """프레임 frames장을 받는 데 허용하는 recv 호출 수: 한 장에 1번 + release가 받던 장을 끊은 1번 + 드물게 커널이 MSG_WAITALL을
-    일찍 돌려주는 몫(2%). 실측: 무부하에서는 늘 1번/장, 메모리 대역을 먹는 프로세스(64MB np.copyto 반복) 6개 아래 10회 중 6회 +1
+    일찍 돌려주는 몫(2%, 최소 2번 — 장수가 적은 시험(4K 두세 장)에서는 2%가 0이라). 실측: 무부하에서는 늘 1번/장, 메모리 대역을 먹는 프로세스(64MB np.copyto 반복) 6개 아래 10회 중 6회 +1
     (release가 받던 장을 끊은 몫 — 위의 1번), 일찍 돌려준 것은 관측 1회(4개 아래 pytest 1회, 295장에 +2). 조각 읽기로 돌아가는
     회귀는 한 장에 수십~수백 번이라 이 여유로도 갈린다."""
-    return frames + 1 + frames // 50
+    return frames + 1 + max(2, frames // 50)
 
 
 def gil_holding_sleep():

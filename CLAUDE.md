@@ -324,7 +324,7 @@ PlayerHoverThumbsMixin > PlayerTransportMixin > PlayerToolsMixin > PlayerMenusMi
     Windows는 `subprocess_kwargs()`(CREATE_NO_WINDOW). 출력 대상은 POSIX `pipe:1`, Windows `tcp://127.0.0.1:<포트>?send_buffer_size=32768`.
   - **전송 — 왜 stdout 파이프가 아니라 소켓인가(실측)**: 처음에는 ffmpeg stdout 파이프를 읽었는데, 4K 한 장(24.9MB)이 64KB 파이프에서 ~467번의 read로 들어오고 호출마다 읽기 스레드가 GIL을 다시 잡아야 해서
     GUI 스레드가 파이썬을 실행 중이면(재생 틱의 `process_frame`·`update_frame`) 매번 switch interval(5ms)을 기다림 → 읽기 스레드 기아(메인이 GIL을 쥔 결정 실험에서 공급 28fps → 0.4fps, 실제 재생 15fps).
-    소켓에서 `recv_into(..., MSG_WAITALL)`은 커널이 한 장을 다 채울 때까지 GIL을 놓은 채 syscall 한 번이라 **프레임당 recv 1회**(`recv_calls`로 시험이 구조 단언 — 무부하에서는 정확히 1회이고, 메모리 대역 경합 아래서는 커널이 `MSG_WAITALL`을 일찍 돌려준 일이 관측 1회(메모리 대역을 먹는 프로세스 4개 아래 295장에 +2) 있어 시험은 `프레임 수 + 1 + 2%`까지 허용; 조각 읽기로 돌아가는 회귀는 한 장에 수십~수백 번이라 여전히 잡힘) — 메인이 GIL을 쥐고 있어도 공급이 유지됨.
+    소켓에서 `recv_into(..., MSG_WAITALL)`은 커널이 한 장을 다 채울 때까지 GIL을 놓은 채 syscall 한 번이라 **프레임당 recv 1회**(`recv_calls`로 시험이 구조 단언 — 무부하에서는 정확히 1회이고, 메모리 대역 경합 아래서는 커널이 `MSG_WAITALL`을 일찍 돌려준 일이 관측 1회(메모리 대역을 먹는 프로세스 4개 아래 295장에 +2) 있어 시험은 `프레임 수 + 1 + max(2, 2%)`까지 허용(장수가 적은 시험에서는 2%가 0이라 최소 2번); 조각 읽기로 돌아가는 회귀는 한 장에 수십~수백 번이라 여전히 잡힘) — 메인이 GIL을 쥐고 있어도 공급이 유지됨.
     **POSIX**는 `socketpair(AF_UNIX)`의 한 끝을 ffmpeg의 stdout으로 넘김(명령의 출력 대상은 `pipe:1` 그대로; `Popen` 직후 부모에서 자식 쪽 끝을 닫아야 EOF가 옴). 측정(4K 정상 상태 60장, 메인 idle/40ms GIL 쥠):
     ffmpeg가 직접 여는 `unix://` 리스너 12~22fps(macOS 로컬 소켓 기본 버퍼가 8KB이고 ffmpeg unix 프로토콜에 버퍼 옵션이 없음), TCP 루프백 21~33fps, socketpair 30~43fps — 가장 빠르고 리스너·임시 폴더·경로 길이·접속 상대 확인이 없음.
     **Windows**는 socketpair 끝을 자식 stdout으로 넘길 수 없어(소켓 핸들은 CRT fd가 아님) 127.0.0.1 임시 포트 TCP 리스너에 ffmpeg가 접속(`accept`는 하나만, 상대가 127.0.0.1인지 확인, 대기 한도
