@@ -1,10 +1,12 @@
 """하모니 씬 규칙 (Qt 없음): 사이드바 항목 ↔ Toon Boom Harmony 데이터베이스 씬을 잇는 규칙 — 경로 규칙, 이름 열쇠, 씬 frames 폴더의 열쇠,
-`dbu`로 읽는 job → 환경 표, 데이터베이스 뿌리, 열기 전 확인, 메뉴 상태 결정(`link_for`). 찾기 엔진·메뉴는 이 모듈의 이름을 씀."""
+`dbu`로 읽는 job → 환경 표, `dbu`로 읽는 씬 버전 목록·현재 버전(`read_scene_versions`), 데이터베이스 뿌리, 열기 전 확인, 메뉴 상태
+결정(`link_for`). 찾기 엔진·메뉴는 이 모듈의 이름을 씀."""
 
 import ntpath
 import os
 import subprocess
 import sys
+import time
 import unicodedata
 from dataclasses import dataclass
 from typing import Iterable, Optional
@@ -18,6 +20,9 @@ DB_FOLDER_NAME = "USA_DB"
 SCENE_PREFIX = "scene-"
 DBU_TIMEOUT_S = 30
 DBU_FIELDS = "Name,Env"
+DB_JOBS_DIR = "db_jobs"  # 씬 표·버전 표가 있는 곳 (`<뿌리>/db_jobs/<job>/scene.db`·`…/scene-<씬>/version.db`)
+VERSIONS_FIELDS = "ID,Name"
+CURRENT_VERSION_FIELDS = "Name,CurrentVersion"
 OUTPUT_LINES_SHOWN = 20
 
 LINKED, NOT_SCENE, SEARCHING, NOT_FOUND, FAILED = "linked", "not_scene", "searching", "not_found", "failed"
@@ -52,6 +57,24 @@ class JobTable:
     envs: dict
     command: tuple
     output: str
+
+
+@dataclass(frozen=True)
+class SceneVersion:
+    id: int
+    name: str  # 비어 있을 수 있음
+
+    def label(self) -> str:
+        """하모니 열기 창과 같은 꼴 `<번호> <이름>` (이름이 비면 번호만)."""
+        return f"{self.id} {self.name}" if self.name else str(self.id)
+
+
+@dataclass(frozen=True)
+class SceneVersions:
+    versions: tuple  # SceneVersion — 번호 큰 것부터
+    current: int  # 씬 표의 현재 버전 번호 (목록에 없을 수도 있음 — 그대로 둠)
+    commands: tuple  # (버전 목록 명령, 현재 버전 명령) — 각각 인자 튜플
+    seconds: float
 
 
 @dataclass(frozen=True)
@@ -107,23 +130,95 @@ def job_table_command(dbu: str, root: str) -> list:
     return [dbu, "-l", "-c", "-sh", DBU_FIELDS, os.path.join(root, "online_jobs", "jobs.db")]
 
 
-def read_job_table(dbu: str, root: str, runner=None) -> JobTable:
+def _dbu_detail(command, done) -> str:
+    return f"명령: {' '.join(command)}\n종료 코드 {done.returncode}\nstdout:\n{done.stdout}\nstderr:\n{done.stderr}"
+
+
+def _run_dbu(dbu: str, command: list, runner):
+    """dbu 한 번 — 못 찾음·시간 초과·0 아닌 종료 코드(returncode)는 DbuError. 성공해도 stderr의 안내(shortcuts.conf 등)는 실패가 아님."""
     runner = runner or open_with.run_captured
-    command = job_table_command(dbu, root)
     try:
         done = runner(command, DBU_TIMEOUT_S)
     except FileNotFoundError as e:
         raise DbuError(f"dbu를 찾지 못했습니다: {dbu}") from e
     except subprocess.TimeoutExpired as e:
         raise DbuError(f"dbu가 {DBU_TIMEOUT_S}초 안에 끝나지 않았습니다\n명령: {' '.join(command)}") from e
-    detail = f"명령: {' '.join(command)}\n종료 코드 {done.returncode}\nstdout:\n{done.stdout}\nstderr:\n{done.stderr}"
     if done.returncode != 0:
-        raise DbuError(f"dbu가 실패했습니다\n{detail}", returncode=done.returncode)
+        raise DbuError(f"dbu가 실패했습니다\n{_dbu_detail(command, done)}", returncode=done.returncode)
+    return done
+
+
+def read_job_table(dbu: str, root: str, runner=None) -> JobTable:
+    command = job_table_command(dbu, root)
+    done = _run_dbu(dbu, command, runner)
     try:
         envs = parse_job_table(done.stdout)
     except ValueError as e:
-        raise DbuError(f"dbu 출력을 해석하지 못했습니다: {e}\n{detail}") from e
+        raise DbuError(f"dbu 출력을 해석하지 못했습니다: {e}\n{_dbu_detail(command, done)}") from e
     return JobTable(envs, tuple(command), done.stdout)
+
+
+def versions_command(dbu: str, root: str, ref: SceneRef) -> list:
+    return [dbu, "-l", "-c", "-sh", VERSIONS_FIELDS, os.path.join(root, DB_JOBS_DIR, ref.job, f"{SCENE_PREFIX}{ref.scene}", "version.db")]
+
+
+def current_version_command(dbu: str, root: str, ref: SceneRef) -> list:
+    return [dbu, "-l", "-c", "-sh", CURRENT_VERSION_FIELDS, os.path.join(root, DB_JOBS_DIR, ref.job, "scene.db")]
+
+
+def parse_versions(stdout: str) -> list:
+    """`<ID>,<Name>` 줄들 → [SceneVersion] (dbu 차례 그대로 — 정렬은 부르는 쪽). 이름에 쉼표가 있을 수 있어 첫 쉼표로 나눔."""
+    versions = []
+    for line in stdout.splitlines():
+        if not line.strip():
+            continue
+        if "," not in line:
+            raise ValueError(f"버전 줄을 해석하지 못했습니다: {line!r}")
+        number, name = line.split(",", 1)
+        try:
+            versions.append(SceneVersion(int(number.strip()), name.strip()))
+        except ValueError as e:
+            raise ValueError(f"버전 번호를 해석하지 못했습니다: {line!r}") from e
+    return versions
+
+
+def parse_current_version(stdout: str, scene: str, command=()) -> int:
+    """`<씬 이름>,<현재 버전 ID>` 줄들(job의 모든 씬)에서 scene 줄의 번호 — 씬 이름에 쉼표가 있을 수 있어 마지막 쉼표로 나눔.
+    그 씬 줄이 없으면 HarmonySceneError(명령·출력 앞 OUTPUT_LINES_SHOWN줄), 줄 모양·번호가 틀리면 ValueError."""
+    for line in stdout.splitlines():
+        if not line.strip():
+            continue
+        if "," not in line:
+            raise ValueError(f"씬 표 줄을 해석하지 못했습니다: {line!r}")
+        name, current = line.rsplit(",", 1)
+        if name.strip() == scene:
+            try:
+                return int(current.strip())
+            except ValueError as e:
+                raise ValueError(f"현재 버전 번호를 해석하지 못했습니다: {line!r}") from e
+    shown = "\n".join(stdout.splitlines()[:OUTPUT_LINES_SHOWN])
+    raise HarmonySceneError(f"데이터베이스 씬 표에 {scene}이(가) 없습니다\n명령: {' '.join(command)}\n"
+                            f"출력(앞 {OUTPUT_LINES_SHOWN}줄):\n{shown}")
+
+
+def read_scene_versions(dbu: str, root: str, ref: SceneRef, runner=None, clock=time.monotonic) -> SceneVersions:
+    """씬의 버전 목록(번호 큰 것부터)과 현재 버전 번호 — dbu 두 번(버전 표·씬 표). 어느 쪽이든 실패하면 그 예외(DbuError —
+    read_job_table과 같은 규칙, 씬 표에 그 씬이 없으면 HarmonySceneError). GUI 스레드에서 부르지 않음(메뉴는 뒤 스레드에서)."""
+    started = clock()
+    listing = versions_command(dbu, root, ref)
+    done = _run_dbu(dbu, listing, runner)
+    try:
+        versions = parse_versions(done.stdout)
+    except ValueError as e:
+        raise DbuError(f"dbu 출력을 해석하지 못했습니다: {e}\n{_dbu_detail(listing, done)}") from e
+    current_command = current_version_command(dbu, root, ref)
+    done = _run_dbu(dbu, current_command, runner)
+    try:
+        current = parse_current_version(done.stdout, ref.scene, current_command)
+    except ValueError as e:
+        raise DbuError(f"dbu 출력을 해석하지 못했습니다: {e}\n{_dbu_detail(current_command, done)}") from e
+    versions.sort(key=lambda version: version.id, reverse=True)
+    return SceneVersions(tuple(versions), current, (tuple(listing), tuple(current_command)), clock() - started)
 
 
 def db_root(platform: str = None, *, drive_root: str = None, shortcut_targets=None) -> str:

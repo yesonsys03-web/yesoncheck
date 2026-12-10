@@ -235,3 +235,97 @@ def test_link_for_item_not_looked_up_by_name():
     assert hs.link_for("/db/jobs/JOB_A/scene-010/frames/shot.mov", **kw) == hs.Link(hs.LINKED, (SceneRef("JOB_A", "010"),))
     assert hs.link_for("/work/shot.mov", **kw) == hs.Link(hs.NOT_SEARCHED)
     assert hs.link_for("/work/zzz.mov", **dict(kw, searching=False)) == hs.Link(hs.NOT_SEARCHED)
+
+
+# ---------------------------------------------------------------- 씬 버전 (2026-12-10 — 하모니 버전 ▸ 현재 버전·씬 버전들)
+
+REF = SceneRef("JOB_A", "010")
+VERSIONS_OUT = "1,\n17,take_c\n16,take_b\n"  # dbu 차례 그대로 (머리글 없음, 이름이 빈 줄 `1,`)
+CURRENT_OUT = "009,4\n010,17\n"  # job의 모든 씬 — `<씬 이름>,<현재 버전 ID>`
+NOTICE = 'Expecting configuration file "/x/shortcuts.conf"\n'  # 성공해도 stderr에 나올 수 있는 안내 (실패 아님)
+
+
+def test_version_commands():
+    assert hs.versions_command("/bin/dbu", "/db", REF) == [
+        "/bin/dbu", "-l", "-c", "-sh", "ID,Name", os.path.join("/db", "db_jobs", "JOB_A", "scene-010", "version.db")]
+    assert hs.current_version_command("/bin/dbu", "/db", REF) == [
+        "/bin/dbu", "-l", "-c", "-sh", "Name,CurrentVersion", os.path.join("/db", "db_jobs", "JOB_A", "scene.db")]
+
+
+def test_parse_versions_keeps_dbu_order_empty_names_and_commas():
+    versions = hs.parse_versions("1,\n3,take_c, alt\n\n2,take_b\n")
+    assert versions == [hs.SceneVersion(1, ""), hs.SceneVersion(3, "take_c, alt"), hs.SceneVersion(2, "take_b")]
+    assert [version.label() for version in versions] == ["1", "3 take_c, alt", "2 take_b"]
+    for bad in ("no comma\n", "x,take_a\n"):
+        with pytest.raises(ValueError):
+            hs.parse_versions(bad)
+
+
+def test_parse_current_version_picks_the_scene_line():
+    assert hs.parse_current_version(CURRENT_OUT, "010") == 17
+    assert hs.parse_current_version("a,b,2\n010,17\n", "a,b") == 2  # 씬 이름에 쉼표 — 마지막 쉼표로 나눔
+    many = "".join(f"s{i:02d},1\n" for i in range(25))
+    with pytest.raises(hs.HarmonySceneError) as e:
+        hs.parse_current_version(many, "011", command=("/bin/dbu", "-l"))
+    assert not isinstance(e.value, hs.DbuError)
+    text = str(e.value)
+    assert "011" in text and "명령: /bin/dbu -l" in text and "s19,1" in text and "s20,1" not in text  # 출력 앞 20줄
+    for bad in ("010,x\n", "no comma\n"):
+        with pytest.raises(ValueError):
+            hs.parse_current_version(bad, "010")
+
+
+def test_read_scene_versions_newest_first_with_current_commands_and_seconds():
+    calls = []
+
+    def runner(args, timeout_s):
+        calls.append((list(args), timeout_s))
+        return _done(0, VERSIONS_OUT if "ID,Name" in args else CURRENT_OUT, NOTICE)
+
+    clock = iter([10.0, 10.25]).__next__
+    result = hs.read_scene_versions("/bin/dbu", "/db", REF, runner, clock=clock)
+    listing, current = hs.versions_command("/bin/dbu", "/db", REF), hs.current_version_command("/bin/dbu", "/db", REF)
+    assert calls == [(listing, hs.DBU_TIMEOUT_S), (current, hs.DBU_TIMEOUT_S)]
+    assert result == hs.SceneVersions((hs.SceneVersion(17, "take_c"), hs.SceneVersion(16, "take_b"), hs.SceneVersion(1, "")),
+                                      17, (tuple(listing), tuple(current)), 0.25)
+
+
+def test_read_scene_versions_keeps_a_current_number_missing_from_the_list():
+    def runner(args, timeout_s):
+        return _done(0, VERSIONS_OUT if "ID,Name" in args else "010,99\n")
+
+    result = hs.read_scene_versions("/bin/dbu", "/db", REF, runner, clock=lambda: 0.0)
+    assert result.current == 99 and [version.id for version in result.versions] == [17, 16, 1]
+
+
+@pytest.mark.parametrize("which", ["ID,Name", "Name,CurrentVersion"])
+@pytest.mark.parametrize("kind, text, code", [("missing", "dbu를 찾지 못했습니다: /bin/dbu", None), ("slow", "30초", None),
+                                              ("exit", "dbu가 실패했습니다", 2), ("parse", "dbu 출력을 해석하지 못했습니다", None)])
+def test_read_scene_versions_failures_are_dbu_errors(which, kind, text, code):
+    """둘 중 어느 dbu든 실패하면 그 예외 — read_job_table과 같은 DbuError (returncode는 0 아닌 종료 코드에만)."""
+    def runner(args, timeout_s):
+        if which not in args:
+            return _done(0, VERSIONS_OUT if "ID,Name" in args else CURRENT_OUT)
+        if kind == "missing":
+            raise FileNotFoundError("x")
+        if kind == "slow":
+            raise subprocess.TimeoutExpired(args, timeout_s)
+        if kind == "exit":
+            return _done(2, "OUT_TEXT", "Could not connect")
+        return _done(0, "garbage without comma\n")
+
+    with pytest.raises(hs.DbuError, match=text) as e:
+        hs.read_scene_versions("/bin/dbu", "/db", REF, runner, clock=lambda: 0.0)
+    assert e.value.returncode == code
+    if kind == "exit":
+        assert "Could not connect" in str(e.value) and "OUT_TEXT" in str(e.value) and which in str(e.value)
+
+
+def test_read_scene_versions_scene_missing_from_scene_table():
+    def runner(args, timeout_s):
+        return _done(0, VERSIONS_OUT if "ID,Name" in args else "009,4\n")
+
+    with pytest.raises(hs.HarmonySceneError) as e:
+        hs.read_scene_versions("/bin/dbu", "/db", REF, runner, clock=lambda: 0.0)
+    assert not isinstance(e.value, hs.DbuError)
+    assert " ".join(hs.current_version_command("/bin/dbu", "/db", REF)) in str(e.value) and "009,4" in str(e.value)

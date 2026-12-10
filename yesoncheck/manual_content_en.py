@@ -537,6 +537,12 @@ PAGES = (
                  "{{harmony.menu}} ▸ sits right below {{open_with.menu}} ▸ and has one entry for **each** Harmony version installed on "
                  "this PC. The scene opens ready to edit — if someone else has it open, Harmony tells you. Only one scene can be "
                  "opened at a time, so the item is disabled when you select several.",
+                 "When the item is linked to one scene, each Harmony entry is itself a submenu — like Harmony's own open dialog, "
+                 "{{harmony.current_version}} comes first (Harmony's current version), then the scene's versions (`<number> <name>`, "
+                 "highest number first, `*` after the current one); the version you click is the one that opens. The versions are "
+                 "read from the database each time the menu opens ({{harmony.versions_loading}} meanwhile, {{harmony.versions_failed}} "
+                 "with the reason in the tooltip if they cannot be read); an item whose name was found in several scenes has no "
+                 "version list — you choose the scene and it opens at the current version.",
                  "Items from a show list (inside `…/<job>/scene-<scene>/frames/`) open straight away, from the path alone.",
                  "Items brought in with {{sidebar.open_folder}} or by drag and drop are looked up in the Harmony database by file name. The "
                  "search starts in the background 1 second after the list appears; it reads with one thread while you are playing, "

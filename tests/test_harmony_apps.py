@@ -136,3 +136,26 @@ def test_app_missing(tmp_path):
     exe.unlink()
     assert harmony_apps.app_missing(app_of(str(folder)), "darwin") is True
     assert harmony_apps.app_missing(app_of(str(exe)), "win32") is True
+
+
+def test_scene_command_with_a_version_number_goes_last():
+    """버전을 고르면 `-version <번호>`를 인자 끝에 (Mac은 `--args` 뒤 인자들 끝) — 하모니는 이름을 주면 말없이 현재 버전을 열어 번호만."""
+    mac = harmony_apps.scene_command(app_of("/A/H.app"), "ENV_A", "JOB_A", "010", "darwin", version=16)
+    assert mac == ["/usr/bin/open", "-n", "-a", "/A/H.app", "--args", "-env", "ENV_A", "-job", "JOB_A", "-scene", "010",
+                   "-version", "16"]
+    win = harmony_apps.scene_command(app_of(r"C:\H\HarmonyPremium.exe"), "ENV_A", "JOB_A", "010", "win32", version=16)
+    assert win == [r"C:\H\HarmonyPremium.exe", "-env", "ENV_A", "-job", "JOB_A", "-scene", "010", "-version", "16"]
+
+
+@pytest.mark.parametrize("bad", ["16", "take_b", 16.0, True])
+def test_scene_command_version_must_be_an_int(bad):
+    with pytest.raises(TypeError, match="번호"):
+        harmony_apps.scene_command(app_of("/A/H.app"), "E", "J", "S", "darwin", version=bad)
+
+
+def test_launch_scene_passes_the_version(monkeypatch):
+    seen = []
+    monkeypatch.setattr(open_with, "launch", lambda *args, **kwargs: seen.append((args, kwargs)))
+    app = app_of("/A/H.app")
+    harmony_apps.launch_scene(app, "E", "J", "S", platform="darwin", version=9)
+    assert len(seen) == 1 and seen[0][0][0] == harmony_apps.scene_command(app, "E", "J", "S", "darwin", version=9)

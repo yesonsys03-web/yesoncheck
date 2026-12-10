@@ -221,6 +221,11 @@ TEXTS = {
     "harmony.choose.label": {"ko": "이 이름의 렌더가 여러 씬에 있습니다. 열 씬을 고르세요:",
                              "en": "Renders with this name are in several scenes. Choose the scene to open:"},
     "harmony.not_in_table": {"ko": "(job 표에 없음)", "en": "(not in the job table)"},
+    # 하모니 버전 ▸ 첫 줄 — 하모니 열기 창의 버전 목록과 똑같이 보이게 두 언어 모두 영어 그대로 (사용자 결정 2026-12-10)
+    "harmony.current_version": {"ko": "Current Version", "en": "Current Version"},
+    "harmony.versions_loading": {"ko": "버전 읽는 중…", "en": "Reading versions…"},
+    "harmony.versions_failed": {"ko": "버전을 읽지 못함", "en": "Could not read versions"},
+    "harmony.versions_failed.tip": {"ko": "버전을 읽지 못했습니다: {reason}", "en": "Could not read the scene versions: {reason}"},
     # 창 제목의 꼬리 (앞은 'Yeson Checker <버전>' — 언어와 무관)
     "title.loading": {"ko": " — 공유 설정 불러오는 중…", "en": " — loading shared settings…"},
     "title.path_map_problem": {"ko": " — 변환표 오류", "en": " — path map error"},

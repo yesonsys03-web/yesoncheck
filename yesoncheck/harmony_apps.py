@@ -107,14 +107,19 @@ def app_missing(app, platform) -> bool:
     return not (os.path.isdir(app.path) if platform == "darwin" else os.path.isfile(app.path))
 
 
-def scene_command(app, env, job, scene, platform) -> list:
+def scene_command(app, env, job, scene, platform, version=None) -> list:
+    """version(씬 버전 번호)을 주면 인자 끝에 `-version <번호>` — 번호(정수)만: 하모니는 이름을 주면 말없이 현재 버전을 엶(2026-12-10 실측)."""
     args = ["-env", env, "-job", job, "-scene", scene]
+    if version is not None:
+        if isinstance(version, bool) or not isinstance(version, int):
+            raise TypeError(f"하모니 씬 버전은 번호(정수)로만 넘깁니다 — 이름을 주면 하모니가 현재 버전을 엽니다: {version!r}")
+        args += ["-version", str(version)]
     if platform == "darwin":
         return [open_with.MAC_OPEN, "-n", "-a", app.path, "--args", *args]
     return [app.path, *args]
 
 
-def launch_scene(app, env, job, scene, platform=None, popen=None, dll_directory=None) -> None:
+def launch_scene(app, env, job, scene, platform=None, popen=None, dll_directory=None, version=None) -> None:
     platform = platform or sys.platform
     kwargs = {} if popen is None else {"popen": popen}
-    open_with.launch(scene_command(app, env, job, scene, platform), platform, dll_directory=dll_directory, **kwargs)
+    open_with.launch(scene_command(app, env, job, scene, platform, version), platform, dll_directory=dll_directory, **kwargs)

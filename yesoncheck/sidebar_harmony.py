@@ -23,20 +23,39 @@ idle_rule.IDLE_S 안에 바뀜 ∨ 사이드바 썸네일을 만드는 중 — �
 트레이스백째)과 메뉴 툴팁 — 창·배지 없음. 읽지 못한 폴더가 있는 결과는 옛 표와 합치고(그곳의 옛 연결은 남김 — merge_unreadable) 못 찾은
 이름을 '훑었는데 없던 이름'으로 굳히지 않으며, 못 찾음 툴팁에 읽지 못한 폴더 수. 창을 닫으면(`_harmony_close`) 멈춤(기다리지 않음 — 데몬 스레드).
 
+씬 버전(2026-12-10 — 사용자 요청 '하모니에서 오픈할 때처럼 씬 버전 선택', 보이는 글은 하모니 열기 창과 똑같이): 씬 하나로 이어진
+항목이면 하모니마다 하위 메뉴 —
+
+  Harmony 24 Premium ▸  ✓ Current Version      (체크 — 하모니의 기본 고름, 누르면 `-version` 없이 = 지금까지의 열기)
+                          17 take_c *          (씬의 버전들, 번호 큰 것부터 `<번호> <이름>`·이름이 비면 번호만, 현재 버전 끝 ` *` — 구분선 없음)
+                          16 take_b
+                          …
+
+버전 목록은 GUI 스레드에서 읽지 않음: '하모니로 씬 열기' 칸이 열릴 때(aboutToShow — 메뉴 하나에 한 번, 메뉴를 열 때마다 새로) 뒤 스레드가
+`db_root` → `read_scene_versions`(dbu는 찾은 하모니 중 첫 것의 것)를 읽어 `_VersionRead`(Qt 객체 없음)에 두고, GUI 틱(VERSIONS_TICK_MS)이
+받아 기록하고 그 메뉴가 아직 있으면(닫힘(aboutToHide)·지워짐(sip.isdeleted)·창 닫힘이 아니면) Current Version 아래의 꺼진 '버전 읽는 중…'을
+버전들로 바꿈(메뉴가 열려 있어도). 실패는 그 자리에 꺼진 '버전을 읽지 못함' + 툴팁(사유 마지막 줄, Mac에서 dbu가 0 아닌 코드로 끝났으면
+LOCAL_NETWORK_HINT도), 트레이스백은 기록(stderr) — 창 없음, Current Version은 그대로. 이름 찾기가 여러 씬을 찾은 항목(씬을 고르기 전에는
+버전을 모름)은 하위 메뉴 없이 지금처럼 하모니 줄이 바로 동작. 버전을 고르면 `launch_scene(…, version=<번호>)`(번호만 — 하모니는 이름을
+주면 말없이 현재 버전을 엶).
+
 누르면(`_open_harmony_scene`): 하모니가 아직 있는지 → 데이터베이스 뿌리 → job 표(dbu — 창마다 한 번 읽고, 후보 job이 표에 없으면 한 번
 더) → 씬 후보가 여럿이면 고르기 창(고르지 않으면 열지 않음) → 열기 전 확인(prepare_open) → 띄우기(harmony_apps.launch_scene — 고칠 수
 있게, 한 번에 한 씬). 실패는 트레이스백째 오류 창(error_window).
 
-시험이 바꿔치기하는 이름은 그 모듈의 속성으로 부름 (harmony_apps.find_harmony_apps·launch_scene, harmony_scene.read_job_table·db_root,
-harmony_scene_search.SceneSearch), START_DELAY_S도 부를 때 읽음. player_sidebar·player_base를 모듈 수준에서 import하지 않음 (순환).
+시험이 바꿔치기하는 이름은 그 모듈의 속성으로 부름 (harmony_apps.find_harmony_apps·launch_scene, harmony_scene.read_job_table·db_root·
+read_scene_versions, harmony_scene_search.SceneSearch, threading.Thread), START_DELAY_S도 부를 때 읽음. player_sidebar·player_base를 모듈
+수준에서 import하지 않음 (순환).
 """
 
 import os
 import sys
+import threading
 import time
 import traceback
 
 import cv2
+from PyQt5 import sip
 from PyQt5.QtCore import Qt, QTimer
 from PyQt5.QtWidgets import QInputDialog
 
@@ -44,6 +63,7 @@ from yesoncheck import error_window, harmony_apps, harmony_scene, harmony_scene_
 
 START_DELAY_S = 1.0  # 목록이 바뀐 뒤 찾기를 시작하기까지 (그사이 또 바뀌면 다시 셈)
 SEARCH_TICK_MS = 100  # 찾는 동안 바쁨 표지를 갱신하고 결과를 보는 간격
+VERSIONS_TICK_MS = 50  # 씬 버전 읽기가 도는 동안 결과를 보는 간격 (GUI 스레드)
 LOG_PREFIX = "[하모니]"
 FAILURES = (OSError, RuntimeError, ValueError)  # 하모니 찾기·누를 때의 실패 (HarmonySceneError·DbuError는 RuntimeError)
 WHERE_LIST_CHANGED = "(목록이 바뀜)"  # 찾는 중에 새 목록이 뜬 뒤 아직 그 목록의 열쇠를 넘기지 않았을 때 기록 줄의 '— <폴더>' 자리
@@ -57,6 +77,32 @@ def _entry_path(entry):
     """메뉴에 넘긴 항목 (종류, 값) → 경로 (시퀀스는 가상 경로 `<폴더>/<base>.seq`)."""
     kind, value = entry
     return value if kind == "mov" else value.identity
+
+
+class _VersionRead:
+    """메뉴 하나의 씬 버전 읽기. 뒤 스레드는 result·error·exc·done만 씀(Qt 객체를 건드리지 않음), rows(메뉴 줄)는 GUI 스레드만 만짐."""
+
+    def __init__(self, ref, dbu, platform, entry, link):
+        self.ref, self.dbu, self.platform, self.entry, self.link = ref, dbu, platform, entry, link
+        self.rows = []  # [(하모니, 그 하위 메뉴, '버전 읽는 중…' 줄)]
+        self.started = False
+        self.dropped = False  # 메뉴가 닫혔거나 창이 닫힘 — 결과를 메뉴에 놓지 않음 (기록은 남김)
+        self.done = threading.Event()
+        self.result = None  # harmony_scene.SceneVersions
+        self.error = None  # 트레이스백 글
+        self.exc = None
+
+
+def _read_versions(read):
+    """뒤 스레드: 데이터베이스 뿌리 → 씬 버전 목록·현재 버전(dbu 두 번). 어떤 실패든 트레이스백째 read에 두고 done — '읽는 중'에 머물지 않게."""
+    try:
+        root = harmony_scene.db_root(read.platform)
+        read.result = harmony_scene.read_scene_versions(read.dbu, root, read.ref)
+    except Exception as exc:  # noqa: BLE001 — 스레드 밖으로 낼 곳이 없음: 메뉴 줄·툴팁·기록(stderr)으로 그대로 보임
+        read.error = traceback.format_exc()
+        read.exc = exc
+    finally:
+        read.done.set()
 
 
 class SidebarHarmonyMixin:
@@ -78,6 +124,7 @@ class SidebarHarmonyMixin:
         self._harmony_opening = False  # open_file이 열기를 시작함 — 연 뒤 첫 바쁨 갱신이 그때를 '움직임'으로 적고 내림
         self._harmony_last_pos = None  # 앞 틱에서 읽은 재생 캡처 위치
         self._harmony_job_table = None  # dbu로 읽은 job → 환경 표 (harmony_scene.JobTable)
+        self._harmony_version_reads = []  # 뒤에서 도는 씬 버전 읽기 (_VersionRead) — 끝나면 버전 틱이 받음
         self._harmony_closed = False
         self._harmony_start_timer = QTimer(self)
         self._harmony_start_timer.setSingleShot(True)
@@ -85,6 +132,9 @@ class SidebarHarmonyMixin:
         self._harmony_tick_timer = QTimer(self)
         self._harmony_tick_timer.setInterval(SEARCH_TICK_MS)
         self._harmony_tick_timer.timeout.connect(self._harmony_tick)
+        self._harmony_versions_timer = QTimer(self)
+        self._harmony_versions_timer.setInterval(VERSIONS_TICK_MS)
+        self._harmony_versions_timer.timeout.connect(self._harmony_versions_tick)
         for model in (self.sidebar.model(), self.seq_sidebar.model()):
             model.rowsInserted.connect(self._harmony_list_changed)
             model.modelReset.connect(self._harmony_list_changed)
@@ -231,10 +281,15 @@ class SidebarHarmonyMixin:
         self._harmony_opening = True
 
     def _harmony_close(self):
-        """창을 닫음: 두 타이머를 멈추고 찾기를 멈춤 (기다리지 않음 — 데몬 스레드). 그 뒤 목록 변화로 새 찾기 없음."""
+        """창을 닫음: 타이머를 멈추고 찾기를 멈춤 (기다리지 않음 — 데몬 스레드). 그 뒤 목록 변화로 새 찾기 없음. 도는 씬 버전 읽기는
+        결과를 버림(스레드는 dbu가 끝나면 저절로 끝남)."""
         self._harmony_closed = True
         self._harmony_start_timer.stop()
         self._harmony_tick_timer.stop()
+        self._harmony_versions_timer.stop()
+        for read in self._harmony_version_reads:
+            read.dropped = True
+        self._harmony_version_reads = []
         search, self._harmony_search = self._harmony_search, None
         if search is not None:
             search.stop()
@@ -280,23 +335,90 @@ class SidebarHarmonyMixin:
         else:
             submenu = menu.addMenu(ui_text.text("harmony.menu"))
             submenu.setToolTipsVisible(True)
+            if len(link.scenes) > 1:  # 씬을 고르기 전에는 버전을 모름 — 하모니 줄이 바로 동작 (누르면 씬 고르기 → 현재 버전)
+                for app in apps:
+                    action = submenu.addAction(app.label)
+                    action.setToolTip(ui_text.text("harmony.choices.tip", count=len(link.scenes), app=app.path))
+                    action.triggered.connect(lambda _checked=False, app=app: self._open_harmony_scene(app, entry, link, platform))
+                return
+            ref = link.scenes[0]
             envs = self._harmony_job_table.envs if self._harmony_job_table is not None else {}
+            env = envs[ref.job] if ref.job in envs else ui_text.text("harmony.env_later")
+            read = _VersionRead(ref, apps[0].dbu, platform, entry, link)
             for app in apps:
-                if len(link.scenes) > 1:
-                    tip = ui_text.text("harmony.choices.tip", count=len(link.scenes), app=app.path)
-                else:
-                    ref = link.scenes[0]
-                    env = envs[ref.job] if ref.job in envs else ui_text.text("harmony.env_later")
-                    tip = ui_text.text("harmony.scene.tip", env=env, job=ref.job, scene=ref.scene, app=app.path)
-                action = submenu.addAction(app.label)
-                action.setToolTip(tip)
-                action.triggered.connect(lambda _checked=False, app=app: self._open_harmony_scene(app, entry, link, platform))
+                app_menu = submenu.addMenu(app.label)
+                app_menu.setToolTipsVisible(True)
+                app_menu.menuAction().setToolTip(ui_text.text("harmony.scene.tip", env=env, job=ref.job, scene=ref.scene, app=app.path))
+                current = app_menu.addAction(ui_text.text("harmony.current_version"))
+                current.setCheckable(True)
+                current.setChecked(True)
+                current.triggered.connect(lambda _checked=False, app=app: self._open_harmony_scene(app, entry, link, platform))
+                loading = app_menu.addAction(ui_text.text("harmony.versions_loading"))
+                loading.setEnabled(False)
+                read.rows.append((app, app_menu, loading))
+            submenu.aboutToShow.connect(lambda: self._harmony_versions_start(read))
+            menu.aboutToHide.connect(lambda: self._harmony_versions_drop(read))
 
     def _harmony_off_line(self, menu, key, tip=None):
         action = menu.addAction(ui_text.text(key))
         action.setEnabled(False)
         if tip:
             action.setToolTip(tip)
+
+    # ---------------------------------------------------------------- 씬 버전
+
+    def _harmony_versions_start(self, read):
+        """'하모니로 씬 열기' 칸이 열림(aboutToShow): 이 메뉴에서 처음이면 뒤 스레드에서 버전 읽기 시작 — 결과는 버전 틱이 받음.
+        스레드를 띄우지 못하면 그 사유를 실패 결과로 (틱이 실패 줄로)."""
+        if read.started or self._harmony_closed:
+            return
+        read.started = True
+        try:
+            threading.Thread(target=_read_versions, args=(read,), name="harmony-scene-versions", daemon=True).start()
+        except FAILURES as exc:
+            read.error = traceback.format_exc()
+            read.exc = exc
+            read.done.set()
+        self._harmony_version_reads.append(read)
+        self._harmony_versions_timer.start()
+
+    def _harmony_versions_drop(self, read):
+        """그 메뉴가 닫힘(aboutToHide): 뒤에 온 결과는 메뉴에 놓지 않음 (기록은 틱이 그대로)."""
+        read.dropped = True
+
+    def _harmony_versions_tick(self):
+        """VERSIONS_TICK_MS마다 (GUI 스레드): 끝난 버전 읽기를 받아 기록하고, 그 메뉴가 닫히지도 지워지지도 않았으면 줄을 바꿈."""
+        for read in [read for read in self._harmony_version_reads if read.done.is_set()]:
+            self._harmony_version_reads.remove(read)
+            if read.result is None:
+                print(f"{LOG_PREFIX} 씬 버전을 읽지 못함 — {read.ref}\n{read.error}", file=sys.stderr, flush=True)
+            else:
+                versions = read.result
+                print(f"{LOG_PREFIX} 씬 버전 읽음: {len(versions.versions)}개(현재 {versions.current}) {versions.seconds:.2f}초 — "
+                      f"{read.ref}", flush=True)
+            if read.dropped or any(sip.isdeleted(obj) for _app, menu, loading in read.rows for obj in (menu, loading)):
+                continue
+            self._harmony_versions_apply(read)
+        if not self._harmony_version_reads:
+            self._harmony_versions_timer.stop()
+
+    def _harmony_versions_apply(self, read):
+        """GUI 스레드: 하모니마다 '버전 읽는 중…'을 버전들(번호 큰 것부터, 현재 버전 끝 ' *')로, 실패면 꺼진 '버전을 읽지 못함' + 툴팁."""
+        if read.result is None:
+            tip = ui_text.text("harmony.versions_failed.tip", reason=read.error.rstrip().splitlines()[-1])
+            if read.platform == "darwin" and isinstance(read.exc, harmony_scene.DbuError) and read.exc.returncode is not None:
+                tip += "\n\n" + LOCAL_NETWORK_HINT
+            for _app, _menu, loading in read.rows:
+                loading.setText(ui_text.text("harmony.versions_failed"))
+                loading.setToolTip(tip)
+            return
+        current = read.result.current
+        for app, app_menu, loading in read.rows:
+            app_menu.removeAction(loading)
+            for version in read.result.versions:
+                action = app_menu.addAction(version.label() + (" *" if version.id == current else ""))
+                action.triggered.connect(lambda _checked=False, app=app, number=version.id: self._open_harmony_scene(
+                    app, read.entry, read.link, read.platform, version=number))
 
     # ---------------------------------------------------------------- 누르기
 
@@ -308,8 +430,9 @@ class SidebarHarmonyMixin:
         print(f"{LOG_PREFIX} job 표 읽음: {len(table.envs)}개 {time.monotonic() - started:.1f}초 — {' '.join(table.command)}", flush=True)
         return table
 
-    def _open_harmony_scene(self, app, entry, link, platform):
-        """app으로 link의 씬을 엶 (모듈 설명의 차례) — 실패는 오류 창, 고르기 창에서 고르지 않으면 열지 않음."""
+    def _open_harmony_scene(self, app, entry, link, platform, version=None):
+        """app으로 link의 씬을 엶 (모듈 설명의 차례) — 실패는 오류 창, 고르기 창에서 고르지 않으면 열지 않음. version: 고른 씬 버전 번호
+        (None이면 하모니의 현재 버전)."""
         name = os.path.basename(_entry_path(entry))
         if harmony_apps.app_missing(app, platform):
             error_window.show_error(LOG_PREFIX, f"하모니를 찾을 수 없습니다 (지웠거나 옮김): {app.path}")
@@ -335,7 +458,7 @@ class SidebarHarmonyMixin:
                 ref = link.scenes[choices.index(chosen)]
             env = harmony_scene.prepare_open(ref, table, root)
             launching = True
-            harmony_apps.launch_scene(app, env, ref.job, ref.scene, platform)
+            harmony_apps.launch_scene(app, env, ref.job, ref.scene, platform, version=version)
         except open_with.DllDirectoryRestoreError:
             if launching:
                 done = f"{app.label}(으)로 씬을 열었지만 이 창의 DLL 검색 경로를 되돌리지 못했습니다"
@@ -352,4 +475,5 @@ class SidebarHarmonyMixin:
         except FAILURES:
             error_window.show_unexpected(LOG_PREFIX, f"{app.label}(으)로 씬을 열지 못했습니다 — {name}")
             return
-        print(f"{LOG_PREFIX} 씬 열기: {app.label} — {env} / {ref.job} / {ref.scene} ({name})", flush=True)
+        chosen_version = "" if version is None else f" · 버전 {version}"
+        print(f"{LOG_PREFIX} 씬 열기: {app.label} — {env} / {ref.job} / {ref.scene} ({name}){chosen_version}", flush=True)
