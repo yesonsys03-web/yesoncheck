@@ -66,7 +66,7 @@ import traceback
 import cv2
 from PyQt5 import sip
 from PyQt5.QtCore import Qt, QTimer
-from PyQt5.QtWidgets import QInputDialog, QMessageBox
+from PyQt5.QtWidgets import QApplication, QInputDialog, QMessageBox
 
 from yesoncheck import (error_window, harmony_apps, harmony_scene, harmony_scene_search, idle_rule, open_with, sequence_scan, ui_text,
                        video_list)
@@ -446,11 +446,18 @@ class SidebarHarmonyMixin:
         self._open_harmony_scene(app, entry, link, platform, version=version)
 
     def _harmony_open_for_key(self):
-        """H 키(한글 ㅗ — player_menus.HARMONY_KEY_SHORTCUT): 지금 탭에서 고른 항목 하나의 씬을 메뉴와 같은 판정으로, H가 쓸 하모니로
+        """H 키(한글 ㅗ — player_menus.HARMONY_KEY_SHORTCUT): 사이드바 목록 포커스면 지금 탭에서 고른 항목 하나, 그 밖(영상 영역)이면 보이는 A의 씬을 메뉴와 같은 판정으로, H가 쓸 하모니로
         Current Version(-version 없음)으로 엶 — 메뉴의 Current Version과 같은 길. 열 수 없으면 메뉴의 꺼진 줄과 같은 글(+ 툴팁 사유)을
         안내 창(키를 눌렀으므로 아무 일 없이 지나가지 않게)과 기록 한 줄로."""
         platform = sys.platform
-        entries = self._harmony_key_entries(self._key_tab())
+        if self._harmony_focus_in_sidebar():
+            entries = self._harmony_key_entries(self._key_tab())
+        elif self.filename_a:
+            entries = [self._harmony_view_entry(self.filename_a)]  # 영상 영역(사이드바 밖)이면 우클릭 메뉴와 같은 대상 = 보이는 A
+        else:
+            print(f"{LOG_PREFIX} H 키: 열지 않음 — {ui_text.korean('harmony.no_video')}", flush=True)
+            QMessageBox.information(self, ui_text.text("harmony.menu"), ui_text.text("harmony.no_video"))
+            return
         apps, entry, link, off = self._harmony_target(entries, platform)
         if off is not None:
             key, tip = off
@@ -460,6 +467,12 @@ class SidebarHarmonyMixin:
             QMessageBox.information(self, ui_text.text("harmony.menu"), text)
             return
         self._open_harmony_scene(self._harmony_key_app(apps, platform, log=True), entry, link, platform)
+
+    def _harmony_focus_in_sidebar(self):
+        """키를 받은 자리가 사이드바 탭(Mov·Seq·All 목록과 그 안의 편집기)인지 — `QApplication.focusWidget()`: keyPressEvent는 영상 영역 등
+        자식이 넘긴 키도 받아 들어온 길로는 가를 수 없어서."""
+        focus = QApplication.focusWidget()
+        return focus is not None and (focus is self.sidebar_tabs or self.sidebar_tabs.isAncestorOf(focus))
 
     def _harmony_key_entries(self, tab):
         """H가 볼 항목 [(종류, 값)] — 지금 탭에서 **고른 것만**(현재 항목으로 대신하지 않음 — 사이드바 키 규칙), 목록 순서. 메뉴에 넘기는

@@ -9,6 +9,7 @@ harmony_apps.launch_scene 기록기(launches). 이름은 모두 지어낸 것(JO
 """
 
 import functools
+from unittest import mock
 import os
 import pathlib
 import re
@@ -1315,9 +1316,12 @@ def key_event(key, text, modifiers=Qt.NoModifier, repeat=False):
     return QKeyEvent(QEvent.KeyPress, key, modifiers, text, repeat)
 
 
-def press_h(player, text="h"):
-    """메인 창 포커스에서 H(또는 한글 자판 ㅗ — 키 값 없이 글자만)."""
-    player.keyPressEvent(key_event(Qt.Key_H if text in ("h", "H") else 0, text))
+def press_h(player, text="h", focus=None):
+    """메인 창이 키를 받음(keyPressEvent)에서 H(또는 한글 자판 ㅗ — 키 값 없이 글자만). 포커스는 focus 위젯 — 기본은 지금 사이드바 탭의 목록
+    (창이 활성이 아닌 시험 환경에서도 QApplication.focusWidget()이 그 자리를 가리키게 함)."""
+    widget = focus or player.sidebar_tabs.currentWidget()
+    with mock.patch.object(QApplication, "focusWidget", staticmethod(lambda: widget)):
+        player.keyPressEvent(key_event(Qt.Key_H if text in ("h", "H") else 0, text))
 
 
 def remember(label):
@@ -1380,15 +1384,57 @@ def test_h_opens_the_selected_item_at_current_version(player, fake_harmony, fake
     dialogs.messages.clear()  # 끌어다 놓기의 알림
     capsys.readouterr()
     event = key_event(Qt.Key_H if text == "h" else 0, text)
-    if focus == "window":
-        player.keyPressEvent(event)
-    else:
-        assert player.eventFilter(widget, event) is True  # 목록의 글자 찾기(타이핑으로 줄 고르기)로 가지 않음
+    with mock.patch.object(QApplication, "focusWidget", staticmethod(lambda: widget)):  # 목록 포커스
+        if focus == "window":
+            player.keyPressEvent(event)  # 키는 창이 받음
+        else:
+            assert player.eventFilter(widget, event) is True  # 목록의 글자 찾기(타이핑으로 줄 고르기)로 가지 않음
     assert launches.calls == [(fake_harmony.path(APPS[1]), "ENV_X", "JOB_A", "010")] and launches.versions == [None]
     assert len(job_tables.calls) == 1
     name = "a.mov" if tab == "sidebar" else "b.seq"
     assert f"[하모니] 씬 열기: Harmony 27 Premium — ENV_X / JOB_A / 010 ({name})" in capsys.readouterr().out.splitlines()
     assert dialogs.messages == []
+
+
+def test_h_in_the_video_area_opens_the_shown_a_whatever_the_sidebar_selection(
+        player, fake_harmony, fake_db, job_tables, launches, scene_folder, qapp, dialogs, monkeypatch):
+    """영상 영역 포커스의 H·ㅗ — 사이드바에 고른 것이 없거나 다른 둘이어도 보이는 A(우클릭 메뉴와 같은 대상)의 씬을 엶."""
+    player.filename_a = str(scene_folder / "a.mov")
+    player.sidebar_tabs.setCurrentWidget(player.sidebar)
+    player.sidebar.clearSelection()
+    dialogs.messages.clear()
+    for target in (player.videoWidget, player.videoWidget.viewport() if hasattr(player.videoWidget, "viewport") else player.videoWidget):
+        launches.calls.clear()
+        press_h(player, focus=target)
+        assert launches.calls == [(fake_harmony.path(APPS[1]), "ENV_X", "JOB_A", "010")]
+    player.sidebar.selectAll()  # 둘 이상 골라도 A
+    launches.calls.clear()
+    press_h(player, "ㅗ", focus=player.videoWidget)
+    assert launches.calls == [(fake_harmony.path(APPS[1]), "ENV_X", "JOB_A", "010")] and dialogs.messages == []
+
+
+def test_h_in_the_sidebar_list_still_uses_the_selection(player, fake_harmony, fake_db, job_tables, launches, scene_folder, qapp,
+                                                         dialogs, monkeypatch):
+    """사이드바 목록 포커스의 H — 열린 A와 상관없이 그 탭에서 고른 항목: 하나면 열고, 둘이면 '하나만 고르세요'."""
+    player.filename_a = str(scene_folder / "b.seq")
+    write_test_video(str(scene_folder / "c.mov"), frames=2, size=(32, 24))
+    drop_folder(player, "video", scene_folder)
+    widget = pick_in_tab(player, qapp, "sidebar")
+    dialogs.messages.clear()
+    press_h(player, focus=widget)
+    assert launches.calls == [(fake_harmony.path(APPS[1]), "ENV_X", "JOB_A", "010")] and dialogs.messages == []
+    widget.selectAll()
+    launches.calls.clear()
+    press_h(player, focus=widget)
+    assert launches.calls == [] and len(dialogs.messages) == 1 and ui_text.text("harmony.pick_one") in str(dialogs.messages[0])
+
+
+def test_h_in_the_video_area_without_a_video_says_so(player, fake_harmony, launches, dialogs, monkeypatch):
+    """영상 영역 포커스인데 열린 것이 없음 — 우클릭 메뉴의 꺼진 줄과 같은 글의 안내 창, 하모니는 안 띄움."""
+    player.filename_a = None
+    dialogs.messages.clear()
+    press_h(player, focus=player.videoWidget)
+    assert launches.calls == [] and len(dialogs.messages) == 1 and ui_text.text("harmony.no_video") in str(dialogs.messages[0])
 
 
 def test_h_typed_into_a_text_field_is_text_not_the_shortcut(player, qapp, monkeypatch):
