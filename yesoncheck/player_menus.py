@@ -197,10 +197,16 @@ class PlayerMenusMixin:
 
     # ------------------------------------------------------------ 영상 영역의 우클릭 메뉴
     def build_video_context_menu(self):
-        """영상 영역에서 우클릭하면 뜨는 메뉴: 메뉴 막대의 메뉴 전부(File … Help)를 하위 메뉴로 (사용자 요청 2026-11-16).
+        """영상 영역에서 우클릭하면 뜨는 메뉴: 맨 위 '하모니로 씬 열기 ▸'(보이는 A 파일 — 사용자 요청 2026-12-10, 사이드바와 같은
+        `_add_harmony_actions`) + 구분선 + 메뉴 막대의 메뉴 전부(File … Help)를 하위 메뉴로 (사용자 요청 2026-11-16).
         메뉴 막대의 항목을 그대로 넣음 — 같은 메뉴 객체라 항목·체크·켜짐·처리기가 따로 놀지 않고, 하위 메뉴가 펼쳐질 때
         (`aboutToShow`)의 상태 맞춤도 그대로. 메뉴 막대가 보이지 않을 때(영상만 전체 화면)에도 모든 기능에 닿는 길."""
         menu = QMenu(self)
+        if self.filename_a:
+            self._add_harmony_actions(menu, [self._harmony_view_entry(self.filename_a)])
+        else:
+            self._harmony_off_line(menu, "harmony.no_video")
+        menu.addSeparator()
         menu.addActions(self.menuBar().actions())
         return menu
 

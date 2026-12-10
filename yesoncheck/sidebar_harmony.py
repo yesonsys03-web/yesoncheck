@@ -68,7 +68,8 @@ from PyQt5 import sip
 from PyQt5.QtCore import Qt, QTimer
 from PyQt5.QtWidgets import QInputDialog, QMessageBox
 
-from yesoncheck import error_window, harmony_apps, harmony_scene, harmony_scene_search, idle_rule, open_with, ui_text, video_list
+from yesoncheck import (error_window, harmony_apps, harmony_scene, harmony_scene_search, idle_rule, open_with, sequence_scan, ui_text,
+                       video_list)
 from yesoncheck.user_files import UserFileError
 
 KEY_MARK = " (H)"  # 메뉴에서 단축키 H가 쓸 하모니 줄 끝 (기존 메뉴의 `파일 복사 (C)` 꼴)
@@ -398,6 +399,17 @@ class SidebarHarmonyMixin:
             view.rows.append((app, app_menu, loading))
         submenu.aboutToShow.connect(lambda: self._harmony_versions_start(view))
         menu.aboutToHide.connect(lambda: self._harmony_versions_drop(view))
+
+    def _harmony_view_entry(self, path):
+        """영상 영역에 보이는 A 파일 → 사이드바 메뉴가 넘기는 항목 모양: 영상은 ("mov", 경로), 시퀀스(가상 경로 `.seq`)는 ("seq", SeqInfo) —
+        Seq 목록에 있으면 그 SeqInfo, 없으면(목록 밖에서 연 시퀀스) 경로만 아는 SeqInfo(판정은 `identity`만 봄)."""
+        if not sequence_scan.is_sequence_path(path):
+            return ("mov", path)
+        listed = self._seq_items_with_identity(path)
+        if listed:
+            return ("seq", listed[0].data(Qt.UserRole))
+        base = os.path.splitext(os.path.basename(path))[0]
+        return ("seq", sequence_scan.SeqInfo(os.path.dirname(path), base, "", 0, 0, 0, 0))
 
     def _harmony_off_line(self, menu, key, tip=None):
         action = menu.addAction(ui_text.text(key))

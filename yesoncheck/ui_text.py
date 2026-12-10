@@ -211,6 +211,7 @@ TEXTS = {
                                  "en": "This item is not directly inside …/<job>/scene-<scene>/frames/, and scenes are looked up by name "
                                        "only for items added with Open folder or drag and drop — open its folder with Open folder to look it up"},
     "harmony.pick_one": {"ko": "하모니로 씬 열기 — 하나만 고르세요", "en": "Open scene in Harmony — select only one"},
+    "harmony.no_video": {"ko": "하모니로 씬 열기 — 열린 영상이 없습니다", "en": "Open scene in Harmony — no video is open"},
     "harmony.no_apps": {"ko": "하모니로 씬 열기 — 하모니가 없습니다", "en": "Open scene in Harmony — Harmony is not installed"},
     "harmony.no_apps.tip": {"ko": "찾아본 곳: {places}", "en": "Looked in: {places}"},
     "harmony.apps_problem": {"ko": "하모니로 씬 열기 — 하모니를 찾아보지 못했습니다", "en": "Open scene in Harmony — could not look for Harmony"},

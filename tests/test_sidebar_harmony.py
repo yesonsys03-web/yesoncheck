@@ -1708,3 +1708,147 @@ def test_h_is_the_only_single_key_shortcut_on_h_and_the_manual_lists_it():
         specs = [spec for block in page.blocks if block[0] == "keys" for row_spec, _text in block[1]
                  for spec in ((row_spec,) if isinstance(row_spec, str) else row_spec)]
         assert [spec for spec in specs if re.match(r"H\b", spec)] == ["H (ㅗ)"], content.__name__
+
+
+# ---------------------------------------------------------------- 영상 영역 우클릭 메뉴 (2026-12-10 — 보이는 A 파일)
+
+NO_VIDEO = f"{HARMONY} — 열린 영상이 없습니다"
+
+
+def video_menu(player):
+    """영상 영역 우클릭 메뉴 (띄우지 않고 만들기만) → (메뉴, 맨 위 하모니 줄 동작)."""
+    menu = player.build_video_context_menu()
+    return menu, menu.actions()[0]
+
+
+def video_harmony(player):
+    """영상 영역 메뉴의 하모니 하위 메뉴 (aboutToShow — 버전 읽기가 시작됨)."""
+    menu, line = video_menu(player)
+    line.menu().aboutToShow.emit()
+    return menu, line.menu()
+
+
+def test_video_menu_has_the_harmony_line_on_top_then_a_separator_then_the_menu_bar(player, fake_harmony, monkeypatch):
+    player.filename_a = ""
+    menu, line = video_menu(player)
+    try:
+        assert (line.text(), line.isEnabled(), line.menu()) == (NO_VIDEO, False, None)
+        actions = menu.actions()
+        assert actions[1].isSeparator()
+        assert actions[2:] == player.menuBar().actions()
+    finally:
+        menu.deleteLater()
+
+
+def test_video_menu_without_harmony_has_the_same_disabled_line_as_the_sidebar(new_player, dialogs, work_area, monkeypatch, tmp_path):  # noqa: F811
+    monkeypatch.setattr(harmony_apps, "WINDOWS_ROOT_ENVS", ("YC_TEST_PROGRAM_FILES",))
+    monkeypatch.setenv("YC_TEST_PROGRAM_FILES", str(tmp_path / "empty program files"))
+    player = job_list_player(new_player, work_area)
+    player.filename_a = item_named(player.sidebar, "a.mov").data(Qt.UserRole)
+    menu, line = video_menu(player)
+    try:
+        assert (line.text(), line.isEnabled()) == (f"{HARMONY} — 하모니가 없습니다", False)
+        assert line.toolTip().startswith("찾아본 곳: ")
+    finally:
+        menu.deleteLater()
+
+
+@pytest.mark.parametrize("pick, version", [(CURRENT, None), ("16 take_b", 16)])
+def test_video_menu_opens_the_scene_of_the_shown_A_file(new_player, dialogs, work_area, fake_harmony, fake_db, job_tables,  # noqa: F811
+                                                        launches, versions_dbu, monkeypatch, pick, version):
+    add_job_list_scene(fake_db)
+    job_tables.tables = [{"job_01": "ENV_X"}]
+    player = job_list_player(new_player, work_area)
+    player.filename_a = item_named(player.sidebar, "a.mov").data(Qt.UserRole)
+    player.filename_b = item_named(player.sidebar, "a.mov").data(Qt.UserRole)
+    versions_dbu.gate.set()
+    menu, harmony = video_harmony(player)
+    try:
+        versions_settled(player)
+        assert menu.actions()[0].text() == HARMONY
+        assert [row[0] for row in menu_tree(harmony)] == SHOWN
+        find_action(harmony, ("Harmony 27 Premium", pick)).trigger()
+        app = harmony_apps.find_harmony_apps(sys.platform)[1]
+        assert launches.calls == [(app.path, "ENV_X", "job_01", "001")] and launches.versions == [version]
+        assert dialogs.errors() == []
+    finally:
+        menu.deleteLater()
+
+
+def test_video_menu_follows_A_not_B(new_player, dialogs, work_area, fake_harmony, monkeypatch):  # noqa: F811
+    player = job_list_player(new_player, work_area)
+    player.filename_a = item_named(player.sidebar, "a.mov").data(Qt.UserRole)
+    player.filename_b = os.path.join(os.path.dirname(os.path.dirname(player.filename_a)), "direct.mov")  # scene-*/frames 밖 — 경로 규칙에 안 맞는 B
+    menu, line = video_menu(player)
+    try:
+        assert (line.text(), line.isEnabled()) == (HARMONY, True)
+    finally:
+        menu.deleteLater()
+    player.filename_a, player.filename_b = player.filename_b, player.filename_a
+    menu, line = video_menu(player)
+    try:
+        assert (line.text(), line.isEnabled()) == (f"{HARMONY} — 하모니 씬 아님", False)
+    finally:
+        menu.deleteLater()
+
+
+def test_video_menu_links_an_A_found_by_name(player, fake_harmony, fake_db, searches, tmp_path):
+    folder = tmp_path / "renders"
+    write_test_video(str(folder / "shot_a_v01.mov"), frames=2, size=(32, 24))
+    drop_folder(player, "video", folder)
+    settle(player)
+    player.filename_a = str(folder / "shot_a_v01.mov")
+    menu, line = video_menu(player)
+    try:
+        assert (line.text(), line.isEnabled()) == (HARMONY, True)
+        assert menu_tree(line.menu())[0][2].startswith(f"{ENV_LATER} / JOB_A / 010\n")
+    finally:
+        menu.deleteLater()
+
+
+def test_video_menu_skips_the_name_search_for_a_file_the_sidebar_skips(player, fake_harmony, fake_db, searches, tmp_path):
+    folder = tmp_path / "renders"
+    write_test_video(str(folder / "shot_a_v01.mov"), frames=2, size=(32, 24))
+    drop_folder(player, "video", folder)
+    settle(player)
+    player._harmony_skip_name_search(str(folder / "shot_a_v01.mov"))  # 창을 열 때 받은 파일처럼 — 표에 이름이 있어도 이름으로 잇지 않음
+    player.filename_a = str(folder / "shot_a_v01.mov")
+    menu, line = video_menu(player)
+    try:
+        assert line.text() == f"{HARMONY} — 하모니 씬 아님" and not line.isEnabled()
+    finally:
+        menu.deleteLater()
+
+
+def test_video_menu_takes_a_sequence_A_from_the_seq_list_or_from_its_path(player, fake_harmony, fake_db, monkeypatch, tmp_path):
+    frames = tmp_path / "JOB_A" / "scene-010" / "frames"
+    make_seq(str(frames), "shot_s", [1, 2])
+    drop_folder(player, "video", frames)
+    seq = seq_item(player, "shot_s").data(Qt.UserRole)
+    seen = []
+    target = player._harmony_target
+    monkeypatch.setattr(player, "_harmony_target", lambda entries, platform: (seen.append(entries), target(entries, platform))[1])
+    for listed in (True, False):
+        if not listed:
+            player.seq_sidebar.clear()
+        player.filename_a = seq.identity  # 열린 시퀀스는 가상 경로 <폴더>/<base>.seq
+        menu, line = video_menu(player)
+        try:
+            assert (line.text(), line.isEnabled()) == (HARMONY, True)
+        finally:
+            menu.deleteLater()
+    assert [[(kind, value.identity) for kind, value in entries] for entries in seen] == [[("seq", seq.identity)]] * 2
+    assert seen[0][0][1] == seq
+
+
+def test_versions_arriving_after_the_video_menu_is_deleted_are_dropped(new_player, dialogs, work_area, fake_harmony,  # noqa: F811
+                                                                       fake_db, versions_dbu, monkeypatch):
+    player = job_list_player(new_player, work_area)
+    player.filename_a = item_named(player.sidebar, "a.mov").data(Qt.UserRole)
+    menu, harmony = video_harmony(player)
+    [read] = player._harmony_version_reads
+    sip.delete(menu)  # show_video_context_menu가 deleteLater로 지운 뒤
+    versions_dbu.gate.set()
+    assert read.done.wait(10)
+    player._harmony_versions_tick()
+    assert player._harmony_version_reads == [] and sip.isdeleted(harmony)

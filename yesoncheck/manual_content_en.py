@@ -546,6 +546,8 @@ PAGES = (
                  "read from the database each time the menu opens ({{harmony.versions_loading}} meanwhile, {{harmony.versions_failed}} "
                  "with the reason in the tooltip if they cannot be read); an item whose name was found in several scenes has no "
                  "version list — you choose the scene and it opens at the current version.",
+                 "The right-click menu of the video area has the same {{harmony.menu}} ▸ at the very top — it opens the scene of the "
+                 "file shown as A (disabled when no video is open).",
                  "Items from a show list (inside `…/<job>/scene-<scene>/frames/`) open straight away, from the path alone.",
                  "Items brought in with {{sidebar.open_folder}} or by drag and drop are looked up in the Harmony database by file name. The "
                  "search starts in the background 1 second after the list appears; it reads with one thread while you are playing, "
