@@ -610,21 +610,37 @@ def test_launch_spawn_failure_shows_error_and_keeps_window(qapp, launch_env, dia
 # ---- 받은 첫 파일 열기 (app.open_startup_file) ----
 
 
-def test_launch_opens_missing_startup_file_through_open_file(qapp, launch_env, tmp_path):
-    """받은 파일이 그대로는 없어도 open_file로 넘김 — 열지 못하면 open_file이 무엇을 왜 못 열었는지 오류 창 (예전에는 기록에
-    한 줄만 남고 빈 창만 떴음 — 설계 3-2 "영상을 열지 못하면 오류 창")."""
+MISSING_LOG = "[파일 열기] 켤 때 받은 파일을 찾지 못해 열지 않음"
+
+
+def test_launch_with_a_missing_startup_file_opens_nothing_and_only_logs(qapp, launch_env, tmp_path, capsys):
+    """받은 파일이 디스크에 없으면 열지 않고 창(팝업)도 없이 기록에만 — 앱 창은 그대로 뜸 (사용자 지시 2026-12-11 "앱 실행할 때 저런
+    팝업창 띄울 필요없어. 오히려 헷갈려"; 그 전에는 open_file로 넘겨 '영상을 확인하지 못했습니다' 창이 떴음)."""
     missing = str(tmp_path / "없는 폴더" / "장면 #3.mov")
     assert launch_env.app.launch(["yesoncheck", missing]) == 0
-    wait_until(lambda: ("open", "A", missing) in launch_env.events)
-    assert launch_env.events.index(("list", missing)) == launch_env.events.index(("open", "A", missing)) + 1  # 연 뒤에 목록에도
+    logged = []
+
+    def log_line_written():
+        logged.append(capsys.readouterr().err)
+        return MISSING_LOG in "".join(logged)
+
+    wait_until(log_line_written)
+    process_events()
+    assert f"{MISSING_LOG}: {missing} (FileNotFoundError" in "".join(logged)
+    assert [e for e in launch_env.events if isinstance(e, tuple)] == []  # 열지도 목록에 넣지도 않음
+    [player] = launch_env.created
+    assert player.isVisible()
 
 
-def test_open_startup_file_uses_path_with_other_unicode_form(qapp, monkeypatch, tmp_path):
+def test_open_startup_file_uses_path_with_other_unicode_form(qapp, monkeypatch, tmp_path, capsys):
     """받은 경로가 그대로는 없고 이름의 정규화(NFC·NFD)만 다른 실제 경로가 있으면(NFS 공유) 그 경로로 엶 (paths.find_unicode_variant)."""
     from yesoncheck import app as app_module, paths
 
-    handed = unicodedata.normalize("NFD", "/nas/Mainnas/FL_901 컷/장면.mov")
-    real = unicodedata.normalize("NFC", "/nas/Mainnas/FL_901 컷/") + unicodedata.normalize("NFD", "장면.mov")
+    handed = str(tmp_path / "받은 폴더" / unicodedata.normalize("NFD", "장면.mov"))  # 디스크에 없음
+    real = tmp_path / "실제 폴더" / "장면.mov"
+    real.parent.mkdir()
+    real.write_bytes(b"x")
+    real = str(real)
     asked = []
 
     def fake_find(path):
@@ -637,25 +653,44 @@ def test_open_startup_file_uses_path_with_other_unicode_form(qapp, monkeypatch, 
     app_module.open_startup_file(player, handed)
     assert asked == [handed] and opened == [("A", real)] and listed == [real]  # 목록에도 실제 경로로
 
-    # 찾지 못하면 받은 그대로 (open_file이 오류 창)
+    # 찾지 못하면 열지 않음 — 창 없이 기록에만 (2026-12-11)
     monkeypatch.setattr(paths, "find_unicode_variant", lambda path: None)
     opened.clear()
     listed.clear()
+    capsys.readouterr()
     app_module.open_startup_file(player, handed)
-    assert opened == [("A", handed)] and listed == [handed]
+    assert opened == [] and listed == []
+    assert f"{MISSING_LOG}: {handed} (FileNotFoundError" in capsys.readouterr().err
 
 
-def test_open_startup_file_missing_video_shows_error_window_naming_it(new_player, dialogs, tmp_path):
-    """진짜 창: 없는 영상을 받으면 그 경로가 든 오류 창 (open_file — 없음·확인 못 함을 가려서), 창은 그대로."""
+@pytest.mark.parametrize("folder_exists", [False, True], ids=["folder_missing", "file_missing"])
+def test_open_startup_file_missing_video_shows_no_window_and_logs_why(new_player, dialogs, tmp_path, capsys, folder_exists):
+    """진짜 창: 없는 영상을 받으면(폴더째 없음 = 예전 '영상을 확인하지 못했습니다' 창, 파일만 없음 = 예전 '영상 없음' 창) 창 없이
+    기록(stderr)에 그 경로와 사유만 — 열지도 목록에 넣지도 않고 앱 창은 그대로 (사용자 지시 2026-12-11)."""
     from yesoncheck import app as app_module
 
     player = new_player(make_config(str(tmp_path), {}))
-    missing = str(tmp_path / "없는 폴더" / "장면 #3.mov")
+    folder = tmp_path / "없는 폴더"
+    if folder_exists:
+        folder.mkdir()
+    missing = str(folder / "장면 #3.mov")
+    capsys.readouterr()
     app_module.open_startup_file(player, missing)
-    [(kind, title, text)] = dialogs.messages
-    assert kind in ("critical", "warning") and missing in text
+    assert dialogs.messages == []
     assert player.filename_a in (None, "")
     assert player.sidebar.count() == 0  # 없는 파일은 목록에 넣지 않음
+    assert f"{MISSING_LOG}: {missing} (FileNotFoundError" in capsys.readouterr().err
+
+
+def test_open_startup_file_passes_a_sequence_path_on_without_looking_for_a_file(qapp):
+    """시퀀스의 가상 경로(`<폴더>/<base>.seq` — 진짜 파일이 아님)는 디스크에서 찾지 않고 open_file로 그대로 (시퀀스가 없으면 그 길이 알림)."""
+    from yesoncheck import app as app_module
+
+    opened, listed = [], []
+    player = SimpleNamespace(open_file=lambda video_type, path: opened.append((video_type, path)), list_opened_video=listed.append)
+    sequence = os.path.join(os.sep, "no_such_folder", "shots", "tk1.seq")
+    app_module.open_startup_file(player, sequence)
+    assert opened == [("A", sequence)] and listed == [sequence]
 
 
 # ---- 오류 알림 (error_window — 빌드 앱은 앱의 예외 창) ----

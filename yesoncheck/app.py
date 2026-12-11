@@ -18,7 +18,7 @@ if __package__ in (None, ""):
     from yesoncheck.main_window import VideoPlayer  # type: ignore  # pylint: disable=import-error
     from yesoncheck import (  # type: ignore  # pylint: disable=import-error
         build_info, default_app, downscale_filter, error_window, file_associations, gl_video_item, hover_strip, launch_args, mac_app_events,
-        mac_color, mac_fast_seek, mac_h264_cache, mac_mounts, mac_native_gate, mac_prefs, mac_sound_player, movie_pipe_source, new_window, paths, qt_messages, timing_log, ui_language, ui_text,
+        mac_color, mac_fast_seek, mac_h264_cache, mac_mounts, mac_native_gate, mac_prefs, mac_sound_player, movie_pipe_source, new_window, paths, qt_messages, sequence_scan, timing_log, ui_language, ui_text,
         update_install, user_files, video_list, windows_display,
     )
     from yesoncheck.player_base import EXIT_WAIT_S, wait_for_released_workers  # type: ignore  # pylint: disable=import-error
@@ -27,7 +27,7 @@ else:
     from .main_window import VideoPlayer
     from . import (
         build_info, default_app, downscale_filter, error_window, file_associations, gl_video_item, hover_strip, launch_args, mac_app_events,
-        mac_color, mac_fast_seek, mac_h264_cache, mac_mounts, mac_native_gate, mac_prefs, mac_sound_player, movie_pipe_source, new_window, paths, qt_messages, timing_log, ui_language, ui_text,
+        mac_color, mac_fast_seek, mac_h264_cache, mac_mounts, mac_native_gate, mac_prefs, mac_sound_player, movie_pipe_source, new_window, paths, qt_messages, sequence_scan, timing_log, ui_language, ui_text,
         update_install, user_files, video_list, windows_display,
     )
     from .player_base import EXIT_WAIT_S, wait_for_released_workers
@@ -462,19 +462,31 @@ def bring_window_forward(window):
     front.activateWindow()
 
 
+STARTUP_FILE_MISSING_LOG = "[파일 열기] 켤 때 받은 파일을 찾지 못해 열지 않음"
+
+
 def open_startup_file(player, file_path):
     """켤 때 받은 파일(명령줄·시작 중의 파일 열기 — mac_app_events가 고른 첫 파일, 새 창이 받은 파일)을 영상 A로 열고 Mov 목록에도 넣음.
 
-    Mac 더블클릭·다음으로 열기, Windows 연결 프로그램, 새 창이 모두 이 길로 옴. 열지 못하면 open_file이 무엇을 왜 못 열었는지
-    오류 창(디스크에 없음·확인하지 못함(NAS 연결 끊김·권한)·OpenCV가 읽지 못함 — 설계 3-2), 창은 그대로. 받은 경로가 그대로는
-    없고 이름의 정규화(NFC·NFD)만 다른 실제 경로가 있으면(NFS 공유 — paths.find_unicode_variant) 그 경로로 엶.
-    목록에 넣기는 player.list_opened_video — 영상 파일이고 디스크에 있을 때만, 이미 있으면 다시 넣지 않음 (2026-11-25: 전에는
-    열기만 해서 더블클릭으로 연 영상이 사이드바 목록에 보이지 않았음)."""
+    Mac 더블클릭·다음으로 열기, Windows 연결 프로그램, 새 창이 모두 이 길로 옴. 받은 경로가 그대로는 없고 이름의 정규화(NFC·NFD)만
+    다른 실제 경로가 있으면(NFS 공유 — paths.find_unicode_variant) 그 경로로 엶. **받은 파일이 디스크에 없거나 확인되지 않으면(os.stat
+    실패 — 없음·NAS 연결 끊김·권한) 열지 않고 창(팝업)도 띄우지 않음** — 기록(stderr) 한 줄에 경로와 사유만, 앱 창은 그대로 뜸 (사용자
+    지시 2026-12-11 "앱 실행할 때 저런 팝업창 띄울 필요없어. 오히려 헷갈려" — 그 전에는 있는지 보지 않고 open_file로 넘겨 '영상을
+    확인하지 못했습니다'·'영상 없음' 창이 떴음). 시퀀스의 가상 경로(`.seq` — 진짜 파일이 아님)는 찾지 않고 그대로 넘김. 파일은 있는데
+    읽지 못하는 경우(손상·지원하지 않는 형식·ffmpeg 파이프 실패)는 전처럼 open_file이 무엇을 왜 못 열었는지 오류 창.
+    목록에 넣기는 player.list_opened_video — 영상 파일일 때만, 이미 있으면 다시 넣지 않음 (2026-11-25: 전에는 열기만 해서
+    더블클릭으로 연 영상이 사이드바 목록에 보이지 않았음)."""
     print(f"Opening file: {file_path}")
     found = paths.find_unicode_variant(file_path)
     if found is not None:
         print(f"[파일 열기] 받은 경로가 그대로는 없어 이름의 정규화(NFC·NFD)만 다른 실제 경로로 엶: {found}", flush=True)
         file_path = found
+    if not sequence_scan.is_sequence_path(file_path):
+        try:
+            os.stat(file_path)
+        except OSError as exc:
+            print(f"{STARTUP_FILE_MISSING_LOG}: {file_path} ({type(exc).__name__}: {exc})", file=sys.stderr, flush=True)
+            return
     player.open_file("A", file_path)
     player.list_opened_video(file_path)
 
