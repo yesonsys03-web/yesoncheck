@@ -1225,7 +1225,7 @@ UI를 건드린 변경은 소스 실행(`./run_app.sh`)으로 눈으로도 확�
 - **고침**(`app.open_startup_file`): 이름의 정규화만 다른 실제 경로 찾기(`find_unicode_variant`) 뒤 `os.stat` 한 번 — `OSError`면 기록(stderr) 한 줄 `[파일 열기] 켤 때 받은 파일을 찾지 못해 열지 않음: <경로> (<예외 종류>: <글>)`(`STARTUP_FILE_MISSING_LOG`)만 남기고 `open_file`·`list_opened_video`를 부르지 않음. 앱 창은 영상 없이 그대로 뜸. 시퀀스의 가상 경로(`.seq` — 진짜 파일이 아님)는 찾지 않고 그대로 넘김(`sequence_scan.is_sequence_path`).
 - **그대로인 것**: 파일은 있는데 읽지 못하는 경우(OpenCV가 읽지 못함·ffmpeg 파이프·네이티브 열기 실패·프레임 폴더를 읽지 못함)의 오류 창, 앱을 켠 뒤의 열기(사이드바·끌어다 놓기·Open Video — `_open_movie_capture`의 '영상 없음'·'영상을 확인하지 못했습니다' 창과 목록 다시 읽기)는 한 줄도 바꾸지 않음. 성공하는 길에는 `os.stat`이 한 번 더(뒤이어 `open_file`도 stat·ffprobe).
 - **대가(알고 둠)**: 더블클릭한 영상이 그사이 없어졌거나 NAS가 끊겼으면 화면에는 영상 없는 창만 뜨고 까닭은 기록 파일에만.
-- **시험**(`tests/test_mac_app_events.py` — 3개를 5개로): launch가 없는 파일을 받으면 열기·목록 넣기 없이 기록 줄만·창은 보임, 진짜 창에서 폴더째 없음·파일만 없음 모두 창 0개(`dialogs.messages == []`)·기록 줄, 이름 정규화로 찾은 실제 경로는 열고 못 찾으면 안 엶, `.seq` 가상 경로는 그대로 넘김(가드를 빼면 실패 확인). 진짜 앱(이 Mac, 소스 실행·cocoa — 계기와 같은 `-u` 조건): 기록에 그 한 줄만 있고 '영상을 확인하지 못함'(창 바로 앞 줄)이 없음, 사용자 확인 "팝업창 안뜨네".
+- **시험**(`tests/test_mac_app_events.py` — 3개를 5개로): launch가 없는 파일을 받으면 열기·목록 넣기 없이 기록 줄만·창은 보임, 진짜 창에서 폴더째 없음·파일만 없음 모두 창 0개(`dialogs.messages == []`)·기록 줄, 이름 정규화로 찾은 실제 경로는 열고 못 찾으면 안 엶, `.seq` 가상 경로는 그대로 넘김(가드를 빼면 실패 확인). 옛 동작을 단언하던 `tests/test_fast_startup.py::test_launch_opens_command_line_file_after_window_is_shown`의 뒤 절반('없는 파일도 open_file로')도 새 동작(열기·목록 넣기 없이 기록 줄, 시작 일은 그대로)으로 고침 — 처음 커밋에서 빠뜨려 전체 시험이 잡음(받은 파일을 보는 시험은 `test_mac_app_events`와 `test_fast_startup` 두 파일에 있음). 진짜 앱(이 Mac, 소스 실행·cocoa — 계기와 같은 `-u` 조건): 기록에 그 한 줄만 있고 '영상을 확인하지 못함'(창 바로 앞 줄)이 없음, 사용자 확인 "팝업창 안뜨네".
 
 ### 2026-12-11 (하모니 씬 열기 — 공유가 /System/Volumes/Data/mnt에 붙은 Mac·버전 목록의 dbu)
 
