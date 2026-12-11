@@ -589,3 +589,16 @@ def test_no_dangling_line_without_links(tmp_path, searches):
     db = make_db(tmp_path, ["JOB_A/scene-010/frames/shot_a.mov"])
     result = _run(SceneSearch({"shot_a"}, lambda: False, root_of=lambda: str(db)), searches)
     assert result.dangling == () and hss.dangling_line(result) is None
+
+
+@pytest.mark.skipif(os.name == "nt", reason="Windows에서는 심볼릭 링크 만들기에 권한이 필요하고, 이 동작은 Mac 전용")
+def test_a_working_link_whose_scene_has_no_frames_is_not_counted_as_dangling(tmp_path, searches):
+    """링크가 바뀐 자리에 씬 폴더가 있으면(frames만 없음 = 렌더 없는 씬) 끊긴 링크가 아님 — 거짓 진단 줄을 내지 않음."""
+    (tmp_path / "mnt" / "usadata2" / "J" / "scene-0").mkdir(parents=True)  # 씬 폴더는 있고 frames는 없음
+    db = tmp_path / "db"
+    (db / "jobs" / "J").mkdir(parents=True)
+    os.symlink("/usadata2/J/scene-0", db / "jobs" / "J" / "scene-0")
+    here = lambda d: harmony_scene.scene_dir_here(d, "darwin", to_native=lambda p: str(tmp_path / "mnt") + p)  # noqa: E731
+    result = _run(SceneSearch({"shot_a"}, lambda: False, root_of=lambda: str(db), scene_dir_here=here), searches)
+    assert result.dangling == () and hss.dangling_line(result) is None
+    assert result.unreadable == () and result.table == {} and result.error is None

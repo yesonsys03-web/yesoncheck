@@ -187,7 +187,7 @@ class SceneSearch:
                 try:
                     return self._listdir(os.path.join(here, os.path.basename(path)))
                 except (FileNotFoundError, NotADirectoryError):
-                    if here != scene_dir:  # 링크였는데 바꾼 자리에도 없음 — 조용히 '렌더 없음'으로 두지 않고 세어 끝에 알림
+                    if here != scene_dir and not os.path.isdir(here):  # 링크였는데 바꾼 자리의 씬 폴더가 없음 (씬 폴더는 있고 frames만 없으면 렌더 없는 씬) — 조용히 '렌더 없음'으로 두지 않고 세어 끝에 알림
                         self._count_dangling(scene_dir)
                     raise
             return self._listdir(path)
