@@ -6,6 +6,9 @@
   같은 일감 줄에서. 일감이 비고 읽는 중인 것도 없으면 끝(마지막 폴더를 끝낸 스레드가 결과를 만듦).
 - **갈래 수**: 스레드는 `threads_idle`개(이름 `harmony-scene-search-<i>`, 데몬). 스레드 i는 폴더 하나를 읽기 전마다
   `i < (threads_busy if busy() else threads_idle)`인지 보고 아니면 `BUSY_POLL_S` 쉼 — 그래서 갈래 수는 읽던 폴더를 다 읽은 뒤에 바뀜(끊지 않음).
+- **씬 폴더 링크**(Mac): 데이터베이스의 `scene-<씬>`은 절대 경로 링크라 공유가 `/System/Volumes/Data/mnt/<이름>`에 붙은 Mac에서는 끊겨 보임 —
+  frames **읽기만** `harmony_scene.scene_dir_here(씬 폴더)` 아래에서(기본은 부를 때 모듈 속성을 읽음), 일감의 경로·읽지 못함 목록·`merge_unreadable`의
+  견주기는 데이터베이스 경로 그대로. 링크를 바꾸다 난 OSError·PathMapError는 조용히 버리지 않고 unreadable에(`<종류>: <글>`).
 - **읽기 오류**: frames·job의 `FileNotFoundError`·`NotADirectoryError`는 읽을 것 없음(렌더 없는 씬·jobs 안의 파일), 그 밖의 `OSError`는
   `unreadable`(경로, `Type: 글`), 예상 못 한 예외(`busy` 콜백의 예외 포함)는 `error`(트레이스백)로 끝 — 다른 갈래는 읽던 폴더를 끝내고 나감.
   `unreadable`이 있는 결과는 믹스인이 옛 표와 합침(`merge_unreadable` — 읽지 못한 곳의 옛 연결은 남김).
@@ -57,11 +60,12 @@ class SceneSearch:
     """찾기 하나 — `start()`는 한 번만 (모듈 설명)."""
 
     def __init__(self, keys: Iterable[str], busy: Callable[[], bool], *, root_of=None, listdir=os.listdir,
-                 clock=time.monotonic, threads_idle=SEARCH_THREADS_IDLE, threads_busy=SEARCH_THREADS_BUSY):
+                 clock=time.monotonic, threads_idle=SEARCH_THREADS_IDLE, threads_busy=SEARCH_THREADS_BUSY, scene_dir_here=None):
         self._keys = frozenset(keys)
         self._busy = busy
         self._root_of = root_of
         self._listdir = listdir
+        self._scene_dir_here = scene_dir_here
         self._clock = clock
         self._threads_idle = threads_idle
         self._threads_busy = threads_busy
@@ -154,7 +158,7 @@ class SceneSearch:
                 self._queue.extend((_JOB, os.path.join(jobs, name), name) for name in names)
                 self._cond.notify_all()
             return
-        names = self._read_folder(path)
+        names = self._read_folder(path, resolve=kind == _FRAMES)
         if names is None:
             return
         if kind == _JOB:
@@ -170,13 +174,17 @@ class SceneSearch:
             for key in keys:
                 self._found.setdefault(key, set()).add(owner)
 
-    def _read_folder(self, path: str):
-        """폴더의 이름들 — 읽을 것 없음(없음·폴더 아님)이면 None, 그 밖의 OSError는 unreadable에 적고 None."""
+    def _read_folder(self, path: str, resolve: bool = False):
+        """폴더의 이름들 — 읽을 것 없음(없음·폴더 아님)이면 None, 그 밖의 OSError(frames는 링크를 바꾸다 난 PathMapError도)는 unreadable에
+        (데이터베이스 경로로) 적고 None. resolve: frames 폴더 — 씬 폴더 링크를 이 Mac의 자리로 바꾼 아래를 읽음."""
         try:
+            if resolve:
+                here = (self._scene_dir_here or harmony_scene.scene_dir_here)(os.path.dirname(path))
+                return self._listdir(os.path.join(here, os.path.basename(path)))
             return self._listdir(path)
         except (FileNotFoundError, NotADirectoryError):
             return None
-        except OSError as e:
+        except (OSError, harmony_scene.paths.PathMapError) as e:
             with self._lock:
                 self._unreadable.append((path, f"{type(e).__name__}: {e}"))
             return None

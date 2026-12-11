@@ -32,8 +32,9 @@ idle_rule.IDLE_S 안에 바뀜 ∨ 사이드바 썸네일을 만드는 중 — �
                           …
 
 버전 목록은 GUI 스레드에서 읽지 않음: '하모니로 씬 열기' 칸이 열릴 때(aboutToShow — 메뉴 하나에 한 번, 메뉴를 열 때마다 새로) 뒤 스레드가
-`db_root` → `read_scene_versions`(dbu는 찾은 하모니 중 첫 것의 것)를 읽어 `_VersionRead`(Qt 객체 없음)에 두고, GUI 틱(VERSIONS_TICK_MS)이
-받아 기록하고 그 읽기를 기다리는 메뉴(`_VersionView` — 같은 dbu·씬의 읽기가 도는 중에 연 메뉴는 새로 띄우지 않고 거기 붙음)마다, 아직
+`db_root` → `read_scene_versions`(**하모니마다 자기 dbu로** — 한 하모니의 dbu가 실패해도 그 줄만 실패, 2026-12-11; (H) 하모니의 읽기는
+칸이 열릴 때 미리, 다른 하모니는 자기 줄이 열릴 때)를 읽어 `_VersionRead`(Qt 객체 없음)에 두고, GUI 틱(VERSIONS_TICK_MS)이
+받아 기록하고 그 읽기를 기다리는 메뉴(`_VersionView` — 하모니마다 하나, 같은 dbu·씬의 읽기가 도는 중에 연 메뉴는 새로 띄우지 않고 거기 붙음)마다, 아직
 있으면(닫힘(aboutToHide)·지워짐(sip.isdeleted)·창 닫힘이 아니면) Current Version 아래의 꺼진 '버전 읽는 중…'을 버전들로 바꿈(메뉴가 열려
 있어도). 실패는 그 자리에 꺼진 '버전을 읽지 못함' + 툴팁(사유 = `harmony_scene.failure_reason` — 예외 글의 첫 줄, 0 아닌 종료면 종료 코드·
 stderr의 마지막 말; Mac에서 dbu가 0 아닌 코드로 끝났으면 로컬 네트워크 안내, DLL 검색 경로를 되돌리지 못했으면 다시 켜라는 안내 — 둘 다
@@ -385,8 +386,9 @@ class SidebarHarmonyMixin:
         ref = link.scenes[0]
         envs = self._harmony_job_table.envs if self._harmony_job_table is not None else {}
         env = envs[ref.job] if ref.job in envs else ui_text.text("harmony.env_later")
-        view = _VersionView(ref, apps[0].dbu, platform, entry, link)
-        for app in apps:
+        views = []
+        for app in apps:  # 하모니마다 자기 dbu로 읽는 view 하나 (rows는 그 하모니 줄 하나)
+            view = _VersionView(ref, app.dbu, platform, entry, link)
             app_menu = submenu.addMenu(label(app))
             app_menu.setToolTipsVisible(True)
             app_menu.menuAction().setToolTip(ui_text.text("harmony.scene.tip", env=env, job=ref.job, scene=ref.scene, app=app.path))
@@ -397,8 +399,11 @@ class SidebarHarmonyMixin:
             loading = app_menu.addAction(ui_text.text("harmony.versions_loading"))
             loading.setEnabled(False)
             view.rows.append((app, app_menu, loading))
-        submenu.aboutToShow.connect(lambda: self._harmony_versions_start(view))
-        menu.aboutToHide.connect(lambda: self._harmony_versions_drop(view))
+            views.append(view)
+            app_menu.aboutToShow.connect(lambda view=view: self._harmony_versions_start(view))  # 자기 줄을 열 때 (이미 읽었으면 그대로)
+            if app == key_app:  # 칸을 열면 (H) 하모니의 것은 미리 — 보통 그 줄을 열 것이므로
+                submenu.aboutToShow.connect(lambda view=view: self._harmony_versions_start(view))
+        menu.aboutToHide.connect(lambda: [self._harmony_versions_drop(view) for view in views])
 
     def _harmony_view_entry(self, path):
         """영상 영역에 보이는 A 파일 → 사이드바 메뉴가 넘기는 항목 모양: 영상은 ("mov", 경로), 시퀀스(가상 경로 `.seq`)는 ("seq", SeqInfo) —
@@ -517,12 +522,12 @@ class SidebarHarmonyMixin:
             self._harmony_version_reads.remove(read)
             if read.result is None:
                 full = _full_output_text(read.exc) if read.exc is not None else ""
-                print(f"{LOG_PREFIX} 씬 버전을 읽지 못함 — {read.ref}\n{read.error}" + (f"\n{full}" if full else ""),
+                print(f"{LOG_PREFIX} 씬 버전을 읽지 못함 — {read.ref} — {read.dbu}\n{read.error}" + (f"\n{full}" if full else ""),
                       file=sys.stderr, flush=True)
             else:
                 versions = read.result
                 print(f"{LOG_PREFIX} 씬 버전 읽음: {len(versions.versions)}개(현재 {versions.current}) {versions.seconds:.2f}초 — "
-                      f"{read.ref}", flush=True)
+                      f"{read.ref} — {read.dbu}", flush=True)
             for view in read.views:
                 if view.dropped or any(sip.isdeleted(obj) for _app, menu, loading in view.rows for obj in (menu, loading)):
                     continue

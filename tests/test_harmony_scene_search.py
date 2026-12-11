@@ -477,3 +477,87 @@ def test_merge_unreadable_keeps_old_links_only_under_folders_it_could_not_read()
 def test_constants():
     assert (hss.SEARCH_THREADS_IDLE, hss.SEARCH_THREADS_BUSY) == (4, 1)
     assert hss.BUSY_POLL_S == 0.05 and hss.UNREADABLE_LOG_LIMIT == 5 and hss.LOG_PREFIX == "[하모니]"
+
+
+# ---------------------------------------------------------------- 씬 폴더 링크 (Mac 공유 위치가 다른 Mac)
+
+def _run(search, searches):
+    searches.append((search, None))
+    search.start()
+    wait_until(lambda: search.result() is not None, SAFETY_S, "찾기가 끝나지 않았습니다")
+    return search.result()
+
+
+def test_frames_are_listed_at_the_place_the_link_points_to_but_keyed_by_the_db_path(tmp_path, searches):
+    db = make_db(tmp_path, ["JOB_A/scene-010/frames/shot_a.mov"])
+    real = tmp_path / "elsewhere" / "scene-010"
+    listed = []
+
+    def here(scene_dir):
+        return str(real) if scene_dir.endswith("scene-010") else scene_dir
+
+    (real / "frames").mkdir(parents=True)
+    (real / "frames" / "shot_b.mov").write_bytes(b"")
+
+    def listdir(path):
+        listed.append(path)
+        return os.listdir(path)
+
+    result = _run(SceneSearch({"shot_a", "shot_b"}, lambda: False, root_of=lambda: str(db), listdir=listdir, scene_dir_here=here),
+                  searches)
+    assert os.path.join(str(real), "frames") in listed
+    assert frames_dir(db, "JOB_A", "010") not in listed
+    assert result.table == {"shot_b": (SceneRef("JOB_A", "010"),)}
+
+
+def test_resolve_failures_are_unreadable_with_the_db_path_not_silently_dropped(tmp_path, searches):
+    db = make_db(tmp_path, ["JOB_A/scene-010/frames/shot_a.mov", "JOB_A/scene-020/frames/shot_b.mov"])
+
+    def here(scene_dir):
+        if scene_dir.endswith("scene-010"):
+            raise PermissionError("막힘")
+        if scene_dir.endswith("scene-020"):
+            raise harmony_scene.paths.PathMapError("맞는 공유가 여럿")
+        return scene_dir
+
+    result = _run(SceneSearch({"shot_a", "shot_b"}, lambda: False, root_of=lambda: str(db), scene_dir_here=here), searches)
+    assert result.error is None
+    assert result.unreadable == ((frames_dir(db, "JOB_A", "010"), "PermissionError: 막힘"),
+                                 (frames_dir(db, "JOB_A", "020"), "PathMapError: 맞는 공유가 여럿"))
+    assert result.table == {}
+
+
+def test_missing_or_not_a_folder_after_resolving_is_nothing_to_read(tmp_path, searches):
+    db = make_db(tmp_path, ["JOB_A/scene-010/frames/shot_a.mov"])
+    result = _run(SceneSearch({"shot_a"}, lambda: False, root_of=lambda: str(db),
+                              scene_dir_here=lambda d: str(tmp_path / "no_such_place")), searches)
+    assert result.unreadable == () and result.table == {} and result.error is None
+
+
+def test_default_scene_dir_here_is_read_from_harmony_scene_at_call_time(tmp_path, searches, monkeypatch):
+    db = make_db(tmp_path, ["JOB_A/scene-010/frames/shot_a.mov"])
+    calls = []
+    monkeypatch.setattr(harmony_scene, "scene_dir_here", lambda d: calls.append(d) or d)
+    result = _run(SceneSearch({"shot_a"}, lambda: False, root_of=lambda: str(db)), searches)
+    assert calls == [os.path.join(str(db), "jobs", "JOB_A", "scene-010")]
+    assert result.table == {"shot_a": (SceneRef("JOB_A", "010"),)}
+
+
+@pytest.mark.skipif(os.name == "nt", reason="Windows에서는 심볼릭 링크 만들기에 권한이 필요하고, 이 동작은 Mac 전용")
+def test_real_broken_absolute_links_are_found_only_when_to_native_maps_them(tmp_path, searches, monkeypatch):
+    top = "no_such_top_xyz"
+    real = tmp_path / "mnt" / top / "J" / "scene-1"
+    (real / "frames").mkdir(parents=True)
+    (real / "frames" / "shot_a.mov").write_bytes(b"")
+    db = tmp_path / "db"
+    (db / "jobs" / "J").mkdir(parents=True)
+    os.symlink(f"/{top}/J/scene-1", db / "jobs" / "J" / "scene-1")
+    monkeypatch.setattr(harmony_scene.sys, "platform", "darwin")
+
+    monkeypatch.setattr(harmony_scene.paths, "to_native", lambda p: p)  # 바꾸지 않으면 예전처럼 못 찾음 (끊긴 링크 = 없음)
+    result = _run(SceneSearch({"shot_a"}, lambda: False, root_of=lambda: str(db)), searches)
+    assert result.table == {} and result.unreadable == ()
+
+    monkeypatch.setattr(harmony_scene.paths, "to_native", lambda p: str(tmp_path / "mnt") + p)
+    result = _run(SceneSearch({"shot_a"}, lambda: False, root_of=lambda: str(db)), searches)
+    assert result.table == {"shot_a": (SceneRef("J", "1"),)}

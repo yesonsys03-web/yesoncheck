@@ -2,6 +2,7 @@
 `dbu`로 읽는 job → 환경 표, `dbu`로 읽는 씬 버전 목록·현재 버전(`read_scene_versions`), 데이터베이스 뿌리, 열기 전 확인, 메뉴 상태
 결정(`link_for`). 찾기 엔진·메뉴는 이 모듈의 이름을 씀."""
 
+import errno
 import ntpath
 import os
 import subprocess
@@ -300,8 +301,31 @@ def stage_path(root: str, ref: SceneRef) -> str:
     return f"{root}/jobs/{ref.job}/{SCENE_PREFIX}{ref.scene}/stage"
 
 
-def prepare_open(ref: SceneRef, table: JobTable, root: str, stat=os.stat) -> str:
-    """열기 전 확인 — 환경을 돌려줌. 씬 폴더 stat의 FileNotFoundError만 '없음', 그 밖의 OSError는 그대로."""
+def scene_dir_here(scene_dir: str, platform: str = None, *, readlink=os.readlink, to_native=None) -> str:
+    """씬 폴더(`<뿌리>/jobs/<job>/scene-<씬>`)의 '이 Mac에서의 자리'. 하모니 데이터베이스의 씬 폴더는 모두 **절대 경로 링크**
+    (`/usadata2/…`·`/usadata3/…`·`/CH_PROPS/…`)라, 공유가 맨 위가 아니라 `/System/Volumes/Data/mnt/<이름>`에 붙은 Mac에서는 링크가
+    끊겨 보임 — 링크 대상을 `paths.to_native`(mac_mounts)로 이 Mac의 자리로 바꿈. **한 단계만**: 대상 아래의 링크는 OS가 따라감.
+    - platform(기본 sys.platform)이 darwin이 아니면 scene_dir 그대로, readlink도 부르지 않음 (Windows 동작은 글자 그대로).
+    - 링크가 아니면(EINVAL)·없으면(FileNotFoundError — 없음은 부른 쪽의 stat·listdir가 예전처럼 알림) 그대로, 그 밖의 OSError는 그대로 올림.
+    - 대상이 상대 경로면 링크가 있는 폴더 기준으로 합치고, 절대 경로면 to_native(기본은 부를 때 `paths.to_native`)에 — PathMapError는 그대로 올림."""
+    if (sys.platform if platform is None else platform) != "darwin":
+        return scene_dir
+    try:
+        target = readlink(scene_dir)
+    except FileNotFoundError:
+        return scene_dir
+    except OSError as e:
+        if e.errno == errno.EINVAL:
+            return scene_dir
+        raise
+    if not os.path.isabs(target):
+        return os.path.normpath(os.path.join(os.path.dirname(scene_dir), target))
+    return (to_native or paths.to_native)(target)
+
+
+def prepare_open(ref: SceneRef, table: JobTable, root: str, stat=os.stat, here=None) -> str:
+    """열기 전 확인 — 환경을 돌려줌. 씬 폴더(링크면 이 Mac에서의 자리 — `scene_dir_here`)의 stage stat의 FileNotFoundError만 '없음',
+    그 밖의 OSError는 그대로. 링크를 바꾸지 못하면 HarmonySceneError(원인은 `__cause__`)."""
     shown = shown_output(table.output)
     if ref.job not in table.envs:
         raise HarmonySceneError(f"데이터베이스 job 표에 {ref.job}이(가) 없습니다\n명령: {' '.join(table.command)}\n"
@@ -311,10 +335,19 @@ def prepare_open(ref: SceneRef, table: JobTable, root: str, stat=os.stat) -> str
         raise HarmonySceneError(f"데이터베이스 job 표에서 {ref.job}의 환경이 비어 있습니다\n명령: {' '.join(table.command)}\n"
                                 f"출력(앞 {OUTPUT_LINES_SHOWN}줄):\n{shown}", full_output=table.output)
     stage = stage_path(root, ref)
+    scene_dir = f"{root}/jobs/{ref.job}/{SCENE_PREFIX}{ref.scene}"
     try:
-        stat(stage)
+        place = (here or scene_dir_here)(scene_dir)
+    except (paths.PathMapError, OSError) as e:
+        raise HarmonySceneError(f"씬 폴더 링크를 이 Mac의 경로로 바꾸지 못했습니다: {scene_dir}\n{type(e).__name__}: {e}") from e
+    here_stage = f"{place}/stage" if place != scene_dir else stage
+    try:
+        stat(here_stage)
     except FileNotFoundError as e:
-        raise HarmonySceneError(f"씬 폴더가 없습니다 (옮겨졌거나 지워짐): {stage}") from e
+        text = f"씬 폴더가 없습니다 (옮겨졌거나 지워짐): {stage}"
+        if here_stage != stage:
+            text += f"\n링크가 가리키는 곳(이 Mac): {here_stage}"
+        raise HarmonySceneError(text) from e
     return env
 
 
