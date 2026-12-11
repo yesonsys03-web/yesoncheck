@@ -31,14 +31,16 @@ idle_rule.IDLE_S 안에 바뀜 ∨ 사이드바 썸네일을 만드는 중 — �
                           16 take_b
                           …
 
-버전 목록은 GUI 스레드에서 읽지 않음: 하모니마다 view 하나가 시작될 때(aboutToShow — view마다 한 번, 메뉴를 열 때마다 새로) 뒤 스레드가
-`db_root` → `read_scene_versions`(**하모니마다 자기 dbu로** — 한 하모니의 dbu가 실패해도 그 줄만 실패, 2026-12-11; (H) 하모니의 읽기는
-'하모니로 씬 열기' 칸이 열릴 때 미리(`submenu.aboutToShow`), 모든 하모니는 자기 줄이 열릴 때(`app_menu.aboutToShow`))를 읽어 `_VersionRead`(Qt 객체 없음)에 두고, GUI 틱(VERSIONS_TICK_MS)이
-받아 기록하고 그 읽기를 기다리는 메뉴(`_VersionView` — 하모니마다 하나, 같은 dbu·씬의 읽기가 도는 중에 연 메뉴는 새로 띄우지 않고 거기 붙음)마다, 아직
+버전 목록은 GUI 스레드에서 읽지 않음: '하모니로 씬 열기' 칸이 열릴 때(aboutToShow — 메뉴 하나에 한 번, 메뉴를 열 때마다 새로) 뒤 스레드가
+`db_root` → `read_scene_versions`(**찾은 하모니 중 첫 것 = 가장 낮은 버전의 dbu로 한 번** — 모든 하모니 줄을 채움, 2.5.0과 같음; 사용자 PC
+실측: Harmony 24의 dbu는 4.5초, 다른 하모니는 0.5~0.7초)를 읽어 `_VersionRead`(Qt 객체 없음)에 두고, GUI 틱(VERSIONS_TICK_MS)이
+받아 기록하고 그 읽기를 기다리는 메뉴(`_VersionView` — 같은 dbu·씬의 읽기가 도는 중에 연 메뉴는 새로 띄우지 않고 거기 붙음)마다, 아직
 있으면(닫힘(aboutToHide)·지워짐(sip.isdeleted)·창 닫힘이 아니면) Current Version 아래의 꺼진 '버전 읽는 중…'을 버전들로 바꿈(메뉴가 열려
 있어도). 실패는 그 자리에 꺼진 '버전을 읽지 못함' + 툴팁(사유 = `harmony_scene.failure_reason` — 예외 글의 첫 줄, 0 아닌 종료면 종료 코드·
 stderr의 마지막 말; Mac에서 dbu가 0 아닌 코드로 끝났으면 로컬 네트워크 안내, DLL 검색 경로를 되돌리지 못했으면 다시 켜라는 안내 — 둘 다
-지금 언어), 트레이스백은 기록(stderr) — 창 없음, Current Version은 그대로. 이름 찾기가 여러 씬을 찾은 항목(씬을 고르기 전에는
+지금 언어), 트레이스백은 기록(stderr) — 창 없음, Current Version은 그대로. 그 하나로 읽기가 실패하면(예: Apple Silicon Mac의 Harmony 20 dbu가
+데이터베이스에 연결하지 못함, 2026-12-11) 첫 하모니 줄만 실패 줄이 되고 다른 하모니 줄은 '버전 읽는 중…'인 채 자기 dbu로 다시 읽음 — 그 줄이 열려
+있으면(aboutToShow~aboutToHide) 곧바로, 아니면 그 줄을 열 때(부하를 늘리지 않게 열려 있거나 새로 여는 줄만; 메뉴가 닫힌 뒤에는 다시 읽지 않음). 이름 찾기가 여러 씬을 찾은 항목(씬을 고르기 전에는
 버전을 모름)은 하위 메뉴 없이 지금처럼 하모니 줄이 바로 동작. 버전을 고르면 `launch_scene(…, version=<번호>)`(번호만 — 하모니는 이름을
 주면 말없이 현재 버전을 엶).
 
@@ -92,12 +94,16 @@ def _entry_path(entry):
 
 
 class _VersionView:
-    """하모니 하나의 버전 줄(하모니마다 view 하나, 자기 dbu로 읽음) — GUI 스레드만 만짐."""
+    """버전 읽기를 기다리는 줄들의 묶음 — GUI 스레드만 만짐. 공용 view(가장 낮은 하모니의 dbu로 읽음)는 모든 하모니 줄을 들고, 그 읽기가
+    실패하면 다른 하모니마다의 view(fallbacks — 자기 dbu로, 줄 하나)가 다시 읽을 수 있게 됨(armed)."""
 
     def __init__(self, ref, dbu, platform, entry, link):
         self.ref, self.dbu, self.platform, self.entry, self.link = ref, dbu, platform, entry, link
-        self.rows = []  # [(하모니, 그 하위 메뉴, '버전 읽는 중…' 줄)] — 이 view의 하모니 하나뿐
-        self.started = False  # 이 view(하모니)의 읽기를 시작했거나 도는 읽기에 붙음
+        self.rows = []  # [(하모니, 그 하위 메뉴, '버전 읽는 중…' 줄)]
+        self.started = False  # 이 view의 읽기를 시작했거나 도는 읽기에 붙음
+        self.fallbacks = []  # 공용 view만: 다른 하모니의 view들 (공용 읽기가 실패하면 자기 dbu로 다시 읽음)
+        self.armed = False  # fallback view만: 공용 읽기가 실패해 자기 dbu로 읽어도 됨
+        self.opened = False  # fallback view만: 그 줄이 지금 열려 있음 (그 줄의 aboutToShow~aboutToHide)
         self.dropped = False  # 메뉴가 닫혔거나 창이 닫힘 — 결과를 놓지 않음 (기록은 읽기마다 한 줄)
 
 
@@ -399,9 +405,9 @@ class SidebarHarmonyMixin:
         ref = link.scenes[0]
         envs = self._harmony_job_table.envs if self._harmony_job_table is not None else {}
         env = envs[ref.job] if ref.job in envs else ui_text.text("harmony.env_later")
-        views = []
-        for app in apps:  # 하모니마다 자기 dbu로 읽는 view 하나 (rows는 그 하모니 줄 하나)
-            view = _VersionView(ref, app.dbu, platform, entry, link)
+        shared = _VersionView(ref, apps[0].dbu, platform, entry, link)  # 가장 낮은 버전 하모니의 dbu로 한 번 — 모든 줄을 채움
+        views = [shared]
+        for app in apps:
             app_menu = submenu.addMenu(label(app))
             app_menu.setToolTipsVisible(True)
             app_menu.menuAction().setToolTip(ui_text.text("harmony.scene.tip", env=env, job=ref.job, scene=ref.scene, app=app.path))
@@ -411,11 +417,17 @@ class SidebarHarmonyMixin:
             current.triggered.connect(lambda _checked=False, app=app: self._harmony_open_from_menu(app, entry, link, platform))
             loading = app_menu.addAction(ui_text.text("harmony.versions_loading"))
             loading.setEnabled(False)
-            view.rows.append((app, app_menu, loading))
-            views.append(view)
-            app_menu.aboutToShow.connect(lambda view=view: self._harmony_versions_start(view))  # 자기 줄을 열 때 (이미 읽었으면 그대로)
-            if app == key_app:  # 칸을 열면 (H) 하모니의 것은 미리 — 보통 그 줄을 열 것이므로
-                submenu.aboutToShow.connect(lambda view=view: self._harmony_versions_start(view))
+            shared.rows.append((app, app_menu, loading))
+            if app.dbu == shared.dbu:
+                app_menu.aboutToShow.connect(lambda: self._harmony_versions_start(shared))
+                continue
+            own = _VersionView(ref, app.dbu, platform, entry, link)  # 공용 읽기가 실패했을 때만 쓰는 자기 dbu의 view
+            own.rows.append((app, app_menu, loading))
+            shared.fallbacks.append(own)
+            views.append(own)
+            app_menu.aboutToShow.connect(lambda own=own: self._harmony_row_shown(shared, own))
+            app_menu.aboutToHide.connect(lambda own=own: setattr(own, "opened", False))
+        submenu.aboutToShow.connect(lambda: self._harmony_versions_start(shared))
         menu.aboutToHide.connect(lambda: [self._harmony_versions_drop(view) for view in views])
 
     def _harmony_view_entry(self, path):
@@ -505,7 +517,7 @@ class SidebarHarmonyMixin:
     # ---------------------------------------------------------------- 씬 버전
 
     def _harmony_versions_start(self, view):
-        """view의 읽기를 시작함 — (H) 하모니의 view는 '하모니로 씬 열기' 칸이 열릴 때, 모든 하모니의 view는 자기 줄이 열릴 때(aboutToShow): 이 view에서 처음이면 — 같은 dbu·씬의 읽기가 도는 중이면 거기 붙고(이번 열기 무렵 시작한
+        """view의 읽기를 시작함 — 공용 view는 '하모니로 씬 열기' 칸이 열릴 때(aboutToShow), 다른 하모니의 view는 공용 읽기가 실패한 뒤 그 줄이 열려 있거나 열릴 때: 이 view에서 처음이면 — 같은 dbu·씬의 읽기가 도는 중이면 거기 붙고(이번 열기 무렵 시작한
         읽기), 아니면 뒤 스레드에서 새로 읽음. 결과는 버전 틱이 받음. 스레드를 띄우지 못하면 그 사유를 실패 결과로 (틱이 실패 줄로)."""
         if view.started or self._harmony_closed:
             return
@@ -524,6 +536,14 @@ class SidebarHarmonyMixin:
             read.done.set()
         self._harmony_version_reads.append(read)
         self._harmony_versions_timer.start()
+
+    def _harmony_row_shown(self, shared, own):
+        """다른 하모니의 줄이 열림(aboutToShow): 열려 있다고 적고, 공용 읽기가 아직 시작 전이면 시작(보통 칸이 열릴 때 이미 시작함), 공용 읽기가
+        이미 실패했으면 이 줄을 자기 dbu로 읽음."""
+        own.opened = True
+        self._harmony_versions_start(shared)
+        if own.armed:
+            self._harmony_versions_start(own)
 
     def _harmony_versions_drop(self, view):
         """그 메뉴가 닫힘(aboutToHide): 뒤에 온 결과는 그 메뉴에 놓지 않음 (기록은 틱이 그대로)."""
@@ -552,12 +572,21 @@ class SidebarHarmonyMixin:
         """GUI 스레드: 그 view(하모니 하나)의 '버전 읽는 중…'을 버전들(번호 큰 것부터, 현재 버전 끝 ' *')로, 실패면 꺼진 '버전을 읽지 못함' +
         툴팁(사유 한 줄 + 안내 — 지금 언어)."""
         if read.result is None:
+            for fallback in view.fallbacks:  # 공용 읽기의 실패 — 다른 하모니 줄은 자기 dbu로 다시 읽음 (열려 있는 줄은 곧바로, 나머지는 열 때)
+                fallback.armed = True
+            if view.fallbacks:
+                print(f"{LOG_PREFIX} {view.rows[0][0].label}로 버전을 읽지 못해 다른 하모니는 줄마다 자기 dbu로 읽음 — {read.ref}", flush=True)
+            for fallback in view.fallbacks:
+                if fallback.opened:
+                    self._harmony_versions_start(fallback)
             tip = ui_text.text("harmony.versions_failed.tip", reason=harmony_scene.failure_reason(read.exc))
             if view.platform == "darwin" and isinstance(read.exc, harmony_scene.DbuError) and read.exc.returncode is not None:
                 tip += "\n\n" + ui_text.text("harmony.local_network.tip")
             if isinstance(read.exc, open_with.DllDirectoryRestoreError):
                 tip += "\n\n" + ui_text.text("harmony.dll_restart.tip")
-            for _app, _menu, loading in view.rows:
+            for app, _menu, loading in view.rows:
+                if app.dbu != read.dbu:  # 공용 읽기의 실패는 그 dbu의 줄만 — 다른 줄은 자기 dbu로 다시 읽음
+                    continue
                 loading.setText(ui_text.text("harmony.versions_failed"))
                 loading.setToolTip(tip)
             return
