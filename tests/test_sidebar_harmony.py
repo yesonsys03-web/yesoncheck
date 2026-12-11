@@ -2043,3 +2043,34 @@ def test_windows_search_is_not_deferred_and_loading_does_not_retrigger(player, f
         m.setattr(sys, "platform", "win32")
         player._on_shared_config_loaded(SharedConfigState(elapsed=0.0))
     assert not player._harmony_start_timer.isActive()  # Windows는 다시 시작을 걸지 않음
+
+
+# ---------------------------------------------------------------- 미룬 동안의 메뉴·H 키 (최종 검토 — 거짓 '못 찾음'이 아니라 '찾는 중')
+
+def deferred_target(player, platform):
+    return player._harmony_target([("mov", player.sidebar.item(0).data(Qt.UserRole))], platform)
+
+
+def test_mac_menu_target_is_searching_while_the_search_is_deferred(player, fake_harmony, fake_db, fake_searches, monkeypatch,
+                                                                    tmp_path):
+    loading_player(player, tmp_path)
+    start_on("darwin", monkeypatch, player)  # 미룸 — 찾기도 표도 없음
+    assert fake_searches == [] and player._harmony_table is None
+    assert deferred_target(player, "darwin")[3][0] == "harmony.searching"
+
+
+def test_windows_menu_target_while_loading_is_unchanged_not_searching(player, fake_harmony, fake_db, fake_searches, monkeypatch,
+                                                                       tmp_path):
+    loading_player(player, tmp_path)
+    player._harmony_search = None  # 시작 타이머도 멈춤 — 예전과 같이 '못 찾음'으로 판정됨
+    assert deferred_target(player, "win32")[3][0] == "harmony.not_found"
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="H 키는 sys.platform을 읽음 — Mac 판정만 봄")
+def test_h_key_during_the_mac_deferral_says_searching_not_not_found(player, fake_harmony, fake_db, fake_searches, menus, monkeypatch,
+                                                                    tmp_path, dialogs, capsys):
+    loading_player(player, tmp_path)
+    start_on("darwin", monkeypatch, player)
+    text, _tip = h_notice_matches_menu(player, player.sidebar, mov_item(player, "shot_a_v01.mov"), menus, monkeypatch, dialogs,
+                                       capsys)
+    assert text == f"{HARMONY} — 씬 찾는 중…"

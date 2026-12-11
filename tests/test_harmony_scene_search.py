@@ -561,3 +561,31 @@ def test_real_broken_absolute_links_are_found_only_when_to_native_maps_them(tmp_
     monkeypatch.setattr(harmony_scene.paths, "to_native", lambda p: str(tmp_path / "mnt") + p)
     result = _run(SceneSearch({"shot_a"}, lambda: False, root_of=lambda: str(db)), searches)
     assert result.table == {"shot_a": (SceneRef("J", "1"),)}
+
+
+# ---------------------------------------------------------------- 바꿔도 대상이 없는 링크는 세어 알림 (최종 검토 — 조용한 '렌더 없음' 방지)
+
+def dangling_db(tmp_path, targets):
+    """db/jobs/J/scene-<i> 를 targets[i]로 가는 끊긴 절대 링크로 (진짜 심볼릭 링크) + 링크 아닌 없는 씬 폴더는 만들 수 없으니 일반 폴더 하나(frames 없음)."""
+    db = tmp_path / "db"
+    (db / "jobs" / "J").mkdir(parents=True)
+    for i, target in enumerate(targets):
+        os.symlink(target, db / "jobs" / "J" / f"scene-{i}")
+    (db / "jobs" / "J" / "scene-plain").mkdir()  # 링크 아님 — 세지 않음(예전 동작)
+    return db
+
+
+@pytest.mark.skipif(os.name == "nt", reason="Windows에서는 심볼릭 링크 만들기에 권한이 필요하고, 이 동작은 Mac 전용")
+def test_links_still_dangling_after_mapping_are_counted_by_target_root_without_changing_the_table(tmp_path, searches):
+    db = dangling_db(tmp_path, ["/CH_PROPS/a/scene", "/CH_PROPS/b/scene", "/usadata3/c/scene", "/usadata3/d/scene", "/usadata3/e/scene"])
+    here = lambda d: harmony_scene.scene_dir_here(d, "darwin", to_native=lambda p: "/System/Volumes/Data/mnt" + p)  # noqa: E731
+    result = _run(SceneSearch({"shot_a"}, lambda: False, root_of=lambda: str(db), scene_dir_here=here), searches)
+    assert result.dangling == (("/usadata3", 3), ("/CH_PROPS", 2))  # 많은 순
+    assert result.unreadable == () and result.table == {} and result.error is None
+    assert hss.dangling_line(result) == "[하모니] 링크를 이 Mac의 경로로 바꿔도 대상이 없는 씬 폴더 5개 — /usadata3 3 · /CH_PROPS 2"
+
+
+def test_no_dangling_line_without_links(tmp_path, searches):
+    db = make_db(tmp_path, ["JOB_A/scene-010/frames/shot_a.mov"])
+    result = _run(SceneSearch({"shot_a"}, lambda: False, root_of=lambda: str(db)), searches)
+    assert result.dangling == () and hss.dangling_line(result) is None

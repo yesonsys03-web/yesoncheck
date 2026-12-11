@@ -17,12 +17,13 @@
 - **멈춤**: `stop()`은 표지만(기다리지 않음) — 스레드는 읽던 폴더를 끝내고 나가고, 멈춘 뒤 `result()`는 None.
 """
 
+import errno
 import os
 import sys
 import threading
 import time
 import traceback
-from collections import deque
+from collections import Counter, deque
 from dataclasses import dataclass
 from typing import Callable, Iterable, Optional
 
@@ -48,6 +49,7 @@ class SearchResult:
     seconds: float  # 시작~끝 (쉰 시간 포함)
     error: str = None  # 찾기 자체의 실패 (트레이스백 글 — 이때 table == {})
     reason: str = None  # 그 실패의 사유 한 줄 (harmony_scene.failure_reason — 메뉴 툴팁)
+    dangling: tuple = ()  # ((링크 대상의 맨 위 이름, 수), …) 많은 순 — 링크를 이 Mac의 자리로 바꿔도 frames 폴더가 없는 씬 폴더 (기록용)
 
     def counts(self) -> tuple:
         """(찾음, 그중 여러 씬, 못 찾음) — keys 기준."""
@@ -81,6 +83,7 @@ class SceneSearch:
         self._found = {}  # 열쇠 → set[SceneRef]
         self._scenes = 0
         self._unreadable = []
+        self._dangling = Counter()  # 링크 대상의 맨 위 이름 → 바꿔도 대상이 없는 씬 폴더 수
         self._result = None
 
     def start(self) -> None:
@@ -179,8 +182,14 @@ class SceneSearch:
         (데이터베이스 경로로) 적고 None. resolve: frames 폴더 — 씬 폴더 링크를 이 Mac의 자리로 바꾼 아래를 읽음."""
         try:
             if resolve:
-                here = (self._scene_dir_here or harmony_scene.scene_dir_here)(os.path.dirname(path))
-                return self._listdir(os.path.join(here, os.path.basename(path)))
+                scene_dir = os.path.dirname(path)
+                here = (self._scene_dir_here or harmony_scene.scene_dir_here)(scene_dir)
+                try:
+                    return self._listdir(os.path.join(here, os.path.basename(path)))
+                except (FileNotFoundError, NotADirectoryError):
+                    if here != scene_dir:  # 링크였는데 바꾼 자리에도 없음 — 조용히 '렌더 없음'으로 두지 않고 세어 끝에 알림
+                        self._count_dangling(scene_dir)
+                    raise
             return self._listdir(path)
         except (FileNotFoundError, NotADirectoryError):
             return None
@@ -188,6 +197,20 @@ class SceneSearch:
             with self._lock:
                 self._unreadable.append((path, f"{type(e).__name__}: {e}"))
             return None
+
+    def _count_dangling(self, scene_dir: str) -> None:
+        """링크 대상의 맨 위 이름(`/CH_PROPS`·`/usadata3` …, 상대 경로면 `(상대 경로)`)별로 셈 — 읽지 못함 목록·표에는 넣지 않음."""
+        try:
+            target = os.readlink(scene_dir)
+        except FileNotFoundError:
+            return
+        except OSError as e:
+            if e.errno == errno.EINVAL:  # 링크가 아님 (주입한 대역이 자리를 바꾼 경우) — 세지 않음
+                return
+            raise
+        top = "/" + target.split("/")[1] if target.startswith("/") and len(target.split("/")) > 1 else "(상대 경로)"
+        with self._lock:
+            self._dangling[top] += 1
 
     def _item_done(self) -> None:
         with self._cond:
@@ -206,7 +229,8 @@ class SceneSearch:
             table = {} if error else {key: tuple(sorted(refs)) for key, refs in self._found.items()}
             self._result = SearchResult(root=self._root, table=table, keys=self._keys, scenes=self._scenes,
                                         unreadable=tuple(sorted(self._unreadable)), seconds=ended - self._started_at, error=error,
-                                        reason=reason)
+                                        reason=reason,
+                                        dangling=tuple(sorted(self._dangling.items(), key=lambda item: (-item[1], item[0]))))
             self._cond.notify_all()
         self._wake.set()  # 갈래 밖에서 쉬던 스레드가 곧바로 나가게
         return True
@@ -256,6 +280,14 @@ def unreadable_lines(result: SearchResult) -> list:
     if len(result.unreadable) > limit:
         lines.append(f"{LOG_PREFIX}   … 외 {len(result.unreadable) - limit}개")
     return lines
+
+
+def dangling_line(result: SearchResult) -> Optional[str]:
+    """링크를 이 Mac의 경로로 바꿔도 대상이 없는 씬 폴더가 있을 때만 한 줄 (stderr용 — 없으면 None)."""
+    if not result.dangling:
+        return None
+    total = sum(count for _top, count in result.dangling)
+    return f"{LOG_PREFIX} 링크를 이 Mac의 경로로 바꿔도 대상이 없는 씬 폴더 {total}개 — " + " · ".join(f"{top} {count}" for top, count in result.dangling)
 
 
 def failure_line(result: SearchResult, where: str) -> str:

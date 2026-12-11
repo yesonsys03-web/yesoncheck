@@ -1,6 +1,7 @@
 """harmony_scene: 하모니 씬 규칙 (Qt 없음 — 합성 이름·tmp_path·가짜 runner만)."""
 import os
 import subprocess
+import sys
 import unicodedata
 from types import SimpleNamespace
 
@@ -603,3 +604,25 @@ def test_real_broken_absolute_link_is_followed_through_to_native(tmp_path, monke
     # 공유가 다른 곳에 붙어 있으면 따라감
     monkeypatch.setattr(hs.paths, "to_native", lambda p: str(tmp_path / "mnt") + p if p.startswith(f"/{top}/") else p)
     assert hs.prepare_open(ref, _table({"J": "ENV"}), root, here=lambda d: hs.scene_dir_here(d, "darwin")) == "ENV"
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="기본 here(scene_dir_here)는 이 플랫폼(sys.platform)이 darwin일 때만 링크를 따라감")
+def test_prepare_open_default_here_follows_a_real_dangling_link_through_to_native(tmp_path, monkeypatch):
+    top = "no_such_top_xyz"
+    real = tmp_path / "mnt" / top / "J" / "scene-1"
+    real.mkdir(parents=True)
+    (real / "stage").write_bytes(b"")
+    scene_link = tmp_path / "db" / "jobs" / "J" / "scene-1"
+    scene_link.parent.mkdir(parents=True)
+    os.symlink(f"/{top}/J/scene-1", scene_link)
+    root, ref = str(tmp_path / "db"), SceneRef("J", "1")
+
+    monkeypatch.setattr(hs.paths, "to_native", lambda p: p)  # 바꾸지 않으면 — 두 경로가 든 글
+    with pytest.raises(hs.HarmonySceneError) as e:
+        hs.prepare_open(ref, _table({"J": "ENV"}), root)  # here 없이: 기본 scene_dir_here
+    assert f"{root}/jobs/J/scene-1/stage" in str(e.value) and f"/{top}/J/scene-1/stage" in str(e.value)
+
+    stats = []
+    monkeypatch.setattr(hs.paths, "to_native", lambda p: str(tmp_path / "mnt") + p)
+    assert hs.prepare_open(ref, _table({"J": "ENV"}), root, stat=lambda p: stats.append(p) or os.stat(p)) == "ENV"
+    assert stats == [str(tmp_path / "mnt" / top / "J" / "scene-1" / "stage")]

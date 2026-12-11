@@ -31,9 +31,9 @@ idle_rule.IDLE_S 안에 바뀜 ∨ 사이드바 썸네일을 만드는 중 — �
                           16 take_b
                           …
 
-버전 목록은 GUI 스레드에서 읽지 않음: '하모니로 씬 열기' 칸이 열릴 때(aboutToShow — 메뉴 하나에 한 번, 메뉴를 열 때마다 새로) 뒤 스레드가
+버전 목록은 GUI 스레드에서 읽지 않음: 하모니마다 view 하나가 시작될 때(aboutToShow — view마다 한 번, 메뉴를 열 때마다 새로) 뒤 스레드가
 `db_root` → `read_scene_versions`(**하모니마다 자기 dbu로** — 한 하모니의 dbu가 실패해도 그 줄만 실패, 2026-12-11; (H) 하모니의 읽기는
-칸이 열릴 때 미리, 다른 하모니는 자기 줄이 열릴 때)를 읽어 `_VersionRead`(Qt 객체 없음)에 두고, GUI 틱(VERSIONS_TICK_MS)이
+'하모니로 씬 열기' 칸이 열릴 때 미리(`submenu.aboutToShow`), 모든 하모니는 자기 줄이 열릴 때(`app_menu.aboutToShow`))를 읽어 `_VersionRead`(Qt 객체 없음)에 두고, GUI 틱(VERSIONS_TICK_MS)이
 받아 기록하고 그 읽기를 기다리는 메뉴(`_VersionView` — 하모니마다 하나, 같은 dbu·씬의 읽기가 도는 중에 연 메뉴는 새로 띄우지 않고 거기 붙음)마다, 아직
 있으면(닫힘(aboutToHide)·지워짐(sip.isdeleted)·창 닫힘이 아니면) Current Version 아래의 꺼진 '버전 읽는 중…'을 버전들로 바꿈(메뉴가 열려
 있어도). 실패는 그 자리에 꺼진 '버전을 읽지 못함' + 툴팁(사유 = `harmony_scene.failure_reason` — 예외 글의 첫 줄, 0 아닌 종료면 종료 코드·
@@ -92,12 +92,12 @@ def _entry_path(entry):
 
 
 class _VersionView:
-    """메뉴 하나의 버전 줄 — GUI 스레드만 만짐."""
+    """하모니 하나의 버전 줄(하모니마다 view 하나, 자기 dbu로 읽음) — GUI 스레드만 만짐."""
 
     def __init__(self, ref, dbu, platform, entry, link):
         self.ref, self.dbu, self.platform, self.entry, self.link = ref, dbu, platform, entry, link
-        self.rows = []  # [(하모니, 그 하위 메뉴, '버전 읽는 중…' 줄)]
-        self.started = False  # 이 메뉴에서 읽기를 시작했거나 도는 읽기에 붙음
+        self.rows = []  # [(하모니, 그 하위 메뉴, '버전 읽는 중…' 줄)] — 이 view의 하모니 하나뿐
+        self.started = False  # 이 view(하모니)의 읽기를 시작했거나 도는 읽기에 붙음
         self.dropped = False  # 메뉴가 닫혔거나 창이 닫힘 — 결과를 놓지 않음 (기록은 읽기마다 한 줄)
 
 
@@ -308,6 +308,9 @@ class SidebarHarmonyMixin:
             print(harmony_scene_search.end_line(result, self._harmony_where), flush=True)
             for line in harmony_scene_search.unreadable_lines(result):
                 print(line, file=sys.stderr, flush=True)
+            dangling = harmony_scene_search.dangling_line(result)
+            if dangling:
+                print(dangling, file=sys.stderr, flush=True)
         self._harmony_search = None
         self._harmony_tick_timer.stop()
 
@@ -351,7 +354,8 @@ class SidebarHarmonyMixin:
         entry = entries[0]
         path = _entry_path(entry)
         link = harmony_scene.link_for(path, from_job_list=self._harmony_from_job_list(path), table=self._harmony_table,
-                                      searching=self._harmony_search is not None or self._harmony_start_timer.isActive(),
+                                      searching=(self._harmony_search is not None or self._harmony_start_timer.isActive()
+                                                 or (platform == "darwin" and getattr(self, "shared_config_loading", False))),  # Mac: 미룬 동안
                                       failure=self._harmony_failure, root=self._harmony_root,
                                       name_search=not self._harmony_name_search_skipped(path))
         off = None
@@ -501,7 +505,7 @@ class SidebarHarmonyMixin:
     # ---------------------------------------------------------------- 씬 버전
 
     def _harmony_versions_start(self, view):
-        """'하모니로 씬 열기' 칸이 열림(aboutToShow): 이 메뉴에서 처음이면 — 같은 dbu·씬의 읽기가 도는 중이면 거기 붙고(이번 열기 무렵 시작한
+        """view의 읽기를 시작함 — (H) 하모니의 view는 '하모니로 씬 열기' 칸이 열릴 때, 모든 하모니의 view는 자기 줄이 열릴 때(aboutToShow): 이 view에서 처음이면 — 같은 dbu·씬의 읽기가 도는 중이면 거기 붙고(이번 열기 무렵 시작한
         읽기), 아니면 뒤 스레드에서 새로 읽음. 결과는 버전 틱이 받음. 스레드를 띄우지 못하면 그 사유를 실패 결과로 (틱이 실패 줄로)."""
         if view.started or self._harmony_closed:
             return
@@ -545,7 +549,7 @@ class SidebarHarmonyMixin:
             self._harmony_versions_timer.stop()
 
     def _harmony_versions_apply(self, read, view):
-        """GUI 스레드: 그 메뉴의 하모니마다 '버전 읽는 중…'을 버전들(번호 큰 것부터, 현재 버전 끝 ' *')로, 실패면 꺼진 '버전을 읽지 못함' +
+        """GUI 스레드: 그 view(하모니 하나)의 '버전 읽는 중…'을 버전들(번호 큰 것부터, 현재 버전 끝 ' *')로, 실패면 꺼진 '버전을 읽지 못함' +
         툴팁(사유 한 줄 + 안내 — 지금 언어)."""
         if read.result is None:
             tip = ui_text.text("harmony.versions_failed.tip", reason=harmony_scene.failure_reason(read.exc))
