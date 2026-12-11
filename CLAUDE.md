@@ -108,12 +108,12 @@ PlayerHoverThumbsMixin > PlayerTransportMixin > PlayerToolsMixin > PlayerMenusMi
   `player_sidebar`(`SidebarScan`·`ThumbnailContext`·`gather_shared_config` 등).
 
 **주요 파일**:
-- `yesoncheck/app.py` (694줄): 애플리케이션 부트스트랩 및 CLI 진입점 — **끝낼 때**(2026-11-16 — `release_windows_before_app`): `exec_()`가 끝나고 붙잡아 둔 작업을 기다린 뒤, `launch`가 돌아가기 **전에** 앱 전체 이벤트 필터(`mac_app_events`의 router)를 떼고 창·스플래시를 `sip.delete`로 바로 지움 — QApplication의 파이썬 래퍼가 풀릴 때 PyQt가 래퍼를 돌며 창을 지우는 동안 파이썬 이벤트 필터가 불리면 간헐 세그폴트('최근 변경 사항' 2026-11-16 '앱을 끝낼 때의 간헐 세그폴트'). 그 뒤에는 창의 Qt 메서드를 부를 수 없으므로 `launch`의 맨 끝에서만. 그 바로 앞(붙잡아 둔 작업을 기다린 뒤) Mac은 `finish_native_threads(NATIVE_EXIT_WAIT_S)`(2026-12-04 — 10초)가 PyObjC 일을 하는 뒤 스레드(LUT 미리 만들기 → 디코더 미리 깨우기, 네이티브 캡처의 읽기·미리 띄우기)를 기다리고 넘으면 기록 뒤 `os._exit(0)` — 살아 있는 채 인터프리터 정리에 들어가면 libdispatch가 프로세스를 죽임('최근 변경 사항' 2026-12-04 '끝날 때 PyObjC 뒤 스레드'). — 빌드 앱은 `setup_app_logging`이 stdout·stderr를
+- `yesoncheck/app.py` (751줄): 애플리케이션 부트스트랩 및 CLI 진입점 — **끝낼 때**(2026-11-16 — `release_windows_before_app`): `exec_()`가 끝나고 붙잡아 둔 작업을 기다린 뒤, `launch`가 돌아가기 **전에** 앱 전체 이벤트 필터(`mac_app_events`의 router)를 떼고 창·스플래시를 `sip.delete`로 바로 지움 — QApplication의 파이썬 래퍼가 풀릴 때 PyQt가 래퍼를 돌며 창을 지우는 동안 파이썬 이벤트 필터가 불리면 간헐 세그폴트('최근 변경 사항' 2026-11-16 '앱을 끝낼 때의 간헐 세그폴트'). 그 뒤에는 창의 Qt 메서드를 부를 수 없으므로 `launch`의 맨 끝에서만. 그 바로 앞(붙잡아 둔 작업을 기다린 뒤) Mac은 `finish_native_threads(NATIVE_EXIT_WAIT_S)`(2026-12-04 — 10초)가 PyObjC 일을 하는 뒤 스레드(LUT 미리 만들기 → 디코더 미리 깨우기, 네이티브 캡처의 읽기·미리 띄우기)를 기다리고 넘으면 기록 뒤 `os._exit(0)` — 살아 있는 채 인터프리터 정리에 들어가면 libdispatch가 프로세스를 죽임('최근 변경 사항' 2026-12-04 '끝날 때 PyObjC 뒤 스레드'). — 빌드 앱은 `setup_app_logging`이 stdout·stderr를
   창(프로세스)마다 기록 파일 `yesoncheck_<날짜>_<pid>.log`로(Mac `~/Library/Logs/YesonCheck`, Windows
   `%LOCALAPPDATA%\YesonCheck\logs` — update.log와 같은 폴더, 30일 지난 것은 켤 때 지움) 보내고 예외 창(`sys.excepthook`)을
   설치. 업데이트 중(다른 창이 넘긴 업데이트 — 도우미가 `--update-result`로 켠 앱은 빼고)에 켜면 창을 만들지 않고
   "업데이트 중입니다 — 끝난 뒤 다시 열어 주세요" 창만(8초 뒤 저절로 닫힘) 보이고 끝남. 받은 파일·앱 다시 열기는
-  `mac_app_events`가 받아 첫 파일은 이 창의 A(`open_startup_file` — 있는지 보지 않고 `open_file`로, 열지 못하면 그 오류 창), 나머지와
+  `mac_app_events`가 받아 첫 파일은 이 창의 A(`open_startup_file` — 디스크에 없거나 확인되지 않으면 창 없이 기록 한 줄만(2026-12-11), 있으면 `open_file`로 — 읽지 못하면 그 오류 창), 나머지와
   켜진 뒤의 것은 새 창(`new_window`)으로 보내고(Dock 아이콘 클릭만 `bring_window_forward` — 새 창 없이 이 창을 앞으로, 2026-12-02), 창을 보인 뒤 Mac 빌드 앱은 처음 한 번 동영상 기본 앱을 묻고(`default_app`) Windows 빌드
   앱은 이 계정에 연결 프로그램을 등록(`file_associations`) —
   시작 순서는 아래 '여러 창과 업데이트'의 '새 창·동영상 열기·기본 앱'. 스플래시 전에 `movie_pipe_source.movie_source_mode()`·`frame_cache_mode()`를 한 번씩 불러
@@ -591,8 +591,10 @@ PlayerHoverThumbsMixin > PlayerTransportMixin > PlayerToolsMixin > PlayerMenusMi
 오류 창은 Qt 루프에서 `error_window`로(빌드 앱은 앱의 예외 창 — 기록 파일 경로, 한 번에 하나만) — 이 창은 그대로. 알리다 또 실패하면 `sys.__stderr__`에
 (`_last_resort` — eventFilter·IMP·Qt 루프 밖으로 내보내지 않음).
 
-받은 첫 파일(`open_here` = `app.open_startup_file`)은 있는지 보지 않고 `player.open_file("A", …)`로 — 열지 못하면 `open_file`이 무엇을 왜 못 열었는지 오류 창
-(디스크에 없음·확인하지 못함(NAS 연결 끊김·권한)·OpenCV가 읽지 못함 — 설계 3-2), 창은 그대로. 받은 경로가 그대로는 없으면 `paths.find_unicode_variant`가
+받은 첫 파일(`open_here` = `app.open_startup_file`)은 먼저 `os.stat`으로 봄 — **디스크에 없거나 확인되지 않으면(없음·NAS 연결 끊김·권한) 열지 않고 창(팝업)도 없이**
+기록(stderr) 한 줄 `[파일 열기] 켤 때 받은 파일을 찾지 못해 열지 않음: <경로> (<예외 종류>: <글>)`만, 앱 창은 그대로 뜸(2026-12-11 사용자 지시 — 아래 '최근 변경 사항';
+그 전에는 있는지 보지 않고 넘겨 '영상을 확인하지 못했습니다'·'영상 없음' 창 — 설계 3-2). 있으면 `player.open_file("A", …)`로 — 파일은 있는데 읽지 못하면(OpenCV가 읽지 못함·
+ffmpeg 파이프 실패) `open_file`이 무엇을 왜 못 열었는지 오류 창, 창은 그대로. 시퀀스의 가상 경로(`.seq`)는 찾지 않고 그대로 넘김. 받은 경로가 그대로는 없으면 `paths.find_unicode_variant`가
 이름의 정규화(NFC·NFD)만 다른 실제 경로를 찾아 그것으로 엶: NFS 공유는 이름을 바이트 그대로 비교해 NFC로 저장된 폴더(Windows·NAS에서 만든 것)의 NFD 경로는
 없다고 나옴(로컬 APFS·SMB는 가리지 않음 — 2026-10-22 이 Mac의 NFS 공유에서 확인). 이름마다 위 폴더 목록에서 NFC가 같은 이름을 하나만 찾음(둘 이상이면 고르지 않음).
 
@@ -1216,6 +1218,15 @@ UI를 건드린 변경은 소스 실행(`./run_app.sh`)으로 눈으로도 확�
 
 ## 최근 변경 사항
 
+### 2026-12-11 (켤 때 받은 파일이 없으면 창 없이 기록만)
+
+사용자 지시 "앱 실행할 때 저런 팝업창 띄울 필요없어. 오히려 헷갈려" — 앱을 켤 때 받은 파일(더블클릭·다음으로 열기·연결 프로그램·명령 줄·새 창)이 디스크에 없거나 확인되지 않으면 '영상을 확인하지 못했습니다 (NAS 연결 끊김·권한 등)'·'영상 없음' 창이 떴던 것을 없앰.
+- **계기**: 소스 실행을 `python -u -m yesoncheck.app`으로 띄우자 Cocoa가 `yesoncheck.app`이라는 글자를 '열 파일'로 넘겨(시작 중의 파일 열기 이벤트) 켜자마자 그 창이 떴음 — 받지도 않은 파일의 NAS 연결 끊김을 말하는 창이라 헷갈림. 설치한 앱에서는 받은 영상이 그사이 지워졌거나 공유가 끊겼을 때 같은 창.
+- **고침**(`app.open_startup_file`): 이름의 정규화만 다른 실제 경로 찾기(`find_unicode_variant`) 뒤 `os.stat` 한 번 — `OSError`면 기록(stderr) 한 줄 `[파일 열기] 켤 때 받은 파일을 찾지 못해 열지 않음: <경로> (<예외 종류>: <글>)`(`STARTUP_FILE_MISSING_LOG`)만 남기고 `open_file`·`list_opened_video`를 부르지 않음. 앱 창은 영상 없이 그대로 뜸. 시퀀스의 가상 경로(`.seq` — 진짜 파일이 아님)는 찾지 않고 그대로 넘김(`sequence_scan.is_sequence_path`).
+- **그대로인 것**: 파일은 있는데 읽지 못하는 경우(OpenCV가 읽지 못함·ffmpeg 파이프·네이티브 열기 실패·프레임 폴더를 읽지 못함)의 오류 창, 앱을 켠 뒤의 열기(사이드바·끌어다 놓기·Open Video — `_open_movie_capture`의 '영상 없음'·'영상을 확인하지 못했습니다' 창과 목록 다시 읽기)는 한 줄도 바꾸지 않음. 성공하는 길에는 `os.stat`이 한 번 더(뒤이어 `open_file`도 stat·ffprobe).
+- **대가(알고 둠)**: 더블클릭한 영상이 그사이 없어졌거나 NAS가 끊겼으면 화면에는 영상 없는 창만 뜨고 까닭은 기록 파일에만.
+- **시험**(`tests/test_mac_app_events.py` — 3개를 5개로): launch가 없는 파일을 받으면 열기·목록 넣기 없이 기록 줄만·창은 보임, 진짜 창에서 폴더째 없음·파일만 없음 모두 창 0개(`dialogs.messages == []`)·기록 줄, 이름 정규화로 찾은 실제 경로는 열고 못 찾으면 안 엶, `.seq` 가상 경로는 그대로 넘김(가드를 빼면 실패 확인). 옛 동작을 단언하던 `tests/test_fast_startup.py::test_launch_opens_command_line_file_after_window_is_shown`의 뒤 절반('없는 파일도 open_file로')도 새 동작(열기·목록 넣기 없이 기록 줄, 시작 일은 그대로)으로 고침 — 처음 커밋에서 빠뜨려 전체 시험이 잡음(받은 파일을 보는 시험은 `test_mac_app_events`와 `test_fast_startup` 두 파일에 있음). 진짜 앱(이 Mac, 소스 실행·cocoa — 계기와 같은 `-u` 조건): 기록에 그 한 줄만 있고 '영상을 확인하지 못함'(창 바로 앞 줄)이 없음, 사용자 확인 "팝업창 안뜨네".
+
 ### 2026-12-11 (하모니 씬 열기 — 공유가 /System/Volumes/Data/mnt에 붙은 Mac·버전 목록의 dbu)
 
 스튜디오 Apple Silicon Mac에서 '하모니로 씬 열기'가 '씬 폴더가 없습니다'로 실패하고 이름 찾기는 조용히 못 찾던 것, 그리고 Apple Silicon Mac에서 가장 낮은 하모니(Harmony 20)의 dbu가 데이터베이스에 연결하지 못해 씬 버전 목록이 실패하던 것을 고침(실패할 때만 줄마다 자기 dbu로 읽음).
@@ -1730,7 +1741,7 @@ UI 개편의 둘째 PR(통합 브랜치 `ui-redesign`, 설계 4.1의 도구 토�
 
 ### 2026-11-12 (CI — 충돌 보고서를 기다렸다가 출력: Mac pytest 세그폴트의 네이티브 스택을 보려고)
 
-- **증상(원인 미확인 — main에 원래 있던 간헐 크래시)**: Mac CI의 pytest가 `tests/test_mac_app_events.py::test_open_startup_file_missing_video_shows_error_window_naming_it`에서 `Fatal Python error: Segmentation fault`로 죽음 — 파이썬 스택은 늘 같은 자리: `VideoPlayerBase.__init__` → `_init_hover_thumbs` → `slider_preview.py`의 `SliderPreviewPopup.__init__`(`super().__init__(parent, Qt.ToolTip | …)`). 본 것: 2026-11-12 `feat/take-colors`의 Intel 1회(다시 돌려 통과), 같은 날 `fix/smooth-downscale-raster`의 Intel·Apple Silicon 동시 1회. 그 시험은 `launch_env` 시험들(진짜 `app.launch` + 가짜 창) 바로 뒤에 진짜 `VideoPlayer`를 처음 만드는 시험.
+- **증상(원인 미확인 — main에 원래 있던 간헐 크래시)**: Mac CI의 pytest가 `tests/test_mac_app_events.py::test_open_startup_file_missing_video_shows_error_window_naming_it`(2026-12-11에 `…_shows_no_window_and_logs_why`로 바뀜)에서 `Fatal Python error: Segmentation fault`로 죽음 — 파이썬 스택은 늘 같은 자리: `VideoPlayerBase.__init__` → `_init_hover_thumbs` → `slider_preview.py`의 `SliderPreviewPopup.__init__`(`super().__init__(parent, Qt.ToolTip | …)`). 본 것: 2026-11-12 `feat/take-colors`의 Intel 1회(다시 돌려 통과), 같은 날 `fix/smooth-downscale-raster`의 Intel·Apple Silicon 동시 1회. 그 시험은 `launch_env` 시험들(진짜 `app.launch` + 가짜 창) 바로 뒤에 진짜 `VideoPlayer`를 처음 만드는 시험.
 - **이 Mac에서 재현하지 못함**: 전체 실행·CI와 같은 차례(test_a… ~ test_mac_app_events) 실행·그 파일만 30번(main) 모두 통과; 쓰레기가 된 앱 전체 이벤트 필터(`FileOpenRouter` — launch 시험이 순환 참조로 남김)를 걸어 둔 채 위젯 생성 순간마다 순환 GC를 강제로 돌리는 실험(창 10번씩 × 네 조건)도 죽지 않음 — 그 가설은 확인되지 않음.
 - **왜 네이티브 스택이 없었나**: 워크플로의 '충돌 보고서' 단계(`ci/print_crash_reports.py`, `if: failure()`)가 pytest가 죽은 지 1~2초 만에 돌아 "충돌 보고서 0개"만 찍음 — macOS(ReportCrash)가 `.ips`를 쓰는 데 몇 초~수십 초가 걸림.
 - **고침(진단 도구만 — 앱 코드 무변경)**: `print_crash_reports.py --wait 초`(`--poll` 기본 2초 — 0 이하는 인자 오류) — **방금 다 쓰인** 보고서(이 job·우리 프로세스·본문까지 읽히는 것·이 도구가 시작되기 `--fresh`초(기본 30) 전부터 고쳐진 것)가 없으면 그만큼까지 기다림. 쓰는 중인 보고서(JSON이 덜 됨·머리 줄만 있고 본문이 아직 — `is_complete`)·다른 프로그램의 보고서·**앞서 쓰인 우리 보고서**는 기다림을 끝내지 않고, 기한이 지나면 있는 대로(앞서 쓰인 것·덜 쓰인 것·읽지 못한 것 포함) 출력. 방금 다 쓰인 것을 처음 본 뒤에도 `--settle`초(기본 20, 기한은 넘기지 않음) 더 지켜봄 — 자식이 죽고 곧이어 pytest 본체도 죽으면 보고서가 둘인데 첫 것만 보고 끝내면 본체의 것을 놓침. 폴더를 훑는 사이 사라진 파일(`FileNotFoundError` — macOS가 옮김·지움)은 그 번에 건너뛰고 수를 끝 줄에(트레이스백으로 죽으면 모은 출력을 다 잃음). 끝 줄: `… 기다림 n초(최대 m초)`(방금 다 쓰인 것이 끝내 없었으면 ` — 방금(이 단계 직전 30초 안) 다 쓰인 보고서는 없음`)·`훑는 사이 사라진 파일 n개`(있을 때만). 워크플로는 `--wait 120`: 이 단계가 도는 Mac job의 실패(pytest·빌드·실행 시험·업데이트 시험)마다, 방금 쓰인 우리 보고서가 없으면 2분을 다 기다리고 있으면 최대 20초 더 — 알고 둠. **'방금'만 보는 까닭**(이 PR의 첫 CI에서 찾음 — Intel job이 러너의 DNS 실패로 `test_smoke_from_source`의 OCR 단계에서 실패했을 때 '기다림 0초'): `test_smoke`가 일부러 죽인 파이썬 둘(`faulthandler_sigsegv`·`time_sleep` 프레임 — 같은 `python3.10`)의 보고서가 몇 분 전에 이미 있어 그것을 보고 기다림을 끝냈음 — 그 뒤에 pytest가 진짜로 죽으면 그 보고서를 놓침(종료 플레이크로 앞서 죽은 자식의 보고서도 같음). 별도 리뷰(읽기 전용 — 승인, 지적 MEDIUM 1·LOW 4)에서 고친 것: 머리 줄만 쓰인 보고서로 기다림이 끝나던 것, 훑는 사이 사라진 파일, `--poll` 0·음수, 잇달아 죽은 프로세스(→ `--settle`), 이 줄의 '늘 2분' 문구. **모르는 것**: macOS가 `.ips`를 한 번에 쓰는지·임시 이름으로 썼다 옮기는지·고친 시각을 크래시 시각으로 맞추는지, 보고서 쓰기가 120초를 넘는 경우가 있는지 — 다음에 진짜 세그폴트가 날 때의 기록으로 확인. 시험 `tests/test_print_crash_reports.py`(가짜 시계·sleep·벽시계 — 기다렸다 출력·기한에 포기·쓰는 중인 보고서(덜 된 JSON·머리 줄만)·다른 프로그램의 보고서·기다림 없으면 sleep 안 함·앞서 쓰인 우리 보고서는 기다림을 안 끝냄·그것뿐이면 기한까지 기다리고 끝 줄에 적음·단계 직전에 쓰인 것은 바로·`--fresh` 폭·첫 보고서 뒤 `--settle`초 더(기한 안에서)·사라진 파일은 건너뛰고 셈·`--poll` 0 이하는 오류).

@@ -191,7 +191,7 @@ class PlayerSidebarMixin(SidebarBookmarksMixin, SidebarPlaylistMixin, SidebarCon
         Mov 목록에도 넣음 (사용자 지시 2026-11-25 — Windows 확인에서 "더블클릭해서 오픈했을 때 사이드바 리스트에 표시되지 않아").
 
         영상 파일일 때만(시퀀스의 프레임은 전처럼 열리기만), 이미 목록에 있으면 다시 넣지 않고, 안내 창 없이. 디스크에 없는 파일은
-        넣지 않음 — 열지 못한 사유는 open_file이 이미 창으로 알림.
+        넣지 않음 — 받은 파일이 없으면 app.open_startup_file이 여기까지 오지 않고 기록에만 남김(2026-12-11).
         """
         file_path = paths.normalize_native(file_path)
         if self.is_video_file(file_path):

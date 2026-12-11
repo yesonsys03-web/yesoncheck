@@ -430,13 +430,20 @@ def test_launch_opens_command_line_file_after_window_is_shown(qapp, monkeypatch,
         assert events == ["show", "update", "instances", "user_files", "viewport", "load", ("open", "A", str(video)),
                           ("list", str(video))]  # 연 뒤 Mov 목록에도 (2026-11-25)
 
-        # 없는 파일도 open_file로 — 열지 못하면 open_file이 오류 창 (예전에는 기록 한 줄만 남기고 빈 창 — 설계 3-2)
+        # 없는 파일은 열지 않음 — 창(팝업) 없이 기록 한 줄만, 시작 일은 그대로 (사용자 지시 2026-12-11; 그 전에는 open_file로
+        # 넘겨 '영상을 확인하지 못했습니다' 창)
         events.clear()
         missing = str(tmp_path / "없음.mov")
         assert app_module.launch(["yesoncheck", missing]) == 0
-        wait_until(lambda: len(events) == 8)
-        assert events == ["show", "update", "instances", "user_files", "viewport", "load", ("open", "A", missing), ("list", missing)]
-        assert f"Opening file: {missing}" in capsys.readouterr().out
+        logged = []
+
+        def missing_file_logged():
+            logged.append(capsys.readouterr().err)
+            return app_module.STARTUP_FILE_MISSING_LOG in "".join(logged)
+
+        wait_until(missing_file_logged)
+        assert f"{app_module.STARTUP_FILE_MISSING_LOG}: {missing} (FileNotFoundError" in "".join(logged)
+        assert events == ["show", "update", "instances", "user_files", "viewport", "load"]  # 열기도 목록 넣기도 없음
     finally:
         for player in created:
             player.close()
