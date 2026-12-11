@@ -1,6 +1,7 @@
 """harmony_scene: 하모니 씬 규칙 (Qt 없음 — 합성 이름·tmp_path·가짜 runner만)."""
 import os
 import subprocess
+import sys
 import unicodedata
 from types import SimpleNamespace
 
@@ -468,3 +469,160 @@ def test_prepare_open_error_shows_only_the_first_lines_and_the_rest_count():
     with pytest.raises(hs.HarmonySceneError) as e:
         hs.prepare_open(SceneRef("JOB_Z", "010"), table, "/root")
     assert "JOB_19,E" in str(e.value) and "JOB_20,E" not in str(e.value) and "… 외 10줄" in str(e.value)
+
+
+# ---------------------------------------------------------------- 씬 폴더 링크 → 이 Mac의 자리 (scene_dir_here)
+
+def _no_readlink(path):
+    raise AssertionError(f"readlink를 부르면 안 됩니다: {path}")
+
+
+def test_scene_dir_here_non_darwin_returns_as_is_without_readlink():
+    # Windows 동작은 글자 그대로 — readlink를 아예 부르지 않음
+    for platform in ("win32", "linux"):
+        assert hs.scene_dir_here("/USA_DB/jobs/J/scene-1", platform, readlink=_no_readlink) == "/USA_DB/jobs/J/scene-1"
+
+
+def test_scene_dir_here_not_a_link_and_missing_are_unchanged():
+    import errno
+
+    def not_a_link(path):
+        raise OSError(errno.EINVAL, "Invalid argument", path)
+
+    def missing(path):
+        raise FileNotFoundError(path)
+
+    assert hs.scene_dir_here("/r/jobs/J/scene-1", "darwin", readlink=not_a_link) == "/r/jobs/J/scene-1"
+    assert hs.scene_dir_here("/r/jobs/J/scene-1", "darwin", readlink=missing) == "/r/jobs/J/scene-1"
+
+
+def test_scene_dir_here_absolute_target_goes_through_to_native():
+    seen = []
+
+    def to_native(path):
+        seen.append(path)
+        return "/System/Volumes/Data/mnt" + path
+
+    assert hs.scene_dir_here("/USA_DB/jobs/J/scene-1", "darwin", readlink=lambda p: "/usadata2/W/J/scene-1",
+                             to_native=to_native) == "/System/Volumes/Data/mnt/usadata2/W/J/scene-1"
+    assert seen == ["/usadata2/W/J/scene-1"]
+
+
+def test_scene_dir_here_default_to_native_is_read_at_call_time(monkeypatch):
+    # 기본 to_native는 부를 때 paths.to_native를 읽음 (monkeypatch가 닿게)
+    monkeypatch.setattr(hs.paths, "to_native", lambda p: "/mapped" + p)
+    assert hs.scene_dir_here("/r/jobs/J/scene-1", "darwin", readlink=lambda p: "/usadata3/X") == "/mapped/usadata3/X"
+
+
+def test_scene_dir_here_relative_target_is_joined_to_the_link_folder():
+    got = hs.scene_dir_here("/r/jobs/J/scene-1", "darwin", readlink=lambda p: "../K/scene-9",
+                            to_native=lambda p: pytest.fail("상대 대상은 to_native를 거치지 않음"))
+    assert got == "/r/jobs/K/scene-9"
+
+
+def test_scene_dir_here_other_errors_propagate():
+    def denied(path):
+        raise PermissionError("no")
+
+    with pytest.raises(PermissionError):
+        hs.scene_dir_here("/r/jobs/J/scene-1", "darwin", readlink=denied)
+
+    def boom(path):
+        raise hs.paths.PathMapError("맞는 공유가 여럿")
+
+    with pytest.raises(hs.paths.PathMapError):
+        hs.scene_dir_here("/r/jobs/J/scene-1", "darwin", readlink=lambda p: "/usadata2/x", to_native=boom)
+
+
+def test_prepare_open_stats_the_place_the_link_points_to():
+    stats = []
+    table = _table()
+    env = hs.prepare_open(SceneRef("JOB_P", "010"), table, "/db", stat=stats.append, here=lambda d: "/mnt/usadata2/W/JOB_P/scene-010")
+    assert env == "ENV_P"
+    assert stats == ["/mnt/usadata2/W/JOB_P/scene-010/stage"]
+
+
+def test_prepare_open_missing_after_link_shows_both_paths():
+    def missing(path):
+        raise FileNotFoundError(path)
+
+    with pytest.raises(hs.HarmonySceneError) as e:
+        hs.prepare_open(SceneRef("JOB_P", "010"), _table(), "/db", stat=missing, here=lambda d: "/mnt/x/JOB_P/scene-010")
+    assert str(e.value) == ("씬 폴더가 없습니다 (옮겨졌거나 지워짐): /db/jobs/JOB_P/scene-010/stage\n"
+                            "링크가 가리키는 곳(이 Mac): /mnt/x/JOB_P/scene-010/stage")
+
+
+def test_prepare_open_missing_without_a_link_keeps_the_old_text():
+    def missing(path):
+        raise FileNotFoundError(path)
+
+    with pytest.raises(hs.HarmonySceneError) as e:
+        hs.prepare_open(SceneRef("JOB_P", "010"), _table(), "/db", stat=missing, here=lambda d: d)
+    assert str(e.value) == "씬 폴더가 없습니다 (옮겨졌거나 지워짐): /db/jobs/JOB_P/scene-010/stage"
+
+
+def test_prepare_open_wraps_link_conversion_failures_with_the_cause():
+    failure = hs.paths.PathMapError("맞는 공유가 여럿")
+
+    def here(d):
+        raise failure
+
+    with pytest.raises(hs.HarmonySceneError) as e:
+        hs.prepare_open(SceneRef("JOB_P", "010"), _table(), "/db", here=here)
+    assert str(e.value).startswith("씬 폴더 링크를 이 Mac의 경로로 바꾸지 못했습니다: /db/jobs/JOB_P/scene-010\n")
+    assert "맞는 공유가 여럿" in str(e.value)
+    assert e.value.__cause__ is failure
+
+    denied = PermissionError("no")
+
+    def here_denied(d):
+        raise denied
+
+    with pytest.raises(hs.HarmonySceneError) as e:
+        hs.prepare_open(SceneRef("JOB_P", "010"), _table(), "/db", here=here_denied)
+    assert e.value.__cause__ is denied
+
+
+@pytest.mark.skipif(os.name == "nt", reason="Windows에서는 심볼릭 링크 만들기에 권한이 필요하고, 이 동작은 Mac 전용")
+def test_real_broken_absolute_link_is_followed_through_to_native(tmp_path, monkeypatch):
+    top = "no_such_top_xyz"  # 이 Mac에 없는 맨 위 이름 (스튜디오 Mac의 /usadataN 처럼)
+    real = tmp_path / "mnt" / top / "J" / "scene-1"
+    (real / "frames").mkdir(parents=True)
+    (real / "stage").write_bytes(b"")
+    (real / "frames" / "shot_a.mov").write_bytes(b"")
+    scene_link = tmp_path / "db" / "jobs" / "J" / "scene-1"
+    scene_link.parent.mkdir(parents=True)
+    os.symlink(f"/{top}/J/scene-1", scene_link)
+    root = str(tmp_path / "db")
+    ref = SceneRef("J", "1")
+
+    # 바꾸지 않으면 예전처럼 없음 (끊긴 링크)
+    monkeypatch.setattr(hs.paths, "to_native", lambda p: p)
+    with pytest.raises(hs.HarmonySceneError, match="씬 폴더가 없습니다"):
+        hs.prepare_open(ref, _table({"J": "ENV"}), root, here=lambda d: hs.scene_dir_here(d, "darwin"))
+
+    # 공유가 다른 곳에 붙어 있으면 따라감
+    monkeypatch.setattr(hs.paths, "to_native", lambda p: str(tmp_path / "mnt") + p if p.startswith(f"/{top}/") else p)
+    assert hs.prepare_open(ref, _table({"J": "ENV"}), root, here=lambda d: hs.scene_dir_here(d, "darwin")) == "ENV"
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="기본 here(scene_dir_here)는 이 플랫폼(sys.platform)이 darwin일 때만 링크를 따라감")
+def test_prepare_open_default_here_follows_a_real_dangling_link_through_to_native(tmp_path, monkeypatch):
+    top = "no_such_top_xyz"
+    real = tmp_path / "mnt" / top / "J" / "scene-1"
+    real.mkdir(parents=True)
+    (real / "stage").write_bytes(b"")
+    scene_link = tmp_path / "db" / "jobs" / "J" / "scene-1"
+    scene_link.parent.mkdir(parents=True)
+    os.symlink(f"/{top}/J/scene-1", scene_link)
+    root, ref = str(tmp_path / "db"), SceneRef("J", "1")
+
+    monkeypatch.setattr(hs.paths, "to_native", lambda p: p)  # 바꾸지 않으면 — 두 경로가 든 글
+    with pytest.raises(hs.HarmonySceneError) as e:
+        hs.prepare_open(ref, _table({"J": "ENV"}), root)  # here 없이: 기본 scene_dir_here
+    assert f"{root}/jobs/J/scene-1/stage" in str(e.value) and f"/{top}/J/scene-1/stage" in str(e.value)
+
+    stats = []
+    monkeypatch.setattr(hs.paths, "to_native", lambda p: str(tmp_path / "mnt") + p)
+    assert hs.prepare_open(ref, _table({"J": "ENV"}), root, stat=lambda p: stats.append(p) or os.stat(p)) == "ENV"
+    assert stats == [str(tmp_path / "mnt" / top / "J" / "scene-1" / "stage")]

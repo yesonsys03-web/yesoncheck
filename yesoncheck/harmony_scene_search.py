@@ -6,6 +6,9 @@
   같은 일감 줄에서. 일감이 비고 읽는 중인 것도 없으면 끝(마지막 폴더를 끝낸 스레드가 결과를 만듦).
 - **갈래 수**: 스레드는 `threads_idle`개(이름 `harmony-scene-search-<i>`, 데몬). 스레드 i는 폴더 하나를 읽기 전마다
   `i < (threads_busy if busy() else threads_idle)`인지 보고 아니면 `BUSY_POLL_S` 쉼 — 그래서 갈래 수는 읽던 폴더를 다 읽은 뒤에 바뀜(끊지 않음).
+- **씬 폴더 링크**(Mac): 데이터베이스의 `scene-<씬>`은 절대 경로 링크라 공유가 `/System/Volumes/Data/mnt/<이름>`에 붙은 Mac에서는 끊겨 보임 —
+  frames **읽기만** `harmony_scene.scene_dir_here(씬 폴더)` 아래에서(기본은 부를 때 모듈 속성을 읽음), 일감의 경로·읽지 못함 목록·`merge_unreadable`의
+  견주기는 데이터베이스 경로 그대로. 링크를 바꾸다 난 OSError·PathMapError는 조용히 버리지 않고 unreadable에(`<종류>: <글>`).
 - **읽기 오류**: frames·job의 `FileNotFoundError`·`NotADirectoryError`는 읽을 것 없음(렌더 없는 씬·jobs 안의 파일), 그 밖의 `OSError`는
   `unreadable`(경로, `Type: 글`), 예상 못 한 예외(`busy` 콜백의 예외 포함)는 `error`(트레이스백)로 끝 — 다른 갈래는 읽던 폴더를 끝내고 나감.
   `unreadable`이 있는 결과는 믹스인이 옛 표와 합침(`merge_unreadable` — 읽지 못한 곳의 옛 연결은 남김).
@@ -14,12 +17,13 @@
 - **멈춤**: `stop()`은 표지만(기다리지 않음) — 스레드는 읽던 폴더를 끝내고 나가고, 멈춘 뒤 `result()`는 None.
 """
 
+import errno
 import os
 import sys
 import threading
 import time
 import traceback
-from collections import deque
+from collections import Counter, deque
 from dataclasses import dataclass
 from typing import Callable, Iterable, Optional
 
@@ -45,6 +49,7 @@ class SearchResult:
     seconds: float  # 시작~끝 (쉰 시간 포함)
     error: str = None  # 찾기 자체의 실패 (트레이스백 글 — 이때 table == {})
     reason: str = None  # 그 실패의 사유 한 줄 (harmony_scene.failure_reason — 메뉴 툴팁)
+    dangling: tuple = ()  # ((링크 대상의 맨 위 이름, 수), …) 많은 순 — 링크를 이 Mac의 자리로 바꿔도 frames 폴더가 없는 씬 폴더 (기록용)
 
     def counts(self) -> tuple:
         """(찾음, 그중 여러 씬, 못 찾음) — keys 기준."""
@@ -57,11 +62,12 @@ class SceneSearch:
     """찾기 하나 — `start()`는 한 번만 (모듈 설명)."""
 
     def __init__(self, keys: Iterable[str], busy: Callable[[], bool], *, root_of=None, listdir=os.listdir,
-                 clock=time.monotonic, threads_idle=SEARCH_THREADS_IDLE, threads_busy=SEARCH_THREADS_BUSY):
+                 clock=time.monotonic, threads_idle=SEARCH_THREADS_IDLE, threads_busy=SEARCH_THREADS_BUSY, scene_dir_here=None):
         self._keys = frozenset(keys)
         self._busy = busy
         self._root_of = root_of
         self._listdir = listdir
+        self._scene_dir_here = scene_dir_here
         self._clock = clock
         self._threads_idle = threads_idle
         self._threads_busy = threads_busy
@@ -77,6 +83,7 @@ class SceneSearch:
         self._found = {}  # 열쇠 → set[SceneRef]
         self._scenes = 0
         self._unreadable = []
+        self._dangling = Counter()  # 링크 대상의 맨 위 이름 → 바꿔도 대상이 없는 씬 폴더 수
         self._result = None
 
     def start(self) -> None:
@@ -154,7 +161,7 @@ class SceneSearch:
                 self._queue.extend((_JOB, os.path.join(jobs, name), name) for name in names)
                 self._cond.notify_all()
             return
-        names = self._read_folder(path)
+        names = self._read_folder(path, resolve=kind == _FRAMES)
         if names is None:
             return
         if kind == _JOB:
@@ -170,16 +177,40 @@ class SceneSearch:
             for key in keys:
                 self._found.setdefault(key, set()).add(owner)
 
-    def _read_folder(self, path: str):
-        """폴더의 이름들 — 읽을 것 없음(없음·폴더 아님)이면 None, 그 밖의 OSError는 unreadable에 적고 None."""
+    def _read_folder(self, path: str, resolve: bool = False):
+        """폴더의 이름들 — 읽을 것 없음(없음·폴더 아님)이면 None, 그 밖의 OSError(frames는 링크를 바꾸다 난 PathMapError도)는 unreadable에
+        (데이터베이스 경로로) 적고 None. resolve: frames 폴더 — 씬 폴더 링크를 이 Mac의 자리로 바꾼 아래를 읽음."""
         try:
+            if resolve:
+                scene_dir = os.path.dirname(path)
+                here = (self._scene_dir_here or harmony_scene.scene_dir_here)(scene_dir)
+                try:
+                    return self._listdir(os.path.join(here, os.path.basename(path)))
+                except (FileNotFoundError, NotADirectoryError):
+                    if here != scene_dir and not os.path.isdir(here):  # 링크였는데 바꾼 자리의 씬 폴더가 없음 (씬 폴더는 있고 frames만 없으면 렌더 없는 씬) — 조용히 '렌더 없음'으로 두지 않고 세어 끝에 알림
+                        self._count_dangling(scene_dir)
+                    raise
             return self._listdir(path)
         except (FileNotFoundError, NotADirectoryError):
             return None
-        except OSError as e:
+        except (OSError, harmony_scene.paths.PathMapError) as e:
             with self._lock:
                 self._unreadable.append((path, f"{type(e).__name__}: {e}"))
             return None
+
+    def _count_dangling(self, scene_dir: str) -> None:
+        """링크 대상의 맨 위 이름(`/CH_PROPS`·`/usadata3` …, 상대 경로면 `(상대 경로)`)별로 셈 — 읽지 못함 목록·표에는 넣지 않음."""
+        try:
+            target = os.readlink(scene_dir)
+        except FileNotFoundError:
+            return
+        except OSError as e:
+            if e.errno == errno.EINVAL:  # 링크가 아님 (주입한 대역이 자리를 바꾼 경우) — 세지 않음
+                return
+            raise
+        top = "/" + target.split("/")[1] if target.startswith("/") and len(target.split("/")) > 1 else "(상대 경로)"
+        with self._lock:
+            self._dangling[top] += 1
 
     def _item_done(self) -> None:
         with self._cond:
@@ -198,7 +229,8 @@ class SceneSearch:
             table = {} if error else {key: tuple(sorted(refs)) for key, refs in self._found.items()}
             self._result = SearchResult(root=self._root, table=table, keys=self._keys, scenes=self._scenes,
                                         unreadable=tuple(sorted(self._unreadable)), seconds=ended - self._started_at, error=error,
-                                        reason=reason)
+                                        reason=reason,
+                                        dangling=tuple(sorted(self._dangling.items(), key=lambda item: (-item[1], item[0]))))
             self._cond.notify_all()
         self._wake.set()  # 갈래 밖에서 쉬던 스레드가 곧바로 나가게
         return True
@@ -248,6 +280,14 @@ def unreadable_lines(result: SearchResult) -> list:
     if len(result.unreadable) > limit:
         lines.append(f"{LOG_PREFIX}   … 외 {len(result.unreadable) - limit}개")
     return lines
+
+
+def dangling_line(result: SearchResult) -> Optional[str]:
+    """링크를 이 Mac의 경로로 바꿔도 대상이 없는 씬 폴더가 있을 때만 한 줄 (stderr용 — 없으면 None)."""
+    if not result.dangling:
+        return None
+    total = sum(count for _top, count in result.dangling)
+    return f"{LOG_PREFIX} 링크를 이 Mac의 경로로 바꿔도 대상이 없는 씬 폴더 {total}개 — " + " · ".join(f"{top} {count}" for top, count in result.dangling)
 
 
 def failure_line(result: SearchResult, where: str) -> str:

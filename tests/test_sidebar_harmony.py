@@ -936,14 +936,14 @@ def versions_dbu(monkeypatch):
     """open_with.run_captured 대역 — 버전 읽기의 dbu 두 번(버전 표 `ID,Name`·씬 표 `Name,CurrentVersion`). 부른 스레드·명령을 적고
     gate가 열릴 때까지 기다린 뒤 돌려줌(gate는 처음에 닫힘 — 결과가 오는 때를 시험이 정함; 끝나면 열어 남은 스레드가 나가게).
     code·err로 0 아닌 종료, fail에 예외를 넣으면 그 예외. 버전 이름은 지어낸 것."""
-    rec = SimpleNamespace(calls=[], threads=[], gate=threading.Event(), code=0, err="", fail=None,
+    rec = SimpleNamespace(calls=[], threads=[], gate=threading.Event(), code=0, err="", fail=None, fail_dbu=None,
                           versions="1,\n16,take_b\n17,take_c\n2,\n", current="000,3\n001,17\n")
 
     def run_captured(args, timeout_s, **_kwargs):
         rec.threads.append(threading.get_ident())
         rec.calls.append(list(args))
         assert rec.gate.wait(10), "시험이 gate를 열지 않았습니다"
-        if rec.fail:
+        if rec.fail and (rec.fail_dbu is None or args[0] == rec.fail_dbu):  # fail_dbu: 그 dbu(하모니)로 읽을 때만 실패
             raise rec.fail
         out = rec.versions if harmony_scene.VERSIONS_FIELDS in args else rec.current
         return subprocess.CompletedProcess(list(args), rec.code, out, rec.err)
@@ -959,6 +959,21 @@ def held(monkeypatch):
     shown = []
     monkeypatch.setattr(QMenu, "exec_", lambda menu, *_args: shown.append(menu))
     return shown
+
+
+def app_menus(harmony):
+    """'하모니로 씬 열기' 칸 안의 하모니별 하위 메뉴 (하모니 차례)."""
+    return [action.menu() for action in harmony.actions() if action.menu()]
+
+
+def show_all_apps(harmony):
+    """하모니 줄을 하나씩 엶(aboutToShow)."""
+    for app_menu in app_menus(harmony):
+        app_menu.aboutToShow.emit()
+
+
+def dbu_of(label):
+    return next(app for app in harmony_apps.find_harmony_apps(sys.platform) if app.label == label).dbu
 
 
 def open_harmony(player, item, held, monkeypatch, platform=None, show=True):
@@ -1033,7 +1048,7 @@ def test_single_scene_rows_show_current_version_then_the_scene_versions(new_play
     assert applied == [main]
     assert qt_calls and {thread for _name, thread in qt_calls} == {main}
     out = capsys.readouterr().out.splitlines()
-    assert [line for line in out if line.startswith("[하모니] 씬 버전 읽음: 4개(현재 17) ") and line.endswith("초 — job_01 / 001")]
+    assert [line for line in out if line.startswith("[하모니] 씬 버전 읽음: 4개(현재 17) ") and line.endswith(f"초 — job_01 / 001 — {app.dbu}")]
     assert dialogs.messages == []
 
 
@@ -1095,28 +1110,29 @@ def test_versions_read_failure_is_a_disabled_line_with_the_reason(new_player, di
     _menu, harmony = open_harmony(player, item_named(player.sidebar, "a.mov"), held, monkeypatch, platform, show=False)
     qt_calls = qt_menu_calls(monkeypatch)
     harmony.aboutToShow.emit()
+    show_all_apps(harmony)
     versions_dbu.gate.set()
     versions_settled(player)
     assert qt_calls and {thread for _name, thread in qt_calls} == {threading.main_thread().ident}
-    app = harmony_apps.find_harmony_apps(platform)[0]
+    apps = harmony_apps.find_harmony_apps(platform)
     reason = {"exit": "DbuError: dbu가 실패했습니다 — 종료 코드 1: Could not connect to server",
               "exit_empty": "DbuError: dbu가 실패했습니다 — 종료 코드 1",
-              "missing": f"DbuError: dbu를 찾지 못했습니다: {app.dbu}",
+              "missing": "DbuError: dbu를 찾지 못했습니다: {dbu}",  # 하모니마다 자기 dbu
               "timeout": f"DbuError: dbu가 {harmony_scene.DBU_TIMEOUT_S}초 안에 끝나지 않았습니다",
               "scene_missing": "HarmonySceneError: 데이터베이스 씬 표에 001이(가) 없습니다",
               "parse": "DbuError: dbu 출력을 해석하지 못했습니다: 버전 줄을 해석하지 못했습니다: 'garbage'",
               "dll_restore": f"DllDirectoryRestoreError: {DLL_RESTORE}",
               "no_db": f"HarmonyDbMissing: 하모니 데이터베이스({fake_db})를 찾지 못했습니다"}[kind]
-    for _label, _on, _tip, rows in menu_tree(harmony):
+    for app, (_label, _on, _tip, rows) in zip(apps, menu_tree(harmony)):
         assert [(text, on) for text, on, *_ in rows] == [(CURRENT, True), (VERSIONS_FAILED, False)]
         tip = rows[1][2]
-        assert tip.splitlines()[0] == f"버전을 읽지 못했습니다: {reason}"
+        assert tip.splitlines()[0] == f"버전을 읽지 못했습니다: {reason.format(dbu=app.dbu)}"
         assert (sidebar_harmony.LOCAL_NETWORK_HINT in tip) is hinted
         assert (sidebar_harmony.DLL_RESTART_HINT in tip) is (kind == "dll_restore")
     assert dialogs.messages == []
     err = capsys.readouterr().err
     assert "[하모니] 씬 버전을 읽지 못함 — job_01 / 001" in err and "Traceback" in err
-    assert len(versions_dbu.calls) == {"no_db": 0, "scene_missing": 2}.get(kind, 1)
+    assert len(versions_dbu.calls) == {"no_db": 0, "scene_missing": 4}.get(kind, 2)  # 공용 읽기 + 그 줄 자기 dbu로 다시 읽기
 
 
 def test_versions_read_failure_logs_the_full_dbu_output_while_the_tooltip_stays_one_line(
@@ -1126,12 +1142,13 @@ def test_versions_read_failure_logs_the_full_dbu_output_while_the_tooltip_stays_
     _menu, harmony = open_harmony(player, item_named(player.sidebar, "a.mov"), held, monkeypatch, show=False)
     capsys.readouterr()
     harmony.aboutToShow.emit()
+    show_all_apps(harmony)
     versions_dbu.gate.set()
     versions_settled(player)
     for _label, _on, _tip, rows in menu_tree(harmony):
         assert len(rows[1][2].splitlines()[0]) < 200 and "shot_100" not in rows[1][2]
     err = capsys.readouterr().err
-    assert all(f"shot_{i},3" in err for i in range(152)) and err.count("shot_100,3") == 1
+    assert all(f"shot_{i},3" in err for i in range(152)) and err.count("shot_100,3") == 2  # 공용 읽기 + 다시 읽기
 
 
 class UnprintableError(RuntimeError):
@@ -1152,6 +1169,7 @@ def test_versions_read_failure_whose_message_cannot_be_read_still_shows_the_fail
     versions_dbu.fail = UnprintableError()
     dialogs.messages.clear()
     _menu, harmony = open_harmony(player, item_named(player.sidebar, "a.mov"), held, monkeypatch)
+    show_all_apps(harmony)
     versions_dbu.gate.set()
     versions_settled(player)
     QTest.qWait(sidebar_harmony.VERSIONS_TICK_MS * 2)
@@ -1183,6 +1201,108 @@ def test_versions_failure_tooltip_follows_the_language(new_player, dialogs, work
     assert sidebar_harmony.LOCAL_NETWORK_HINT not in tip and sidebar_harmony.DLL_RESTART_HINT not in tip
     assert sidebar_harmony.LOCAL_NETWORK_HINT == ui_text.korean("harmony.local_network.tip")
     assert sidebar_harmony.DLL_RESTART_HINT == ui_text.korean("harmony.dll_restart.tip")
+
+
+def test_opening_the_submenu_reads_once_with_the_lowest_harmonys_dbu_and_fills_every_row(new_player, dialogs, work_area,  # noqa: F811
+                                                                                          fake_harmony, fake_db, versions_dbu,
+                                                                                          held, monkeypatch, capsys):
+    """칸을 열면 가장 낮은 버전 하모니(apps[0])의 dbu로 읽기 하나(버전 표·씬 표) — 두 줄 모두 채워지고, 줄을 모두 열어도 읽기가 늘지
+    않으며 높은 dbu는 한 번도 안 불림. 기록 줄 하나(끝이 낮은 dbu)."""
+    player = job_list_player(new_player, work_area)
+    versions_dbu.gate.set()
+    _menu, harmony = open_harmony(player, item_named(player.sidebar, "a.mov"), held, monkeypatch)
+    show_all_apps(harmony)
+    versions_settled(player)
+    ref, root = SceneRef("job_01", "001"), str(fake_db)
+    low, high = dbu_of(APPS[0]), dbu_of(APPS[1])
+    assert low != high
+    assert versions_dbu.calls == [harmony_scene.versions_command(low, root, ref), harmony_scene.current_version_command(low, root, ref)]
+    assert [[text for text, *_ in sub] for *_, sub in menu_tree(harmony)] == [[CURRENT, "17 take_c *", "16 take_b", "2", "1"]] * 2
+    show_all_apps(harmony)
+    assert player._harmony_version_reads == [] and len(versions_dbu.calls) == 2
+    lines = [line for line in capsys.readouterr().out.splitlines() if line.startswith("[하모니] 씬 버전 읽음: ")]
+    assert len(lines) == 1 and lines[0].endswith(f"초 — job_01 / 001 — {low}")
+
+
+def test_a_failing_higher_dbu_is_never_used(new_player, dialogs, work_area, fake_harmony, fake_db, versions_dbu, held,  # noqa: F811
+                                            monkeypatch):
+    """높은 dbu만 실패하게 해도 두 줄 모두 채워짐 — 쓰지 않으므로."""
+    player = job_list_player(new_player, work_area)
+    versions_dbu.fail, versions_dbu.fail_dbu = harmony_scene.DbuError("usadb: unable to connect", returncode=1), dbu_of(APPS[1])
+    versions_dbu.gate.set()
+    _menu, harmony = open_harmony(player, item_named(player.sidebar, "a.mov"), held, monkeypatch)
+    versions_settled(player)
+    assert [[text for text, *_ in sub] for *_, sub in menu_tree(harmony)] == [[CURRENT, "17 take_c *", "16 take_b", "2", "1"]] * 2
+    assert len(versions_dbu.calls) == 2
+
+
+@pytest.fixture
+def low_fails(versions_dbu, fake_harmony):  # noqa: F811 — dbu_of가 가짜 하모니를 찾으므로 그 픽스처가 먼저 서야 함
+    versions_dbu.fail, versions_dbu.fail_dbu = harmony_scene.DbuError("usadb: unable to connect to database", returncode=1), dbu_of(APPS[0])
+    return versions_dbu
+
+
+def test_lowest_dbu_failure_rereads_an_open_row_with_its_own_dbu_at_once(new_player, dialogs, work_area, fake_harmony, fake_db,  # noqa: F811
+                                                                         low_fails, held, monkeypatch, capsys):
+    """공용 읽기(낮은 dbu)가 실패했을 때 높은 줄이 이미 열려 있으면 실패가 오자마자 높은 dbu로 다시 읽음 — 높은 줄은 버전들, 낮은 줄은
+    '버전을 읽지 못함'(툴팁에 사유). 전환 기록 한 줄."""
+    player = job_list_player(new_player, work_area)
+    _menu, harmony = open_harmony(player, item_named(player.sidebar, "a.mov"), held, monkeypatch, show=False)
+    harmony.aboutToShow.emit()
+    show_all_apps(harmony)
+    app_menus(harmony)[1].aboutToShow.emit()  # 높은 줄이 열려 있음
+    low_fails.gate.set()
+    versions_settled(player)
+    tree = menu_tree(harmony)
+    assert [(text, on) for text, on, *_ in tree[0][3]] == [(CURRENT, True), (VERSIONS_FAILED, False)]
+    assert "unable to connect to database" in tree[0][3][1][2]
+    assert [text for text, *_ in tree[1][3]] == [CURRENT, "17 take_c *", "16 take_b", "2", "1"]
+    ref, root = SceneRef("job_01", "001"), str(fake_db)
+    assert low_fails.calls == [harmony_scene.versions_command(dbu_of(APPS[0]), root, ref),  # 낮은 dbu는 첫 명령에서 실패, 다시 읽기는 높은 dbu 하나
+                               harmony_scene.versions_command(dbu_of(APPS[1]), root, ref),
+                               harmony_scene.current_version_command(dbu_of(APPS[1]), root, ref)]
+    captured = capsys.readouterr()
+    assert captured.out.splitlines().count(f"[하모니] {APPS[0]}로 버전을 읽지 못해 다른 하모니는 줄마다 자기 dbu로 읽음 — job_01 / 001") == 1
+    assert dialogs.messages == []
+
+
+@pytest.mark.parametrize("opened_then_closed", [False, True])
+def test_lowest_dbu_failure_does_not_reread_a_row_that_is_not_open_until_it_opens(new_player, dialogs, work_area, fake_harmony,  # noqa: F811
+                                                                                  fake_db, low_fails, held, monkeypatch, capsys,
+                                                                                  opened_then_closed):
+    """높은 줄이 열려 있지 않으면(처음부터 안 열었거나 열었다 닫음 — aboutToHide) 다시 읽기를 띄우지 않고 '읽는 중'인 채, 그 줄을 열 때 읽음."""
+    player = job_list_player(new_player, work_area)
+    _menu, harmony = open_harmony(player, item_named(player.sidebar, "a.mov"), held, monkeypatch, show=False)
+    harmony.aboutToShow.emit()
+    high_menu = app_menus(harmony)[1]
+    if opened_then_closed:
+        high_menu.aboutToShow.emit()
+        high_menu.aboutToHide.emit()
+    low_fails.gate.set()
+    versions_settled(player)
+    assert len(low_fails.calls) == 1 and player._harmony_version_reads == []  # 낮은 dbu는 첫 명령에서 실패
+    tree = menu_tree(harmony)
+    assert [(text, on) for text, on, *_ in tree[0][3]] == [(CURRENT, True), (VERSIONS_FAILED, False)]
+    assert [text for text, *_ in tree[1][3]] == [CURRENT, LOADING]
+    high_menu.aboutToShow.emit()
+    versions_settled(player)
+    assert len(low_fails.calls) == 3
+    assert [text for text, *_ in menu_tree(harmony)[1][3]] == [CURRENT, "17 take_c *", "16 take_b", "2", "1"]
+    assert capsys.readouterr().out.splitlines().count(
+        f"[하모니] {APPS[0]}로 버전을 읽지 못해 다른 하모니는 줄마다 자기 dbu로 읽음 — job_01 / 001") == 1
+
+
+def test_lowest_dbu_failure_after_the_menu_closed_starts_no_reread(new_player, dialogs, work_area, fake_harmony, fake_db,  # noqa: F811
+                                                                    low_fails, held, monkeypatch, capsys):
+    player = job_list_player(new_player, work_area)
+    menu, harmony = open_harmony(player, item_named(player.sidebar, "a.mov"), held, monkeypatch, show=False)
+    harmony.aboutToShow.emit()
+    app_menus(harmony)[1].aboutToShow.emit()
+    menu.aboutToHide.emit()
+    low_fails.gate.set()
+    versions_settled(player)
+    assert len(low_fails.calls) == 1 and player._harmony_version_reads == []
+    assert "다른 하모니는 줄마다 자기 dbu로 읽음" not in capsys.readouterr().out
 
 
 @pytest.mark.parametrize("first_closed", [False, True])
@@ -1898,3 +2018,99 @@ def test_versions_arriving_after_the_video_menu_is_deleted_are_dropped(new_playe
     assert read.done.wait(10)
     player._harmony_versions_tick()
     assert player._harmony_version_reads == [] and sip.isdeleted(harmony)
+
+
+# ---------------------------------------------------------------- Mac: 공유 설정을 다 읽은 뒤에 이름 찾기 (2026-12-11)
+# 그 Mac의 공유 위치 변환(`/usadata2` → `/System/Volumes/Data/mnt/usadata2`)은 공유 설정을 읽은 뒤에야 생김 — 그 전에 찾기를 시작하면 모든 씬
+# 링크가 끊겨 보여 '읽을 것 없음'으로 굳음. Windows는 글자 그대로. 플랫폼은 동기로 도는 시작 판단·완료 처리 둘레에서만 바꿈 (찾기 스레드가 도는 동안
+# sys.platform을 바꾸지 않게 — 여기는 가짜 찾기라 스레드 없음).
+
+DEFERRED_LINE = "[하모니] 공유 설정을 읽는 중이라 씬 찾기를 미룸 — 다 읽은 뒤 시작"
+
+
+def loading_player(player, tmp_path):
+    """이름 찾기 항목이 하나 있고 공유 설정을 아직 읽는 중인 창 (시작 타이머는 멈춤)."""
+    drop_movie(player, tmp_path / "renders", "shot_a_v01.mov")
+    player._harmony_start_timer.stop()
+    player.shared_config_loading = True
+
+
+def start_on(platform, monkeypatch, player):
+    with monkeypatch.context() as m:
+        m.setattr(sys, "platform", platform)
+        fire_start(player)
+
+
+def test_mac_defers_the_name_search_while_shared_config_loads_and_logs_once(player, fake_harmony, fake_db, fake_searches,
+                                                                            monkeypatch, tmp_path, capsys):
+    loading_player(player, tmp_path)
+    capsys.readouterr()
+    start_on("darwin", monkeypatch, player)
+    start_on("darwin", monkeypatch, player)
+    assert fake_searches == [] and player._harmony_search is None
+    assert capsys.readouterr().out.splitlines().count(DEFERRED_LINE) == 1  # 타이머가 두 번 돌아도 한 줄
+
+
+def test_mac_search_starts_after_shared_config_finishes_loading(player, fake_harmony, fake_db, fake_searches, monkeypatch, tmp_path,
+                                                                ):
+    """진짜 `_on_shared_config_loaded`를 돌림(새 버전 확인만 대역 — NAS를 읽지 않게): 끝나면 시작 타이머가 켜지고 찾기가 시작됨."""
+    from yesoncheck.shared_config_load import SharedConfigState
+
+    loading_player(player, tmp_path)
+    start_on("darwin", monkeypatch, player)
+    assert fake_searches == []
+    monkeypatch.setattr(player, "start_update_check", lambda manual=False: None)
+    with monkeypatch.context() as m:
+        m.setattr(sys, "platform", "darwin")
+        player._on_shared_config_loaded(SharedConfigState(elapsed=0.0))
+    assert player.shared_config_loading is False and player._harmony_start_timer.isActive()
+    start_on("darwin", monkeypatch, player)
+    assert len(fake_searches) == 1 and fake_searches[0].started and fake_searches[0].keys == {"shot_a_v01"}
+
+
+def test_windows_search_is_not_deferred_and_loading_does_not_retrigger(player, fake_harmony, fake_db, fake_searches, monkeypatch,
+                                                                       tmp_path, capsys):
+    from yesoncheck.shared_config_load import SharedConfigState
+
+    loading_player(player, tmp_path)
+    capsys.readouterr()
+    start_on("win32", monkeypatch, player)
+    assert len(fake_searches) == 1 and fake_searches[0].started
+    assert DEFERRED_LINE not in capsys.readouterr().out
+    player._harmony_start_timer.stop()
+    monkeypatch.setattr(player, "start_update_check", lambda manual=False: None)
+    with monkeypatch.context() as m:
+        m.setattr(sys, "platform", "win32")
+        player._on_shared_config_loaded(SharedConfigState(elapsed=0.0))
+    assert not player._harmony_start_timer.isActive()  # Windows는 다시 시작을 걸지 않음
+
+
+# ---------------------------------------------------------------- 미룬 동안의 메뉴·H 키 (최종 검토 — 거짓 '못 찾음'이 아니라 '찾는 중')
+
+def deferred_target(player, platform):
+    return player._harmony_target([("mov", player.sidebar.item(0).data(Qt.UserRole))], platform)
+
+
+def test_mac_menu_target_is_searching_while_the_search_is_deferred(player, fake_harmony, fake_db, fake_searches, monkeypatch,
+                                                                    tmp_path):
+    loading_player(player, tmp_path)
+    start_on("darwin", monkeypatch, player)  # 미룸 — 찾기도 표도 없음
+    assert fake_searches == [] and player._harmony_table is None
+    assert deferred_target(player, "darwin")[3][0] == "harmony.searching"
+
+
+def test_windows_menu_target_while_loading_is_unchanged_not_searching(player, fake_harmony, fake_db, fake_searches, monkeypatch,
+                                                                       tmp_path):
+    loading_player(player, tmp_path)
+    player._harmony_search = None  # 시작 타이머도 멈춤 — 예전과 같이 '못 찾음'으로 판정됨
+    assert deferred_target(player, "win32")[3][0] == "harmony.not_found"
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="H 키는 sys.platform을 읽음 — Mac 판정만 봄")
+def test_h_key_during_the_mac_deferral_says_searching_not_not_found(player, fake_harmony, fake_db, fake_searches, menus, monkeypatch,
+                                                                    tmp_path, dialogs, capsys):
+    loading_player(player, tmp_path)
+    start_on("darwin", monkeypatch, player)
+    text, _tip = h_notice_matches_menu(player, player.sidebar, mov_item(player, "shot_a_v01.mov"), menus, monkeypatch, dialogs,
+                                       capsys)
+    assert text == f"{HARMONY} — 씬 찾는 중…"

@@ -24,6 +24,7 @@ player_sidebar를 모듈 수준에서 import하지 말 것 — player_sidebar가
 import hashlib
 import json
 import os
+import sys
 import time
 import traceback
 
@@ -130,6 +131,8 @@ class SidebarConfigPathsMixin:
             raise RuntimeError("공유 설정 결과를 GUI 스레드가 아닌 곳에서 넣으려 했습니다")
         self._apply_shared_config(state)
         self.shared_config_loading = False
+        if sys.platform == "darwin":
+            self._harmony_list_changed()  # sidebar_harmony: Mac은 공유 설정을 다 읽은 뒤에야 씬 찾기를 시작함 — 미룬 찾기를 다시 걸음
         self.shared_config_load_seconds = state.elapsed
         self.reload_work_combo()
         problem = "있음" if (state.shared_config_problem or state.path_map_problem) else "없음"

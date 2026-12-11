@@ -477,3 +477,128 @@ def test_merge_unreadable_keeps_old_links_only_under_folders_it_could_not_read()
 def test_constants():
     assert (hss.SEARCH_THREADS_IDLE, hss.SEARCH_THREADS_BUSY) == (4, 1)
     assert hss.BUSY_POLL_S == 0.05 and hss.UNREADABLE_LOG_LIMIT == 5 and hss.LOG_PREFIX == "[하모니]"
+
+
+# ---------------------------------------------------------------- 씬 폴더 링크 (Mac 공유 위치가 다른 Mac)
+
+def _run(search, searches):
+    searches.append((search, None))
+    search.start()
+    wait_until(lambda: search.result() is not None, SAFETY_S, "찾기가 끝나지 않았습니다")
+    return search.result()
+
+
+def test_frames_are_listed_at_the_place_the_link_points_to_but_keyed_by_the_db_path(tmp_path, searches):
+    db = make_db(tmp_path, ["JOB_A/scene-010/frames/shot_a.mov"])
+    real = tmp_path / "elsewhere" / "scene-010"
+    listed = []
+
+    def here(scene_dir):
+        return str(real) if scene_dir.endswith("scene-010") else scene_dir
+
+    (real / "frames").mkdir(parents=True)
+    (real / "frames" / "shot_b.mov").write_bytes(b"")
+
+    def listdir(path):
+        listed.append(path)
+        return os.listdir(path)
+
+    result = _run(SceneSearch({"shot_a", "shot_b"}, lambda: False, root_of=lambda: str(db), listdir=listdir, scene_dir_here=here),
+                  searches)
+    assert os.path.join(str(real), "frames") in listed
+    assert frames_dir(db, "JOB_A", "010") not in listed
+    assert result.table == {"shot_b": (SceneRef("JOB_A", "010"),)}
+
+
+def test_resolve_failures_are_unreadable_with_the_db_path_not_silently_dropped(tmp_path, searches):
+    db = make_db(tmp_path, ["JOB_A/scene-010/frames/shot_a.mov", "JOB_A/scene-020/frames/shot_b.mov"])
+
+    def here(scene_dir):
+        if scene_dir.endswith("scene-010"):
+            raise PermissionError("막힘")
+        if scene_dir.endswith("scene-020"):
+            raise harmony_scene.paths.PathMapError("맞는 공유가 여럿")
+        return scene_dir
+
+    result = _run(SceneSearch({"shot_a", "shot_b"}, lambda: False, root_of=lambda: str(db), scene_dir_here=here), searches)
+    assert result.error is None
+    assert result.unreadable == ((frames_dir(db, "JOB_A", "010"), "PermissionError: 막힘"),
+                                 (frames_dir(db, "JOB_A", "020"), "PathMapError: 맞는 공유가 여럿"))
+    assert result.table == {}
+
+
+def test_missing_or_not_a_folder_after_resolving_is_nothing_to_read(tmp_path, searches):
+    db = make_db(tmp_path, ["JOB_A/scene-010/frames/shot_a.mov"])
+    result = _run(SceneSearch({"shot_a"}, lambda: False, root_of=lambda: str(db),
+                              scene_dir_here=lambda d: str(tmp_path / "no_such_place")), searches)
+    assert result.unreadable == () and result.table == {} and result.error is None
+
+
+def test_default_scene_dir_here_is_read_from_harmony_scene_at_call_time(tmp_path, searches, monkeypatch):
+    db = make_db(tmp_path, ["JOB_A/scene-010/frames/shot_a.mov"])
+    calls = []
+    monkeypatch.setattr(harmony_scene, "scene_dir_here", lambda d: calls.append(d) or d)
+    result = _run(SceneSearch({"shot_a"}, lambda: False, root_of=lambda: str(db)), searches)
+    assert calls == [os.path.join(str(db), "jobs", "JOB_A", "scene-010")]
+    assert result.table == {"shot_a": (SceneRef("JOB_A", "010"),)}
+
+
+@pytest.mark.skipif(os.name == "nt", reason="Windows에서는 심볼릭 링크 만들기에 권한이 필요하고, 이 동작은 Mac 전용")
+def test_real_broken_absolute_links_are_found_only_when_to_native_maps_them(tmp_path, searches, monkeypatch):
+    top = "no_such_top_xyz"
+    real = tmp_path / "mnt" / top / "J" / "scene-1"
+    (real / "frames").mkdir(parents=True)
+    (real / "frames" / "shot_a.mov").write_bytes(b"")
+    db = tmp_path / "db"
+    (db / "jobs" / "J").mkdir(parents=True)
+    os.symlink(f"/{top}/J/scene-1", db / "jobs" / "J" / "scene-1")
+    monkeypatch.setattr(harmony_scene.sys, "platform", "darwin")
+
+    monkeypatch.setattr(harmony_scene.paths, "to_native", lambda p: p)  # 바꾸지 않으면 예전처럼 못 찾음 (끊긴 링크 = 없음)
+    result = _run(SceneSearch({"shot_a"}, lambda: False, root_of=lambda: str(db)), searches)
+    assert result.table == {} and result.unreadable == ()
+
+    monkeypatch.setattr(harmony_scene.paths, "to_native", lambda p: str(tmp_path / "mnt") + p)
+    result = _run(SceneSearch({"shot_a"}, lambda: False, root_of=lambda: str(db)), searches)
+    assert result.table == {"shot_a": (SceneRef("J", "1"),)}
+
+
+# ---------------------------------------------------------------- 바꿔도 대상이 없는 링크는 세어 알림 (최종 검토 — 조용한 '렌더 없음' 방지)
+
+def dangling_db(tmp_path, targets):
+    """db/jobs/J/scene-<i> 를 targets[i]로 가는 끊긴 절대 링크로 (진짜 심볼릭 링크) + 링크 아닌 없는 씬 폴더는 만들 수 없으니 일반 폴더 하나(frames 없음)."""
+    db = tmp_path / "db"
+    (db / "jobs" / "J").mkdir(parents=True)
+    for i, target in enumerate(targets):
+        os.symlink(target, db / "jobs" / "J" / f"scene-{i}")
+    (db / "jobs" / "J" / "scene-plain").mkdir()  # 링크 아님 — 세지 않음(예전 동작)
+    return db
+
+
+@pytest.mark.skipif(os.name == "nt", reason="Windows에서는 심볼릭 링크 만들기에 권한이 필요하고, 이 동작은 Mac 전용")
+def test_links_still_dangling_after_mapping_are_counted_by_target_root_without_changing_the_table(tmp_path, searches):
+    db = dangling_db(tmp_path, ["/CH_PROPS/a/scene", "/CH_PROPS/b/scene", "/usadata3/c/scene", "/usadata3/d/scene", "/usadata3/e/scene"])
+    here = lambda d: harmony_scene.scene_dir_here(d, "darwin", to_native=lambda p: "/System/Volumes/Data/mnt" + p)  # noqa: E731
+    result = _run(SceneSearch({"shot_a"}, lambda: False, root_of=lambda: str(db), scene_dir_here=here), searches)
+    assert result.dangling == (("/usadata3", 3), ("/CH_PROPS", 2))  # 많은 순
+    assert result.unreadable == () and result.table == {} and result.error is None
+    assert hss.dangling_line(result) == "[하모니] 링크를 이 Mac의 경로로 바꿔도 대상이 없는 씬 폴더 5개 — /usadata3 3 · /CH_PROPS 2"
+
+
+def test_no_dangling_line_without_links(tmp_path, searches):
+    db = make_db(tmp_path, ["JOB_A/scene-010/frames/shot_a.mov"])
+    result = _run(SceneSearch({"shot_a"}, lambda: False, root_of=lambda: str(db)), searches)
+    assert result.dangling == () and hss.dangling_line(result) is None
+
+
+@pytest.mark.skipif(os.name == "nt", reason="Windows에서는 심볼릭 링크 만들기에 권한이 필요하고, 이 동작은 Mac 전용")
+def test_a_working_link_whose_scene_has_no_frames_is_not_counted_as_dangling(tmp_path, searches):
+    """링크가 바뀐 자리에 씬 폴더가 있으면(frames만 없음 = 렌더 없는 씬) 끊긴 링크가 아님 — 거짓 진단 줄을 내지 않음."""
+    (tmp_path / "mnt" / "usadata2" / "J" / "scene-0").mkdir(parents=True)  # 씬 폴더는 있고 frames는 없음
+    db = tmp_path / "db"
+    (db / "jobs" / "J").mkdir(parents=True)
+    os.symlink("/usadata2/J/scene-0", db / "jobs" / "J" / "scene-0")
+    here = lambda d: harmony_scene.scene_dir_here(d, "darwin", to_native=lambda p: str(tmp_path / "mnt") + p)  # noqa: E731
+    result = _run(SceneSearch({"shot_a"}, lambda: False, root_of=lambda: str(db), scene_dir_here=here), searches)
+    assert result.dangling == () and hss.dangling_line(result) is None
+    assert result.unreadable == () and result.table == {} and result.error is None
