@@ -1218,6 +1218,14 @@ UI를 건드린 변경은 소스 실행(`./run_app.sh`)으로 눈으로도 확�
 
 ## 최근 변경 사항
 
+### 2026-12-11 (하모니 `No such job: … in the environment` — 완료로 표시된 job, 앱은 그대로)
+
+사용자 보고(Apple Silicon Mac, 시험 빌드 9e29258): 어떤 작품은 '하모니로 씬 열기'가 되는데 어떤 작품은 하모니가 `Cannot open the scene because: No such job: <job> in the environment..` 창을 냄.
+- **원인(앱·Mac 종류와 무관)**: 하모니 데이터베이스의 job 표(`<뿌리>/online_jobs/jobs.db`)에는 job마다 `Stage` 값이 있음 — 0 = In Production(제작 중), 1 = Completed(완료·보관; WebCC API의 말로 `inProduction: false (archived)`). 하모니의 열기 전 검사(`libToonBoomDbAccess`의 `TUDbSelect::preOpenSceneChecks` → `createJobsList(env)` → `dba_GetEnvironmentJobs(env, jobs, 0)`)는 그 환경의 **Stage 0인 job만** 목록에 넣고, `-job`이 그 안에 없으면 이 글을 냄(끝의 `..`는 바깥 글 `Cannot open the scene because: %1.`의 마침표 — 환경 이름은 원래 안 찍힘). Harmony 24.0.3과 27의 라이브러리가 같은 코드(디스어셈블리로 확인).
+- **재현(개발 Intel Mac, Harmony 24.0.3 — 아무 씬도 열지 않게 `-batch` + 없는 씬 이름)**: 시험 환경의 완료 표시 job → 같은 글, 같은 환경의 제작 중 job → job 검사는 지나고 `Scene not found`. 2026-12-11 기준 job 152개 중 33개가 Stage 1.
+- **확인하는 법**: `dbu -l <뿌리>/online_jobs/jobs.db`의 그 job 레코드에서 `Stage`(앱이 읽는 `-sh Name,Env`에는 없음). job의 상태는 하모니 Control Center에서 관리(In Production / Completed — 정확한 메뉴 이름은 확인 못 함).
+- **사용자 결정(2026-12-11): '그대로 둠'** — 앱이 띄우기 전에 알아보고 쉬운 말로 알리는 안(job 표를 `Name,Env,Stage`로 읽기)은 하지 않음. 그래서 완료로 표시된 job은 하모니가 떠서 위 영어 창을 보임. 2.5.1 배포 노트에 '알아 둘 것' 한 줄.
+
 ### 2026-12-11 (켤 때 받은 파일이 없으면 창 없이 기록만)
 
 사용자 지시 "앱 실행할 때 저런 팝업창 띄울 필요없어. 오히려 헷갈려" — 앱을 켤 때 받은 파일(더블클릭·다음으로 열기·연결 프로그램·명령 줄·새 창)이 디스크에 없거나 확인되지 않으면 '영상을 확인하지 못했습니다 (NAS 연결 끊김·권한 등)'·'영상 없음' 창이 떴던 것을 없앰.
@@ -1226,6 +1234,7 @@ UI를 건드린 변경은 소스 실행(`./run_app.sh`)으로 눈으로도 확�
 - **그대로인 것**: 파일은 있는데 읽지 못하는 경우(OpenCV가 읽지 못함·ffmpeg 파이프·네이티브 열기 실패·프레임 폴더를 읽지 못함)의 오류 창, 앱을 켠 뒤의 열기(사이드바·끌어다 놓기·Open Video — `_open_movie_capture`의 '영상 없음'·'영상을 확인하지 못했습니다' 창과 목록 다시 읽기)는 한 줄도 바꾸지 않음. 성공하는 길에는 `os.stat`이 한 번 더(뒤이어 `open_file`도 stat·ffprobe).
 - **대가(알고 둠)**: 더블클릭한 영상이 그사이 없어졌거나 NAS가 끊겼으면 화면에는 영상 없는 창만 뜨고 까닭은 기록 파일에만.
 - **시험**(`tests/test_mac_app_events.py` — 3개를 5개로): launch가 없는 파일을 받으면 열기·목록 넣기 없이 기록 줄만·창은 보임, 진짜 창에서 폴더째 없음·파일만 없음 모두 창 0개(`dialogs.messages == []`)·기록 줄, 이름 정규화로 찾은 실제 경로는 열고 못 찾으면 안 엶, `.seq` 가상 경로는 그대로 넘김(가드를 빼면 실패 확인). 옛 동작을 단언하던 `tests/test_fast_startup.py::test_launch_opens_command_line_file_after_window_is_shown`의 뒤 절반('없는 파일도 open_file로')도 새 동작(열기·목록 넣기 없이 기록 줄, 시작 일은 그대로)으로 고침 — 처음 커밋에서 빠뜨려 전체 시험이 잡음(받은 파일을 보는 시험은 `test_mac_app_events`와 `test_fast_startup` 두 파일에 있음). 진짜 앱(이 Mac, 소스 실행·cocoa — 계기와 같은 `-u` 조건): 기록에 그 한 줄만 있고 '영상을 확인하지 못함'(창 바로 앞 줄)이 없음, 사용자 확인 "팝업창 안뜨네".
+- **2.5.1 배포 노트**(사용자 2026-12-11 "너가 머지하고 배포해줘" — PR #104를 내가 merge(main 6cd97ae), 배포의 0번; 버전은 고침뿐이라 끝자리 +1): `release_notes.py`·`release_notes_en.py` 맨 위에 2.5.1(2026-12-11) — 하모니로 씬 열기(공유가 맨 위가 아닌 자리에 붙는 Mac의 씬 폴더 링크·버전 읽기가 실패하면 다른 하모니로·Mac은 공유 설정을 읽은 뒤에 이름 찾기·붙어 있지 않은 공유의 씬은 여전히 못 엶·완료로 표시된 job은 하모니가 열지 않음 — #103) · 앱을 켤 때(받은 파일이 없으면 창 없이 — #104). `tests/test_release_notes.py`의 맨 위 버전 시험도 2.5.1로(먼저 고쳐 실패 확인).
 
 ### 2026-12-11 (하모니 씬 열기 — 공유가 /System/Volumes/Data/mnt에 붙은 Mac·버전 목록의 dbu)
 
