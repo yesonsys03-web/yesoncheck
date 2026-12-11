@@ -8,28 +8,28 @@ from yesoncheck.release_notes import Release
 
 RELEASES = (
     Release("2.5.1", "2026-12-11",
-            "Fixes `Open scene in Harmony` on Macs where the network shares (NAS) are mounted somewhere other than the top level "
+            "Fixes `Open scene in Harmony` on Macs where the shared folders (NAS) are connected at a different place than usual "
             "(Apple Silicon Macs, for example). When the app is started with a video that is not there, it opens an empty window "
             "with no error window.",
             (
                 ("Open scene in Harmony", (
-                    "**Mac**: on a Mac where the shares are mounted automatically somewhere other than the top level (`/<share "
-                    "name>`), opening a scene showed a `씬 폴더가 없습니다` (scene folder not found) error window, and videos brought "
-                    "in with `Open folder` or by dragging never found their scene. This is fixed. Scene folders in the Harmony "
-                    "database are links that point to another share; the app now reads such a link at the place where that share is "
-                    "mounted on that Mac. Opening scenes was checked on one Apple Silicon Mac.",
-                    "The scene version list is read once with the database tool of the lowest Harmony version installed (as in "
-                    "2.5.0). On a PC where that tool cannot connect to the database, every Harmony row showed `Could not read "
-                    "versions`; now, when that read fails, the other Harmony rows read again with their own Harmony's tool (Mac and "
-                    "Windows). On such a PC the list appears later each time the menu opens, because the failure is confirmed "
-                    "first. The read-again path was checked by automated tests only.",
+                    "**Mac**: on a Mac where the shared folders are connected automatically somewhere other than the top level "
+                    "(`/<share name>`), opening a scene showed a `씬 폴더가 없습니다` (scene folder not found) error window, and videos "
+                    "brought in with `Open folder` or by dragging never found their scene. This is fixed. Scene folders in the Harmony "
+                    "database are links (shortcuts) that point to another shared folder; the app now follows such a link to the place "
+                    "where that shared folder is connected on that Mac. Opening scenes was checked on one Apple Silicon Mac.",
+                    "The scene version list is read once with the database program (dbu) that comes with the lowest Harmony version "
+                    "installed (as in 2.5.0). On a PC where that program cannot connect to the database, every Harmony row showed "
+                    "`Could not read versions`; now, when that read fails, the other Harmony rows read again with their own Harmony's "
+                    "program (Mac and Windows). On such a PC the list appears later each time the menu opens, because the failure is "
+                    "confirmed first. This read-again-after-failure path was not checked on a real PC (automated tests only).",
                     "**Mac**: right after start, while the shared settings are being read (usually a few seconds), finding scenes by "
                     "name does not start yet — until then the menu shows `finding the scene…`.",
-                    "A scene on a share that is not mounted on that Mac still cannot be opened — the error window shows where the "
-                    "link points.",
+                    "A scene on a shared folder that is not connected on that Mac still cannot be opened — the error window shows "
+                    "where the link points.",
                     "Good to know: if Harmony shows a `No such job: … in the environment` error window, that job is marked "
                     "Completed in the Harmony database. Harmony opens scenes only for jobs marked In Production (checked with "
-                    "Harmony 24) — this is not something YesonCheck can change.",
+                    "Harmony 24) — this is not changed on the YesonCheck side; the job's status has to be changed in Harmony.",
                 )),
                 ("Starting the app", (
                     "When the app is started by double-clicking a video or with Open With (the file association) and that file is "
