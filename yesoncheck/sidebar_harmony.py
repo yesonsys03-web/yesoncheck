@@ -154,6 +154,7 @@ class SidebarHarmonyMixin:
         self._harmony_last_pos = None  # 앞 틱에서 읽은 재생 캡처 위치
         self._harmony_job_table = None  # dbu로 읽은 job → 환경 표 (harmony_scene.JobTable)
         self._harmony_version_reads = []  # 뒤에서 도는 씬 버전 읽기 (_VersionRead) — 끝나면 버전 틱이 받음
+        self._harmony_deferral_logged = False  # Mac: 공유 설정을 읽는 중이라 미뤘다는 기록 줄을 이번 읽는 기간에 냈는지
         self._harmony_closed = False
         self._harmony_start_timer = QTimer(self)
         self._harmony_start_timer.setSingleShot(True)
@@ -221,6 +222,14 @@ class SidebarHarmonyMixin:
         keys, folders = self._harmony_name_items()
         if not keys:
             return
+        if sys.platform == "darwin" and getattr(self, "shared_config_loading", False):
+            # Mac: 공유 위치 변환(`/usadata2` → `/System/Volumes/Data/mnt/usadata2`)은 공유 설정을 읽은 뒤에야 생김 — 그 전에 찾으면 모든 씬
+            # 링크가 끊겨 '읽을 것 없음'으로 굳음. 다 읽으면 `_on_shared_config_loaded`가 `_harmony_list_changed`로 다시 시작함 (Windows는 해당 없음)
+            if not self._harmony_deferral_logged:
+                self._harmony_deferral_logged = True
+                print(f"{LOG_PREFIX} 공유 설정을 읽는 중이라 씬 찾기를 미룸 — 다 읽은 뒤 시작", flush=True)
+            return
+        self._harmony_deferral_logged = False  # 다음에 읽는 기간에는 다시 한 줄
         try:
             apps = harmony_apps.find_harmony_apps(sys.platform)
         except FAILURES:

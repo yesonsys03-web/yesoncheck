@@ -1978,3 +1978,68 @@ def test_versions_arriving_after_the_video_menu_is_deleted_are_dropped(new_playe
     assert read.done.wait(10)
     player._harmony_versions_tick()
     assert player._harmony_version_reads == [] and sip.isdeleted(harmony)
+
+
+# ---------------------------------------------------------------- Mac: 공유 설정을 다 읽은 뒤에 이름 찾기 (2026-12-11)
+# 그 Mac의 공유 위치 변환(`/usadata2` → `/System/Volumes/Data/mnt/usadata2`)은 공유 설정을 읽은 뒤에야 생김 — 그 전에 찾기를 시작하면 모든 씬
+# 링크가 끊겨 보여 '읽을 것 없음'으로 굳음. Windows는 글자 그대로. 플랫폼은 동기로 도는 시작 판단·완료 처리 둘레에서만 바꿈 (찾기 스레드가 도는 동안
+# sys.platform을 바꾸지 않게 — 여기는 가짜 찾기라 스레드 없음).
+
+DEFERRED_LINE = "[하모니] 공유 설정을 읽는 중이라 씬 찾기를 미룸 — 다 읽은 뒤 시작"
+
+
+def loading_player(player, tmp_path):
+    """이름 찾기 항목이 하나 있고 공유 설정을 아직 읽는 중인 창 (시작 타이머는 멈춤)."""
+    drop_movie(player, tmp_path / "renders", "shot_a_v01.mov")
+    player._harmony_start_timer.stop()
+    player.shared_config_loading = True
+
+
+def start_on(platform, monkeypatch, player):
+    with monkeypatch.context() as m:
+        m.setattr(sys, "platform", platform)
+        fire_start(player)
+
+
+def test_mac_defers_the_name_search_while_shared_config_loads_and_logs_once(player, fake_harmony, fake_db, fake_searches,
+                                                                            monkeypatch, tmp_path, capsys):
+    loading_player(player, tmp_path)
+    capsys.readouterr()
+    start_on("darwin", monkeypatch, player)
+    start_on("darwin", monkeypatch, player)
+    assert fake_searches == [] and player._harmony_search is None
+    assert capsys.readouterr().out.splitlines().count(DEFERRED_LINE) == 1  # 타이머가 두 번 돌아도 한 줄
+
+
+def test_mac_search_starts_after_shared_config_finishes_loading(player, fake_harmony, fake_db, fake_searches, monkeypatch, tmp_path,
+                                                                ):
+    """진짜 `_on_shared_config_loaded`를 돌림(새 버전 확인만 대역 — NAS를 읽지 않게): 끝나면 시작 타이머가 켜지고 찾기가 시작됨."""
+    from yesoncheck.shared_config_load import SharedConfigState
+
+    loading_player(player, tmp_path)
+    start_on("darwin", monkeypatch, player)
+    assert fake_searches == []
+    monkeypatch.setattr(player, "start_update_check", lambda manual=False: None)
+    with monkeypatch.context() as m:
+        m.setattr(sys, "platform", "darwin")
+        player._on_shared_config_loaded(SharedConfigState(elapsed=0.0))
+    assert player.shared_config_loading is False and player._harmony_start_timer.isActive()
+    start_on("darwin", monkeypatch, player)
+    assert len(fake_searches) == 1 and fake_searches[0].started and fake_searches[0].keys == {"shot_a_v01"}
+
+
+def test_windows_search_is_not_deferred_and_loading_does_not_retrigger(player, fake_harmony, fake_db, fake_searches, monkeypatch,
+                                                                       tmp_path, capsys):
+    from yesoncheck.shared_config_load import SharedConfigState
+
+    loading_player(player, tmp_path)
+    capsys.readouterr()
+    start_on("win32", monkeypatch, player)
+    assert len(fake_searches) == 1 and fake_searches[0].started
+    assert DEFERRED_LINE not in capsys.readouterr().out
+    player._harmony_start_timer.stop()
+    monkeypatch.setattr(player, "start_update_check", lambda manual=False: None)
+    with monkeypatch.context() as m:
+        m.setattr(sys, "platform", "win32")
+        player._on_shared_config_loaded(SharedConfigState(elapsed=0.0))
+    assert not player._harmony_start_timer.isActive()  # Windows는 다시 시작을 걸지 않음
