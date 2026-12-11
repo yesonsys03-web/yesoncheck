@@ -5,6 +5,7 @@
 import errno
 import ntpath
 import os
+import posixpath
 import subprocess
 import sys
 import time
@@ -318,8 +319,8 @@ def scene_dir_here(scene_dir: str, platform: str = None, *, readlink=os.readlink
         if e.errno == errno.EINVAL:
             return scene_dir
         raise
-    if not os.path.isabs(target):
-        return os.path.normpath(os.path.join(os.path.dirname(scene_dir), target))
+    if not posixpath.isabs(target):  # Mac 경로 — os.path가 아니라 posixpath (Windows에서 도는 시험이 `\`로 잇지 않게)
+        return posixpath.normpath(posixpath.join(posixpath.dirname(scene_dir), target))
     return (to_native or paths.to_native)(target)
 
 
