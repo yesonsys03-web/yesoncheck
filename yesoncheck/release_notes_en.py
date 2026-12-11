@@ -7,6 +7,40 @@ entry for entry (no Qt). The deploy notes (GitHub Release, update banner) still 
 from yesoncheck.release_notes import Release
 
 RELEASES = (
+    Release("2.5.1", "2026-12-11",
+            "Fixes `Open scene in Harmony` on Macs where the network shares (NAS) are mounted somewhere other than the top level "
+            "(Apple Silicon Macs, for example). When the app is started with a video that is not there, it opens an empty window "
+            "with no error window.",
+            (
+                ("Open scene in Harmony", (
+                    "**Mac**: on a Mac where the shares are mounted automatically somewhere other than the top level (`/<share "
+                    "name>`), opening a scene showed a `씬 폴더가 없습니다` (scene folder not found) error window, and videos brought "
+                    "in with `Open folder` or by dragging never found their scene. This is fixed. Scene folders in the Harmony "
+                    "database are links that point to another share; the app now reads such a link at the place where that share is "
+                    "mounted on that Mac. Opening scenes was checked on one Apple Silicon Mac.",
+                    "The scene version list is read once with the database tool of the lowest Harmony version installed (as in "
+                    "2.5.0). On a PC where that tool cannot connect to the database, every Harmony row showed `Could not read "
+                    "versions`; now, when that read fails, the other Harmony rows read again with their own Harmony's tool (Mac and "
+                    "Windows). On such a PC the list appears later each time the menu opens, because the failure is confirmed "
+                    "first. The read-again path was checked by automated tests only.",
+                    "**Mac**: right after start, while the shared settings are being read (usually a few seconds), finding scenes by "
+                    "name does not start yet — until then the menu shows `finding the scene…`.",
+                    "A scene on a share that is not mounted on that Mac still cannot be opened — the error window shows where the "
+                    "link points.",
+                    "Good to know: if Harmony shows a `No such job: … in the environment` error window, that job is marked "
+                    "Completed in the Harmony database. Harmony opens scenes only for jobs marked In Production (checked with "
+                    "Harmony 24) — this is not something YesonCheck can change.",
+                )),
+                ("Starting the app", (
+                    "When the app is started by double-clicking a video or with Open With (the file association) and that file is "
+                    "not on disk or cannot be confirmed (deleted meanwhile, NAS disconnected), it used to show a `영상을 확인하지 "
+                    "못했습니다` (could not confirm the video) or `영상 없음` (no video) window right at start. Now there is **no "
+                    "error window**: the app window opens without a video, and the reason is written as one line in the log file "
+                    "(Mac and Windows).",
+                    "The error window for a file that exists but cannot be read, and the notices when opening from the list, by "
+                    "dragging or from the menu after the app is running, are the same as before.",
+                )),
+            )),
     Release("2.5.0", "2026-12-10",
             "Open a Toon Boom Harmony scene straight from the right-click menu of the sidebar and of the video area (pick a scene "
             "version, or press H). On a Mac, opening the same 4K H.264 file again reuses the frames already in memory, and 4K H.264 "
