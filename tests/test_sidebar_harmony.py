@@ -1237,7 +1237,7 @@ def test_a_failing_higher_dbu_is_never_used(new_player, dialogs, work_area, fake
 
 
 @pytest.fixture
-def low_fails(versions_dbu):
+def low_fails(versions_dbu, fake_harmony):  # noqa: F811 — dbu_of가 가짜 하모니를 찾으므로 그 픽스처가 먼저 서야 함
     versions_dbu.fail, versions_dbu.fail_dbu = harmony_scene.DbuError("usadb: unable to connect to database", returncode=1), dbu_of(APPS[0])
     return versions_dbu
 
@@ -1258,8 +1258,9 @@ def test_lowest_dbu_failure_rereads_an_open_row_with_its_own_dbu_at_once(new_pla
     assert "unable to connect to database" in tree[0][3][1][2]
     assert [text for text, *_ in tree[1][3]] == [CURRENT, "17 take_c *", "16 take_b", "2", "1"]
     ref, root = SceneRef("job_01", "001"), str(fake_db)
-    assert low_fails.calls[-2:] == [harmony_scene.versions_command(dbu_of(APPS[1]), root, ref),
-                                    harmony_scene.current_version_command(dbu_of(APPS[1]), root, ref)]
+    assert low_fails.calls == [harmony_scene.versions_command(dbu_of(APPS[0]), root, ref),  # 낮은 dbu는 첫 명령에서 실패, 다시 읽기는 높은 dbu 하나
+                               harmony_scene.versions_command(dbu_of(APPS[1]), root, ref),
+                               harmony_scene.current_version_command(dbu_of(APPS[1]), root, ref)]
     captured = capsys.readouterr()
     assert captured.out.splitlines().count(f"[하모니] {APPS[0]}로 버전을 읽지 못해 다른 하모니는 줄마다 자기 dbu로 읽음 — job_01 / 001") == 1
     assert dialogs.messages == []
@@ -1267,7 +1268,7 @@ def test_lowest_dbu_failure_rereads_an_open_row_with_its_own_dbu_at_once(new_pla
 
 @pytest.mark.parametrize("opened_then_closed", [False, True])
 def test_lowest_dbu_failure_does_not_reread_a_row_that_is_not_open_until_it_opens(new_player, dialogs, work_area, fake_harmony,  # noqa: F811
-                                                                                  fake_db, low_fails, held, monkeypatch,
+                                                                                  fake_db, low_fails, held, monkeypatch, capsys,
                                                                                   opened_then_closed):
     """높은 줄이 열려 있지 않으면(처음부터 안 열었거나 열었다 닫음 — aboutToHide) 다시 읽기를 띄우지 않고 '읽는 중'인 채, 그 줄을 열 때 읽음."""
     player = job_list_player(new_player, work_area)
@@ -1287,6 +1288,8 @@ def test_lowest_dbu_failure_does_not_reread_a_row_that_is_not_open_until_it_open
     versions_settled(player)
     assert len(low_fails.calls) == 3
     assert [text for text, *_ in menu_tree(harmony)[1][3]] == [CURRENT, "17 take_c *", "16 take_b", "2", "1"]
+    assert capsys.readouterr().out.splitlines().count(
+        f"[하모니] {APPS[0]}로 버전을 읽지 못해 다른 하모니는 줄마다 자기 dbu로 읽음 — job_01 / 001") == 1
 
 
 def test_lowest_dbu_failure_after_the_menu_closed_starts_no_reread(new_player, dialogs, work_area, fake_harmony, fake_db,  # noqa: F811

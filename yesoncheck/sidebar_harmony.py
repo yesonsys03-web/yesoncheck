@@ -569,8 +569,9 @@ class SidebarHarmonyMixin:
             self._harmony_versions_timer.stop()
 
     def _harmony_versions_apply(self, read, view):
-        """GUI 스레드: 그 view(하모니 하나)의 '버전 읽는 중…'을 버전들(번호 큰 것부터, 현재 버전 끝 ' *')로, 실패면 꺼진 '버전을 읽지 못함' +
-        툴팁(사유 한 줄 + 안내 — 지금 언어)."""
+        """GUI 스레드: 그 view의 줄들(공용 view = 모든 하모니 줄, fallback view = 줄 하나)의 '버전 읽는 중…'을 버전들(번호 큰 것부터, 현재 버전
+        끝 ' *')로. 실패면 그 읽기의 dbu를 쓰는 줄만 꺼진 '버전을 읽지 못함' + 툴팁(사유 한 줄 + 안내 — 지금 언어)이고, 공용 읽기의 실패면
+        fallbacks를 armed로 두고 열려 있는 줄은 곧바로 자기 dbu로 읽기 시작(나머지는 열 때)."""
         if read.result is None:
             for fallback in view.fallbacks:  # 공용 읽기의 실패 — 다른 하모니 줄은 자기 dbu로 다시 읽음 (열려 있는 줄은 곧바로, 나머지는 열 때)
                 fallback.armed = True
