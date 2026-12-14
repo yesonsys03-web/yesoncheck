@@ -33,8 +33,8 @@ def _functions():
     with _LOCK:
         if _FUNCTIONS is None and _FAILURE is None:
             try:
-                library = ctypes.CDLL(COREGRAPHICS)
-                pair = (library.CGPreflightScreenCaptureAccess, library.CGRequestScreenCaptureAccess)
+                coregraphics = ctypes.CDLL(COREGRAPHICS)
+                pair = (coregraphics.CGPreflightScreenCaptureAccess, coregraphics.CGRequestScreenCaptureAccess)
             except (OSError, AttributeError) as exc:
                 _FAILURE = f"{type(exc).__name__}: {exc}"
                 print(f"{UNAVAILABLE_LOG} — {_FAILURE}", file=sys.stderr, flush=True)

@@ -31,8 +31,8 @@ PYOBJC_RECEIVERS = {
     "AppKit": "AppKit",
     "fw.VideoToolbox": "VideoToolbox",
 }
-# PyObjC가 아닌 받는 쪽(ctypes로 묶은 C 함수 — 늦은 찾기가 없음)
-NOT_PYOBJC_RECEIVERS = {"cf", "self.cf", "ctypes", "self._cgl", "ctypes.CDLL(VIDEOTOOLBOX_FRAMEWORK)"}
+# PyObjC가 아닌 받는 쪽(ctypes로 묶은 C 함수 — 늦은 찾기가 없음). coregraphics: mac_screen_access의 ctypes CoreGraphics 손잡이
+NOT_PYOBJC_RECEIVERS = {"cf", "self.cf", "ctypes", "self._cgl", "ctypes.CDLL(VIDEOTOOLBOX_FRAMEWORK)", "coregraphics"}
 PYOBJC_MODULES = {"Quartz", "CoreMedia", "AVFoundation", "Foundation", "AppKit", "VideoToolbox"}
 # 프레임워크 이름의 모양 (CMSampleBuffer…·kCVPixel…·NSURL·AVPlayer …)
 FRAMEWORK_NAME = re.compile(r"^(?:k[A-Z]|(?:CM|CV|CG|CF|AV|NS|VT)[A-Z])")
