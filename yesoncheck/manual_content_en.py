@@ -773,7 +773,10 @@ PAGES = (
                       "Update every PC that uses the same shared folder."),
              ("h", "Screenshot copy", "screenshot"),
              ("p", "Copies a region of the screen to the clipboard as an image, exactly as it looks. Take a shot of the spot to fix and paste it "
-                   "straight into a chat window. You can pick not only the video area of the app but also another monitor or regions outside the app."),
+                   "straight into a chat window. You can pick not only the video area of the app but also another monitor or regions outside the app. "
+                   "When pasted it arrives as a file named `video-name_f<frame number>.png` (for example `EP101_SC001_TK1_f0042.png`), so you can tell "
+                   "which scene it is at a glance (with no video open the name is a date). Programs that only accept images get the image. "
+                   "The file is kept briefly in a user folder on this PC, and files older than 7 days are removed automatically."),
              ("list", (
                  "**Three ways to start** — press **{S}** (the same key on a Korean keyboard layout), the {{annot.screenshot}} button in the "
                  "annotation panel (always available, whatever annotation mode or video you have), or {{menu.tools}} → {{menu.tools.screenshot}}. "

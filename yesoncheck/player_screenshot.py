@@ -15,21 +15,27 @@ VideoPlayerBase의 부모 클래스로 붙고(PlayerHoverThumbsMixin 바로 뒤)
 `sys`에서는 sys.platform만 부를 때 읽음(시험이 모듈의 sys를 바꿈).
 """
 
+import os
 import sys
+import traceback
+from datetime import datetime
 from typing import List
 
 import numpy as np
 
-from PyQt5.QtCore import QPoint, QRect, QTimer
+from PyQt5.QtCore import QMimeData, QPoint, QRect, QTimer, QUrl
 from PyQt5.QtGui import QGuiApplication, QImage, QPixmap
 from PyQt5.QtWidgets import QApplication
 
-from yesoncheck import error_window, mac_screen_access, ui_text
+from yesoncheck import error_window, mac_screen_access, screenshot_files, ui_text
 from yesoncheck import screenshot_rules as sr
 from yesoncheck.screenshot_frame import ScreenshotFrame
 
 CAPTURE_DELAY_MS = 150  # 틀 창을 숨긴 뒤 찍기까지 — 창이 화면에서 실제로 사라질 시간
 LOG_PREFIX = "[스크린샷]"
+# Qt의 PNG 품질은 클수록 압축이 약하고 빠름 — 재 본 결과(이 Mac, 합성 그림) 2560×1440에서 100ms 이하인 값은 90뿐(96ms·10.8MB, 75는 241ms)
+PNG_QUALITY = 90
+MAX_SAME_NAME = 9      # 같은 이름을 다른 프로그램이 열고 있을 때(Windows) 붙이는 _2 … _9까지
 
 
 class ScreenshotError(RuntimeError):
@@ -48,6 +54,30 @@ def grab_region(spec: sr.ScreenSpec, rect: sr.Rect) -> QPixmap:
             x, y = sr.grab_origin(rect, spec.geometry, sys.platform)
             return screen.grabWindow(0, x, y, rect[2], rect[3])
     raise ScreenshotError(f"찍을 화면을 찾지 못했습니다 — 화면 {spec.name} {spec.geometry}")
+
+
+def write_png(image: QImage, folder: str, name: str) -> str:
+    """같은 폴더의 임시 이름으로 PNG를 쓴 뒤 os.replace — 이름이 이미 있으면 덮어씀. 다른 프로그램이 그 파일을 열고 있어
+    PermissionError(Windows)면 `<이름>_2.png` … `_9.png`를 차례로. 실패하면 임시 파일을 지우고 예외(save가 False면 ScreenshotError)."""
+    os.makedirs(folder, exist_ok=True)
+    tmp = os.path.join(folder, f".tmp_{os.getpid()}_{name}")
+    try:
+        if not image.save(tmp, "PNG", PNG_QUALITY):
+            raise ScreenshotError(f"PNG 파일을 쓰지 못했습니다 — {tmp}")
+        stem, ext = os.path.splitext(name)
+        candidates = [name] + [f"{stem}_{n}{ext}" for n in range(2, MAX_SAME_NAME + 1)]
+        for i, candidate in enumerate(candidates):
+            final = os.path.join(folder, candidate)
+            try:
+                os.replace(tmp, final)
+                return final
+            except PermissionError:
+                if i == len(candidates) - 1:
+                    raise
+        raise AssertionError("도달하지 않음")
+    finally:
+        if os.path.exists(tmp):
+            os.remove(tmp)
 
 
 def _fully_transparent(image: QImage) -> bool:
@@ -76,6 +106,7 @@ class PlayerScreenshotMixin:
         self._screenshot_timer = QTimer(self)
         self._screenshot_timer.setSingleShot(True)
         self._screenshot_timer.timeout.connect(self._screenshot_capture)
+        self._screenshot_old_removed = False   # 이 창에서 옛 스크린샷 파일을 이미 지웠는지(첫 스크린샷 때 한 번)
         self._screenshot_asked = False    # 이 창에서 시스템 권한 물음(request)을 이미 띄웠는지
         self._screenshot_blocked = None   # (spec, rect) — 권한이 없어 막은 뒤 안내를 기다리는 동안
         self._screenshot_notice_timer = QTimer(self)   # 안내·물음은 틀의 슬롯 밖(다음 이벤트 차례)에서
@@ -208,6 +239,7 @@ class PlayerScreenshotMixin:
             return
         spec, rect = pending
         try:
+            self._screenshot_remove_old_once()
             try:
                 pixmap = self._screenshot_grab(spec, rect)
                 if pixmap.isNull() or pixmap.width() <= 0 or pixmap.height() <= 0:
@@ -219,13 +251,13 @@ class PlayerScreenshotMixin:
                     raise ScreenshotError(f"찍은 그림이 비어 있습니다(전부 투명) — {_where(spec, rect)}")
                 image.setDevicePixelRatio(1.0)
                 w, h = image.width(), image.height()
-                QApplication.clipboard().setImage(image)
             except Exception:
                 error_window.show_unexpected(LOG_PREFIX, f"스크린샷을 찍지 못했습니다 — {_where(spec, rect)}")
                 return
+            file_name = self._screenshot_to_clipboard(image)
             try:      # 클립보드에 넣은 뒤의 일 — 실패해도 그림은 클립보드에 있음
                 print(f"{LOG_PREFIX} 복사함: {w}×{h}px — 화면 {spec.name!r} 배율 {spec.dpr}, "
-                      f"영역 ({rect[0]}, {rect[1]}) {rect[2]}×{rect[3]}", flush=True)
+                      f"영역 ({rect[0]}, {rect[1]}) {rect[2]}×{rect[3]} — 파일 {file_name or '없음(그림만)'}", flush=True)
                 self.videoWidget.show_screenshot_note(ui_text.text("shot.copied", size=sr.size_text((w, h))))
                 if sys.platform == "darwin":
                     access = mac_screen_access.preflight()
@@ -236,6 +268,33 @@ class PlayerScreenshotMixin:
         finally:
             self._screenshot_pending = None
             self._screenshot_close()
+
+    def _screenshot_remove_old_once(self) -> None:
+        """이 창의 첫 스크린샷 때 한 번 옛 파일 지우기 — 지우지 못한 것은 stderr 한 줄씩, 폴더를 읽는 것 자체가 실패하면 트레이스백만(찍기는 계속)."""
+        if self._screenshot_old_removed:
+            return
+        self._screenshot_old_removed = True
+        try:
+            for failure in screenshot_files.remove_old(screenshot_files.folder(), datetime.now()):
+                print(f"{LOG_PREFIX} 옛 스크린샷 파일을 지우지 못함: {failure}", file=sys.stderr, flush=True)
+        except Exception:
+            print(f"{LOG_PREFIX} 옛 스크린샷 파일을 지우다가 오류가 났습니다\n\n{traceback.format_exc()}", file=sys.stderr, flush=True)
+
+    def _screenshot_to_clipboard(self, image: QImage):
+        """그림 + 이름 있는 PNG 파일의 URL을 클립보드에(붙여 넣으면 영상 이름 파일로 올라감). 파일을 쓰지 못하면 그림만 올리고
+        오류 창(트레이스백째) — 그 파일 이름 대신 None을 돌려줌."""
+        name = screenshot_files.file_name(self.filename_a, self.get_current_frame_index() + 1, datetime.now())
+        try:
+            path = write_png(image, screenshot_files.folder(), name)
+        except Exception:
+            QApplication.clipboard().setImage(image)
+            error_window.show_unexpected(LOG_PREFIX, ui_text.korean("shot.file.failed"))
+            return None
+        mime = QMimeData()
+        mime.setImageData(image)
+        mime.setUrls([QUrl.fromLocalFile(path)])
+        QApplication.clipboard().setMimeData(mime)
+        return os.path.basename(path)
 
     def _screenshot_close(self, immediate: bool = False) -> None:
         """찍기 타이머 멈춤·기다림 지움·틀 닫기 (immediate는 창을 닫는 길에서만 — 틀의 슬롯·처리기 안에서는 False).

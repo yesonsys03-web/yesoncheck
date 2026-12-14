@@ -5,6 +5,8 @@
 마우스·키는 QApplication.sendEvent로 틀 창에 직접 보냄.
 """
 
+import os
+import re
 import time
 from types import SimpleNamespace
 
@@ -559,3 +561,131 @@ def test_error_after_copy_keeps_clipboard_and_says_copied(player, dialogs):
     image = QApplication.clipboard().image()
     assert (image.width(), image.height()) == (40, 30)
     assert len(dialogs.criticals) == 1 and "스크린샷은 복사했지만 표시·기록하다가 오류가 났습니다" in dialogs.criticals[0]
+
+
+# --- 이름 있는 파일 (클립보드에 그림 + 파일 URL) ---
+
+@pytest.fixture
+def shots(tmp_path, monkeypatch):
+    """스크린샷 폴더를 이 시험의 임시 폴더로 (conftest의 HOME 바꾸기에 더해 위치를 분명히)."""
+    folder = tmp_path / "shots"
+    monkeypatch.setattr(player_screenshot.screenshot_files, "folder", lambda platform=None: str(folder))
+    return folder
+
+
+def take(player, size=(40, 30)):
+    player._screenshot_grab = fake_grab([], player)
+    player.start_screenshot()
+    resize_to(player._screenshot_frame, *size)
+    copy_and_wait(player)
+
+
+def open_video(player, tmp_path, name="EP101_SC001_TK1.mp4"):
+    path = str(tmp_path / name)
+    write_test_video(path)
+    player.open_file("A", path)
+    return path
+
+
+def test_clipboard_has_image_and_one_file_url(player, shots, tmp_path):
+    open_video(player, tmp_path)
+    take(player)
+    mime = QApplication.clipboard().mimeData()
+    assert mime.hasImage() and len(mime.urls()) == 1
+    path = mime.urls()[0].toLocalFile()
+    assert os.path.dirname(path) == str(shots)
+    assert os.path.basename(path) == f"EP101_SC001_TK1_f{player.get_current_frame_index() + 1:04d}.png"
+    saved = QImage(path)
+    assert (saved.width(), saved.height()) == (40, 30)
+    assert saved.pixelColor(5, 5).getRgb()[:3] == (30, 120, 200)
+    assert QApplication.clipboard().image().pixelColor(5, 5).getRgb()[:3] == (30, 120, 200)
+
+
+def test_no_video_uses_date_name(player, shots):
+    take(player)
+    path = QApplication.clipboard().mimeData().urls()[0].toLocalFile()
+    assert re.fullmatch(r"YesonCheck_\d{8}_\d{6}\.png", os.path.basename(path))
+
+
+def test_same_frame_twice_overwrites_same_name(player, shots, tmp_path):
+    open_video(player, tmp_path)
+    take(player)
+    first = QApplication.clipboard().mimeData().urls()[0].toLocalFile()
+    take(player, (50, 20))
+    second = QApplication.clipboard().mimeData().urls()[0].toLocalFile()
+    assert first == second and os.listdir(shots) == [os.path.basename(first)]
+    assert QImage(second).width() == 50
+
+
+def test_write_failure_copies_image_only_and_alerts(player, shots, dialogs, capsys):
+    shots.parent.mkdir(exist_ok=True)
+    shots.write_bytes(b"x")      # 폴더 자리에 파일 — 폴더를 만들 수 없음
+    QApplication.clipboard().setImage(QImage(7, 5, QImage.Format_RGB32))
+    take(player)
+    mime = QApplication.clipboard().mimeData()
+    assert mime.hasImage() and mime.urls() == []
+    assert len(dialogs.criticals) == 1
+    assert "이름 있는 파일을 만들지 못해 그림만 복사했습니다" in dialogs.criticals[0] and "Traceback" in dialogs.criticals[0]
+    assert player.videoWidget.screenshot_note_label.text() == "스크린샷 복사됨 (40×30)"
+    assert "파일 없음(그림만)" in capsys.readouterr().out
+
+
+def test_old_files_removed_only_on_first_screenshot(player, shots, monkeypatch):
+    calls = []
+    monkeypatch.setattr(player_screenshot.screenshot_files, "remove_old",
+                        lambda folder, now: calls.append(folder) or ["/x/a.png: PermissionError: 잠김"])
+    take(player)
+    take(player)
+    assert calls == [str(shots)]
+
+
+def test_remove_old_failures_go_to_stderr_without_window(player, shots, dialogs, monkeypatch, capsys):
+    monkeypatch.setattr(player_screenshot.screenshot_files, "remove_old",
+                        lambda folder, now: ["/x/a.png: PermissionError: 잠김"])
+    take(player)
+    assert "[스크린샷] 옛 스크린샷 파일을 지우지 못함: /x/a.png: PermissionError: 잠김" in capsys.readouterr().err
+    assert dialogs.criticals == []
+
+
+def test_remove_old_crash_does_not_stop_capture(player, shots, dialogs, monkeypatch, capsys):
+    def boom(folder, now):
+        raise OSError("읽기 실패")
+
+    monkeypatch.setattr(player_screenshot.screenshot_files, "remove_old", boom)
+    take(player)
+    assert "Traceback" in capsys.readouterr().err
+    assert QApplication.clipboard().mimeData().urls() and dialogs.criticals == []
+
+
+def test_log_line_ends_with_file_name(player, shots, tmp_path, capsys):
+    open_video(player, tmp_path)
+    take(player)
+    name = os.path.basename(QApplication.clipboard().mimeData().urls()[0].toLocalFile())
+    out = capsys.readouterr().out
+    assert "[스크린샷] 복사함: 40×30px" in out and f"— 파일 {name}\n" in out
+
+
+def test_write_png_uses_next_name_when_replace_is_denied(tmp_path, monkeypatch):
+    real = os.replace
+    denied = {str(tmp_path / "a_f0001.png")}
+
+    def replace(src, dst):
+        if dst in denied:
+            raise PermissionError("열려 있음")
+        return real(src, dst)
+
+    monkeypatch.setattr(player_screenshot.os, "replace", replace)
+    image = QImage(4, 3, QImage.Format_RGB32)
+    image.fill(0xFF102030)
+    path = player_screenshot.write_png(image, str(tmp_path), "a_f0001.png")
+    assert os.path.basename(path) == "a_f0001_2.png" and os.listdir(tmp_path) == ["a_f0001_2.png"]
+
+
+def test_write_png_all_denied_raises_and_cleans_tmp(tmp_path, monkeypatch):
+    def replace(src, dst):
+        raise PermissionError("열려 있음")
+
+    monkeypatch.setattr(player_screenshot.os, "replace", replace)
+    with pytest.raises(PermissionError):
+        player_screenshot.write_png(QImage(4, 3, QImage.Format_RGB32), str(tmp_path), "a.png")
+    assert os.listdir(tmp_path) == []

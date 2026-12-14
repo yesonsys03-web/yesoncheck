@@ -322,6 +322,10 @@ TEXTS = {
     # 스크린샷 틀 (screenshot_frame) — 틀 아래 안내 줄의 뒤쪽 (앞쪽은 찍을 픽셀 크기)
     "shot.hint": {"ko": "Enter 복사 · Esc 취소 · R 영상 영역으로", "en": "Enter copy · Esc cancel · R video area"},
     # 스크린샷을 클립보드에 복사한 뒤 영상 영역 오른쪽 위에 잠깐 (player_screenshot — size는 찍은 그림의 픽셀 크기)
+    "shot.file.failed": {
+        "ko": "이름 있는 파일을 만들지 못해 그림만 복사했습니다 — 붙여 넣으면 이름 없이 올라갑니다",
+        "en": "Could not create the named file, so only the image was copied — it will be pasted without a name",
+    },
     "shot.copied": {"ko": "스크린샷 복사됨 ({size})", "en": "Screenshot copied ({size})"},
     # Mac 화면 기록 권한이 없어 앱 창 밖 영역을 복사하지 않을 때의 안내 (임시 글 — 확정은 0a 확인 뒤)
     "shot.permission.text": {
