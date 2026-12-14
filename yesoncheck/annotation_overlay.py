@@ -18,7 +18,14 @@ annotation_font)이고, 픽셀 격자에 놓는 법만 아이템의 몫:
   글자 아이템은 줄바꿈(\\n)을 여러 줄로 그리지만 굽는 길(drawText)은 한 줄 — 앱의 입력 창(QInputDialog.getText)은 한 줄만 받음.
 알고 둔 차이(눈 확인 몫): Qt는 안티앨리어싱(뷰 설정)으로, cv2는 계단(LINE_8)으로 그림; 레티나에서는 아이템이 화면 해상도로 그려져 구운 글자보다 또렷함;
 와이프가 켜져도 층은 A 위에 통째로(굽는 길은 B 쪽에서 주석이 잘림); ROI(10)·와이프 선(0)보다 위.
+
+펜슬(손그림 획) 주석은 도형과 따로 전용 길로 그림(set_pencils_only는 RGB 프레임에서도 펜슬만 층이 그림 — 도형은 프레임에 구움):
+- 주석 하나 = QGraphicsPathItem 하나(획마다 하위 경로). 점은 grid_to_pixels의 연속 좌표 그대로(+0.5 없음 — 굽는 길이 p − 0.5로 굽는 것과 짝)
+- 점 하나짜리 획은 짧은 가로 선분으로 그림: Qt는 길이 0인 선을 둥근 끝이어도 그리지 않음(PENCIL_DOT_HALF)
+- 갱신: 키(id·획 수·색·굵기·프레임 크기)가 같으면 그대로, 획만 늘었으면 새 획만 풀어 경로에 덧붙임, 그 밖은 그 주석만 다시 만듦
 """
+
+from collections import namedtuple
 
 from PyQt5.QtCore import QLineF, QPointF, QRectF, Qt
 from PyQt5.QtGui import QBrush, QColor, QFontMetrics, QPainterPath, QPen, QTextLayout
@@ -41,6 +48,13 @@ from yesoncheck.annotation_burn import (
     ellipse_center_axes,
     rect_corners,
 )
+from yesoncheck.pencil_strokes import PENCIL_TYPE, grid_to_pixels, parse_stroke
+
+PENCIL_DOT_HALF = 0.005  # 점 하나짜리 획의 선분 반길이 — Qt는 길이 0인 선을 그리지 않음
+PENCIL_THIN_DOT_HALF = 0.5  # 펜 폭 1px일 때는 반 픽셀(굽기의 1px 점과 비슷한 잉크)
+PENCIL_Z = 1  # 펜슬 아이템은 도형 자식(z 0) 위
+
+_PencilDrawn = namedtuple("_PencilDrawn", "key item path stroke_count")
 
 PIXEL_CENTER = 0.5  # cv2 정수 좌표 p(픽셀 p) → 아이템 좌표 p + 0.5(그 픽셀의 가운데)
 
@@ -115,6 +129,22 @@ def _apply(spec, item):
         item.setBrush(QBrush(Qt.NoBrush))
 
 
+def _add_strokes(path, strokes, spec, width, height):
+    """획 글자들을 풀어 경로에 하위 경로로 덧붙임 — 잘못된 획은 parse_stroke의 ValueError 그대로."""
+    thin = burned_stroke_extent(spec.stroke_width) <= 1
+    half = PENCIL_THIN_DOT_HALF if thin else PENCIL_DOT_HALF
+    for stroke in strokes:
+        points = grid_to_pixels(parse_stroke(stroke), width, height)
+        first_x, first_y = points[0]
+        if len(points) == 1:
+            path.moveTo(first_x - half, first_y)
+            path.lineTo(first_x + half, first_y)
+            continue
+        path.moveTo(first_x, first_y)
+        for x, y in points[1:]:
+            path.lineTo(x, y)
+
+
 class AnnotationOverlay(QGraphicsRectItem):
     """주석 층 (모듈 설명) — 프레임 사각형 하나가 주석마다 자식 아이템을 가짐. 보임/숨김·z는 이 층 하나로; 자식의 쌓임은 주석 차례(나중 주석이 위 —
     굽는 차례와 같음). 프레임마다 불려도 싸게: 주석의 그릴 값(AnnotationSpec)이 앞과 같으면 그 자식은 건드리지 않음."""
@@ -127,6 +157,7 @@ class AnnotationOverlay(QGraphicsRectItem):
         self.setFlag(QGraphicsItem.ItemClipsChildrenToShape, True)
         self.setVisible(False)
         self._drawn = []  # [(AnnotationSpec, 자식 아이템)] — 쌓임 차례(주석 차례)
+        self._pencils = {}  # {주석 id: _PencilDrawn} — 펜슬 전용 길
 
     def set_annotations(self, annotations, width, height):
         """annotations(주석 dict 목록 — 플레이어의 annotation_store.get_frame)을 width×height 프레임에 그림. 그리지 않는 주석(drawable 아님)은 건너뜀;
@@ -150,14 +181,70 @@ class AnnotationOverlay(QGraphicsRectItem):
             item = ITEM_CLASSES[spec.kind](self)
             _apply(spec, item)
             self._drawn.append((spec, item))
-        self.setVisible(bool(self._drawn))
+        self._set_pencils(annotations, width, height)
+        self.setVisible(bool(self._drawn) or bool(self._pencils))
+
+    def set_pencils_only(self, annotations, width, height):
+        """도형 자식을 모두 빼고 펜슬만 그림 — RGB 프레임(도형은 프레임에 구움)에서도 펜슬은 늘 이 층이 그림."""
+        frame_rect = QRectF(0, 0, width, height)
+        if self.rect() != frame_rect:
+            self.setRect(frame_rect)
+        self._remove_from(0)
+        self._set_pencils(annotations, width, height)
+        self.setVisible(bool(self._pencils))
 
     def clear(self):
         """자식을 모두 빼고 숨김 — RGB 프레임(주석은 구움)·빈 화면. 이미 비어 있으면 할 일 없음(RGB 재생의 틱마다 불림)."""
-        if not self._drawn and not self.isVisible():
+        if not self._drawn and not self._pencils and not self.isVisible():
             return
         self._remove_from(0)
+        self._remove_pencils(keep_ids=())
         self.setVisible(False)
+
+    def _set_pencils(self, annotations, width, height):
+        """펜슬 주석마다 경로 아이템 하나 — 모듈 설명의 갱신 규칙. id가 없는 펜슬은 KeyError(저장소가 늘 id를 줌)."""
+        seen = []
+        for annotation in annotations:
+            if annotation.get("type") != PENCIL_TYPE:
+                continue
+            strokes = annotation["strokes"]
+            note_id = annotation["id"]
+            if not strokes:
+                continue
+            spec = annotation_spec(annotation, width, height)
+            key = (note_id, len(strokes), spec.color, spec.stroke_width, width, height)
+            seen.append(note_id)
+            old = self._pencils.get(note_id)
+            if old is not None and old.key == key:
+                continue
+            if old is not None and old.key[:1] + old.key[2:] == key[:1] + key[2:] and old.stroke_count < len(strokes):
+                path = QPainterPath(old.path)
+                _add_strokes(path, strokes[old.stroke_count :], spec, width, height)
+                old.item.setPath(path)
+                self._pencils[note_id] = _PencilDrawn(key, old.item, path, len(strokes))
+                continue
+            if old is not None:
+                self._detach(old.item)
+            path = QPainterPath()
+            _add_strokes(path, strokes, spec, width, height)
+            item = QGraphicsPathItem(self)
+            item.setZValue(PENCIL_Z)
+            item.setPen(_stroke_pen(spec))
+            item.setBrush(QBrush(Qt.NoBrush))
+            item.setPath(path)
+            self._pencils[note_id] = _PencilDrawn(key, item, path, len(strokes))
+        self._remove_pencils(keep_ids=seen)
+
+    def _remove_pencils(self, keep_ids):
+        for note_id in [note_id for note_id in self._pencils if note_id not in keep_ids]:
+            self._detach(self._pencils.pop(note_id).item)
+
+    def _detach(self, item):
+        scene = self.scene()
+        if scene is not None:
+            scene.removeItem(item)
+        else:
+            item.setParentItem(None)
 
     def _remove_from(self, index):
         """index번 자식부터 끝까지 장면·층에서 뺌(파이썬 참조를 놓으면 지워짐)."""
