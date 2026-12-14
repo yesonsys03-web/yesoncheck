@@ -20,9 +20,10 @@ annotation_font)이고, 픽셀 격자에 놓는 법만 아이템의 몫:
 와이프가 켜져도 층은 A 위에 통째로(굽는 길은 B 쪽에서 주석이 잘림); ROI(10)·와이프 선(0)보다 위.
 
 펜슬(손그림 획) 주석은 도형과 따로 전용 길로 그림(set_pencils_only는 RGB 프레임에서도 펜슬만 층이 그림 — 도형은 프레임에 구움):
-- 주석 하나 = QGraphicsPathItem 하나(획마다 하위 경로). 점은 grid_to_pixels의 연속 좌표 그대로(+0.5 없음 — 굽는 길이 p − 0.5로 굽는 것과 짝)
+- 획 하나 = QGraphicsPathItem 하나(raster 뷰포트는 큰 경로 하나를 일부만 다시 그려도 통째로 처리해 느림 — 획마다 나누면 뷰가 범위 밖 아이템을
+  건너뜀). 주석의 루트 아이템(층의 자식)이 0번 획, 1번 획부터는 루트의 자식. 점은 grid_to_pixels의 연속 좌표 그대로(+0.5 없음 — 굽는 길이 p − 0.5로 굽는 것과 짝)
 - 점 하나짜리 획은 짧은 가로 선분으로 그림: Qt는 길이 0인 선을 둥근 끝이어도 그리지 않음(PENCIL_DOT_HALF)
-- 갱신: 키(id·획 수·색·굵기·프레임 크기)가 같으면 그대로, 획만 늘었으면 새 획만 풀어 경로에 덧붙임, 그 밖은 그 주석만 다시 만듦
+- 갱신: 스타일 키(색·굵기·프레임 크기)가 같으면 앞에서부터 같은 획은 그대로 두고 달라진 획부터 뒤만 지우고 새로 만듦(새 획만 풀어 씀)
 """
 
 from collections import namedtuple
@@ -54,7 +55,7 @@ PENCIL_DOT_HALF = 0.005  # 점 하나짜리 획의 선분 반길이 — Qt는 �
 PENCIL_THIN_DOT_HALF = 0.5  # 펜 폭 1px일 때는 반 픽셀(굽기의 1px 점과 비슷한 잉크)
 PENCIL_Z = 1  # 펜슬 아이템은 도형 자식(z 0) 위
 
-_PencilDrawn = namedtuple("_PencilDrawn", "key item path stroke_count")
+_PencilNote = namedtuple("_PencilNote", "style strokes items")  # 스타일 키, 그려 둔 획 글자 튜플, 획 차례의 아이템(0번 = 루트)
 
 PIXEL_CENTER = 0.5  # cv2 정수 좌표 p(픽셀 p) → 아이템 좌표 p + 0.5(그 픽셀의 가운데)
 
@@ -129,20 +130,20 @@ def _apply(spec, item):
         item.setBrush(QBrush(Qt.NoBrush))
 
 
-def _add_strokes(path, strokes, spec, width, height):
-    """획 글자들을 풀어 경로에 하위 경로로 덧붙임 — 잘못된 획은 parse_stroke의 ValueError 그대로."""
-    thin = burned_stroke_extent(spec.stroke_width) <= 1
-    half = PENCIL_THIN_DOT_HALF if thin else PENCIL_DOT_HALF
-    for stroke in strokes:
-        points = grid_to_pixels(parse_stroke(stroke), width, height)
-        first_x, first_y = points[0]
-        if len(points) == 1:
-            path.moveTo(first_x - half, first_y)
-            path.lineTo(first_x + half, first_y)
-            continue
-        path.moveTo(first_x, first_y)
-        for x, y in points[1:]:
-            path.lineTo(x, y)
+def _stroke_path(stroke, spec, width, height):
+    """획 글자 하나 → 경로 — 잘못된 획은 parse_stroke의 ValueError 그대로."""
+    half = PENCIL_THIN_DOT_HALF if burned_stroke_extent(spec.stroke_width) <= 1 else PENCIL_DOT_HALF
+    points = grid_to_pixels(parse_stroke(stroke), width, height)
+    first_x, first_y = points[0]
+    path = QPainterPath()
+    if len(points) == 1:
+        path.moveTo(first_x - half, first_y)
+        path.lineTo(first_x + half, first_y)
+        return path
+    path.moveTo(first_x, first_y)
+    for x, y in points[1:]:
+        path.lineTo(x, y)
+    return path
 
 
 class AnnotationOverlay(QGraphicsRectItem):
@@ -202,42 +203,58 @@ class AnnotationOverlay(QGraphicsRectItem):
         self.setVisible(False)
 
     def _set_pencils(self, annotations, width, height):
-        """펜슬 주석마다 경로 아이템 하나 — 모듈 설명의 갱신 규칙. id가 없는 펜슬은 KeyError(저장소가 늘 id를 줌)."""
+        """펜슬 주석마다 획 아이템들 — 모듈 설명의 갱신 규칙. id가 없는 펜슬은 KeyError, 같은 id가 둘이면 ValueError(저장소가 id를 유일하게 줌)."""
         seen = []
         for annotation in annotations:
             if annotation.get("type") != PENCIL_TYPE:
                 continue
-            strokes = annotation["strokes"]
             note_id = annotation["id"]
+            if note_id in seen:
+                raise ValueError(f"펜슬 주석 id가 겹칩니다: {note_id!r}")
+            strokes = tuple(annotation["strokes"])
             if not strokes:
                 continue
-            spec = annotation_spec(annotation, width, height)
-            key = (note_id, len(strokes), spec.color, spec.stroke_width, width, height)
             seen.append(note_id)
+            spec = annotation_spec(annotation, width, height)
+            style = (spec.color, spec.stroke_width, width, height)
             old = self._pencils.get(note_id)
-            if old is not None and old.key == key:
-                continue
-            if old is not None and old.key[:1] + old.key[2:] == key[:1] + key[2:] and old.stroke_count < len(strokes):
-                path = QPainterPath(old.path)
-                _add_strokes(path, strokes[old.stroke_count :], spec, width, height)
-                old.item.setPath(path)
-                self._pencils[note_id] = _PencilDrawn(key, old.item, path, len(strokes))
-                continue
-            if old is not None:
-                self._detach(old.item)
-            path = QPainterPath()
-            _add_strokes(path, strokes, spec, width, height)
-            item = QGraphicsPathItem(self)
-            item.setZValue(PENCIL_Z)
-            item.setPen(_stroke_pen(spec))
-            item.setBrush(QBrush(Qt.NoBrush))
-            item.setPath(path)
-            self._pencils[note_id] = _PencilDrawn(key, item, path, len(strokes))
+            keep = 0
+            if old is not None and old.style == style:
+                while keep < min(len(old.strokes), len(strokes)) and old.strokes[keep] == strokes[keep]:
+                    keep += 1
+                if keep == 0:
+                    old = None
+            elif old is not None:
+                old = None
+            if old is None:
+                self._remove_note(note_id)
+                items = []
+            else:
+                if keep == len(old.strokes) == len(strokes):
+                    continue
+                for item in reversed(old.items[keep:]):
+                    self._detach(item)
+                items = old.items[:keep]
+            for index in range(keep, len(strokes)):
+                item = QGraphicsPathItem(self if index == 0 else items[0])
+                if index == 0:
+                    item.setZValue(PENCIL_Z)
+                item.setPen(_stroke_pen(spec))
+                item.setBrush(QBrush(Qt.NoBrush))
+                item.setPath(_stroke_path(strokes[index], spec, width, height))
+                items.append(item)
+            self._pencils[note_id] = _PencilNote(style, strokes, items)
         self._remove_pencils(keep_ids=seen)
+
+    def _remove_note(self, note_id):
+        """주석 하나의 아이템을 모두 뺌(루트를 빼면 자식도 함께) — 기록도 지움."""
+        note = self._pencils.pop(note_id, None)
+        if note is not None:
+            self._detach(note.items[0])
 
     def _remove_pencils(self, keep_ids):
         for note_id in [note_id for note_id in self._pencils if note_id not in keep_ids]:
-            self._detach(self._pencils.pop(note_id).item)
+            self._remove_note(note_id)
 
     def _detach(self, item):
         scene = self.scene()

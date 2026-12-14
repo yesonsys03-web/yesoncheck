@@ -144,18 +144,121 @@ def test_unchanged_note_is_not_touched(qapp, monkeypatch):
     assert path_items(layer) == [before]
 
 
+def stroke_items(layer):
+    """(루트, 자식 아이템들) — 주석 하나의 획 아이템을 획 차례로: 루트가 0번 획, 자식이 1번 획부터."""
+    (root,) = path_items(layer)
+    return [root] + [c for c in root.childItems() if isinstance(c, QGraphicsPathItem)]
+
+
+def test_each_stroke_is_its_own_item(qapp):
+    from yesoncheck.annotation_overlay import PENCIL_Z
+
+    strokes = ["100,100 20000,30000", "40000,100 50000,60000 60000,1000", "5,5", "9000,9000 9100,9500", "30000,30000 40000,50000"]
+    layer = new_layer([pencil(strokes)])
+    (root,) = layer.childItems()
+    assert isinstance(root, QGraphicsPathItem) and root.zValue() == PENCIL_Z
+    items = stroke_items(layer)
+    assert len(root.childItems()) == 4 and len(items) == 5
+    for item, stroke in zip(items, strokes):
+        points = grid_to_pixels(parse_stroke(stroke), W, H)
+        got = path_points(item)
+        if len(points) == 1:  # 점 하나는 짧은 선분 — 가운데가 그 점
+            assert len(got) == 2
+            assert abs((got[0][0] + got[1][0]) / 2 - points[0][0]) < 1e-6 and got[0][1] == points[0][1]
+        else:
+            assert got == pytest.approx(points)
+
+
 def test_appending_a_stroke_parses_only_the_new_stroke(qapp, monkeypatch):
-    """150획 묶음에 한 획 → parse_stroke 1번; 획 수가 줄면(되돌리기) 그 주석을 다시 만듦."""
+    """150획 묶음에 한 획 → parse_stroke 1번, 기존 150개 아이템은 같은 객체·같은 경로. 획을 빼면(되돌리기) 0번 —
+    예전 규칙(주석 하나에 경로 하나)에서는 149번이었음."""
     strokes = [f"{i},{i} {i + 100},{i}" for i in range(150)]
     layer = new_layer([pencil(strokes, id="p")])
     calls = count_calls(monkeypatch, annotation_overlay, "parse_stroke")
+    before = stroke_items(layer)
+    ids = [id(i) for i in before]
+    paths = [path_points(i) for i in before]
     layer.set_annotations([pencil(strokes + ["5,5 9,9"], id="p")], W, H)
     assert calls == ["5,5 9,9"]
-    (item,) = path_items(layer)
-    assert path_points(item)[-1] == pytest.approx(grid_to_pixels([(9, 9)], W, H)[0])
+    after = stroke_items(layer)
+    assert len(after) == 151
+    assert [id(i) for i in after[:150]] == ids and [path_points(i) for i in after[:150]] == paths
+    assert path_points(after[-1]) == pytest.approx(grid_to_pixels([(5, 5), (9, 9)], W, H))
     calls.clear()
-    layer.set_annotations([pencil(strokes[:-1], id="p")], W, H)
-    assert len(calls) == 149
+    layer.set_annotations([pencil(strokes, id="p")], W, H)
+    assert calls == []
+    final = stroke_items(layer)
+    assert len(final) == 150 and [id(i) for i in final] == ids and [path_points(i) for i in final] == paths
+
+
+def test_changed_middle_stroke_rebuilds_from_that_stroke(qapp, monkeypatch):
+    strokes = [f"{i * 1000},100 {i * 1000 + 500},900" for i in range(6)]
+    layer = new_layer([pencil(strokes, id="p")])
+    before = stroke_items(layer)
+    calls = count_calls(monkeypatch, annotation_overlay, "parse_stroke")
+    changed = list(strokes)
+    changed[3] = "7,7 8,8"
+    layer.set_annotations([pencil(changed, id="p")], W, H)
+    assert calls == changed[3:]
+    after = stroke_items(layer)
+    assert len(after) == 6
+    assert [a is b for a, b in zip(after[:3], before[:3])] == [True] * 3
+    assert path_points(after[3]) == pytest.approx(grid_to_pixels([(7, 7), (8, 8)], W, H))
+
+
+def test_changed_first_stroke_rebuilds_the_note(qapp, monkeypatch):
+    strokes = ["1,1 100,100", "200,200 300,300", "400,400 500,500"]
+    layer = new_layer([pencil(strokes, id="p")])
+    root = path_items(layer)[0]
+    calls = count_calls(monkeypatch, annotation_overlay, "parse_stroke")
+    layer.set_annotations([pencil(["9,9 90,90"] + strokes[1:], id="p")], W, H)
+    assert calls == ["9,9 90,90"] + strokes[1:]
+    items = stroke_items(layer)
+    assert len(items) == 3 and items[0] is not root
+    assert path_points(items[0]) == pytest.approx(grid_to_pixels([(9, 9), (90, 90)], W, H))
+
+
+def test_duplicate_ids_raise(qapp):
+    with pytest.raises(ValueError, match="dup"):
+        new_layer([pencil(["1,1 2,2"], id="dup"), pencil(["3,3 4,4"], id="dup")])
+
+
+def test_shrink_and_removal_leave_no_dangling_items(qapp):
+    strokes = ["1,1 100,100", "200,200 300,300", "400,400 500,500"]
+    layer = new_layer([pencil(strokes, id="p")])
+    layer.set_annotations([pencil(strokes[:1], id="p")], W, H)
+    assert len(stroke_items(layer)) == 1 and path_items(layer)[0].childItems() == []
+    layer.set_annotations([pencil(strokes, id="p")], W, H)
+    layer.set_annotations([pencil([], id="p")], W, H)
+    assert layer.childItems() == [] and layer._pencils == {} and not layer.isVisible()
+    layer.set_pencils_only([pencil(strokes, id="p")], W, H)
+    layer.clear()
+    assert layer.childItems() == [] and layer._pencils == {}
+
+
+def test_many_strokes_render_like_before(qapp):
+    """획 20개 — 굽기와 같은 잉크(열별 무게 중심 평균 차 ≤ 0.35px, 잉크 비 0.85~1.15), 한 번에 준 것과 한 획씩 붙인 것은 그림이 같음."""
+    rng = np.random.default_rng(7)
+    strokes = []
+    for index in range(20):  # 획마다 겹치지 않는 가로 띠·완만한 기울기 — 열별 무게 중심 비교가 한 획만 보게
+        left = 1000 + index * 3100
+        base = int(rng.integers(3000, 62000))
+        points = [(left + k * 600, base + int(rng.integers(-400, 400))) for k in range(4)]  # 완만한 기울기 — 열 무게 중심이 안정
+        strokes.append(" ".join(f"{px},{py}" for px, py in points))
+    annotation = pencil(strokes, width=3)
+    layer = new_layer([annotation])
+    drawn_img = render_layer(layer)
+    burned_img = burned([annotation])
+    d_centres, d_sums = column_centres(drawn_img)
+    b_centres, b_sums = column_centres(burned_img)
+    both = (d_sums > 200) & (b_sums > 200)
+    assert both.sum() > 30
+    assert np.abs(d_centres[both] - b_centres[both]).mean() <= 0.35
+    assert 0.85 <= ink(drawn_img) / ink(burned_img) <= 1.15
+    grown = new_layer([pencil(strokes[:1], id="p1")])
+    for count in range(2, 21):
+        grown.set_annotations([pencil(strokes[:count], id="p1")], W, H)
+    assert np.array_equal(render_layer(grown), drawn_img)
 
 
 def test_color_width_or_size_change_rebuilds(qapp):
