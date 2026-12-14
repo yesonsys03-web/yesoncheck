@@ -358,16 +358,33 @@ def test_handler_exception_is_reported_not_raised(frame_for, monkeypatch):
     assert reports[0][0] == "[스크린샷]" and "틀의" in reports[0][1]
 
 
-def test_window_close_request_is_ignored_and_cancels_once(frame_for):
-    """창 관리자의 닫기(Alt+F4 등)는 무시하고 cancelled("window_closed") 한 번 — 부른 쪽이 틀을 제대로 닫게."""
+def test_window_close_request_is_accepted_and_cancels_once(frame_for):
+    """창 관리자의 닫기(Alt+F4·앱 끝내기·로그아웃)는 받아들이고 cancelled("window_closed") 한 번 — 끝내기를 막지 않음."""
     f = frame_for([A, B], (A, (100, 100, 200, 100)))
     f.show()
-    assert f.overlays[1].close() is False
-    assert f.overlays[1].isVisible() and frame_for.cancelled == ["window_closed"]
+    assert f.overlays[1].close() is True
+    assert not f.overlays[1].isVisible() and frame_for.cancelled == ["window_closed"]
     event = QCloseEvent()
     QApplication.sendEvent(f.overlays[0], event)
-    assert not event.isAccepted() and f.overlays[0].isVisible()
+    assert event.isAccepted()
+    key(f.overlays[0], Qt.Key_Escape, "\x1b")
+    key(f.overlays[0], Qt.Key_Return, "\r")
+    press(f.overlays[0], (200, 150), Qt.RightButton)
     assert frame_for.cancelled == ["window_closed"] and frame_for.copied == []
+
+
+def test_owner_closing_on_window_close_tears_everything_down(frame_for):
+    """부른 쪽(Task 4)처럼 cancelled에서 close()를 부르면 — closeEvent 안에서 — 창이 모두 숨고 지워짐."""
+    f = frame_for([A, B], (A, (100, 100, 200, 100)))
+    f.cancelled.connect(lambda reason: f.close())
+    f.show()
+    overlays = list(f.overlays)
+    assert overlays[0].close() is True
+    assert frame_for.cancelled == ["window_closed"] and not f.is_open
+    assert not any(o.isVisible() for o in overlays)
+    QApplication.sendPostedEvents(None, QEvent.DeferredDelete)
+    QApplication.processEvents()
+    assert all(sip.isdeleted(o) for o in overlays) and sip.isdeleted(f)
 
 
 def test_own_close_and_hide_emit_nothing(frame_for):

@@ -98,9 +98,9 @@ class _FrameOverlay(QWidget):
             error_window.report_from_handler(LOG_PREFIX, "틀의 키 누름을 처리하다가 오류가 났습니다")
 
     def closeEvent(self, event):
-        """창 관리자의 닫기(Alt+F4 등)는 무시 — 틀이 취소를 알려 부른 쪽이 틀을 제대로 닫게."""
+        """창 관리자의 닫기(Alt+F4·앱 끝내기·로그아웃)는 받아들이고(기본 — 무시하면 끝내기·로그아웃이 이 창에서 막힘) 틀이 취소를 알림
+        — 부른 쪽이 cancelled에서 틀을 닫음(immediate 아님 — 이 처리기가 스택에 있음)."""
         try:
-            event.ignore()
             self._frame._window_closed()
         except BaseException:
             error_window.report_from_handler(LOG_PREFIX, "틀의 창 닫기를 처리하다가 오류가 났습니다")
@@ -120,7 +120,7 @@ class ScreenshotFrame(QObject):
     """찍을 사각형을 고르는 틀 — 화면마다 창 하나. 고르면 copyRequested(spec, rect), 그만두면 cancelled(사유).
 
     사유: "esc"(Esc 키)·"right_click"(오른쪽 누름)·"screens_changed"(화면이 생기거나 빠짐)·"app_inactive"(앱이 비활성)·
-    "window_closed"(창 관리자가 틀의 창을 닫으려 함 — 닫기는 무시하고 알림)."""
+    "window_closed"(창 관리자가 틀의 창을 닫음 — 닫기는 받아들이고 알림: 앱 끝내기·로그아웃을 막지 않게)."""
 
     copyRequested = pyqtSignal(object, object)
     cancelled = pyqtSignal(str)
