@@ -318,6 +318,8 @@ TEXTS = {
                           "en": "Pencil: draw on the video · undo the last stroke with Ctrl+Z (⌘Z on Mac)"},
     # 스크린샷 틀 (screenshot_frame) — 틀 아래 안내 줄의 뒤쪽 (앞쪽은 찍을 픽셀 크기)
     "shot.hint": {"ko": "Enter 복사 · Esc 취소 · R 영상 영역으로", "en": "Enter copy · Esc cancel · R video area"},
+    # 스크린샷을 클립보드에 복사한 뒤 영상 영역 오른쪽 위에 잠깐 (player_screenshot — size는 찍은 그림의 픽셀 크기)
+    "shot.copied": {"ko": "스크린샷 복사됨 ({size})", "en": "Screenshot copied ({size})"},
     "annot.list.text": {"ko": "[{range} 텍스트 {size}px] {preview}", "en": "[{range} text {size}px] {preview}"},
     # OCR 쪽 (도구 패널) — 방식 이름 Titmouse·King·Bento는 두 언어에서 같음(글자 표에 없음)
     "ocr.roi.select": {"ko": "OCR ROI 지정", "en": "Set OCR ROI"},

@@ -1,0 +1,367 @@
+"""스크린샷 찍기 (PlayerScreenshotMixin) — 틀을 열고, 고른 사각형을 기억하고, 틀을 숨긴 뒤 찍어 클립보드에(장치 픽셀),
+영상 영역에 복사됨 글·기록 줄, 오류는 트레이스백째.
+
+화면은 offscreen — 진짜 grab_region을 쓰는 시험은 한 창(플레이어) 안의 영역만 찍음(offscreen grab은 그 창의 그림). 그 밖은 찍기 대역(fake_grab).
+마우스·키는 QApplication.sendEvent로 틀 창에 직접 보냄.
+"""
+
+import time
+from types import SimpleNamespace
+
+import pytest
+from PyQt5.QtCore import QEvent, QPoint, QRect, Qt
+from PyQt5.QtGui import QColor, QGuiApplication, QImage, QKeyEvent, QMouseEvent, QPixmap
+from PyQt5.QtTest import QTest
+from PyQt5.QtWidgets import QApplication
+
+from tests.conftest import write_test_video
+from tests.test_work_paths_ui import make_config, new_player  # noqa: F401 (픽스처)
+from yesoncheck import player_screenshot, video_widget
+from yesoncheck import screenshot_rules as sr
+
+
+def wait_until(condition, timeout=3.0):
+    end = time.monotonic() + timeout
+    while not condition():
+        if time.monotonic() > end:
+            return False
+        QTest.qWait(10)
+    return True
+
+
+def press_key(overlay, k, text=""):
+    QApplication.sendEvent(overlay, QKeyEvent(QEvent.KeyPress, k, Qt.NoModifier, text))
+
+
+def mouse(overlay, kind, local, button=Qt.LeftButton):
+    buttons = Qt.NoButton if kind == QEvent.MouseButtonRelease else button
+    QApplication.sendEvent(overlay, QMouseEvent(kind, QPoint(*local), button, buttons, Qt.NoModifier))
+
+
+def drag(overlay, spec, start, end):
+    """전역 좌표 start → end로 끌기 (그 화면 창의 지역 좌표로 바꿔 보냄)."""
+    gx, gy = spec.geometry[:2]
+    mouse(overlay, QEvent.MouseButtonPress, (start[0] - gx, start[1] - gy))
+    mouse(overlay, QEvent.MouseMove, (end[0] - gx, end[1] - gy), Qt.LeftButton)
+    mouse(overlay, QEvent.MouseButtonRelease, (end[0] - gx, end[1] - gy))
+
+
+def resize_to(frame, w, h):
+    """틀의 오른쪽 아래 손잡이를 끌어 크기를 (w, h)로 — 왼쪽 위는 그대로."""
+    x, y, rw, rh = frame.rect
+    overlay = frame.overlays[frame.screens.index(frame.spec)]
+    drag(overlay, frame.spec, (x + rw, y + rh), (x + w, y + h))
+    assert frame.rect == (x, y, w, h)
+
+
+def active_overlay(frame):
+    return frame.overlays[frame.screens.index(frame.spec)]
+
+
+def fake_grab(order, player, fail=None):
+    """찍기 대역 — 불린 때 틀 창들의 보임을 적고 (사각형 × 배율) 크기의 채운 그림(배율 dpr)을 돌려줌.
+    fail="null"이면 빈 그림, "raises"면 예외."""
+
+    def grab(spec, rect):
+        order.append({"spec": spec, "rect": rect,
+                      "overlays_visible": [o.isVisible() for o in player._screenshot_frame.overlays]})
+        if fail == "null":
+            return QPixmap()
+        if fail == "raises":
+            raise RuntimeError("대역 찍기 실패")
+        w, h = sr.pixel_size(rect, spec.dpr)
+        pixmap = QPixmap(w, h)
+        pixmap.fill(QColor(30, 120, 200))
+        pixmap.setDevicePixelRatio(spec.dpr)
+        return pixmap
+
+    return grab
+
+
+@pytest.fixture
+def player(new_player, dialogs, tmp_path, qapp, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(player_screenshot, "CAPTURE_DELAY_MS", 20)
+    p = new_player(make_config(str(tmp_path), {}))
+    p.resize(1000, 700)
+    p.show()
+    assert wait_until(p.isVisible)
+    qapp.processEvents()
+    yield p
+    p._screenshot_close(immediate=True)
+
+
+@pytest.fixture
+def two_screens(monkeypatch):
+    """화면 A(지금 offscreen 화면, 배율 1)와 그 오른쪽의 B(배율 2)."""
+    screen = QGuiApplication.primaryScreen()
+    ax, ay, aw, ah = screen.geometry().getRect()
+    a = sr.ScreenSpec(screen.name(), (ax, ay, aw, ah), 1.0)
+    b = sr.ScreenSpec("B", (ax + aw, 0, 1000, 700), 2.0)
+    monkeypatch.setattr(player_screenshot, "screen_specs", lambda: [a, b])
+    return SimpleNamespace(a=a, b=b)
+
+
+def copy_and_wait(player):
+    frame = player._screenshot_frame
+    press_key(active_overlay(frame), Qt.Key_Return)
+    assert wait_until(lambda: player._screenshot_frame is None and player._screenshot_pending is None)
+
+
+def video_area(player):
+    vp = player.videoWidget.viewport()
+    return QRect(vp.mapToGlobal(QPoint(0, 0)), vp.size())
+
+
+def test_frame_starts_on_video_area(player):
+    player.start_screenshot()
+    expected = video_area(player).intersected(player.screen().geometry())
+    assert not expected.isEmpty()
+    assert player._screenshot_frame.rect == expected.getRect()
+    assert player._screenshot_frame.overlays[0].parent() is player
+
+
+def test_overlays_hidden_before_grab_and_grab_after_delay(player):
+    order = []
+    player._screenshot_grab = fake_grab(order, player)
+    player.start_screenshot()
+    frame = player._screenshot_frame
+    count = len(frame.overlays)
+    press_key(frame.overlays[0], Qt.Key_Return)
+    assert order == [] and all(not o.isVisible() for o in frame.overlays)   # 같은 차례에는 찍지 않음
+    assert player._screenshot_pending is not None
+    assert wait_until(lambda: order)
+    assert order[0]["overlays_visible"] == [False] * count and count >= 1
+    assert wait_until(lambda: player._screenshot_frame is None)
+    assert QApplication.clipboard().image().width() > 0
+
+
+def test_clipboard_image_is_rect_times_screen_dpr(player, two_screens):
+    """B(배율 2)에 (900, 50, 101, 81)을 고르면 클립보드 그림 202×162, 그림의 배율은 1."""
+    order = []
+    player._screenshot_grab = fake_grab(order, player)
+    player.start_screenshot()
+    frame = player._screenshot_frame
+    b = two_screens.b
+    bx = b.geometry[0]
+    drag(frame.overlays[1], b, (bx + 100, 50), (bx + 201, 131))
+    assert frame.spec == b and frame.rect == (bx + 100, 50, 101, 81)
+    copy_and_wait(player)
+    assert order[0]["spec"] == b and order[0]["rect"] == (bx + 100, 50, 101, 81)
+    image = QApplication.clipboard().image()
+    assert (image.width(), image.height()) == (202, 162)
+    assert image.devicePixelRatio() == 1.0
+
+
+def test_real_offscreen_grab_inside_window(player):
+    """대역 없이(진짜 grab_region) 영상 영역 안 100×80 → 클립보드 100×80 (offscreen grab은 한 창 안의 영역이면 그 창의 그림 — 탐침)."""
+    QApplication.clipboard().setImage(QImage(3, 3, QImage.Format_RGB32))
+    player.start_screenshot()
+    frame = player._screenshot_frame
+    resize_to(frame, 100, 80)
+    assert sr.contains(video_area(player).getRect(), frame.rect)
+    copy_and_wait(player)
+    image = QApplication.clipboard().image()
+    assert (image.width(), image.height()) == (100, 80)
+
+
+def test_copied_note_and_log_line(player, capsys, monkeypatch):
+    monkeypatch.setattr(video_widget, "SCREENSHOT_NOTE_MS", 50)
+    order = []
+    player._screenshot_grab = fake_grab(order, player)
+    player.start_screenshot()
+    frame = player._screenshot_frame
+    resize_to(frame, 100, 80)
+    spec, rect = frame.spec, frame.rect
+    copy_and_wait(player)
+    label = player.videoWidget.screenshot_note_label
+    assert label.isVisible()
+    assert label.text() == "스크린샷 복사됨 (100×80)"
+    vw = player.videoWidget
+    assert label.geometry().right() == vw.width() - 10 - 1 and label.y() == 10
+    assert label.testAttribute(Qt.WA_TransparentForMouseEvents)
+    out = capsys.readouterr().out
+    assert (f"[스크린샷] 복사함: 100×80px — 화면 {spec.name!r} 배율 {spec.dpr}, "
+            f"영역 ({rect[0]}, {rect[1]}) 100×80") in out
+    assert wait_until(lambda: not label.isVisible())
+
+
+def test_note_restarts_its_timer_when_shown_again(player, monkeypatch):
+    monkeypatch.setattr(video_widget, "SCREENSHOT_NOTE_MS", 1000)
+    vw = player.videoWidget
+    vw.show_screenshot_note("하나")
+    QTest.qWait(300)
+    vw.show_screenshot_note("둘")
+    assert vw._screenshot_note_timer.remainingTime() > 900     # 다시 부르면 처음부터 다시 셈
+    assert vw.screenshot_note_label.isVisible() and vw.screenshot_note_label.text() == "둘"
+
+
+def test_note_sits_under_the_annotation_badge(player):
+    vw = player.videoWidget
+    badge = vw.annotation_mode_label
+    vw.update_annotation_mode_label_position()
+    badge.show()
+    vw.show_screenshot_note("스크린샷 복사됨 (100×80)")
+    note = vw.screenshot_note_label
+    assert note.y() >= badge.y() + badge.height() + 6
+    assert note.geometry().right() == vw.width() - 10 - 1
+    badge.hide()
+    vw.resize(vw.width() - 40, vw.height())
+    QApplication.processEvents()
+    assert note.y() == 10 and note.geometry().right() == vw.width() - 10 - 1   # 크기가 바뀌면 자리를 다시 맞춤
+
+
+@pytest.mark.parametrize("bad", ["null", "raises"])
+def test_empty_grab_or_error_shows_error_with_traceback(player, dialogs, bad):
+    """빈 그림·예외 → dialogs에 critical 한 번(글에 'Traceback'과 '스크린샷을 찍지 못했습니다'), 클립보드 그대로, 틀 닫힘."""
+    QApplication.clipboard().setImage(QImage(7, 5, QImage.Format_RGB32))
+    order = []
+    player._screenshot_grab = fake_grab(order, player, fail=bad)
+    player.start_screenshot()
+    copy_and_wait(player)
+    assert len(order) == 1
+    assert len(dialogs.criticals) == 1
+    text = dialogs.criticals[0]
+    assert "Traceback" in text and "스크린샷을 찍지 못했습니다" in text
+    image = QApplication.clipboard().image()
+    assert (image.width(), image.height()) == (7, 5)
+    assert not player.videoWidget.screenshot_note_label.isVisible()
+
+
+def test_grab_region_unknown_screen_raises():
+    with pytest.raises(player_screenshot.ScreenshotError):
+        player_screenshot.grab_region(sr.ScreenSpec("없는 화면", (0, 0, 1, 1), 1.0), (0, 0, 1, 1))
+
+
+@pytest.mark.parametrize("platform, origin", [("darwin", (900, -50)), ("win32", (100, 50))])
+def test_grab_region_uses_platform_origin(monkeypatch, platform, origin):
+    calls = []
+
+    class FakeScreen:
+        def name(self):
+            return "B"
+
+        def geometry(self):
+            return QRect(800, -100, 1000, 700)
+
+        def grabWindow(self, wid, x, y, w, h):
+            calls.append((wid, x, y, w, h))
+            return QPixmap(1, 1)
+
+    monkeypatch.setattr(player_screenshot, "QGuiApplication", SimpleNamespace(screens=lambda: [FakeScreen()]))
+    monkeypatch.setattr(player_screenshot, "sys", SimpleNamespace(platform=platform))
+    spec = sr.ScreenSpec("B", (800, -100, 1000, 700), 2.0)
+    player_screenshot.grab_region(spec, (900, -50, 101, 81))
+    assert calls == [(0, *origin, 101, 81)]
+
+
+def test_screen_specs_follow_qt_screens(qapp):
+    specs = player_screenshot.screen_specs()
+    screens = QGuiApplication.screens()
+    assert specs == [sr.ScreenSpec(s.name(), s.geometry().getRect(), s.devicePixelRatio()) for s in screens]
+
+
+def test_playback_untouched(player, tmp_path):
+    """영상을 열고 player.timer.start(600000)(재생 대역) → 틀 열기·복사 내내 timer.isActive(), pause_video 0번."""
+    video = write_test_video(str(tmp_path / "clip.mov"), frames=24)
+    assert player.open_file("A", video)
+    QApplication.processEvents()
+    paused = []
+    original = player.pause_video
+
+    def counting_pause(*args, **kwargs):
+        paused.append(args)
+        return original(*args, **kwargs)
+
+    player.pause_video = counting_pause
+    order = []
+    player._screenshot_grab = fake_grab(order, player)
+    player.timer.start(600000)
+    try:
+        player.start_screenshot()
+        assert player.timer.isActive()
+        press_key(active_overlay(player._screenshot_frame), Qt.Key_Return)
+        assert player.timer.isActive()
+        assert wait_until(lambda: order and player._screenshot_frame is None)
+        assert player.timer.isActive() and paused == []
+    finally:
+        player.timer.stop()
+
+
+def test_adjusted_rect_is_remembered_and_r_forgets(player):
+    order = []
+    player._screenshot_grab = fake_grab(order, player)
+    player.start_screenshot()
+    frame = player._screenshot_frame
+    default_rect = frame.rect
+    resize_to(frame, 120, 90)
+    spec, rect = frame.spec, frame.rect
+    copy_and_wait(player)
+    assert player._screenshot_memory == (spec.name, spec.geometry, rect)
+
+    player.start_screenshot()
+    frame = player._screenshot_frame
+    assert frame.rect == rect and not frame.user_adjusted
+    press_key(active_overlay(frame), Qt.Key_R)
+    assert frame.rect == default_rect
+    copy_and_wait(player)
+    assert player._screenshot_memory is None
+
+    player.start_screenshot()
+    assert player._screenshot_frame.rect == default_rect
+
+
+def test_cancel_after_adjusting_also_remembers(player, capsys):
+    player.start_screenshot()
+    frame = player._screenshot_frame
+    resize_to(frame, 110, 70)
+    spec, rect = frame.spec, frame.rect
+    press_key(active_overlay(frame), Qt.Key_Escape)
+    assert player._screenshot_frame is None
+    assert player._screenshot_memory == (spec.name, spec.geometry, rect)
+    assert "[스크린샷] 취소 (esc)" in capsys.readouterr().out
+    player.start_screenshot()
+    assert player._screenshot_frame.rect == rect
+
+
+def test_cancel_without_adjusting_forgets(player):
+    player._screenshot_memory = ("없는 화면", (0, 0, 10, 10), (0, 0, 16, 16))
+    player.start_screenshot()
+    press_key(active_overlay(player._screenshot_frame), Qt.Key_Escape)
+    assert player._screenshot_memory is None
+
+
+def test_window_closed_cancel_closes_frame(player, capsys):
+    player.start_screenshot()
+    frame = player._screenshot_frame
+    active_overlay(frame).close()
+    assert player._screenshot_frame is None
+    assert "[스크린샷] 취소 (window_closed)" in capsys.readouterr().out
+
+
+def test_second_start_while_open_or_pending_does_nothing(player):
+    order = []
+    player._screenshot_grab = fake_grab(order, player)
+    player.start_screenshot()
+    frame = player._screenshot_frame
+    player.start_screenshot()
+    assert player._screenshot_frame is frame and len(frame.overlays) == len(frame.screens)
+    press_key(active_overlay(frame), Qt.Key_Return)
+    pending = player._screenshot_pending
+    assert pending is not None
+    player.start_screenshot()
+    assert player._screenshot_frame is frame and player._screenshot_pending == pending
+    assert all(not o.isVisible() for o in frame.overlays)
+    assert wait_until(lambda: order and player._screenshot_frame is None)
+    assert len(order) == 1
+
+
+def test_close_immediate_stops_pending_capture(player):
+    order = []
+    player._screenshot_grab = fake_grab(order, player)
+    player.start_screenshot()
+    press_key(active_overlay(player._screenshot_frame), Qt.Key_Return)
+    player._screenshot_close(immediate=True)
+    assert player._screenshot_frame is None and player._screenshot_pending is None
+    assert not player._screenshot_timer.isActive()
+    QTest.qWait(80)
+    assert order == []

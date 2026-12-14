@@ -60,6 +60,7 @@ from yesoncheck.player_language import PlayerLanguageMixin
 from yesoncheck.player_menus import PlayerMenusMixin
 from yesoncheck.player_ocr import PlayerOcrMixin
 from yesoncheck.player_overlay import PlayerOverlayMixin
+from yesoncheck.player_screenshot import PlayerScreenshotMixin
 from yesoncheck.player_tools import PlayerToolsMixin
 from yesoncheck.player_transport import PlayerTransportMixin
 from yesoncheck.sidebar_controls import WidePopupComboBox
@@ -111,7 +112,7 @@ def korean_date(day):
     return f"{day.year}년 {day.month:02d}월 {day.day:02d}일"
 
 
-class VideoPlayerBase(PlayerHoverThumbsMixin, PlayerColorMixin, PlayerFastSeekMixin, PlayerH264CacheMixin, PlayerTransportMixin, PlayerToolsMixin, PlayerMenusMixin, PlayerLanguageMixin, PlayerOcrMixin,
+class VideoPlayerBase(PlayerHoverThumbsMixin, PlayerScreenshotMixin, PlayerColorMixin, PlayerFastSeekMixin, PlayerH264CacheMixin, PlayerTransportMixin, PlayerToolsMixin, PlayerMenusMixin, PlayerLanguageMixin, PlayerOcrMixin,
                       PlayerOverlayMixin, QMainWindow):
     # 창을 닫을 때 실행 중인 공유 설정 불러오기를 기다리는 최대 시간 (그 뒤에는 로그만 남기고 닫음)
     SHARED_CONFIG_CLOSE_WAIT_MS = 5000
@@ -238,6 +239,7 @@ class VideoPlayerBase(PlayerHoverThumbsMixin, PlayerColorMixin, PlayerFastSeekMi
         self.create_overlay_controls()
         self._init_hover_thumbs()  # 슬라이더 호버 썸네일 — 두 슬라이더가 창 안에 들어간 뒤 (필터가 slider.window()에도 걸림)
         self._init_h264_cache_bar()  # (Mac) 메인 슬라이더 위의 얇은 줄 — 4K H.264 메모리에 올라간 구간 (PlayerH264CacheMixin), 그 밖은 None
+        self._init_screenshot()  # 스크린샷 복사의 상태·찍기 타이머 (PlayerScreenshotMixin)
         
         # 오버레이 타이머 초기화
         self.overlay_timer = QTimer(self)
