@@ -49,8 +49,8 @@ def test_s_from_a_focused_list_goes_through_the_filter(player):
 
 
 def test_ctrl_s_is_not_the_shortcut(player):
-    press_modified = [Qt.ControlModifier, Qt.AltModifier, Qt.MetaModifier]
-    for modifier in press_modified:
+    modifiers = [Qt.ControlModifier, Qt.AltModifier, Qt.MetaModifier]
+    for modifier in modifiers:
         player.keyPressEvent(key_event(Qt.Key_S, "s", modifier))
         player.eventFilter(player.sidebar, key_event(Qt.Key_S, "s", modifier))
     assert player._screenshot_frame is None
@@ -65,23 +65,52 @@ def test_typing_s_in_an_input_field_is_not_the_shortcut(shown):
     assert shown._screenshot_frame is None
 
 
+def overlay_with_focus(player):
+    """틀이 열린 뒤 키보드 포커스가 틀의 창 위젯에 올 때까지 기다려 그 위젯을 돌려줌 (진짜 키 누름이 가는 곳)."""
+    frame = player._screenshot_frame
+    assert wait_until(lambda: QApplication.focusWidget() in frame.overlays), \
+        f"포커스 위젯이 틀 창이 아님: {QApplication.focusWidget()!r}"
+    return QApplication.focusWidget()
+
+
+def send_key(widget, key, text="", repeat=False):
+    event = QKeyEvent(QEvent.KeyPress, key, Qt.NoModifier, text, repeat)
+    event.ignore()
+    QApplication.sendEvent(widget, event)
+    return event
+
+
 def test_held_s_opens_frame_once_without_copying(player):
+    order = []
+    player._screenshot_grab = fake_grab(order, player)
     press(player, Qt.Key_S, "s")
     frame = player._screenshot_frame
+    target = overlay_with_focus(player)
     for _ in range(3):
-        QApplication.sendEvent(active_overlay(frame), QKeyEvent(QEvent.KeyPress, Qt.Key_S, Qt.NoModifier, "s", True))
+        assert send_key(target, Qt.Key_S, "s", repeat=True).isAccepted()
     assert player._screenshot_pending is None and player._screenshot_frame is frame and frame.is_open
-    player.keyPressEvent(key_event(Qt.Key_S, "s", repeat=True))  # 주인 창에 온 자동 반복도 삼킴
-    assert player._screenshot_frame is frame
+    # 대조: 같은 창이 반복 아닌 Enter는 살아 있는 처리기로 받아 복사를 시작함 — 위 반복 키는 '무시'가 아니라 '삼킴'
+    assert send_key(target, Qt.Key_Return).isAccepted()
+    assert player._screenshot_pending is not None
+    # 주인 창에 온 자동 반복도 삼킴
+    player._screenshot_close()
+    player.keyPressEvent(key_event(Qt.Key_S, "s", repeat=True))
+    assert player._screenshot_frame is None
+    assert order == []
 
 
 def test_keys_while_frame_is_up_do_not_reach_the_main_window(player, monkeypatch):
-    calls = []
-    monkeypatch.setattr(player, "run_key_shortcut", lambda e: calls.append(e.key()) or False)
+    seen = []
+    monkeypatch.setattr(player, "run_key_shortcut", lambda e: seen.append(("run_key_shortcut", e.key())) or False)
+    monkeypatch.setattr(player, "keyPressEvent", lambda e: seen.append(("keyPressEvent", e.key())))
     player.start_screenshot()
-    for k in (Qt.Key_Space, Qt.Key_O, Qt.Key_Left):
-        QTest.keyClick(active_overlay(player._screenshot_frame), k, Qt.NoModifier)
-    assert calls == []
+    frame = player._screenshot_frame
+    target = overlay_with_focus(player)
+    rect = frame.rect
+    for k, t in ((Qt.Key_Space, " "), (Qt.Key_O, "o"), (Qt.Key_Left, "")):
+        assert send_key(target, k, t).isAccepted(), k
+    assert seen == []
+    assert frame.is_open and frame.rect == rect and player._screenshot_pending is None
 
 
 def test_panel_button_and_tools_menu_open_the_frame(player):
