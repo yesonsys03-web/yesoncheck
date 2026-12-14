@@ -1447,6 +1447,7 @@ class VideoPlayerBase(PlayerHoverThumbsMixin, PlayerScreenshotMixin, PlayerColor
             self._h264_cache_bar_stop()  # (Mac) 메모리 구간 줄의 타이머 (PlayerH264CacheMixin)
             self._sidebar_ab_detach()  # 사이드바 A·B 단추: 필터를 떼고 신호를 끊음 (닫힌 창이 나중에 지워질 때 파이썬이 불리지 않게)
             self._pencil_flush()  # 밀린 펜슬 획을 이 영상의 주석 파일에 (닫기 전에)
+            self._screenshot_close(immediate=True)  # 스크린샷 틀·찍기 기다림: 열려 있으면 틀 창들을 바로 지움 (PlayerScreenshotMixin)
             if getattr(self, '_app_state_connected', False):
                 QApplication.instance().applicationStateChanged.disconnect(self._on_application_state_changed)
                 self._app_state_connected = False

@@ -108,6 +108,12 @@ class PlayerAnnotationsMixin:
         self._annotation_text(self.annotationModeButton.setToolTip, "annot.mode.tip")
         self.annotationModeButton.toggled.connect(self.toggle_annotation_mode)
 
+        # 스크린샷 복사 틀 열기 — 주석 모드·영상과 상관없이 늘 켜짐 (색 시트 없음)
+        self.annotationScreenshotButton = QPushButton()
+        self._annotation_text(self.annotationScreenshotButton.setText, "annot.screenshot")
+        self._annotation_text(self.annotationScreenshotButton.setToolTip, "annot.screenshot.tip")
+        self.annotationScreenshotButton.clicked.connect(self.start_screenshot)
+
         tool_row = self._annotation_label("annot.tool")
         self.annotationToolCombo = QComboBox()
         for value, key in ANNOTATION_TOOLS:
@@ -228,6 +234,7 @@ class PlayerAnnotationsMixin:
 
         self.annotation_ui_widgets = [
             self.annotationModeButton,
+            self.annotationScreenshotButton,
             tool_row,
             self.annotationToolCombo,
             self.annotationPencilHintLabel,

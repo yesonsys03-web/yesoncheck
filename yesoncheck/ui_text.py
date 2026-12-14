@@ -252,6 +252,9 @@ TEXTS = {
                              "펜슬 도구에서는 클릭이 점을 찍으므로 기존 주석을 고치려면 다른 도구로 바꾼 뒤 클릭합니다.",
                        "en": "Turn it on, then draw a shape or enter text.\nClick an existing annotation to edit it (move or resize).\n"
                              "With the pencil tool a click draws a dot — switch to another tool to click an existing annotation."},
+    "annot.screenshot": {"ko": "스크린샷", "en": "Screenshot"},
+    "annot.screenshot.tip": {"ko": "화면의 영역을 그림으로 클립보드에 복사합니다 — 틀을 맞추고 Enter (S)",
+                             "en": "Copies a screen region to the clipboard as an image — adjust the frame, then press Enter (S)"},
     "annot.tool": {"ko": "도구:", "en": "Tool:"},
     "annot.tool.pencil": {"ko": "펜슬", "en": "Pencil"},
     "annot.tool.text": {"ko": "텍스트", "en": "Text"},
@@ -559,6 +562,7 @@ TEXTS = {
     "menu.compare.y": {"ko": "Y축 (위아래)", "en": "Y axis (top/bottom)"},
     "menu.compare.ab_buttons": {"ko": "사이드바 A·B 단추", "en": "Sidebar A·B buttons"},
     "menu.tools.pencil": {"ko": "펜슬로 주석 (D)", "en": "Annotate with pencil (D)"},
+    "menu.tools.screenshot": {"ko": "스크린샷 복사 (S)", "en": "Copy screenshot (S)"},
     "menu.tools.annotation": {"ko": "주석 패널", "en": "Annotation panel"},
     "menu.tools.ocr": {"ko": "OCR 패널", "en": "OCR panel"},
     "menu.tools.toggle": {"ko": "도구 패널 열고 닫기 (N)", "en": "Open/close tool panel (N)"},
