@@ -541,3 +541,12 @@ def test_main_fails_when_the_warmup_clip_is_missing(monkeypatch, capsys, tmp_pat
 
 def test_pencil_module_is_in_source_imports():
     assert "yesoncheck.pencil_strokes" in cfi.source_imports()
+
+
+def test_screenshot_modules_are_in_source_imports():
+    # 과제마다 자기 모듈 이름을 더함 — screenshot_rules는 첫 importer(Task 2의 screenshot_frame)가 생기면 여기에 넣을 것
+    # (아직 아무도 import하지 않아 source_imports()에 없음)
+    names = ()
+    imports = cfi.source_imports()
+    for name in names:
+        assert f"yesoncheck.{name}" in imports, name
