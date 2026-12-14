@@ -1436,23 +1436,29 @@ class CustomVideoWidget(QGraphicsView):
         self._pencil_extend(self._normalized_point_to_scene(*norm))
 
     def _pencil_extend(self, scene_pos):
-        """중점 2차 곡선으로 한 마디 — quadTo(이전 점, 중점). 마지막 마디 묶음 아이템의 경로만 바꿈."""
+        """마지막 묶음 아이템의 경로만 바꿈: 보이는 경로 = 굳은 곡선(_pencil_chunk_path — 중점 2차 곡선, 마지막 중점까지) + 꼬리(마지막 중점 →
+        지금 점의 lineTo). 꼬리는 굳은 경로에 넣지 않아 쌓이지 않음 — 다음 점이 오면 굳은 곡선이 quadTo(앞 점, 새 중점)만큼 자라고 새 꼬리.
+        펜 끝까지 닿게 (Ruling 13). 점 둘이면 첫 점 → 둘째 점 직선(굳은 곡선은 첫 점뿐)."""
         prev = self._pencil_prev_scene
-        if self._pencil_chunk_segments == 0 and self._pencil_chunk_item is self.annotation_preview_item:
-            path = QPainterPath(prev)  # 첫 마디 — 점 하나의 짧은 선분을 버리고 첫 점에서
-        elif self._pencil_chunk_segments >= PENCIL_PREVIEW_CHUNK:  # 묶음이 다 참 — 앞 묶음이 끝난 자리에서 새 자식 아이템
-            path = QPainterPath(self._pencil_chunk_path.currentPosition())
-            item = QGraphicsPathItem(self.annotation_preview_item)
-            item.setPen(self.annotation_preview_item.pen())
-            item.setBrush(QBrush(Qt.NoBrush))
-            self._pencil_chunk_item = item
-            self._pencil_chunk_segments = 0
+        if len(self._pencil_points) == 2:
+            settled = QPainterPath(prev)  # 점 하나의 짧은 선분을 버리고 첫 점에서
         else:
-            path = self._pencil_chunk_path
-        path.quadTo(prev, QPointF((prev.x() + scene_pos.x()) / 2, (prev.y() + scene_pos.y()) / 2))
-        self._pencil_chunk_path = path
-        self._pencil_chunk_segments += 1
-        self._pencil_chunk_item.setPath(path)
+            if self._pencil_chunk_segments >= PENCIL_PREVIEW_CHUNK:  # 묶음이 다 참 — 꼬리를 떼어 굳힌 뒤 그 끝에서 새 자식 아이템
+                self._pencil_chunk_item.setPath(self._pencil_chunk_path)
+                settled = QPainterPath(self._pencil_chunk_path.currentPosition())
+                item = QGraphicsPathItem(self.annotation_preview_item)
+                item.setPen(self.annotation_preview_item.pen())
+                item.setBrush(QBrush(Qt.NoBrush))
+                self._pencil_chunk_item = item
+                self._pencil_chunk_segments = 0
+            else:
+                settled = self._pencil_chunk_path
+            settled.quadTo(prev, QPointF((prev.x() + scene_pos.x()) / 2, (prev.y() + scene_pos.y()) / 2))
+            self._pencil_chunk_segments += 1
+        self._pencil_chunk_path = settled
+        shown = QPainterPath(settled)
+        shown.lineTo(scene_pos)
+        self._pencil_chunk_item.setPath(shown)
         self._pencil_prev_scene = scene_pos
 
     def _pencil_release(self, view_pos):

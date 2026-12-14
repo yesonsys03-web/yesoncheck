@@ -290,7 +290,7 @@ def test_preview_is_chunked_and_only_last_chunk_changes(widget):
     for point in points[1:]:
         move(widget, point)
     items = chunk_items(widget)
-    assert len(items) == math.ceil((len(points) - 1) / PENCIL_PREVIEW_CHUNK)
+    assert len(items) == math.ceil((len(points) - 2) / PENCIL_PREVIEW_CHUNK)  # 굳은 마디 = 점 수 − 2 (첫 마디는 꼬리)
     before = [item.path() for item in items]
 
     move(widget, points[-1] + QPoint(3, 0))
@@ -323,6 +323,81 @@ def test_chunks_join_without_gap(widget):
         assert item.zValue() in (14, 0) and item.pen() == items[0].pen()
     release(widget, start + QPoint(250, 0))
     assert widget.annotation_preview_item is None
+
+
+def scene_of(widget, view_pos):
+    """위젯이 그 뷰 좌표의 점을 두는 장면 좌표(정규 좌표를 거침)."""
+    return widget._normalized_point_to_scene(*widget._view_pos_to_normalized(QPointF(view_pos)))
+
+
+def test_preview_reaches_pen_tip_after_every_move(widget):
+    """긋는 동안 미리보기의 끝(마지막 묶음 경로의 currentPosition)은 늘 마지막 점 — 중점이 아니라 펜 끝 (Ruling 13)."""
+    pencil_mode(widget)
+    a = center(widget)
+    press(widget, a)
+    for i in range(1, 40):
+        point = a + QPoint(7 * i - 100, (i * 13) % 23 - 11)
+        move(widget, point)
+        tip = chunk_items(widget)[-1].path().currentPosition()
+        expected = scene_of(widget, point)
+        assert tip.x() == pytest.approx(expected.x(), abs=1e-6) and tip.y() == pytest.approx(expected.y(), abs=1e-6), i
+
+
+def test_two_points_preview_is_one_straight_segment(widget):
+    pencil_mode(widget)
+    a, b = center(widget), center(widget) + QPoint(15, 6)
+    press(widget, a)
+    move(widget, b)
+    path = widget.annotation_preview_item.path()
+    assert path.elementCount() == 2
+    first, second = path.elementAt(0), path.elementAt(1)
+    assert first.isMoveTo() and second.isLineTo()
+    pa, pb = scene_of(widget, a), scene_of(widget, b)
+    assert (first.x, first.y) == pytest.approx((pa.x(), pa.y())) and (second.x, second.y) == pytest.approx((pb.x(), pb.y()))
+
+
+def test_preview_tail_does_not_accumulate(widget):
+    """꼬리 선분은 하나뿐: 점 n개(첫 묶음)의 경로 원소 수 = moveTo 1 + 굳은 2차 곡선 (n − 2)개 × 3(Qt는 3차 곡선 원소 3개로 둠) + 꼬리 lineTo 1.
+    앞 점(꼬리 끝이었다가 제어점이 된 점)은 가운데 lineTo로 남지 않음."""
+    pencil_mode(widget)
+    a = center(widget) + QPoint(-80, 0)
+    press(widget, a)
+    tails = []
+    for n in range(2, PENCIL_PREVIEW_CHUNK):  # 점 n개 — 모두 첫 묶음 안
+        point = a + QPoint(6 * (n - 1), (n * 5) % 9)
+        move(widget, point)
+        path = widget.annotation_preview_item.path()
+        assert path.elementCount() == 1 + 3 * (n - 2) + 1, n
+        line_tos = [i for i in range(path.elementCount()) if path.elementAt(i).isLineTo()]
+        assert line_tos == [path.elementCount() - 1], n
+        for old in tails:
+            assert all(
+                not (path.elementAt(i).isLineTo() and (path.elementAt(i).x, path.elementAt(i).y) == pytest.approx((old.x(), old.y())))
+                for i in range(path.elementCount() - 1)
+            )
+        tails.append(scene_of(widget, point))
+
+
+def test_finished_chunks_have_no_tail_and_stay_put(widget):
+    """묶음이 셋 이상: 앞 묶음들은 꼬리 없이(lineTo 없음) 굳은 자리에서 끝나고 움직임 한 번에 바뀌지 않음, 각 묶음은 앞 묶음의 끝에서 시작."""
+    pencil_mode(widget)
+    start = widget.mapFromScene(widget.video_item.sceneBoundingRect().topLeft()) + QPoint(10, 20)
+    press(widget, start)
+    for i in range(1, 3 * PENCIL_PREVIEW_CHUNK + 5):
+        move(widget, start + QPoint(3 * i, i % 6))
+    items = chunk_items(widget)
+    assert len(items) >= 3
+    before = [item.path() for item in items]
+    move(widget, start + QPoint(3 * (3 * PENCIL_PREVIEW_CHUNK + 5), 2))
+    after = chunk_items(widget)
+    assert after[: len(items) - 1] == items[:-1]
+    for item, old in zip(items[:-1], before[:-1]):
+        path = item.path()
+        assert path == old
+        assert not any(path.elementAt(i).isLineTo() for i in range(path.elementCount()))
+    for previous, item in zip(after, after[1:]):
+        end, first = previous.path().currentPosition(), item.path().elementAt(0)
+        assert (first.x, first.y) == pytest.approx((end.x(), end.y()))
 
 
 # ---------------------------------------------------------------- 다른 도구·오류
