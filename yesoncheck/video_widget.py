@@ -398,6 +398,11 @@ class CustomVideoWidget(QGraphicsView):
         self.screenshot_note_label.raise_()
         self._screenshot_note_timer.start(SCREENSHOT_NOTE_MS)
 
+    def hide_screenshot_note(self):
+        """복사됨 글을 바로 숨기고 타이머를 멈춤 — 다음 찍기에 그 글이 들어가지 않게 (복사를 요청할 때)."""
+        self._screenshot_note_timer.stop()
+        self.screenshot_note_label.hide()
+
     def update_screenshot_note_position(self):
         """오른쪽 위 10px — 주석 모드 배지가 보이면 그 아래 6px."""
         label = self.screenshot_note_label

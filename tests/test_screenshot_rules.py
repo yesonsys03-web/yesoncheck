@@ -93,3 +93,8 @@ def test_module_imports_no_qt():
     out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=True,
                          cwd=str(__import__("pathlib").Path(__file__).resolve().parent.parent))
     assert out.stdout.strip() == "False"
+
+
+def test_pixel_size_rounds_half_up_like_qt():
+    """F17 (c) — Qt의 qRound처럼 .5는 올림 (파이썬 round는 짝수로: 2.5 → 2)."""
+    assert sr.pixel_size((0, 0, 2, 6), 1.25) == (3, 8)

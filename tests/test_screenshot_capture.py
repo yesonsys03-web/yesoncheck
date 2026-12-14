@@ -233,7 +233,7 @@ def test_grab_region_unknown_screen_raises():
 
 
 @pytest.mark.parametrize("platform, origin", [("darwin", (900, -50)), ("win32", (100, 50))])
-def test_grab_region_uses_platform_origin(monkeypatch, platform, origin):
+def test_grab_region_uses_platform_origin(qapp, monkeypatch, platform, origin):
     calls = []
 
     class FakeScreen:
@@ -300,7 +300,7 @@ def test_adjusted_rect_is_remembered_and_r_forgets(player):
 
     player.start_screenshot()
     frame = player._screenshot_frame
-    assert frame.rect == rect and not frame.user_adjusted
+    assert frame.rect == rect and frame.user_adjusted      # 기억에서 연 틀 — 조정 없이 다시 써도 기억이 남음 (R만 지움)
     press_key(active_overlay(frame), Qt.Key_R)
     assert frame.rect == default_rect
     copy_and_wait(player)
@@ -365,3 +365,197 @@ def test_close_immediate_stops_pending_capture(player):
     assert not player._screenshot_timer.isActive()
     QTest.qWait(80)
     assert order == []
+
+
+# 최종 리뷰 고침 (F1·F6·F7·F11·F17) --------------------------------------------------------------------------
+
+def test_remembered_rect_survives_reuse_without_adjusting(player):
+    """F1 — 조정 → Enter → S → (조정 없이) Enter → S: 세 번째 틀도 기억한 자리."""
+    order = []
+    player._screenshot_grab = fake_grab(order, player)
+    player.start_screenshot()
+    resize_to(player._screenshot_frame, 120, 90)
+    rect = player._screenshot_frame.rect
+    copy_and_wait(player)
+    player.start_screenshot()
+    assert player._screenshot_frame.rect == rect
+    copy_and_wait(player)
+    player.start_screenshot()
+    assert player._screenshot_frame.rect == rect
+
+
+def test_escape_on_restored_frame_keeps_memory(player):
+    order = []
+    player._screenshot_grab = fake_grab(order, player)
+    player.start_screenshot()
+    resize_to(player._screenshot_frame, 120, 90)
+    rect = player._screenshot_frame.rect
+    copy_and_wait(player)
+    player.start_screenshot()
+    press_key(active_overlay(player._screenshot_frame), Qt.Key_Escape)
+    assert player._screenshot_frame is None
+    player.start_screenshot()
+    assert player._screenshot_frame.rect == rect
+
+
+def test_copied_note_is_hidden_before_the_next_capture(player, monkeypatch):
+    """F6 — 복사 직후(글이 떠 있는 1.5초 안) 다시 S → Enter: 찍을 때 복사됨 글은 숨어 있음 (그림에 들어가지 않게)."""
+    seen = []
+    label = player.videoWidget.screenshot_note_label
+    inner = fake_grab([], player)
+
+    def grab(spec, rect):
+        seen.append(label.isVisible())
+        return inner(spec, rect)
+
+    player._screenshot_grab = grab
+    player.start_screenshot()
+    copy_and_wait(player)
+    assert label.isVisible()
+    player.start_screenshot()
+    copy_and_wait(player)
+    assert seen == [False, False]
+
+
+def test_hide_screenshot_note_stops_its_timer(player):
+    vw = player.videoWidget
+    vw.show_screenshot_note("하나")
+    vw.hide_screenshot_note()
+    assert not vw.screenshot_note_label.isVisible() and not vw._screenshot_note_timer.isActive()
+
+
+@pytest.fixture
+def handler_reports(monkeypatch):
+    """player_screenshot.error_window 대역 — report_from_handler는 적고, 그 밖은 진짜 모듈로."""
+    from yesoncheck import error_window
+    rec = SimpleNamespace(reports=[])
+
+    def report_from_handler(prefix, context):
+        rec.reports.append((prefix, context))
+
+    stub = SimpleNamespace(report_from_handler=report_from_handler, show_unexpected=error_window.show_unexpected,
+                           show_notice=error_window.show_notice)
+    monkeypatch.setattr(player_screenshot, "error_window", stub)
+    return rec
+
+
+def test_copy_slot_error_cleans_up_the_frame(player, handler_reports):
+    """F7 — copyRequested 슬롯에서 예외(hide_overlays) → 틀 창이 안 보이고 참조·기다림 없음, 알림 한 번, S가 다시 열림."""
+    player.start_screenshot()
+    frame = player._screenshot_frame
+    overlays = list(frame.overlays)
+
+    def boom():
+        raise RuntimeError("시험용 실패")
+
+    frame.hide_overlays = boom
+    press_key(active_overlay(frame), Qt.Key_Return)
+    assert player._screenshot_frame is None and player._screenshot_pending is None
+    assert not player._screenshot_timer.isActive()
+    assert all(not o.isVisible() for o in overlays)
+    assert len(handler_reports.reports) == 1 and handler_reports.reports[0][0] == "[스크린샷]"
+    player.start_screenshot()
+    assert player._screenshot_frame is not None and player._screenshot_frame is not frame
+
+
+def test_cancel_slot_error_cleans_up_the_frame(player, handler_reports, monkeypatch):
+    player.start_screenshot()
+    frame = player._screenshot_frame
+    overlays = list(frame.overlays)
+
+    def boom(_frame):
+        raise RuntimeError("시험용 실패")
+
+    monkeypatch.setattr(player, "_screenshot_remember", boom)
+    press_key(active_overlay(frame), Qt.Key_Escape)
+    assert player._screenshot_frame is None and player._screenshot_pending is None
+    assert all(not o.isVisible() for o in overlays)
+    assert len(handler_reports.reports) == 1
+    monkeypatch.undo()
+    player.start_screenshot()
+    assert player._screenshot_frame is not None and player._screenshot_frame is not frame
+
+
+def test_cleanup_clears_references_even_if_closing_the_frame_fails(player, handler_reports, monkeypatch):
+    """F7 — 틀 정리(_screenshot_close)까지 실패해도 참조·기다림은 비고 그 예외도 알림."""
+    player.start_screenshot()
+    frame = player._screenshot_frame
+    overlays = list(frame.overlays)
+
+    def boom(*args):
+        raise RuntimeError("시험용 실패")
+
+    frame.hide_overlays = boom
+    frame.close = boom
+    press_key(active_overlay(frame), Qt.Key_Return)
+    assert player._screenshot_frame is None and player._screenshot_pending is None
+    assert len(handler_reports.reports) == 2
+    for o in overlays:            # 시험이 남긴 창 정리
+        o.hide()
+
+
+def test_start_error_cleans_up_and_reraises(player, monkeypatch):
+    """F7 — 틀을 보이다가 예외면 정리하고 그 예외를 올림 (죽은 틀 참조가 남아 S가 막히지 않게)."""
+
+    class BadFrame(player_screenshot.ScreenshotFrame):
+        def show(self):
+            raise RuntimeError("보이기 실패")
+
+    monkeypatch.setattr(player_screenshot, "ScreenshotFrame", BadFrame)
+    with pytest.raises(RuntimeError, match="보이기 실패"):
+        player.start_screenshot()
+    assert player._screenshot_frame is None and player._screenshot_pending is None
+    monkeypatch.undo()
+    player.start_screenshot()
+    assert player._screenshot_frame is not None
+
+
+def test_fully_transparent_grab_is_an_error(player, dialogs):
+    """F11 — 모든 픽셀의 알파가 0인 그림은 빈 그림: 오류 창 한 번, 클립보드 그대로, 틀 닫힘."""
+    QApplication.clipboard().setImage(QImage(7, 5, QImage.Format_RGB32))
+
+    def grab(spec, rect):
+        pixmap = QPixmap(rect[2], rect[3])
+        pixmap.fill(Qt.transparent)
+        return pixmap
+
+    player._screenshot_grab = grab
+    player.start_screenshot()
+    copy_and_wait(player)
+    assert len(dialogs.criticals) == 1 and "전부 투명" in dialogs.criticals[0]
+    image = QApplication.clipboard().image()
+    assert (image.width(), image.height()) == (7, 5)
+
+
+def test_one_opaque_pixel_is_copied(player, dialogs):
+    def grab(spec, rect):
+        image = QImage(rect[2], rect[3], QImage.Format_ARGB32)
+        image.fill(Qt.transparent)
+        image.setPixelColor(rect[2] - 1, rect[3] - 1, QColor(10, 20, 30, 255))
+        return QPixmap.fromImage(image)
+
+    player._screenshot_grab = grab
+    player.start_screenshot()
+    resize_to(player._screenshot_frame, 37, 23)
+    copy_and_wait(player)
+    assert dialogs.criticals == []
+    image = QApplication.clipboard().image()
+    assert (image.width(), image.height()) == (37, 23)
+
+
+def test_error_after_copy_keeps_clipboard_and_says_copied(player, dialogs):
+    """F17 (a) — 클립보드에 넣은 뒤의 일(복사됨 글)이 실패해도 그림은 클립보드에, 오류 글은 '복사했지만 …'."""
+    order = []
+    player._screenshot_grab = fake_grab(order, player)
+
+    def boom(*args):
+        raise RuntimeError("글 실패")
+
+    player.videoWidget.show_screenshot_note = boom
+    QApplication.clipboard().setImage(QImage(7, 5, QImage.Format_RGB32))
+    player.start_screenshot()
+    resize_to(player._screenshot_frame, 40, 30)
+    copy_and_wait(player)
+    image = QApplication.clipboard().image()
+    assert (image.width(), image.height()) == (40, 30)
+    assert len(dialogs.criticals) == 1 and "스크린샷은 복사했지만 표시·기록하다가 오류가 났습니다" in dialogs.criticals[0]

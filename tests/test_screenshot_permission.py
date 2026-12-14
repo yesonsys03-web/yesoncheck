@@ -100,7 +100,7 @@ def test_second_block_in_same_window_does_not_ask_again(player, mac, access, cal
         open_frame_at(player, outside_rect(player), calls)
         press_enter(player)
         n = len(dialogs.boxes)
-        assert wait_until(lambda: len(dialogs.boxes) > n - 1 and player._screenshot_frame is None)
+        assert wait_until(lambda: len(dialogs.boxes) == n + 1 and player._screenshot_frame is None)
         QTest.qWait(30)
     assert len(dialogs.boxes) == 2 and access.requests == 1
 
@@ -173,3 +173,23 @@ def test_closing_right_after_block_shows_nothing(player, mac, access, calls, dia
     player._screenshot_close(immediate=True)
     QTest.qWait(60)
     assert dialogs.boxes == [] and access.requests == 0
+
+
+@pytest.mark.parametrize("how", ["hidden", "closing_for_update"])
+def test_no_system_request_when_window_went_away_during_notice(player, mac, access, calls, dialogs, monkeypatch, how):
+    """F15 — 안내 창이 떠 있는 동안 창이 닫히는 중이거나 숨으면 시스템 권한 물음을 띄우지 않음, 물었다고 적지도 않음."""
+    real_notice = player_screenshot.error_window.show_notice
+
+    def notice(text, details):
+        real_notice(text, details)
+        if how == "hidden":
+            player.hide()
+        else:
+            player._closing_for_update = True
+
+    monkeypatch.setattr(player_screenshot.error_window, "show_notice", notice)
+    open_frame_at(player, outside_rect(player), calls)
+    press_enter(player)
+    assert wait_until(lambda: len(dialogs.boxes) == 1)
+    QTest.qWait(30)
+    assert access.requests == 0 and player._screenshot_asked is False

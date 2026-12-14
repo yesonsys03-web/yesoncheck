@@ -135,7 +135,7 @@ def restore_rect(memory: Optional[Tuple[str, Rect, Rect]],
 
 
 def pixel_size(rect: Rect, dpr: float) -> Tuple[int, int]:
-    return (round(rect[2] * dpr), round(rect[3] * dpr))
+    return (int(rect[2] * dpr + 0.5), int(rect[3] * dpr + 0.5))   # Qt의 qRound와 같게 (파이썬 round는 .5에서 짝수로)
 
 
 def grab_origin(rect: Rect, screen: Rect, platform: str) -> Tuple[int, int]:

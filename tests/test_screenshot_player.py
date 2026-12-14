@@ -188,3 +188,75 @@ def test_close_for_update_closes_frame(player):
     overlays = list(player._screenshot_frame.overlays)
     player.close_for_update()
     assert all(sip.isdeleted(o) for o in overlays)
+
+
+# 최종 리뷰 고침 (F3·F4·F5·F14) -----------------------------------------------------------------------------
+
+def f5_recorder(player):
+    """메인 창의 F5 QShortcut(사이드바 새로고침)이 돌았는지 — 그 단축키의 activated에 기록을 이음
+    (처리기는 만들 때 바운드 메서드로 이어져 인스턴스 속성을 바꿔도 닿지 않으므로 신호로 셈)."""
+    from PyQt5.QtGui import QKeySequence
+    from PyQt5.QtWidgets import QShortcut
+    fired = []
+    shortcuts = [sc for sc in player.findChildren(QShortcut) if sc.key() == QKeySequence(Qt.Key_F5)]
+    assert len(shortcuts) == 1
+    shortcuts[0].activated.connect(lambda: fired.append("F5"))
+    return fired
+
+
+def test_main_window_shortcut_does_not_fire_from_the_frame(shown):
+    """F3 — 틀 창에 포커스가 있을 때 F5는 메인 창의 새로고침을 부르지 않고 틀은 열린 채."""
+    fired = f5_recorder(shown)
+    QTest.keyClick(shown, Qt.Key_F5)                      # 대조: 틀이 없으면 같은 키가 단축키를 부름
+    assert fired == ["F5"]
+    shown.start_screenshot()
+    frame = shown._screenshot_frame
+    target = overlay_with_focus(shown)
+    QTest.keyClick(target, Qt.Key_F5)
+    QTest.qWait(20)
+    assert fired == ["F5"] and shown._screenshot_frame is frame and frame.is_open
+
+
+def test_focus_to_main_window_cancels_the_frame(shown, capsys):
+    """F4 — 틀이 뜬 채 메인 창이 활성이 되면 틀이 닫힘, 기록 '취소 (focus_left)'."""
+    shown.start_screenshot()
+    overlay_with_focus(shown)
+    capsys.readouterr()
+    shown.activateWindow()
+    assert wait_until(lambda: shown._screenshot_frame is None)
+    assert "[스크린샷] 취소 (focus_left)" in capsys.readouterr().out
+
+
+def test_opening_the_frame_does_not_cancel_itself(shown, capsys):
+    """F4 — 틀을 띄우고 활성화하는 동안(메인 → 틀)과 그 뒤 잠시는 취소가 나지 않음."""
+    shown.start_screenshot()
+    frame = shown._screenshot_frame
+    overlay_with_focus(shown)
+    QTest.qWait(200)
+    assert shown._screenshot_frame is frame and frame.is_open
+    assert "취소" not in capsys.readouterr().out
+
+
+def test_start_while_open_reactivates_the_frame(player):
+    """F5 — 틀이 열린 채 S를 또 누르면 같은 틀을 다시 활성화(새 틀 없음), 찍기를 기다리는 동안은 아무것도."""
+    order = []
+    player._screenshot_grab = fake_grab(order, player)
+    player.start_screenshot()
+    frame = player._screenshot_frame
+    calls = []
+    frame.activate = lambda: calls.append("activate")
+    player.start_screenshot()
+    assert player._screenshot_frame is frame and calls == ["activate"]
+    press_key(active_overlay(frame), Qt.Key_Return)
+    player.start_screenshot()
+    assert calls == ["activate"]
+    assert wait_until(lambda: player._screenshot_frame is None)
+
+
+def test_close_order_screenshot_before_pencil_flush(player):
+    """F14 — 창을 닫을 때 틀을 먼저 치우고 펜슬 저장 (펜슬 저장이 모달을 띄워도 틀에 가리지 않게)."""
+    order = []
+    player._screenshot_close = lambda immediate=False: order.append("screenshot_close")
+    player._pencil_flush = lambda: order.append("pencil_flush")
+    player.close()
+    assert order[:2] == ["screenshot_close", "pencil_flush"]

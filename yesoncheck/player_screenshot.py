@@ -18,8 +18,10 @@ VideoPlayerBase의 부모 클래스로 붙고(PlayerHoverThumbsMixin 바로 뒤)
 import sys
 from typing import List
 
+import numpy as np
+
 from PyQt5.QtCore import QPoint, QRect, QTimer
-from PyQt5.QtGui import QGuiApplication, QPixmap
+from PyQt5.QtGui import QGuiApplication, QImage, QPixmap
 from PyQt5.QtWidgets import QApplication
 
 from yesoncheck import error_window, mac_screen_access, ui_text
@@ -48,6 +50,16 @@ def grab_region(spec: sr.ScreenSpec, rect: sr.Rect) -> QPixmap:
     raise ScreenshotError(f"찍을 화면을 찾지 못했습니다 — 화면 {spec.name} {spec.geometry}")
 
 
+def _fully_transparent(image: QImage) -> bool:
+    """알파 채널이 있고 모든 픽셀의 알파가 0인가 (표본이 아니라 전체 픽셀 — 줄 끝 채움 바이트는 빼고)."""
+    if not image.hasAlphaChannel():
+        return False
+    alpha = image.convertToFormat(QImage.Format_Alpha8)
+    w, h, stride = alpha.width(), alpha.height(), alpha.bytesPerLine()
+    data = np.frombuffer(alpha.constBits().asstring(stride * h), dtype=np.uint8).reshape(h, stride)[:, :w]
+    return not data.any()
+
+
 def _where(spec: sr.ScreenSpec, rect: sr.Rect) -> str:
     return f"화면 {spec.name!r} {spec.geometry} 배율 {spec.dpr}, 영역 {rect}"
 
@@ -71,18 +83,33 @@ class PlayerScreenshotMixin:
         self._screenshot_notice_timer.timeout.connect(self._screenshot_show_permission_notice)
 
     def start_screenshot(self, _checked=False) -> None:
-        """틀을 엶 — 이미 열려 있거나 찍기를 기다리면 아무것도 안 함. 재생은 건드리지 않음."""
-        if self._screenshot_frame is not None or self._screenshot_pending is not None:
+        """틀을 엶 — 이미 열려 있으면 그 틀을 다시 활성화(새 틀 없음), 찍기를 기다리면 아무것도 안 함. 재생은 건드리지 않음.
+
+        기억한 자리에서 열면 그 틀은 '조정한 것'(adjusted=True) — 조정 없이 다시 써도 기억이 남음(R만 지움).
+        틀을 만들거나 보이다가 예외면 정리(죽은 틀 참조가 남아 S가 막히지 않게)한 뒤 그 예외를 그대로 올림 — 부른 쪽이 알림."""
+        if self._screenshot_pending is not None:
             return
-        screens = screen_specs()
-        start = sr.restore_rect(self._screenshot_memory, screens)
-        if start is None:
-            start = sr.default_rect(self._screenshot_video_area(), screens)
-        frame = ScreenshotFrame(screens, start, default=self._screenshot_default, parent=self)
-        frame.copyRequested.connect(self._screenshot_copy_requested)
-        frame.cancelled.connect(self._screenshot_cancelled)
-        self._screenshot_frame = frame
-        frame.show()
+        if self._screenshot_frame is not None:
+            self._screenshot_frame.activate()
+            return
+        try:
+            screens = screen_specs()
+            start = sr.restore_rect(self._screenshot_memory, screens)
+            restored = start is not None
+            if not restored:
+                start = sr.default_rect(self._screenshot_video_area(), screens)
+            frame = ScreenshotFrame(screens, start, default=self._screenshot_default, parent=self, adjusted=restored)
+            frame.copyRequested.connect(self._screenshot_copy_requested)
+            frame.cancelled.connect(self._screenshot_cancelled)
+            self._screenshot_frame = frame
+            frame.show()
+        except Exception:
+            try:
+                self._screenshot_close()
+            finally:
+                self._screenshot_frame = None
+                self._screenshot_pending = None
+            raise
 
     def _screenshot_video_area(self) -> sr.Rect:
         """영상 영역(영상 위젯의 뷰포트)의 전역 사각형."""
@@ -101,29 +128,48 @@ class PlayerScreenshotMixin:
             self._screenshot_memory = None
 
     def _screenshot_cancelled(self, reason: str) -> None:
-        """틀의 cancelled (틀 창의 이벤트 처리기 안에서 불림 — 미루는 close만)."""
-        frame = self._screenshot_frame
-        if frame is not None:
-            self._screenshot_remember(frame)
-        self._screenshot_close()
-        print(f"{LOG_PREFIX} 취소 ({reason})", flush=True)
+        """틀의 cancelled (틀 창의 이벤트 처리기 안에서 불림 — 미루는 close만, 예외는 report_from_handler 뒤 틀 정리)."""
+        try:
+            frame = self._screenshot_frame
+            if frame is not None:
+                self._screenshot_remember(frame)
+            self._screenshot_close()
+            print(f"{LOG_PREFIX} 취소 ({reason})", flush=True)
+        except Exception:
+            error_window.report_from_handler(LOG_PREFIX, f"스크린샷 틀의 취소({reason})를 처리하다가 오류가 났습니다")
+            self._screenshot_cleanup_after_error()
 
     def _screenshot_copy_requested(self, spec: sr.ScreenSpec, rect: sr.Rect) -> None:
-        """틀의 copyRequested — 기억 → 틀 창 숨김 → CAPTURE_DELAY_MS 뒤 찍기 (같은 차례에 찍으면 틀이 찍힘)."""
-        frame = self._screenshot_frame
-        if frame is None:
-            return
-        self._screenshot_remember(frame)
-        if self._screenshot_permission_blocks(rect):
-            self._screenshot_blocked = (spec, rect)
-            self._screenshot_close()      # 틀의 슬롯 안 — 미루는 close (close가 blocked를 지우므로 그 뒤에 다시 적음)
-            self._screenshot_blocked = (spec, rect)
-            print(f"{LOG_PREFIX} 화면 기록 권한이 없어 복사하지 않음 — 영역 ({rect[0]}, {rect[1]}) {rect[2]}×{rect[3]}", flush=True)
-            self._screenshot_notice_timer.start(0)
-            return
-        frame.hide_overlays()
-        self._screenshot_pending = (spec, rect)
-        self._screenshot_timer.start(CAPTURE_DELAY_MS)
+        """틀의 copyRequested — 기억 → 복사됨 글 숨김 → 틀 창 숨김 → CAPTURE_DELAY_MS 뒤 찍기 (같은 차례에 찍으면 틀이 찍힘).
+        틀 창의 이벤트 처리기 안에서 불림 — 예외는 report_from_handler(모달 없음) 뒤 틀 정리."""
+        try:
+            frame = self._screenshot_frame
+            if frame is None:
+                return
+            self._screenshot_remember(frame)
+            self.videoWidget.hide_screenshot_note()      # 앞 복사의 글이 이번 그림에 들어가지 않게
+            if self._screenshot_permission_blocks(rect):
+                self._screenshot_close()      # 틀의 슬롯 안 — 미루는 close (close가 blocked를 지우므로 그 뒤에 적음)
+                self._screenshot_blocked = (spec, rect)
+                print(f"{LOG_PREFIX} 화면 기록 권한이 없어 복사하지 않음 — 영역 ({rect[0]}, {rect[1]}) {rect[2]}×{rect[3]}", flush=True)
+                self._screenshot_notice_timer.start(0)
+                return
+            frame.hide_overlays()
+            self._screenshot_pending = (spec, rect)
+            self._screenshot_timer.start(CAPTURE_DELAY_MS)
+        except Exception:
+            error_window.report_from_handler(LOG_PREFIX, "스크린샷 복사를 시작하다가 오류가 났습니다")
+            self._screenshot_cleanup_after_error()
+
+    def _screenshot_cleanup_after_error(self) -> None:
+        """(슬롯의 except 안에서) 틀 정리 — 그것도 실패하면 한 번 더 알리고, 틀·기다림 참조는 반드시 비움 (S가 다시 열리게)."""
+        try:
+            self._screenshot_close()
+        except Exception:
+            error_window.report_from_handler(LOG_PREFIX, "오류 뒤 스크린샷 틀을 닫다가 또 오류가 났습니다")
+        finally:
+            self._screenshot_frame = None
+            self._screenshot_pending = None
 
     def _screenshot_permission_blocks(self, rect: sr.Rect) -> bool:
         """(임시 규칙) Mac에서 영역이 이 앱 창 밖으로 나가고 화면 기록 권한이 없으면 True. 권한을 모르면(None) 기록 뒤 False."""
@@ -147,6 +193,8 @@ class PlayerScreenshotMixin:
             screen = f"{spec.name!r} ×{spec.dpr:g}"
             error_window.show_notice(ui_text.text("shot.permission.text"),
                                      ui_text.text("shot.permission.details", rect=region, screen=screen))
+            if getattr(self, "_closing_for_update", False) or not self.isVisible():
+                return      # 안내를 보는 동안 창이 닫히는 중이거나 숨음 — 시스템 물음은 띄우지 않음(다음에 다시)
             if not self._screenshot_asked:
                 self._screenshot_asked = True
                 mac_screen_access.request()
@@ -160,35 +208,43 @@ class PlayerScreenshotMixin:
             return
         spec, rect = pending
         try:
-            pixmap = self._screenshot_grab(spec, rect)
-            if pixmap.isNull() or pixmap.width() <= 0 or pixmap.height() <= 0:
-                raise ScreenshotError(f"찍은 그림이 비어 있습니다 — {_where(spec, rect)}")
-            image = pixmap.toImage()
-            if image.isNull():
-                raise ScreenshotError(f"찍은 그림을 이미지로 바꾸지 못했습니다 — {_where(spec, rect)}")
-            image.setDevicePixelRatio(1.0)
-            w, h = image.width(), image.height()
-            QApplication.clipboard().setImage(image)
-            print(f"{LOG_PREFIX} 복사함: {w}×{h}px — 화면 {spec.name!r} 배율 {spec.dpr}, "
-                  f"영역 ({rect[0]}, {rect[1]}) {rect[2]}×{rect[3]}", flush=True)
-            self.videoWidget.show_screenshot_note(ui_text.text("shot.copied", size=sr.size_text((w, h))))
-            if sys.platform == "darwin":
-                access = mac_screen_access.preflight()
-                shown = {True: "있음", False: "없음"}.get(access, "알 수 없음")
-                print(f"{LOG_PREFIX} 화면 기록 권한(Mac): {shown}", flush=True)
-        except Exception:
-            error_window.show_unexpected(LOG_PREFIX, f"스크린샷을 찍지 못했습니다 — {_where(spec, rect)}")
+            try:
+                pixmap = self._screenshot_grab(spec, rect)
+                if pixmap.isNull() or pixmap.width() <= 0 or pixmap.height() <= 0:
+                    raise ScreenshotError(f"찍은 그림이 비어 있습니다 — {_where(spec, rect)}")
+                image = pixmap.toImage()
+                if image.isNull():
+                    raise ScreenshotError(f"찍은 그림을 이미지로 바꾸지 못했습니다 — {_where(spec, rect)}")
+                if _fully_transparent(image):
+                    raise ScreenshotError(f"찍은 그림이 비어 있습니다(전부 투명) — {_where(spec, rect)}")
+                image.setDevicePixelRatio(1.0)
+                w, h = image.width(), image.height()
+                QApplication.clipboard().setImage(image)
+            except Exception:
+                error_window.show_unexpected(LOG_PREFIX, f"스크린샷을 찍지 못했습니다 — {_where(spec, rect)}")
+                return
+            try:      # 클립보드에 넣은 뒤의 일 — 실패해도 그림은 클립보드에 있음
+                print(f"{LOG_PREFIX} 복사함: {w}×{h}px — 화면 {spec.name!r} 배율 {spec.dpr}, "
+                      f"영역 ({rect[0]}, {rect[1]}) {rect[2]}×{rect[3]}", flush=True)
+                self.videoWidget.show_screenshot_note(ui_text.text("shot.copied", size=sr.size_text((w, h))))
+                if sys.platform == "darwin":
+                    access = mac_screen_access.preflight()
+                    shown = {True: "있음", False: "없음"}.get(access, "알 수 없음")
+                    print(f"{LOG_PREFIX} 화면 기록 권한(Mac): {shown}", flush=True)
+            except Exception:
+                error_window.show_unexpected(LOG_PREFIX, "스크린샷은 복사했지만 표시·기록하다가 오류가 났습니다")
         finally:
             self._screenshot_pending = None
             self._screenshot_close()
 
     def _screenshot_close(self, immediate: bool = False) -> None:
-        """찍기 타이머 멈춤·기다림 지움·틀 닫기 (immediate는 창을 닫는 길에서만 — 틀의 슬롯·처리기 안에서는 False)."""
-        self._screenshot_timer.stop()
-        self._screenshot_pending = None
-        self._screenshot_notice_timer.stop()
-        self._screenshot_blocked = None
+        """찍기 타이머 멈춤·기다림 지움·틀 닫기 (immediate는 창을 닫는 길에서만 — 틀의 슬롯·처리기 안에서는 False).
+        참조를 먼저 비움 — 틀의 close가 실패해도 죽은 틀이 남지 않게."""
         frame = self._screenshot_frame
         self._screenshot_frame = None
+        self._screenshot_pending = None
+        self._screenshot_blocked = None
+        self._screenshot_timer.stop()
+        self._screenshot_notice_timer.stop()
         if frame is not None:
             frame.close(immediate)
