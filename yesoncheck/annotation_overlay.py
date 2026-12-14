@@ -158,7 +158,7 @@ class AnnotationOverlay(QGraphicsRectItem):
         self.setFlag(QGraphicsItem.ItemClipsChildrenToShape, True)
         self.setVisible(False)
         self._drawn = []  # [(AnnotationSpec, 자식 아이템)] — 쌓임 차례(주석 차례)
-        self._pencils = {}  # {주석 id: _PencilDrawn} — 펜슬 전용 길
+        self._pencils = {}  # {주석 id: _PencilNote} — 펜슬 전용 길
 
     def set_annotations(self, annotations, width, height):
         """annotations(주석 dict 목록 — 플레이어의 annotation_store.get_frame)을 width×height 프레임에 그림. 그리지 않는 주석(drawable 아님)은 건너뜀;

@@ -715,12 +715,13 @@ PAGES = (
              ("fig", "annotation", "Annotation mode on, with an ellipse, text, an arrow and pencil strokes drawn", (
                  "{{annot.mode}} — turns red when it is on. While it is on, you draw on the video.",
                  "**Tool · Color** — Pencil / Text / Rectangle / Ellipse / Line / Arrow; Red · Yellow · Green · Sky blue · White. At first the "
-                 "{{annot.tool.pencil}} tool is selected.",
+                 "{{annot.tool.pencil}} tool is selected (the picture shows the tool switched to the arrow after writing with the pencil).",
                  "**Text size · Line width · Frames (from ~ to)** — the frames are the range in which the annotation is visible.",
                  "**Annotation list** — select an annotation to go to its start frame; you can then change its display frames, "
                  "size and line width.",
                  "**Annotations on the video** — click one in annotation mode and yellow dots appear (the arrow in the picture); "
-                 "drag to move or resize it.",
+                 "drag to move or resize it. With the {{annot.tool.pencil}} tool a click draws a dot and does not select an existing annotation — "
+                 "switch to another tool, then click.",
                  "**{{badge.annotation}} badge** — indicates that the mode is on. The cursor also becomes a crosshair.",
              )),
              ("h", "Drawing", "draw"),
@@ -748,7 +749,8 @@ PAGES = (
                  "A new annotation starts when you write on another frame, change the color, line width or frames, reach 200 strokes in one "
                  "annotation, turn annotation mode off or change the video, change the tool, or select another annotation in the list.",
                  "**{Ctrl+Z}** (⌘+Z on Mac) undoes the last stroke of the annotation you are writing — it works only while annotation mode "
-                 "is on and the tool is the {{annot.tool.pencil}} tool, and holding it undoes stroke after stroke.",
+                 "is on and the tool is the {{annot.tool.pencil}} tool, and only on a frame where that annotation is visible (on other frames it does "
+                 "nothing); holding it undoes stroke after stroke.",
                  "Display frames: if the Frames (from ~ to) fields of the panel contain the current frame, the annotation is visible in that "
                  "range; otherwise only on the frame you wrote on. The values in the fields are not changed.",
                  "A pencil annotation cannot be dragged to move or resize like a shape. You can select it in the list and delete it with "
@@ -760,7 +762,9 @@ PAGES = (
              ("note", "The line width is constant — pen pressure is not used yet. During a wipe, the pencil is visible over the B side as well. "
                       "The screen is drawn by Qt and the exported video by another method, so the edges can look slightly different."),
              ("warn", "Versions older than this one draw pencil annotations neither on screen nor in exports — in their list they appear only "
-                      "as the word `pencil`, and the data stays in the file. Update every PC that uses the same shared folder."),
+                      "as the word `pencil`, and the data stays in the file. If an older window selects a pencil annotation in the list and changes its "
+                      "line width or display frames, strokes added to it in another window after that window read the file can be lost. "
+                      "Update every PC that uses the same shared folder."),
              ("h", "Editing · deleting · exporting", "edit"),
              ("fig", "annotation_export", "The bottom of the annotation panel", (
                  "{{annot.delete}} — deletes the one annotation selected in the list. {{annot.clear_frame}} — deletes all the "
@@ -771,7 +775,8 @@ PAGES = (
              ("list", (
                  "If the window is short, scroll down inside the panel to reach the delete and export buttons.",
                  "Closing the panel keeps annotation mode on — the badge at the top right of the video tells you so.",
-                 "With annotation mode on, **click** an annotation you have drawn and yellow dots appear. Drag to move or resize it.",
+                 "With annotation mode on, **click** an annotation you have drawn and yellow dots appear. Drag to move or resize it "
+                 "(with the {{annot.tool.pencil}} tool a click draws a dot — switch to another tool first).",
                  "Click {{annot.export}}, set the file name, then choose the quality — 균형 (권장) (balanced, recommended) · "
                  "고속 (fast) · 고품질 (high quality) — and **오디오 포함** (Include audio).",
              )),

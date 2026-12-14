@@ -68,6 +68,7 @@ def test_single_point_with_thin_pen_is_still_visible():
 def test_burn_ignores_third_value():
     a = burn([pencil(["0,32768 65535,32768"])])
     b = burn([pencil(["0,32768,999 65535,32768,5"])])
+    assert a.any()  # 아무것도 그리지 않아도 통과하지 않게
     assert np.array_equal(a, b)
 
 
