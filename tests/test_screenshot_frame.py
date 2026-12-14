@@ -9,7 +9,7 @@ from types import SimpleNamespace
 import pytest
 from PyQt5 import sip
 from PyQt5.QtCore import QEvent, QPoint, Qt
-from PyQt5.QtGui import QColor, QKeyEvent, QMouseEvent
+from PyQt5.QtGui import QCloseEvent, QColor, QKeyEvent, QMouseEvent
 from PyQt5.QtTest import QTest
 from PyQt5.QtWidgets import QApplication, QWidget
 
@@ -356,3 +356,58 @@ def test_handler_exception_is_reported_not_raised(frame_for, monkeypatch):
     drag(f.overlays[0], (150, 150), (250, 170))
     assert len(reports) == 1
     assert reports[0][0] == "[스크린샷]" and "틀의" in reports[0][1]
+
+
+def test_window_close_request_is_ignored_and_cancels_once(frame_for):
+    """창 관리자의 닫기(Alt+F4 등)는 무시하고 cancelled("window_closed") 한 번 — 부른 쪽이 틀을 제대로 닫게."""
+    f = frame_for([A, B], (A, (100, 100, 200, 100)))
+    f.show()
+    assert f.overlays[1].close() is False
+    assert f.overlays[1].isVisible() and frame_for.cancelled == ["window_closed"]
+    event = QCloseEvent()
+    QApplication.sendEvent(f.overlays[0], event)
+    assert not event.isAccepted() and f.overlays[0].isVisible()
+    assert frame_for.cancelled == ["window_closed"] and frame_for.copied == []
+
+
+def test_own_close_and_hide_emit_nothing(frame_for):
+    f = frame_for([A], (A, (100, 100, 200, 100)))
+    f.show()
+    f.hide_overlays()
+    f.close()
+    QApplication.sendPostedEvents(None, QEvent.DeferredDelete)
+    assert frame_for.cancelled == [] and frame_for.copied == []
+
+
+@pytest.mark.parametrize("k,text,mods", [
+    (Qt.Key_S, "s", Qt.ControlModifier), (Qt.Key_S, "s", Qt.MetaModifier), (Qt.Key_Return, "\r", Qt.AltModifier),
+    (Qt.Key_R, "r", Qt.ControlModifier), (Qt.Key_Escape, "\x1b", Qt.ControlModifier)])
+def test_keys_with_ctrl_alt_meta_do_nothing(frame_for, k, text, mods):
+    f = frame_for([A], (A, (100, 100, 200, 100)))
+    f.show()
+    drag(f.overlays[0], (150, 150), (250, 170))
+    event = QKeyEvent(QEvent.KeyPress, k, mods, text)
+    QApplication.sendEvent(f.overlays[0], event)
+    assert event.isAccepted()
+    assert frame_for.copied == [] and frame_for.cancelled == [] and f.rect == (200, 120, 200, 100)
+
+
+@pytest.mark.parametrize("k,text,mods", [(Qt.Key_S, "S", Qt.ShiftModifier), (Qt.Key_Enter, "\r", Qt.KeypadModifier)])
+def test_shift_and_keypad_keys_still_copy(frame_for, k, text, mods):
+    f = frame_for([A], (A, (100, 100, 200, 100)))
+    f.show()
+    QApplication.sendEvent(f.overlays[0], QKeyEvent(QEvent.KeyPress, k, mods, text))
+    assert frame_for.copied == [(A, (100, 100, 200, 100))]
+
+
+@pytest.mark.parametrize("immediate", [False, True])
+def test_close_deletes_the_frame_itself_and_stays_idempotent(frame_for, immediate):
+    f = frame_for([A], (A, (100, 100, 200, 100)))
+    f.show()
+    f.close(immediate=immediate)
+    QApplication.sendPostedEvents(None, QEvent.DeferredDelete)
+    QApplication.processEvents()
+    assert sip.isdeleted(f)
+    f.close()
+    f.close(immediate=True)
+    assert not f.is_open

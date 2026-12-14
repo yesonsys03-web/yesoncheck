@@ -97,6 +97,14 @@ class _FrameOverlay(QWidget):
         except BaseException:
             error_window.report_from_handler(LOG_PREFIX, "틀의 키 누름을 처리하다가 오류가 났습니다")
 
+    def closeEvent(self, event):
+        """창 관리자의 닫기(Alt+F4 등)는 무시 — 틀이 취소를 알려 부른 쪽이 틀을 제대로 닫게."""
+        try:
+            event.ignore()
+            self._frame._window_closed()
+        except BaseException:
+            error_window.report_from_handler(LOG_PREFIX, "틀의 창 닫기를 처리하다가 오류가 났습니다")
+
     def paintEvent(self, event):
         try:
             painter = QPainter(self)
@@ -109,7 +117,10 @@ class _FrameOverlay(QWidget):
 
 
 class ScreenshotFrame(QObject):
-    """찍을 사각형을 고르는 틀 — 화면마다 창 하나. 고르면 copyRequested(spec, rect), 그만두면 cancelled(사유)."""
+    """찍을 사각형을 고르는 틀 — 화면마다 창 하나. 고르면 copyRequested(spec, rect), 그만두면 cancelled(사유).
+
+    사유: "esc"(Esc 키)·"right_click"(오른쪽 누름)·"screens_changed"(화면이 생기거나 빠짐)·"app_inactive"(앱이 비활성)·
+    "window_closed"(창 관리자가 틀의 창을 닫으려 함 — 닫기는 무시하고 알림)."""
 
     copyRequested = pyqtSignal(object, object)
     cancelled = pyqtSignal(str)
@@ -178,7 +189,15 @@ class ScreenshotFrame(QObject):
                 overlay.hide()
 
     def close(self, immediate: bool = False) -> None:
-        """신호 끊기 → 창 숨김 → 지움(immediate면 바로, 아니면 deleteLater). 여러 번 불러도 됨."""
+        """신호 끊기 → 창 숨김 → 지움(immediate면 바로, 아니면 deleteLater), 틀 객체 자신도 deleteLater. 여러 번 불러도 됨
+        (C++ 객체가 이미 지워진 뒤에도 — is_open 같은 파이썬 쪽 속성은 그대로 읽힘).
+
+        immediate=True는 틀 자신의 신호 슬롯·이벤트 처리기 안에서 부르지 말 것 — 처리기가 아직 스택에 있는 창을 sip.delete함.
+        창을 닫는 길(이벤트 루프가 다시 돌지 않을 수 있음)에서만 쓰고, 그 슬롯·처리기에서는 immediate=False가 안전."""
+        self._open = False
+        if sip.isdeleted(self):
+            self._overlays = []
+            return
         self._disconnect()
         overlays, self._overlays = self._overlays, []
         for overlay in overlays:
@@ -190,7 +209,7 @@ class ScreenshotFrame(QObject):
             else:
                 overlay.deleteLater()
         self._drag = None
-        self._open = False
+        self.deleteLater()
 
     def _disconnect(self) -> None:
         if not self._connected:
@@ -210,6 +229,10 @@ class ScreenshotFrame(QObject):
     def _on_application_state(self, state) -> None:
         if state != Qt.ApplicationActive:
             self._cancel("app_inactive")
+
+    def _window_closed(self) -> None:
+        if self._open:
+            self._cancel("window_closed")
 
     def _cancel(self, reason: str) -> None:
         if self._finished:
@@ -289,6 +312,8 @@ class ScreenshotFrame(QObject):
     def _key(self, event) -> None:
         if self._finished or event.isAutoRepeat():
             return
+        if event.modifiers() & (Qt.ControlModifier | Qt.AltModifier | Qt.MetaModifier):
+            return      # Ctrl·Alt·Meta와 함께면 아무것도 안 함 (메인 창의 단축키 규칙과 같음) — Shift·키패드는 됨
         k, text = event.key(), event.text()
         if k in COPY_KEYS or text in COPY_TEXTS:
             self._copy()
