@@ -13,6 +13,7 @@ import numpy as np
 from PyQt5.QtCore import Qt
 from PyQt5.QtGui import QColor, QFont, QFontMetrics, QImage, QPainter
 
+from yesoncheck import pencil_strokes
 from yesoncheck.frame_annotations import MAX_FONT_SIZE, MIN_FONT_SIZE
 
 TEXT_PATCH_INSET = 4  # 글자 패치의 안쪽 여백(px) — 글자 원점(기준선 왼쪽)은 패치 왼쪽 위 + (4, 4 + 글꼴 ascent), 패치 왼쪽 위는 주석 (x1, y1)
@@ -169,6 +170,17 @@ def render_text_patch(text, color_hex, font_size=22):
     return rgb, alpha
 
 
+PENCIL_SHIFT = 4  # cv2 소수 좌표 비트 (1/16 픽셀)
+
+
+def pencil_cv2_points(stroke, width, height):
+    """펜슬 획 글자 → cv2 고정소수점(PENCIL_SHIFT) 좌표 int32 (N, 2). 연속 좌표에서 0.5를 빼 cv2의 픽셀 가운데 좌표로 옮김.
+    깨진 획은 ValueError 그대로."""
+    points = pencil_strokes.grid_to_pixels(pencil_strokes.parse_stroke(stroke), width, height)
+    scale = 1 << PENCIL_SHIFT
+    return np.array([[round((x - 0.5) * scale), round((y - 0.5) * scale)] for x, y in points], dtype=np.int32)
+
+
 def burn_annotations_on_frame(frame, annotations):
     """Draw annotations permanently onto an RGB frame copy.
 
@@ -203,5 +215,14 @@ def burn_annotations_on_frame(frame, annotations):
             cv2.arrowedLine(
                 output, (x1, y1), (x2, y2), spec.rgb, spec.stroke_width, tipLength=arrow_tip_length(spec.stroke_width)
             )
+        elif spec.kind == pencil_strokes.PENCIL_TYPE:
+            # 점 하나는 채운 원(반지름 = 굽는 선 폭 기준), 둘 이상은 안티앨리어싱 꺾은선. 깨진 획의 ValueError는 올림
+            for stroke in annotation.get("strokes") or []:
+                pts = pencil_cv2_points(stroke, width, height)
+                if len(pts) >= 2:
+                    cv2.polylines(output, [pts], False, spec.rgb, spec.stroke_width, cv2.LINE_AA, PENCIL_SHIFT)
+                else:
+                    radius = round(max(burned_stroke_extent(spec.stroke_width) - 1, 1) / 2 * (1 << PENCIL_SHIFT))
+                    cv2.circle(output, (int(pts[0][0]), int(pts[0][1])), radius, spec.rgb, -1, cv2.LINE_AA, PENCIL_SHIFT)
 
     return output
