@@ -316,6 +316,8 @@ TEXTS = {
     "annot.list.pencil": {"ko": "[{range} 펜슬 {stroke}px · {count}획]", "en": "[{range} Pencil {stroke}px · {count} strokes]"},
     "annot.pencil.hint": {"ko": "펜슬: 영상 위에 긋습니다 · 마지막 획 되돌리기 Ctrl+Z (Mac ⌘Z)",
                           "en": "Pencil: draw on the video · undo the last stroke with Ctrl+Z (⌘Z on Mac)"},
+    # 스크린샷 틀 (screenshot_frame) — 틀 아래 안내 줄의 뒤쪽 (앞쪽은 찍을 픽셀 크기)
+    "shot.hint": {"ko": "Enter 복사 · Esc 취소 · R 영상 영역으로", "en": "Enter copy · Esc cancel · R video area"},
     "annot.list.text": {"ko": "[{range} 텍스트 {size}px] {preview}", "en": "[{range} text {size}px] {preview}"},
     # OCR 쪽 (도구 패널) — 방식 이름 Titmouse·King·Bento는 두 언어에서 같음(글자 표에 없음)
     "ocr.roi.select": {"ko": "OCR ROI 지정", "en": "Set OCR ROI"},

@@ -544,9 +544,8 @@ def test_pencil_module_is_in_source_imports():
 
 
 def test_screenshot_modules_are_in_source_imports():
-    # 과제마다 자기 모듈 이름을 더함 — screenshot_rules는 첫 importer(Task 2의 screenshot_frame)가 생기면 여기에 넣을 것
-    # (아직 아무도 import하지 않아 source_imports()에 없음)
-    names = ()
+    # 과제마다 자기 모듈 이름을 더함 — screenshot_frame은 그것을 import하는 모듈(Task 4)이 생기면 여기에 넣을 것
+    names = ("screenshot_rules",)
     imports = cfi.source_imports()
     for name in names:
         assert f"yesoncheck.{name}" in imports, name
