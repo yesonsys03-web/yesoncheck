@@ -124,6 +124,11 @@ TEXTS = {
     "count.items": {"ko": "{count}개", "en": "{count} items"},
     "count.sequence": {"ko": "시퀀스 {count}개", "en": "{count} sequence"},
     "count.sequences": {"ko": "시퀀스 {count}개", "en": "{count} sequences"},
+    # 고른 것이 있을 때의 앞머리 — 전체 개수 뒤에 고른 개수 (2026-12-14; 고른 것이 없으면 위의 글 그대로)
+    "count.item.selected": {"ko": "{count}개 중 {selected}개 선택", "en": "{selected} of {count} item selected"},
+    "count.items.selected": {"ko": "{count}개 중 {selected}개 선택", "en": "{selected} of {count} items selected"},
+    "count.sequence.selected": {"ko": "시퀀스 {count}개 중 {selected}개 선택", "en": "{selected} of {count} sequence selected"},
+    "count.sequences.selected": {"ko": "시퀀스 {count}개 중 {selected}개 선택", "en": "{selected} of {count} sequences selected"},
     "count.base": {"ko": "기본", "en": "Base"},  # 종류가 없는 파일의 묶음
     "count.no_version": {"ko": "없음", "en": "none"},  # 버전이 있는 파일과 같은 종류에 섞인, 버전 없는 파일
     # 정렬 단추 (탭 줄의 All 탭 옆 — sidebar_sort)

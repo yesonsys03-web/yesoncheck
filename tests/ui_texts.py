@@ -25,6 +25,7 @@ from tests.conftest import write_test_video
 from tests.test_sidebar_seq_tab import shot
 from tests.test_thumbnails import drop_folder
 from yesoncheck import build_info, frame_cache_budget, player_update
+from yesoncheck.sidebar_all import _select_rows
 
 AREAS = ("menubar", "transport", "sidebar", "sidebar_menus", "annotation", "ocr", "viewer", "overlay", "banner", "title")
 RECT = {"type": "rect", "norm_x1": 0.25, "norm_y1": 0.25, "norm_x2": 0.75, "norm_y2": 0.75, "color": "#ff3333", "stroke_width": 3}
@@ -150,6 +151,9 @@ def _context_menu_texts(player):
     captured = []
     real_exec = QMenu.exec_
     QMenu.exec_ = lambda menu, *args: captured.extend(_menu_texts(menu))
+    lists = (player.sidebar, player.seq_sidebar, player.all_sidebar)
+    # 우클릭은 고른 것 밖의 줄에서 열면 그 줄만 고름 — 개수 줄이 고른 개수를 보이므로(2026-12-14) 모은 뒤 고른 것을 되돌림
+    selected = [{widget.row(item) for item in widget.selectedItems()} for widget in lists]
     try:
         for widget, show in ((player.sidebar, player.show_sidebar_context_menu), (player.seq_sidebar, player.show_seq_context_menu),
                              (player.all_sidebar, player.show_all_context_menu)):
@@ -159,6 +163,8 @@ def _context_menu_texts(player):
         player.show_all_context_menu(QPoint(5, player.all_sidebar.viewport().height() - 5))  # 항목 밖 — 맨 위 항목만
     finally:
         QMenu.exec_ = real_exec
+        for widget, rows in zip(lists, selected):
+            _select_rows(widget, lambda item, widget=widget, rows=rows: widget.row(item) in rows)
         player.sidebar_tabs.setCurrentWidget(player.sidebar)
         QApplication.processEvents()
     captured.extend(_menu_texts(player.bookmarkMenuButton.menu()))
