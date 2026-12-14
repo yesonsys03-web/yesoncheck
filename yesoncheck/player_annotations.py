@@ -690,8 +690,9 @@ class PlayerAnnotationsMixin:
         return output
 
     def auto_save_annotations(self):
-        self._pencil_commit_timer.stop()  # 밀린 펜슬 획도 이 저장에 함께 — 두 번 저장하지 않게
-        self._pencil_pending = False  # 저장이 실패해도 다시 시도하지 않음 (도형과 같은 규칙)
+        self._pencil_commit_timer.stop()  # 밀린 펜슬 획도 이 저장에 함께 — 두 번 저장하지 않게 (쉴 때의 다시 시도는 없음)
+        # 밀린 펜슬 표지(_pencil_pending)는 저장이 성공했을 때만 내림(아래 return True 앞) — 실패하면 남아 마지막 기회(_pencil_flush: 영상 바꿈·
+        # 창 닫기 등)에서 한 번 더 시도함 (NAS가 잠깐 끊겨 쉴 때의 저장이 실패해도 마지막에 쓴 획을 잃지 않게)
         if not self.filename_a:
             return False
         if self._annotation_unreadable_video == self.filename_a:
@@ -704,6 +705,14 @@ class PlayerAnnotationsMixin:
             folder = annotation_storage_dir(self.filename_a)
             self._show_annotation_line(self.annotationStorageLabel,
                                        lambda: ui_text.text("annot.storage.not_writable", folder=folder))
+            if self._pencil_pending:
+                # 밀린 펜슬 획을 저장하지 못함: 패널을 닫은 채(D 키) 쓰면 위 라벨이 보이지 않으므로 창으로 — (영상, 까닭)마다 한 번.
+                # 펜슬 획이 밀려 있지 않은 저장(도형·글자 — 패널을 열어야 그림)은 예전처럼 라벨만
+                self._show_annotation_problem_once(
+                    "주석 저장 실패", f"펜슬: 저장할 수 없는 자리 {folder}",
+                    f"이 영상의 주석 폴더에 쓸 수 없어 펜슬 주석을 저장하지 못했습니다:\n{folder}\n\n"
+                    "이 영상의 펜슬 주석은 저장되지 않습니다 — 이 창을 닫거나 다른 영상을 열면 사라집니다.",
+                )
             return False
         ids_before = self._annotation_ids()
         try:
@@ -736,6 +745,7 @@ class PlayerAnnotationsMixin:
                 f"주석을 저장하지 못했습니다 (원래 파일은 그대로입니다):\n{annotation_file_path(self.filename_a)}\n\n{detail}",
             )
             return False
+        self._pencil_pending = False
         self._update_annotation_storage_label(path)
         self._report_annotation_share_problem()
         if self._annotation_ids() != ids_before:
@@ -989,6 +999,9 @@ class PlayerAnnotationsMixin:
         """파일이 지금이어야 하는 일(모드 끔·다른 영상·A 놓기·job 바꿈·창 닫기·내보내기) 앞에서 밀린 저장을 곧바로."""
         if self._pencil_pending:  # 타이머가 아니라 표지로 — 긋다 버린 획이 있어도 앞 획은 저장되게
             self._pencil_commit_now()
+        # 마지막 기회: 저장이 실패했어도 표지를 내림(실패는 저장 쪽이 이미 알림) — 뒤이은 on_video_annotations_reset의
+        # '닿으면 안 되는 길' 검사가 실패한 저장 때문에 울리지 않게
+        self._pencil_pending = False
 
     def _pencil_end_note(self):
         """지금 묶음을 끝냄 — 다음 획은 새 주석."""

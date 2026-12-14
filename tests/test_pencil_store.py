@@ -236,3 +236,81 @@ def test_append_bounds_match_full_recompute_after_many_appends(store):
         ps.apply_bounds(expected)
         for key in ("norm_x1", "norm_y1", "norm_x2", "norm_y2"):
             assert item[key] == expected[key]
+
+
+# ---------------------------------------------------------------- 낡은 사본의 굵기·범위 고침이 다른 창의 획을 되돌리지 않음 (최종 리뷰 F5)
+
+
+def _stroke(i):
+    return f"{100 + i * 10},{200 + i} {300 + i * 10},{400 + i}"
+
+
+def _strokes_of(store, note_id="p1"):
+    return store.find_item_by_id(note_id)[1]["strokes"]
+
+
+def test_stale_style_change_keeps_strokes_written_since(tmp_path):
+    """A가 10획 저장 → B가 읽음 → A가 30획 더해 저장(40) → B가 그 메모의 굵기를 바꿔 저장: 파일은 40획 + 새 굵기, A의 다음 저장 뒤 A도 40획."""
+    a = new_store(tmp_path)
+    a.add(0, ps.new_pencil_item(_stroke(0), "#ff3333", 3, "p1"))
+    for i in range(1, 10):
+        a.append_pencil_stroke("p1", _stroke(i))
+    a.save()
+    b = new_store(tmp_path)
+    assert b.load()
+    for i in range(10, 40):
+        a.append_pencil_stroke("p1", _stroke(i))
+    a.save()
+    assert len(load_fresh(a)["p1"]["strokes"]) == 40
+    assert b.update_by_id("p1", {"stroke_width": 9, "end_frame": 4})
+    b.save()
+    on_disk = load_fresh(a)["p1"]
+    assert len(on_disk["strokes"]) == 40 and on_disk["stroke_width"] == 9 and on_disk["end_frame"] == 4
+    expected_bounds = {"strokes": list(on_disk["strokes"])}
+    ps.apply_bounds(expected_bounds)
+    assert all(on_disk[k] == expected_bounds[k] for k in ("norm_x1", "norm_y1", "norm_x2", "norm_y2"))
+    assert len(_strokes_of(b)) == 40  # B의 메모리도 합친 결과
+    a.save()
+    assert len(_strokes_of(a)) == 40 and a.find_item_by_id("p1")[1]["stroke_width"] == 9
+
+
+def test_writer_that_changed_strokes_keeps_its_whole_item(tmp_path):
+    """반대 방향: B의 굵기 변경이 먼저 저장되고, A는 그동안 획을 더함 → A의 저장은 A의 항목 통째 (지금 규칙)."""
+    a = new_store(tmp_path)
+    a.add(0, ps.new_pencil_item(_stroke(0), "#ff3333", 3, "p1"))
+    a.save()
+    b = new_store(tmp_path)
+    assert b.load()
+    b.update_by_id("p1", {"stroke_width": 9})
+    b.save()
+    a.append_pencil_stroke("p1", _stroke(1))
+    a.save()
+    on_disk = load_fresh(a)["p1"]
+    assert len(on_disk["strokes"]) == 2 and on_disk["stroke_width"] == 3
+
+
+def test_stale_style_change_of_a_deleted_note_stays_deleted(tmp_path):
+    a = new_store(tmp_path)
+    a.add(0, ps.new_pencil_item(_stroke(0), "#ff3333", 3, "p1"))
+    a.save()
+    b = new_store(tmp_path)
+    assert b.load()
+    assert a.remove_by_id("p1")
+    a.save()
+    b.update_by_id("p1", {"stroke_width": 9})
+    b.save()
+    assert "p1" not in load_fresh(a)
+
+
+def test_merge_keeps_disk_strokes_without_touching_inputs():
+    base_item = {"type": "pencil", "id": "p1", "stroke_width": 3, "strokes": ["1,1"], "norm_x1": 0.0, "norm_y1": 0.0,
+                 "norm_x2": 0.1, "norm_y2": 0.1}
+    disk_item = dict(base_item, strokes=["1,1", "9,9"], norm_x2=0.5)
+    local_item = dict(base_item, stroke_width=9)
+    disk, base, local = {"p1": (0, disk_item)}, {"p1": (0, dict(base_item))}, {"p1": (0, local_item)}
+    snapshot = repr((disk, base, local))
+    result, _deleted = fa.merge_annotations(disk, set(), base, local)
+    assert repr((disk, base, local)) == snapshot
+    frame, merged = result["p1"]
+    assert frame == 0 and merged["strokes"] == ["1,1", "9,9"] and merged["norm_x2"] == 0.5 and merged["stroke_width"] == 9
+    assert merged is not local_item and merged is not disk_item

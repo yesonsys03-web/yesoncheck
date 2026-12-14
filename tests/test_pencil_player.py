@@ -245,12 +245,28 @@ def test_commit_timer_is_single_shot_with_the_delay(player):
 
 
 def test_storage_not_writable_keeps_stroke_in_memory(player, counters, monkeypatch, dialogs):
+    """쓸 수 없는 자리: 획은 메모리에, 쉴 때 다시 시도하지 않음. 밀린 펜슬 획이 저장되지 못했으니 (영상, 까닭)마다 한 번 창으로 알림 —
+    패널을 닫은 채(D 키) 쓰면 저장 위치 라벨이 보이지 않으므로 (최종 리뷰 F9 — 전에는 창 없이 라벨만)."""
     monkeypatch.setattr(player_annotations, "is_annotation_storage_writable", lambda path: False)
     draw(player)
     wait_commit(player)
     assert counters.saves == 0 and stroke_count(player) == 1
-    assert not player._pencil_commit_timer.isActive()  # 다시 시도하지 않음
-    assert dialogs.errors() == []
+    assert not player._pencil_commit_timer.isActive()  # 쉴 때 다시 시도하지 않음
+    ((kind, title, text),) = dialogs.messages
+    assert kind == "critical" and title == "주석 저장 실패"
+    assert player_annotations.annotation_storage_dir(player.filename_a) in text and "펜슬 주석은 저장되지 않습니다" in text
+    draw(player)
+    wait_commit(player)
+    assert stroke_count(player) == 2 and len(dialogs.messages) == 1  # 다시 뜨지 않음
+
+
+def test_storage_not_writable_shape_keeps_the_old_label_only(player, monkeypatch, dialogs):
+    """밀린 펜슬 획이 없는 저장(도형)은 지금 그대로 — 라벨만, 창 없음."""
+    monkeypatch.setattr(player_annotations, "is_annotation_storage_writable", lambda path: False)
+    player.on_annotation_shape_finished(dict(RECT))
+    assert dialogs.messages == []
+    assert player.annotationStorageLabel.text() == ui_text.text(
+        "annot.storage.not_writable", folder=player_annotations.annotation_storage_dir(player.filename_a))
 
 
 # ---------------------------------------------------------------- 묶음
@@ -813,3 +829,51 @@ def test_empty_finish_rearms_the_idle_save(player):
     assert player._pencil_commit_timer.isActive()
     wait_commit(player)
     assert len(file_pencils(annotation_file(player))) == 1
+
+
+# ---------------------------------------------------------------- 실패한 저장은 마지막 기회에 한 번 더 (최종 리뷰 F8)
+
+
+def failing_saves(player, monkeypatch, count):
+    """저장소 인스턴스의 save를 앞 count번만 OSError로 (인스턴스 속성), 그 뒤는 진짜 — 부른 수를 돌려줌."""
+    calls = []
+    real_save = player.annotation_store.save
+
+    def save(*args, **kwargs):
+        calls.append(1)
+        if len(calls) <= count:
+            raise OSError("시험: NAS가 잠깐 끊김")
+        return real_save(*args, **kwargs)
+
+    monkeypatch.setattr(player.annotation_store, "save", save)
+    return calls
+
+
+def test_failed_idle_save_is_retried_when_the_video_changes(player, monkeypatch, tmp_path, dialogs):
+    """쉴 때의 저장이 한 번 실패 → 표지는 남고 타이머는 멈춤(쉴 때 다시 시도 없음) → 다른 영상을 열면 한 번 더 시도해 옛 파일에 획."""
+    old = player.filename_a
+    calls = failing_saves(player, monkeypatch, 1)
+    draw(player)
+    wait_commit(player)
+    assert len(calls) == 1 and player._pencil_pending and not player._pencil_commit_timer.isActive()
+    assert [title for _kind, title, _text in dialogs.messages] == ["주석 저장 실패"]
+    other = write_test_video(str(tmp_path / "other.mov"), frames=24)
+    assert player.open_file("A", other)
+    assert len(calls) == 2
+    assert len(file_pencils(annotation_file(player, old))) == 1
+    assert not player._pencil_pending
+
+
+def test_flush_lowers_the_flag_even_if_the_save_fails(player, monkeypatch, tmp_path, dialogs):
+    """실패가 이어져도 마지막 기회(flush) 뒤에는 표지가 내려가 '닿으면 안 되는 길' 오류가 울리지 않음."""
+    shown_errors = []
+    monkeypatch.setattr(error_window, "show_error", lambda prefix, text: shown_errors.append((prefix, text)))
+    calls = failing_saves(player, monkeypatch, 99)
+    draw(player)
+    wait_commit(player)
+    assert player._pencil_pending
+    player._pencil_flush()
+    assert len(calls) == 2 and not player._pencil_pending
+    other = write_test_video(str(tmp_path / "other.mov"), frames=24)
+    assert player.open_file("A", other)
+    assert shown_errors == []

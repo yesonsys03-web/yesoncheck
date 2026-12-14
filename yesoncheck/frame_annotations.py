@@ -117,6 +117,26 @@ class AnnotationFileError(Exception):
         super().__init__(f"주석 파일을 읽지 못했습니다: {path}\n{cause}")
 
 
+_PENCIL_STROKE_FIELDS = ("strokes", "norm_x1", "norm_y1", "norm_x2", "norm_y2")
+
+
+def _keep_disk_strokes(local, base, disk):
+    """이 창이 바꾼 항목 local(프레임, 항목)이 펜슬이고 획은 건드리지 않았으면(base와 같음) 디스크의 획·경계 상자를 지킨 새 값.
+    낡은 사본에서 굵기·범위만 고친 창이 저장해도 그 사이 다른 창이 그 메모에 더한 획을 되돌리지 않게. 그 밖(펜슬 아님·이 창이 획을
+    바꿈·base나 디스크에 그 펜슬 항목이 없음)은 local 그대로. 입력은 고치지 않음."""
+    frame, item = local
+    if base is None or disk is None or item.get("type") != pencil_strokes.PENCIL_TYPE:
+        return local
+    base_item, disk_item = base[1], disk[1]
+    if disk_item.get("type") != pencil_strokes.PENCIL_TYPE or base_item.get("strokes") != item.get("strokes"):
+        return local
+    merged = dict(item)
+    for key in _PENCIL_STROKE_FIELDS:
+        if key in disk_item:
+            merged[key] = disk_item[key]
+    return frame, merged
+
+
 def merge_annotations(
     disk: Entries,
     disk_deleted: Set[str],
@@ -129,8 +149,10 @@ def merge_annotations(
     base: 이 창이 마지막으로 디스크와 맞춘(읽거나 저장한) 모습, local: 이 창의 지금 모습.
     이 창이 바꾼 것(base와 다른 항목)과 지운 것(base에 있었는데 없는 항목)만 디스크에 반영하고 나머지는 디스크 그대로 —
     그래서 낡은 창이 저장해도 다른 창의 고침을 되돌리지 않는다. 지운 것이 이긴다: 다른 창이 지운 항목을 이 창이 고쳤어도 지운 채로.
+    바뀐 항목은 통째로 이기되, 획을 건드리지 않고 굵기·범위 등만 고친 펜슬 항목은 디스크의 획을 지킴(_keep_disk_strokes).
     """
-    changed = {id_: v for id_, v in local.items() if base.get(id_) != v}
+    changed = {id_: _keep_disk_strokes(v, base.get(id_), disk.get(id_))
+               for id_, v in local.items() if base.get(id_) != v}
     removed = set(base) - set(local)
     deleted = disk_deleted | removed
     result = {id_: v for id_, v in disk.items() if id_ not in deleted}
