@@ -1,0 +1,175 @@
+"""스크린샷 — Mac 화면 기록 권한 흐름 (임시 규칙: 앱 창 밖 영역 + 권한 없음이면 안내하고 복사하지 않음).
+
+mac_screen_access의 진짜 함수는 부르지 않음(대역). 안내 창·시스템 물음은 틀의 슬롯 밖(0ms 타이머)에서 — 조건을 기다려 봄.
+"""
+
+from types import SimpleNamespace
+
+import pytest
+from PyQt5.QtCore import Qt
+from PyQt5.QtTest import QTest
+
+from tests.test_screenshot_capture import (  # noqa: F401 (픽스처)
+    active_overlay, fake_grab, make_config, new_player, player, press_key, wait_until)
+from yesoncheck import mac_screen_access, player_screenshot
+
+
+@pytest.fixture
+def calls():
+    """preflight·grab이 불린 차례를 한 목록에."""
+    return []
+
+
+@pytest.fixture
+def mac(monkeypatch):
+    monkeypatch.setattr(player_screenshot, "sys", SimpleNamespace(platform="darwin"))
+
+
+@pytest.fixture
+def access(monkeypatch, calls):
+    rec = SimpleNamespace(preflight_value=False, requests=0)
+
+    def preflight():
+        calls.append("preflight")
+        return rec.preflight_value
+
+    def request():
+        calls.append("request")
+        rec.requests += 1
+        return False
+
+    monkeypatch.setattr(mac_screen_access, "preflight", preflight)
+    monkeypatch.setattr(mac_screen_access, "request", request)
+    return rec
+
+
+def open_frame_at(player, rect, calls):
+    """rect(전역)로 틀을 열고(사용자가 맞춘 것으로) 찍기 대역을 끼움 — 찍기는 calls에 'grab'을 적음."""
+    player.start_screenshot()
+    frame = player._screenshot_frame
+    frame._rect = rect
+    frame._adjusted = True
+    order = []
+    inner = fake_grab(order, player)
+
+    def grab(spec, r):
+        calls.append("grab")
+        return inner(spec, r)
+
+    player._screenshot_grab = grab
+    return frame, order
+
+
+@pytest.fixture(autouse=True)
+def small_window(player, qapp):
+    """창을 화면(800×600)보다 작게 둬 화면 안에 창 밖 영역이 있게."""
+    player.resize(400, 300)
+    player.move(20, 20)
+    qapp.processEvents()
+
+
+def outside_rect(player):
+    """앱 창(frameGeometry) 밖으로 나가는 화면 안 사각형."""
+    return (500, 400, 100, 100)
+
+
+def inside_rect(player):
+    geo = player.frameGeometry()
+    return (geo.left() + 50, geo.top() + 50, 200, 150)
+
+
+def press_enter(player):
+    press_key(active_overlay(player._screenshot_frame), Qt.Key_Return)
+
+
+def test_outside_window_without_permission_does_not_copy(player, mac, access, calls, dialogs):
+    access.preflight_value = False
+    rect = outside_rect(player)
+    assert not player_screenshot.sr.contains(player.frameGeometry().getRect(), rect)
+    open_frame_at(player, rect, calls)
+    press_enter(player)
+    assert wait_until(lambda: len(dialogs.boxes) == 1)
+    assert "grab" not in calls and access.requests == 1
+    assert "화면 기록" in dialogs.boxes[0].text
+    assert "CGPreflightScreenCaptureAccess" in dialogs.boxes[0].details
+    assert player._screenshot_frame is None and player._screenshot_pending is None
+
+
+def test_second_block_in_same_window_does_not_ask_again(player, mac, access, calls, dialogs):
+    for _ in range(2):
+        open_frame_at(player, outside_rect(player), calls)
+        press_enter(player)
+        n = len(dialogs.boxes)
+        assert wait_until(lambda: len(dialogs.boxes) > n - 1 and player._screenshot_frame is None)
+        QTest.qWait(30)
+    assert len(dialogs.boxes) == 2 and access.requests == 1
+
+
+def test_inside_window_copies_without_asking(player, mac, access, calls, dialogs):
+    open_frame_at(player, inside_rect(player), calls)
+    press_enter(player)
+    assert wait_until(lambda: "grab" in calls and player._screenshot_frame is None)
+    assert calls[0] == "grab"           # 찍기 전에 권한을 묻지 않음 (찍은 뒤의 기록 줄이 preflight를 한 번 더 부름)
+    assert access.requests == 0 and dialogs.boxes == []
+
+
+def test_outside_window_with_permission_copies(player, mac, access, calls, dialogs):
+    access.preflight_value = True
+    open_frame_at(player, outside_rect(player), calls)
+    press_enter(player)
+    assert wait_until(lambda: "grab" in calls and player._screenshot_frame is None)
+    assert access.requests == 0 and dialogs.boxes == []
+
+
+def test_unknown_permission_logs_and_copies(player, mac, access, calls, dialogs, capsys):
+    access.preflight_value = None
+    open_frame_at(player, outside_rect(player), calls)
+    press_enter(player)
+    assert wait_until(lambda: "grab" in calls and player._screenshot_frame is None)
+    assert "화면 기록 권한을 알 수 없어 그대로 찍음" in capsys.readouterr().out
+    assert access.requests == 0 and dialogs.boxes == []
+
+
+def test_windows_never_checks(player, monkeypatch, access, calls, dialogs):
+    monkeypatch.setattr(player_screenshot, "sys", SimpleNamespace(platform="win32"))
+    open_frame_at(player, outside_rect(player), calls)
+    press_enter(player)
+    assert wait_until(lambda: "grab" in calls and player._screenshot_frame is None)
+    assert "preflight" not in calls and access.requests == 0 and dialogs.boxes == []
+
+
+def test_block_keeps_remembered_rect(player, mac, access, calls, dialogs):
+    rect = outside_rect(player)
+    frame, _ = open_frame_at(player, rect, calls)
+    name, geometry = frame.spec.name, frame.spec.geometry
+    press_enter(player)
+    assert player._screenshot_memory == (name, geometry, rect)
+    assert wait_until(lambda: len(dialogs.boxes) == 1)
+
+
+def test_block_logs_line(player, mac, access, calls, dialogs, capsys):
+    rect = outside_rect(player)
+    open_frame_at(player, rect, calls)
+    press_enter(player)
+    assert wait_until(lambda: len(dialogs.boxes) == 1)
+    x, y, w, h = rect
+    assert f"[스크린샷] 화면 기록 권한이 없어 복사하지 않음 — 영역 ({x}, {y}) {w}×{h}" in capsys.readouterr().out
+
+
+def test_notice_and_request_are_deferred_out_of_the_frame_slot(player, mac, access, calls, dialogs):
+    """Ruling 10 (a) — 틀의 키 처리 안(동기)에서는 창도 시스템 물음도 없음, 이벤트 루프가 돈 뒤 한 번씩."""
+    open_frame_at(player, outside_rect(player), calls)
+    press_enter(player)
+    assert dialogs.boxes == [] and access.requests == 0 and player._screenshot_frame is None
+    assert wait_until(lambda: len(dialogs.boxes) == 1)
+    QTest.qWait(30)
+    assert len(dialogs.boxes) == 1 and access.requests == 1
+
+
+def test_closing_right_after_block_shows_nothing(player, mac, access, calls, dialogs):
+    """Ruling 10 (b) — 막은 직후 루프가 돌기 전에 창을 닫으면 안내도 시스템 물음도 없음."""
+    open_frame_at(player, outside_rect(player), calls)
+    press_enter(player)
+    player._screenshot_close(immediate=True)
+    QTest.qWait(60)
+    assert dialogs.boxes == [] and access.requests == 0

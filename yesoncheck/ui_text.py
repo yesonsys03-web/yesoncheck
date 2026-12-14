@@ -323,6 +323,17 @@ TEXTS = {
     "shot.hint": {"ko": "Enter 복사 · Esc 취소 · R 영상 영역으로", "en": "Enter copy · Esc cancel · R video area"},
     # 스크린샷을 클립보드에 복사한 뒤 영상 영역 오른쪽 위에 잠깐 (player_screenshot — size는 찍은 그림의 픽셀 크기)
     "shot.copied": {"ko": "스크린샷 복사됨 ({size})", "en": "Screenshot copied ({size})"},
+    # Mac 화면 기록 권한이 없어 앱 창 밖 영역을 복사하지 않을 때의 안내 (임시 글 — 확정은 0a 확인 뒤)
+    "shot.permission.text": {
+        "ko": "이 영역에는 다른 프로그램의 창이 있을 수 있는데, YesonCheck에 macOS의 '화면 기록' 권한이 없어 그 창이 빠진 그림이 됩니다 — 그래서 복사하지 않았습니다.\n"
+              "시스템 설정 → 개인정보 보호 및 보안 → 화면 및 시스템 오디오 기록에서 YesonCheck를 켠 뒤 다시 찍어 주세요.\n"
+              "영상 영역처럼 이 창 안의 영역은 권한 없이 복사됩니다.",
+        "en": "This region may contain other apps' windows, but YesonCheck does not have macOS 'Screen Recording' permission, so those windows would be missing from the image — nothing was copied.\n"
+              "Turn on YesonCheck in System Settings → Privacy & Security → Screen & System Audio Recording, then take the screenshot again.\n"
+              "Regions inside this window, such as the video area, are copied without the permission."},
+    "shot.permission.details": {
+        "ko": "영역: {rect} · 화면: {screen} · 화면 기록 권한(CGPreflightScreenCaptureAccess): 없음",
+        "en": "Region: {rect} · Screen: {screen} · Screen Recording permission (CGPreflightScreenCaptureAccess): not granted"},
     "annot.list.text": {"ko": "[{range} 텍스트 {size}px] {preview}", "en": "[{range} text {size}px] {preview}"},
     # OCR 쪽 (도구 패널) — 방식 이름 Titmouse·King·Bento는 두 언어에서 같음(글자 표에 없음)
     "ocr.roi.select": {"ko": "OCR ROI 지정", "en": "Set OCR ROI"},

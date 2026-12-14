@@ -64,6 +64,11 @@ class PlayerScreenshotMixin:
         self._screenshot_timer = QTimer(self)
         self._screenshot_timer.setSingleShot(True)
         self._screenshot_timer.timeout.connect(self._screenshot_capture)
+        self._screenshot_asked = False    # 이 창에서 시스템 권한 물음(request)을 이미 띄웠는지
+        self._screenshot_blocked = None   # (spec, rect) — 권한이 없어 막은 뒤 안내를 기다리는 동안
+        self._screenshot_notice_timer = QTimer(self)   # 안내·물음은 틀의 슬롯 밖(다음 이벤트 차례)에서
+        self._screenshot_notice_timer.setSingleShot(True)
+        self._screenshot_notice_timer.timeout.connect(self._screenshot_show_permission_notice)
 
     def start_screenshot(self, _checked=False) -> None:
         """틀을 엶 — 이미 열려 있거나 찍기를 기다리면 아무것도 안 함. 재생은 건드리지 않음."""
@@ -109,9 +114,44 @@ class PlayerScreenshotMixin:
         if frame is None:
             return
         self._screenshot_remember(frame)
+        if self._screenshot_permission_blocks(rect):
+            self._screenshot_blocked = (spec, rect)
+            self._screenshot_close()      # 틀의 슬롯 안 — 미루는 close (close가 blocked를 지우므로 그 뒤에 다시 적음)
+            self._screenshot_blocked = (spec, rect)
+            print(f"{LOG_PREFIX} 화면 기록 권한이 없어 복사하지 않음 — 영역 ({rect[0]}, {rect[1]}) {rect[2]}×{rect[3]}", flush=True)
+            self._screenshot_notice_timer.start(0)
+            return
         frame.hide_overlays()
         self._screenshot_pending = (spec, rect)
         self._screenshot_timer.start(CAPTURE_DELAY_MS)
+
+    def _screenshot_permission_blocks(self, rect: sr.Rect) -> bool:
+        """(임시 규칙) Mac에서 영역이 이 앱 창 밖으로 나가고 화면 기록 권한이 없으면 True. 권한을 모르면(None) 기록 뒤 False."""
+        if sys.platform != "darwin" or sr.contains(self.frameGeometry().getRect(), rect):
+            return False
+        access = mac_screen_access.preflight()
+        if access is None:
+            print(f"{LOG_PREFIX} 화면 기록 권한을 알 수 없어 그대로 찍음", flush=True)
+            return False
+        return not access
+
+    def _screenshot_show_permission_notice(self) -> None:
+        """막은 뒤 안내 창 → 이 창에서 처음이면 시스템 권한 물음 (타이머 슬롯 — 틀의 이벤트 처리 밖)."""
+        blocked = self._screenshot_blocked
+        self._screenshot_blocked = None
+        if blocked is None:
+            return
+        spec, rect = blocked
+        try:
+            region = f"({rect[0]}, {rect[1]}) {rect[2]}×{rect[3]}"
+            screen = f"{spec.name!r} ×{spec.dpr:g}"
+            error_window.show_notice(ui_text.text("shot.permission.text"),
+                                     ui_text.text("shot.permission.details", rect=region, screen=screen))
+            if not self._screenshot_asked:
+                self._screenshot_asked = True
+                mac_screen_access.request()
+        except Exception:
+            error_window.show_unexpected(LOG_PREFIX, "화면 기록 권한 안내를 띄우다가 오류가 났습니다")
 
     def _screenshot_capture(self) -> None:
         """찍기 타이머 — 찍어 클립보드에(장치 픽셀, 배율 1), 복사됨 글·기록 줄. 실패는 오류 창(트레이스백째)이고 클립보드는 그대로."""
@@ -146,6 +186,8 @@ class PlayerScreenshotMixin:
         """찍기 타이머 멈춤·기다림 지움·틀 닫기 (immediate는 창을 닫는 길에서만 — 틀의 슬롯·처리기 안에서는 False)."""
         self._screenshot_timer.stop()
         self._screenshot_pending = None
+        self._screenshot_notice_timer.stop()
+        self._screenshot_blocked = None
         frame = self._screenshot_frame
         self._screenshot_frame = None
         if frame is not None:
