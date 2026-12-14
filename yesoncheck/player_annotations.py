@@ -83,6 +83,7 @@ class PlayerAnnotationsMixin:
         self._pencil_note_id = None
         self._pencil_note_key = None
         self._pencil_stroke_frame = None  # 펜을 댄 때 보이던 프레임 (on_pencil_started)
+        self._pencil_pending = False  # 저장하지 않은 펜슬 획이 메모리에 있음 — 타이머가 아니라 이것으로 (펜을 대면 타이머는 멈춤)
         self._pencil_commit_timer = QTimer(self)
         self._pencil_commit_timer.setSingleShot(True)
         self._pencil_commit_timer.setInterval(PENCIL_COMMIT_DELAY_MS)
@@ -689,6 +690,7 @@ class PlayerAnnotationsMixin:
 
     def auto_save_annotations(self):
         self._pencil_commit_timer.stop()  # 밀린 펜슬 획도 이 저장에 함께 — 두 번 저장하지 않게
+        self._pencil_pending = False  # 저장이 실패해도 다시 시도하지 않음 (도형과 같은 규칙)
         if not self.filename_a:
             return False
         if self._annotation_unreadable_video == self.filename_a:
@@ -777,9 +779,10 @@ class PlayerAnnotationsMixin:
 
     def on_video_annotations_reset(self, video_path):
         self._pencil_end_note()
-        if self._pencil_commit_timer.isActive():
+        if self._pencil_pending:
             # 닿으면 안 되는 길: 영상을 바꾸는 길은 모두 먼저 _pencil_flush를 부름 — 그 획은 저장되지 않은 채 버려짐
             self._pencil_commit_timer.stop()
+            self._pencil_pending = False
             error_window.show_error(
                 "[펜슬]",
                 "저장하지 않은 펜슬 획이 남은 채 영상이 바뀌었습니다 — 그 획은 저장되지 않았습니다 (프로그램 오류 — 알려 주세요).")
@@ -909,6 +912,7 @@ class PlayerAnnotationsMixin:
         if self.timer.isActive():
             self.pause_video()
         self._pencil_stroke_frame = self.get_current_frame_index()
+        self._pencil_commit_timer.stop()  # 긋는 동안에는 저장이 돌지 않음 — 뗄 때 다시 800ms
 
     def on_pencil_finished(self, points):
         """펜을 뗌: 획을 펴서 묶음에 붙이거나 새 묶음 → 층만 다시 그림 → 밀린 저장 타이머. 굽기·저장·목록·프레임 다시 그리기 없음."""
@@ -934,6 +938,7 @@ class PlayerAnnotationsMixin:
             self._pencil_note_id, self._pencil_note_key = note_id, key
         elif count >= pencil_strokes.PENCIL_MAX_STROKES:
             self._pencil_end_note()  # 한 주석이 너무 커지지 않게 — 다음 획은 새 묶음
+        self._pencil_pending = True
         self.videoWidget.refresh_annotation_layer()
         self._pencil_commit_timer.start()
 
@@ -946,7 +951,7 @@ class PlayerAnnotationsMixin:
 
     def _pencil_flush(self):
         """파일이 지금이어야 하는 일(모드 끔·다른 영상·A 놓기·job 바꿈·창 닫기·내보내기) 앞에서 밀린 저장을 곧바로."""
-        if self._pencil_commit_timer.isActive():
+        if self._pencil_pending:  # 타이머가 아니라 표지로 — 긋다 버린 획이 있어도 앞 획은 저장되게
             self._pencil_commit_now()
 
     def _pencil_end_note(self):
@@ -964,6 +969,7 @@ class PlayerAnnotationsMixin:
             return False
         if remaining == 0:
             self._pencil_end_note()
+        self._pencil_pending = True
         self.videoWidget.refresh_annotation_layer()
         self._pencil_commit_timer.start()
         return True

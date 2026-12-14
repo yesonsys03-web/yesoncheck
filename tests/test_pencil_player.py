@@ -616,3 +616,60 @@ def test_rgb_a_with_native_b_shows_pencils(fake_native_player):
     player.update_frame()
     assert layer.isVisible() and [type(c).__name__ for c in layer.childItems()] == ["QGraphicsPathItem"]
     assert_untouched(rig)
+
+
+# ---------------------------------------------------------------- 긋는 동안에는 저장하지 않음 (Ruling 19)
+
+
+def test_pen_down_stops_the_idle_save(player, counters):
+    draw(player)
+    assert player._pencil_commit_timer.isActive()
+    player.videoWidget.annotationPencilStarted.emit()  # 다음 획을 긋기 시작
+    assert not player._pencil_commit_timer.isActive() and player._pencil_pending
+    # '아무것도 울리지 않음'은 고정된 시간을 지나 보는 것밖에 없음 — 이 시험 하나만
+    QTest.qWait(player_annotations.PENCIL_COMMIT_DELAY_MS + 200)
+    assert counters.saves == 0 and counters.list_rebuilds == 0
+    draw(player)
+    wait_commit(player)
+    assert counters.saves == 1 and stroke_count(player) == 2
+
+
+def test_stroke_discarded_mid_way_keeps_earlier_strokes_pending(shown, tmp_path):
+    shown.annotationModeButton.setChecked(True)
+    old = shown.filename_a
+    draw(shown)
+    widget = shown.videoWidget
+    views = [widget.mapFromScene(widget._normalized_point_to_scene(x, y)) for x, y in [(0.5, 0.5), (0.6, 0.6)]]
+    send(widget, QEvent.MouseButtonPress, views[0], Qt.LeftButton, Qt.LeftButton)
+    send(widget, QEvent.MouseMove, views[1], Qt.NoButton, Qt.LeftButton)
+    assert widget.pencil_stroke_active
+    combo = shown.annotationToolCombo
+    combo.setCurrentIndex(index_of(combo, "rect"))  # 위젯이 긋던 획을 신호 없이 버림
+    assert not widget.pencil_stroke_active
+    assert shown._pencil_pending and not shown._pencil_commit_timer.isActive()
+    other = write_test_video(str(tmp_path / "other.mov"), frames=24)
+    assert shown.open_file("A", other)
+    (note,) = file_pencils(annotation_file(shown, old))
+    assert len(note["strokes"]) == 1
+
+
+def test_any_save_consumes_pending(player, counters):
+    draw(player)
+    assert player._pencil_pending
+    assert player.auto_save_annotations()
+    assert not player._pencil_pending and not player._pencil_commit_timer.isActive() and counters.saves == 1
+    player._pencil_flush()
+    assert counters.saves == 1
+    assert len(file_pencils(annotation_file(player))) == 1
+
+
+def test_undo_marks_pending(player, counters):
+    draw(player)
+    draw(player)
+    player._pencil_commit_now()
+    assert not player._pencil_pending and counters.saves == 1
+    assert player.pencil_undo()
+    assert player._pencil_pending
+    player._pencil_flush()
+    assert counters.saves == 2 and not player._pencil_pending
+    assert len(file_pencils(annotation_file(player))[0]["strokes"]) == 1
