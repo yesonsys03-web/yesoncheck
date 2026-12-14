@@ -14,11 +14,11 @@ PENCIL_MAX_STROKES = 200
 FLATTEN_TOLERANCE_PX = 0.1
 SIMPLIFY_TOLERANCE_PX = 0.35  # 합 0.45px ≤ 0.5px
 
-_DIGITS = re.compile(r"^\d+$")  # int()는 '+1'·'1_0'을 받으므로 쓰지 않음
+_DIGITS = re.compile(r"[0-9]+")  # ASCII 숫자만·토큰 전체(fullmatch) — int()는 '+1'·'1_0'을, \d·$는 전각 숫자·끝 개행을 받으므로 쓰지 않음
 
 
 def _parse_value(text: str) -> int:
-    if not _DIGITS.match(text):
+    if not _DIGITS.fullmatch(text):
         raise ValueError(f"펜슬 획의 값이 0 이상의 정수가 아닙니다: {text!r}")
     value = int(text)
     if value > GRID:

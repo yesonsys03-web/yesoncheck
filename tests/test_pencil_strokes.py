@@ -31,7 +31,7 @@ def test_parse_two_and_three_values():
     assert ps.parse_stroke("1,2,300 3,4") == [(1, 2, 300), (3, 4)]
 
 
-@pytest.mark.parametrize("bad", ["", "1", "1,2,3,4", "1,x", "-1,2", "65536,0", "+1,2", "1_0,2", "1.5,2", "1,2,"])
+@pytest.mark.parametrize("bad", ["", "1", "1,2,3,4", "1,x", "-1,2", "65536,0", "+1,2", "1_0,2", "1.5,2", "1,2,", "1,2\n", "\uff11,2", "\u0663,4", " 1,2", "1,2 ", "1,2  3,4"])
 def test_parse_rejects(bad):
     with pytest.raises(ValueError):
         ps.parse_stroke(bad)
@@ -67,7 +67,7 @@ def test_smooth_stays_near_input_and_keeps_ends():
     out = ps.smooth_points(pts)
     assert out[0] == pts[0] and out[-1] == pts[-1]
     assert len(out) > len(pts)
-    assert all(min(abs(x - px) for px, _ in pts) <= 10 for x, _ in out)
+    assert all(_dist_to_polyline(p, pts) <= 5 for p in out)
 
 
 def test_simplify_line_and_tolerance():
