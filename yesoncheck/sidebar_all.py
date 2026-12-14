@@ -215,6 +215,8 @@ class SidebarAllMixin:
         finally:
             widget.setUpdatesEnabled(True)
         widget.verticalScrollBar().setValue(scroll)
+        # 고른 것이 달라졌을 수 있음(원본에서 빠진 줄) — 목록을 비울 때 오는 선택 신호(Qt 안의 동작)에 기대지 않고 개수 줄을 한 번 맞춤
+        self._schedule_selected_count()
 
     # ---------------------------------------------------------------- 누르기·선택
 

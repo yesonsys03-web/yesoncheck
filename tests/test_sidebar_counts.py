@@ -457,6 +457,33 @@ def test_all_list_rebuild_keeps_the_selected_count(player, qapp, tmp_path):
     assert player.sidebar_count_label.text() == "4개 중 3개 선택 — mov 1 · mp4 1 · tga 2"
 
 
+def test_all_list_rebuild_recounts_the_selection_without_a_selection_signal(player, qapp, tmp_path):
+    """All 목록을 다시 만든 뒤의 고른 개수는 선택 신호에 기대지 않음 — 다시 만들기가 스스로 개수 줄을 맞춤.
+    (지금 Qt는 목록을 비울 때 선택 신호를 내지만 그것은 Qt 안의 동작 — 신호가 오지 않는 경우를 만들어 봄: 리뷰)"""
+    from yesoncheck.sidebar_items import ALL_KIND_ROLE
+
+    drop_folder(player, "video", shot(tmp_path))  # tk1.mov + 시퀀스 tk1·tk2
+    player.sidebar_tabs.setCurrentWidget(player.all_sidebar)
+    wait_all_list(player, qapp, 3)
+    _select_rows(player.all_sidebar, lambda item: item.data(ALL_KIND_ROLE) == "mov")
+    qapp.processEvents()
+    assert player.sidebar_count_label.text() == "3개 중 1개 선택 — mov 1 · tga 2"
+
+    player.sidebar.takeItem(0)  # 고른 영상을 원본에서 뺌 — All 목록은 아직 옛 것(다시 만들기는 80ms 뒤)
+    qapp.processEvents()
+    assert player.sidebar_count_label.text() == "2개 중 1개 선택 — tga 2"
+    selection = player.all_sidebar.selectionModel()
+    blocked = selection.blockSignals(True)
+    try:
+        player._all_rebuild_timer.stop()
+        player._rebuild_all_list()  # 고른 줄이 없어짐
+    finally:
+        selection.blockSignals(blocked)
+    qapp.processEvents()
+    assert player.all_sidebar.selectedItems() == []
+    assert player.sidebar_count_label.text() == "2개 — tga 2"
+
+
 def test_selected_count_follows_the_screen_language(player, qapp, tmp_path):
     from yesoncheck import ui_text
 
