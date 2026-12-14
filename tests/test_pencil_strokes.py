@@ -1,6 +1,7 @@
 """펜슬 획의 순수 규칙 — 글자 ↔ 점, 곡선 펴기·단순화, 경계 상자 (Qt·cv2 없음)."""
 
 import math
+import random
 import subprocess
 import sys
 
@@ -72,7 +73,8 @@ def test_smooth_stays_near_input_and_keeps_ends():
 
 def test_simplify_line_and_tolerance():
     line = [(float(i), 0.0) for i in range(100)]
-    assert ps.simplify(line) == [line[0], line[-1]]
+    # 창 경계점(0, 32, 64, 96)과 끝점만 남는다
+    assert ps.simplify(line) == [line[0], line[32], line[64], line[96], line[-1]]
     zig = [(0, 0), (1, 0.3), (2, 0), (3, 2.0), (4, 0)]
     assert (3, 2.0) in ps.simplify(zig)
 
@@ -111,3 +113,59 @@ def test_module_imports_no_qt_or_cv2():
         "sys.exit(1 if bad else 0)"
     )
     assert subprocess.run([sys.executable, "-c", code]).returncode == 0
+
+
+def test_simplify_scans_at_most_one_window_at_a_time(monkeypatch):
+    rng = random.Random(11)
+    pts = [(float(i), rng.uniform(-3, 3)) for i in range(1000)]
+    calls = []
+    original = ps._rdp_window
+
+    def recording(pts_, lo, hi, tolerance_sq, keep):
+        calls.append((lo, hi))
+        return original(pts_, lo, hi, tolerance_sq, keep)
+
+    monkeypatch.setattr(ps, "_rdp_window", recording)
+    out = ps.simplify(pts)
+    assert calls
+    assert all(hi - lo <= ps.SIMPLIFY_WINDOW for lo, hi in calls)
+    calls.sort()
+    assert calls[0][0] == 0 and calls[-1][1] == len(pts) - 1
+    assert all(calls[i][1] == calls[i + 1][0] for i in range(len(calls) - 1))
+    assert out[0] == pts[0] and out[-1] == pts[-1]
+
+
+def _is_subsequence(sub, full):
+    it = iter(full)
+    return all(any(s == f for f in it) for s in sub)
+
+
+def _noisy_curve():
+    rng = random.Random(5)
+    return [(i * 0.5, 20 * math.sin(i / 40) + rng.uniform(-0.6, 0.6)) for i in range(1000)]
+
+
+def _zigzag():
+    tol = ps.SIMPLIFY_TOLERANCE_PX
+    return [(float(i), (10 * tol if i % 2 else 0.0)) for i in range(300)]
+
+
+@pytest.mark.parametrize("make", [_noisy_curve, lambda: [(float(i), 2.0 * i) for i in range(500)], _zigzag])
+def test_simplify_keeps_every_dropped_point_within_tolerance(make):
+    pts = make()
+    out = ps.simplify(pts)
+    assert out[0] == pts[0] and out[-1] == pts[-1]
+    assert _is_subsequence(out, pts)
+    assert all(_dist_to_polyline(p, out) <= ps.SIMPLIFY_TOLERANCE_PX + 1e-9 for p in pts)
+
+
+def test_simplify_straight_line_keeps_only_window_boundaries():
+    line = [(float(i), 2.0 * i) for i in range(500)]
+    out = ps.simplify(line)
+    assert len(out) <= math.ceil(499 / ps.SIMPLIFY_WINDOW) + 1
+
+
+def test_simplify_zigzag_keeps_every_extreme_point():
+    pts = _zigzag()
+    out = ps.simplify(pts)
+    assert all(p in out for p in pts)

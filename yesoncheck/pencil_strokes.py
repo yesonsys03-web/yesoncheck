@@ -13,6 +13,7 @@ PENCIL_TYPE = "pencil"
 PENCIL_MAX_STROKES = 200
 FLATTEN_TOLERANCE_PX = 0.1
 SIMPLIFY_TOLERANCE_PX = 0.35  # 합 0.45px ≤ 0.5px
+SIMPLIFY_WINDOW = 32  # 단순화는 이 점 수만큼의 창마다 따로 — 재귀 깊이·비용을 묶는다
 
 _DIGITS = re.compile(r"[0-9]+")  # ASCII 숫자만·토큰 전체(fullmatch) — int()는 '+1'·'1_0'을, \d·$는 전각 숫자·끝 개행을 받으므로 쓰지 않음
 
@@ -98,35 +99,63 @@ def smooth_points(points_px: Sequence[tuple], tolerance_px: float = FLATTEN_TOLE
     return out
 
 
-def _distance_to_segment(p, a, b) -> float:
-    dx, dy = b[0] - a[0], b[1] - a[1]
-    length2 = dx * dx + dy * dy
-    if length2 == 0:
-        return math.hypot(p[0] - a[0], p[1] - a[1])
-    t = max(0.0, min(1.0, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / length2))
-    return math.hypot(p[0] - (a[0] + t * dx), p[1] - (a[1] + t * dy))
+def _rdp_window(pts, lo, hi, tolerance_sq, keep) -> None:
+    """한 창 [lo, hi] 안의 Ramer–Douglas–Peucker (스택 사용) — 남길 점은 keep에 표시.
+
+    거리는 제곱으로 견주고, 선분까지의 거리(끝을 벗어나면 끝점까지)를 풀어 계산한다.
+    """
+    stack = [(lo, hi)]
+    while stack:
+        lo_i, hi_i = stack.pop()
+        ax, ay = pts[lo_i]
+        bx, by = pts[hi_i]
+        dx = bx - ax
+        dy = by - ay
+        length2 = dx * dx + dy * dy
+        far_index, far_dist2 = -1, tolerance_sq
+        for i in range(lo_i + 1, hi_i):
+            px, py = pts[i]
+            ex = px - ax
+            ey = py - ay
+            if length2 == 0:
+                d2 = ex * ex + ey * ey
+            else:
+                t = (ex * dx + ey * dy) / length2
+                if t <= 0.0:
+                    d2 = ex * ex + ey * ey
+                elif t >= 1.0:
+                    fx = px - bx
+                    fy = py - by
+                    d2 = fx * fx + fy * fy
+                else:
+                    fx = ex - t * dx
+                    fy = ey - t * dy
+                    d2 = fx * fx + fy * fy
+            if d2 > far_dist2:
+                far_index, far_dist2 = i, d2
+        if far_index >= 0:
+            keep[far_index] = True
+            stack.append((lo_i, far_index))
+            stack.append((far_index, hi_i))
 
 
 def simplify(points_px: Sequence[tuple], tolerance_px: float = SIMPLIFY_TOLERANCE_PX) -> list:
-    """Ramer–Douglas–Peucker (끝점 유지, 스택 사용)."""
+    """창(SIMPLIFY_WINDOW)마다 따로 Ramer–Douglas–Peucker — 창 경계점과 끝점은 늘 남긴다.
+
+    버린 점은 그 창에서 그 점을 대신하는 선분에서 tolerance_px 안이다.
+    """
     pts = list(points_px)
     n = len(pts)
     if n <= 2:
         return pts
     keep = [False] * n
-    keep[0] = keep[-1] = True
-    stack = [(0, n - 1)]
-    while stack:
-        lo, hi = stack.pop()
-        far_index, far_dist = -1, tolerance_px
-        for i in range(lo + 1, hi):
-            dist = _distance_to_segment(pts[i], pts[lo], pts[hi])
-            if dist > far_dist:
-                far_index, far_dist = i, dist
-        if far_index >= 0:
-            keep[far_index] = True
-            stack.append((lo, far_index))
-            stack.append((far_index, hi))
+    tolerance_sq = tolerance_px * tolerance_px
+    lo = 0
+    while lo < n - 1:
+        hi = min(lo + SIMPLIFY_WINDOW, n - 1)
+        keep[lo] = keep[hi] = True
+        _rdp_window(pts, lo, hi, tolerance_sq, keep)
+        lo = hi
     return [p for p, k in zip(pts, keep) if k]
 
 
