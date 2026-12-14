@@ -877,3 +877,109 @@ def test_flush_lowers_the_flag_even_if_the_save_fails(player, monkeypatch, tmp_p
     other = write_test_video(str(tmp_path / "other.mov"), frames=24)
     assert player.open_file("A", other)
     assert shown_errors == []
+
+
+# ---------------------------------------------------------------- 펜슬 메모 옮기기·크기 바꾸기 (2026-12-15 — 펜슬이 아닌 도구에서)
+
+GRID = pencil_strokes.GRID
+
+
+def l_note():
+    """ㄴ자 선 하나 — 상자 (0.2, 0.2)~(0.6, 0.6), 가운데(0.4, 0.4)는 빈 곳."""
+    g = lambda v: int(v * GRID)  # noqa: E731
+    return pencil_strokes.new_pencil_item(f"{g(.2)},{g(.2)} {g(.2)},{g(.6)} {g(.6)},{g(.6)}", "#ff3333", 3,
+                                          "note-l")
+
+
+def edit_ready(player, tool="rect"):
+    """펜슬 메모 하나를 지금 프레임에 두고 주석 모드 + 그 도구."""
+    combo = player.annotationToolCombo
+    combo.setCurrentIndex(index_of(combo, tool))
+    player.annotationModeButton.setChecked(True)
+    item = player.annotation_store.add(player.get_current_frame_index(), l_note())
+    player._update_annotation_list_ui()
+    player.videoWidget.refresh_annotation_layer()
+    return item["id"]
+
+
+def view_of(player, norm):
+    widget = player.videoWidget
+    return widget.mapFromScene(widget._normalized_point_to_scene(*norm))
+
+
+def mouse_drag(player, start, path, between=None):
+    """누름(start) → 움직임들(path) → 놓음(path 끝). between(움직임마다 놓기 전에 부름)."""
+    widget = player.videoWidget
+    send(widget, QEvent.MouseButtonPress, view_of(player, start), Qt.LeftButton, Qt.LeftButton)
+    for norm in path:
+        send(widget, QEvent.MouseMove, view_of(player, norm), Qt.NoButton, Qt.LeftButton)
+        if between is not None:
+            between()
+    send(widget, QEvent.MouseButtonRelease, view_of(player, path[-1]), Qt.LeftButton, Qt.NoButton)
+
+
+def note_points(player, note_id):
+    _, item = player.annotation_store.find_item_by_id(note_id)
+    return [pencil_strokes.parse_stroke(s) for s in item["strokes"]]
+
+
+def layer_first_points(player):
+    layer = player.videoWidget.annotation_overlay
+    (root,) = [c for c in layer.childItems() if isinstance(c, QGraphicsPathItem)]
+    path = root.path()
+    return [(path.elementAt(i).x, path.elementAt(i).y) for i in range(path.elementCount())]
+
+
+def test_dragging_a_pencil_line_with_rect_tool_moves_the_note(shown, counters, monkeypatch):
+    note_id = edit_ready(shown)
+    before = note_points(shown, note_id)
+    shown.annotation_store.save()  # 디스크에 한 번 — 아래 저장 수는 끄는 동안·놓을 때만
+    saves = counters.saves
+    redraws = []
+    monkeypatch.setattr(shown.videoWidget, "updateFrame", lambda *a: redraws.append(a))
+    during = []
+    mouse_drag(shown, (0.2, 0.4), [(0.22, 0.41), (0.25, 0.42), (0.3, 0.45)],
+               between=lambda: during.append((counters.saves, counters.burns, counters.list_rebuilds)))
+    # 끄는 동안(첫 움직임 뒤) 저장·굽기·목록 다시 만들기가 늘지 않음 (누를 때 목록에서 고르는 일은 도형과 같은 길)
+    assert during == [during[0]] * len(during) and during[0][:2] == (saves, 0)
+    assert counters.saves == saves + 1  # 놓을 때 한 번
+    assert redraws == []  # 프레임을 다시 그리지(굽지) 않음 — 층만
+    after = note_points(shown, note_id)
+    shifts = {(a[0] - b[0], a[1] - b[1]) for pa, pb in zip(after, before) for a, b in zip(pa, pb)}
+    assert len(shifts) == 1
+    ((dx, dy),) = shifts
+    assert abs(dx / GRID - 0.1) < 0.01 and abs(dy / GRID - 0.05) < 0.01
+    height, width = shown.frame_a.shape[:2]
+    assert layer_first_points(shown) == pytest.approx(pencil_strokes.grid_to_pixels(after[0], width, height))
+    stored = file_pencils(annotation_file(shown))
+    assert [pencil_strokes.parse_stroke(s) for s in stored[0]["strokes"]] == after
+
+
+def test_selected_pencil_note_shows_four_handles_and_corner_drag_resizes(shown):
+    note_id = edit_ready(shown)
+    shown._select_annotation_in_list(note_id)
+    assert len(shown.videoWidget.annotation_edit_handle_items) == 4
+    corners = sorted(shown.videoWidget._edit_handle_norm_positions(shown.videoWidget.annotation_edit_target))
+    assert corners == pytest.approx(sorted([(0.2, 0.2), (0.6, 0.2), (0.2, 0.6), (0.6, 0.6)]), abs=2 / GRID)
+    mouse_drag(shown, (0.6, 0.6), [(0.7, 0.75), (0.8, 0.9)])
+    _, item = shown.annotation_store.find_item_by_id(note_id)
+    assert (item["norm_x1"], item["norm_y1"]) == pytest.approx((0.2, 0.2), abs=2 / GRID)  # 맞은편 고정
+    assert (item["norm_x2"], item["norm_y2"]) == pytest.approx((0.8, 0.9), abs=0.01)
+    assert item["stroke_width"] == 3 and item["color"] == "#ff3333"
+
+
+def test_pencil_tool_on_a_note_draws_a_new_stroke(shown):
+    note_id = edit_ready(shown, tool="pencil")
+    before = note_points(shown, note_id)
+    draw_with_mouse(shown, [(0.2, 0.4), (0.3, 0.45), (0.35, 0.5)])
+    assert note_points(shown, note_id) == before
+    assert len(pencils(shown)) == 2
+
+
+def test_empty_space_inside_note_box_draws_a_new_rect(shown):
+    note_id = edit_ready(shown)
+    before = note_points(shown, note_id)
+    mouse_drag(shown, (0.35, 0.35), [(0.4, 0.4), (0.45, 0.45)])
+    assert note_points(shown, note_id) == before
+    rects = [item for _s, _e, _a, item in shown.annotation_store.all_items_sorted() if item.get("type") == "rect"]
+    assert len(rects) == 1

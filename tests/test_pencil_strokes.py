@@ -323,3 +323,91 @@ def test_wellformed_strokes_take_the_fast_path(monkeypatch):
     monkeypatch.setattr(ps, "_parse_stroke_slow", original)
     with pytest.raises(ValueError):
         ps.parse_stroke("1,2 65536,3")
+
+
+# ---------------------------------------------------------------- 옮기기·크기 바꾸기 (펜슬 메모 편집 — 2026-12-15)
+
+
+def _points(strokes):
+    return [ps.parse_stroke(s) for s in strokes]
+
+
+def test_move_strokes_shifts_every_point_by_the_same_amount():
+    strokes = ["1000,2000 3000,4000", "5000,6000,321", "7000,8000 9000,10000,77 11000,12000"]
+    moved = ps.move_strokes(strokes, 0.1, -0.02)
+    dx, dy = round(0.1 * ps.GRID), round(-0.02 * ps.GRID)
+    assert _points(moved) == [[tuple([p[0] + dx, p[1] + dy] + list(p[2:])) for p in pts] for pts in _points(strokes)]
+    ps.check_strokes(moved)
+    assert strokes == ["1000,2000 3000,4000", "5000,6000,321", "7000,8000 9000,10000,77 11000,12000"]  # 원본 그대로
+
+
+def test_move_strokes_clamps_the_shift_not_each_point():
+    strokes = ["60000,100 64000,5000", "62000,3000"]
+    moved = ps.move_strokes(strokes, 0.5, -0.5)
+    before, after = _points(strokes), _points(moved)
+    # 오른쪽 끝(64000)이 65535에, 위 끝(100)이 0에 닿을 만큼만 — 점 사이의 차는 그대로
+    assert max(p[0] for pts in after for p in pts) == ps.GRID
+    assert min(p[1] for pts in after for p in pts) == 0
+    shift = (after[0][0][0] - before[0][0][0], after[0][0][1] - before[0][0][1])
+    assert shift == (ps.GRID - 64000, -100)
+    assert all(a[0] - b[0] == shift[0] and a[1] - b[1] == shift[1] for pa, pb in zip(after, before) for a, b in zip(pa, pb))
+
+
+def test_move_strokes_single_point_stroke():
+    assert ps.move_strokes(["100,200,9"], 0.0, 0.01) == [f"100,{200 + round(0.01 * ps.GRID)},9"]
+
+
+def test_resize_strokes_maps_box_to_box_proportionally():
+    strokes = ["10000,20000 30000,40000", "20000,30000,55"]
+    new = (0.1, 0.2, 0.9, 0.5)
+    resized = ps.resize_strokes(strokes, new)
+    ps.check_strokes(resized)
+    pts = _points(resized)
+    assert pts[0][0][:2] == (round(0.1 * ps.GRID), round(0.2 * ps.GRID))
+    assert pts[0][1][:2] == (round(0.9 * ps.GRID), round(0.5 * ps.GRID))
+    # 가운데 점은 가운데로, 셋째 값은 그대로
+    mid = ((0.1 + 0.9) / 2 * ps.GRID, (0.2 + 0.5) / 2 * ps.GRID)
+    assert abs(pts[1][0][0] - mid[0]) <= 1 and abs(pts[1][0][1] - mid[1]) <= 1
+    assert pts[1][0][2] == 55
+    left, top, right, bottom = ps.strokes_bounds(resized)
+    assert (left, top, right, bottom) == pytest.approx(new, abs=1 / ps.GRID)
+
+
+def test_resize_strokes_keeps_a_zero_length_axis():
+    strokes = ["10000,30000 50000,30000", "20000,30000"]  # 높이 0 (가로선)
+    resized = ps.resize_strokes(strokes, (0.0, 0.7, 0.5, 0.9))
+    assert all(p[1] == 30000 for pts in _points(resized) for p in pts)
+    assert ps.strokes_bounds(resized)[0] == 0.0 and ps.strokes_bounds(resized)[2] == pytest.approx(0.5, abs=1 / ps.GRID)
+
+
+def test_resize_strokes_single_point_note_stays_put():
+    assert ps.resize_strokes(["1234,5678,9"], (0.0, 0.0, 1.0, 1.0)) == ["1234,5678,9"]
+
+
+def test_resize_strokes_stays_on_the_grid():
+    strokes = ["0,0 65535,65535", "30000,40000"]
+    resized = ps.resize_strokes(strokes, (0.0, 0.0, 1.0, 1.0))
+    ps.check_strokes(resized)
+    assert ps.strokes_bounds(resized) == (0.0, 0.0, 1.0, 1.0)
+    with pytest.raises(ValueError):
+        ps.resize_strokes(strokes, (0.2, 0.0, 0.1, 1.0))  # 뒤집힌 상자는 부른 쪽 버그
+
+
+def test_move_and_resize_note_bounds_match_the_strokes():
+    """move_note·resize_note가 셈한 경계 = 획에서 다시 구한 경계(apply_bounds), 받은 항목은 그대로; 방금 만든 획의 점(기억)은 다시 푼 것과 같음."""
+    rng = random.Random(4)
+    strokes = [" ".join(f"{rng.randint(1000, 60000)},{rng.randint(1000, 60000)}" + (",7" if i % 3 == 0 else "")
+                        for i in range(rng.randint(1, 30))) for _ in range(25)]
+    item = ps.new_pencil_item(strokes[0], "#ff3333", 3, "n")
+    item["strokes"] = list(strokes)
+    ps.apply_bounds(item)
+    original = dict(item)
+    for updated in (ps.move_note(item, 0.3, -0.2), ps.resize_note(item, (0.05, 0.3, 0.33, 0.95)),
+                    ps.move_note(item, -2.0, 2.0)):
+        check = dict(updated)
+        ps.apply_bounds(check)
+        assert [updated[k] for k in ("norm_x1", "norm_y1", "norm_x2", "norm_y2")] == \
+            [check[k] for k in ("norm_x1", "norm_y1", "norm_x2", "norm_y2")]
+        assert [ps.parse_stroke(s) for s in updated["strokes"]] == [ps._parse_stroke_slow(s) for s in updated["strokes"]]
+        ps.check_strokes(updated["strokes"])
+    assert item == original and item["strokes"] == strokes

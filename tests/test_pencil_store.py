@@ -157,11 +157,122 @@ def test_pressure_values_survive_load_and_save(tmp_path):
     assert read_json(tmp_path)["annotations"]["0"][0]["strokes"] == ["1,2,300 3,4,310"]
 
 
-def test_pencil_is_never_picked_for_editing(store):
-    store.add(0, ps.new_pencil_item("0,0 65535,65535", "#ff3333", 3, "p1"))
-    assert store.find_edit_candidate(0, 0.5, 0.5) == (None, None)
-    assert store.find_at_point(0, 0.5, 0.5) is None
-    assert fa.FrameAnnotationStore.find_edit_target(store.find_item_by_id("p1")[1], 0.5, 0.5) is None
+# ---------------------------------------------------------------- 펜슬 메모 집기·옮기기·크기 바꾸기 (2026-12-15 — 결정 H를 뒤집음)
+
+G = ps.GRID
+
+
+def L_note(note_id="p1"):
+    """ㄴ자 선 하나(왼쪽 세로 0.2~0.6, 아래 가로 0.2~0.6) + 점 하나(0.6, 0.2) — 상자 (0.2, 0.2, 0.6, 0.6), 가운데(0.4, 0.4)는 빈 곳."""
+    item = ps.new_pencil_item(f"{int(.2 * G)},{int(.2 * G)} {int(.2 * G)},{int(.6 * G)} {int(.6 * G)},{int(.6 * G)}",
+                              "#ff3333", 3, note_id)
+    item["strokes"].append(f"{int(.6 * G)},{int(.2 * G)},500")
+    ps.apply_bounds(item)
+    return item
+
+
+def test_pencil_line_is_picked_for_moving(store):
+    store.add(0, L_note())
+    item, target = store.find_edit_candidate(0, 0.21, 0.4)  # 세로 선 곁
+    assert item["id"] == "p1" and target == "move"
+    assert store.find_edit_candidate(0, 0.4, 0.59)[1] == "move"  # 가로 선 곁
+    assert store.find_edit_candidate(0, 0.61, 0.21)[1] == "move"  # 점 하나짜리 획 곁
+    assert fa.FrameAnnotationStore.find_edit_target(store.find_item_by_id("p1")[1], 0.2, 0.3) == "move"
+
+
+def test_pencil_empty_space_inside_its_box_is_not_picked(store):
+    store.add(0, L_note())
+    assert store.find_edit_candidate(0, 0.4, 0.4) == (None, None)  # 상자 안 빈 곳
+    assert store.find_edit_candidate(0, 0.9, 0.9) == (None, None)  # 상자 밖
+    # 편집 대상이 아니면 모서리도 손잡이가 아님 (오른쪽 위 모서리 (0.6, 0.2)는 점이 있으니 왼쪽 위 아닌 오른쪽 아래 근처의 빈 모서리로)
+    assert store.find_edit_candidate(0, 0.58, 0.25) == (None, None)
+
+
+def test_pencil_shape_below_empty_box_space_is_picked(store):
+    """펜슬 상자 안의 빈 곳 아래 도형은 그대로 집힘 (위에 쌓인 펜슬이 가로채지 않음)."""
+    store.add(0, {"type": "rect", "id": "r", "norm_x1": .35, "norm_y1": .35, "norm_x2": .45, "norm_y2": .45})
+    store.add(0, L_note())
+    item, target = store.find_edit_candidate(0, 0.4, 0.4)
+    assert item["id"] == "r" and target == "move"
+
+
+def test_pencil_edit_target_gets_corner_handles_first(store):
+    store.add(0, L_note())
+    item, target = store.find_edit_candidate(0, 0.2, 0.2, edit_target_id="p1")
+    assert item["id"] == "p1" and target == "tl"  # 손잡이가 선(세로 선의 위 끝)보다 먼저
+    assert store.find_edit_candidate(0, 0.6, 0.6, edit_target_id="p1")[1] == "br"
+    assert store.find_edit_candidate(0, 0.6, 0.2, edit_target_id="p1")[1] == "tr"
+    assert store.find_edit_candidate(0, 0.2, 0.6, edit_target_id="p1")[1] == "bl"
+    assert store.find_edit_candidate(0, 0.4, 0.4, edit_target_id="p1") == (None, None)  # 대상이어도 빈 곳은 안 집힘
+    assert store.find_edit_candidate(0, 0.2, 0.2, edit_target_id="other")[1] == "move"
+
+
+def test_pencil_move_shifts_all_points_and_bounds(store):
+    note = L_note()
+    moved = fa.FrameAnnotationStore.move_item(note, 0.1, 0.05)
+    assert moved["strokes"] == ps.move_strokes(note["strokes"], 0.1, 0.05)
+    assert (moved["norm_x1"], moved["norm_y1"], moved["norm_x2"], moved["norm_y2"]) == ps.strokes_bounds(moved["strokes"])
+    assert moved["norm_x1"] == pytest.approx(0.3, abs=2 / G) and moved["norm_y2"] == pytest.approx(0.65, abs=2 / G)
+    assert note["strokes"] == L_note()["strokes"]  # 원본(누를 때의 사본)은 그대로
+
+
+def test_pencil_move_at_edge_clamps_the_shift_and_keeps_the_shape():
+    note = L_note()
+    moved = fa.FrameAnnotationStore.move_item(note, 0.9, -0.9)
+    assert moved["norm_x2"] == 1.0 and moved["norm_y1"] == 0.0
+    before = [ps.parse_stroke(s) for s in note["strokes"]]
+    after = [ps.parse_stroke(s) for s in moved["strokes"]]
+    diffs = {(a[0] - b[0], a[1] - b[1]) for pa, pb in zip(after, before) for a, b in zip(pa, pb)}
+    assert len(diffs) == 1  # 모든 점이 같은 만큼 — 찌그러지지 않음
+    assert after[1][0][2] == 500  # 셋째 값 그대로
+
+
+def test_pencil_resize_keeps_opposite_corner_and_style():
+    note = L_note()
+    note.update(start_frame=2, end_frame=5)
+    resized = fa.FrameAnnotationStore.resize_item_by_handle(note, "br", 0.8, 0.9)
+    assert (resized["norm_x1"], resized["norm_y1"]) == pytest.approx((0.2, 0.2), abs=1.5 / G)  # 맞은편(왼쪽 위) 고정
+    assert (resized["norm_x2"], resized["norm_y2"]) == pytest.approx((0.8, 0.9), abs=1.5 / G)
+    for key in ("id", "color", "stroke_width", "start_frame", "end_frame", "type"):
+        assert resized[key] == note[key]
+    assert len(resized["strokes"]) == 2 and ps.parse_stroke(resized["strokes"][1])[0][2] == 500
+    resized = fa.FrameAnnotationStore.resize_item_by_handle(note, "tl", 0.0, 0.1)
+    assert (resized["norm_x2"], resized["norm_y2"]) == pytest.approx((0.6, 0.6), abs=1.5 / G)  # 맞은편(오른쪽 아래) 고정
+    assert (resized["norm_x1"], resized["norm_y1"]) == pytest.approx((0.0, 0.1), abs=1.5 / G)
+
+
+def test_pencil_resize_never_flips():
+    note = L_note()
+    resized = fa.FrameAnnotationStore.resize_item_by_handle(note, "br", 0.05, 0.1)  # 맞은편 너머로 끎
+    assert resized["norm_x2"] - resized["norm_x1"] == pytest.approx(fa.PENCIL_MIN_SIZE, abs=2 / G)
+    assert resized["norm_y2"] - resized["norm_y1"] == pytest.approx(fa.PENCIL_MIN_SIZE, abs=2 / G)
+    assert resized["norm_x1"] == pytest.approx(0.2, abs=1.5 / G)  # 고정 모서리는 그대로, 순서도 그대로
+    first = ps.parse_stroke(resized["strokes"][0])
+    assert first[0][1] < first[1][1]  # 세로 선의 위·아래 차례가 뒤집히지 않음
+
+
+def test_pencil_resize_zero_length_axis_is_left_alone():
+    line = ps.new_pencil_item(f"{int(.2 * G)},{int(.5 * G)} {int(.6 * G)},{int(.5 * G)}", "#ff3333", 3, "h")
+    resized = fa.FrameAnnotationStore.resize_item_by_handle(line, "br", 0.9, 0.9)
+    assert all(p[1] == int(.5 * G) for s in resized["strokes"] for p in ps.parse_stroke(s))
+    assert resized["norm_x2"] == pytest.approx(0.9, abs=1.5 / G)
+
+
+def test_moved_pencil_wins_merge_with_disk(tmp_path):
+    """옮긴(획을 건드린) 메모는 저장할 때 이 창의 획이 통째로 이김 — 다른 창이 디스크에 획을 더했어도."""
+    mine = new_store(tmp_path)
+    mine.add(0, L_note())
+    mine.save()
+    other = new_store(tmp_path)
+    assert other.load()
+    other.append_pencil_stroke("p1", "100,100 200,200")
+    other.save()
+    _, item = mine.find_item_by_id("p1")
+    moved = fa.FrameAnnotationStore.move_item(dict(item), 0.1, 0.1)
+    mine.update_by_id("p1", moved)
+    mine.save()
+    (stored,) = read_json(tmp_path)["annotations"]["0"]
+    assert stored["strokes"] == moved["strokes"]
 
 
 def test_pencil_unaware_read_merge_save_keeps_strokes(tmp_path, monkeypatch):

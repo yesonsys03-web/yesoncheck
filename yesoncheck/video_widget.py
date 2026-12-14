@@ -1079,7 +1079,7 @@ class CustomVideoWidget(QGraphicsView):
         y2 = annotation.get("norm_y2", y1)
         if ann_type in ("line", "arrow"):
             return [(x1, y1), (x2, y2)]
-        if ann_type in ("rect", "ellipse"):
+        if ann_type in ("rect", "ellipse", PENCIL_TYPE):  # 펜슬 메모는 경계 상자의 네 모서리
             left = min(x1, x2)
             top = min(y1, y2)
             right = max(x1, x2)

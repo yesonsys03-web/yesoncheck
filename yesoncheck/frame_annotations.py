@@ -28,6 +28,7 @@ MIN_FONT_SIZE = 12
 MAX_FONT_SIZE = 120
 MIN_STROKE_WIDTH = 1
 MAX_STROKE_WIDTH = 30
+PENCIL_MIN_SIZE = 0.005  # 펜슬 메모 크기 바꾸기의 최소 폭·높이(정규) — 그보다 작게 끌면 그 축은 여기서 멈춤(뒤집지 않음)
 
 
 def new_annotation_id() -> str:
@@ -446,10 +447,14 @@ class FrameAnnotationStore:
                 return item
         return None
 
-    def find_edit_candidate(self, frame_idx: int, norm_x: float, norm_y: float, threshold: float = 0.03):
+    def find_edit_candidate(self, frame_idx: int, norm_x: float, norm_y: float, threshold: float = 0.03,
+                            edit_target_id: Optional[str] = None):
+        """누른 점의 편집 대상 (항목, 손잡이 이름 또는 "move") — 없으면 (None, None). 펜슬 메모는 edit_target_id인 것(손잡이가 보이는
+        편집 대상)만 모서리 손잡이를 가짐."""
         items = self.get_frame(frame_idx)
         for item in reversed(items):
-            target = self.find_edit_target(item, norm_x, norm_y, threshold)
+            pencil_handles = edit_target_id is not None and item.get("id") == edit_target_id
+            target = self.find_edit_target(item, norm_x, norm_y, threshold, pencil_handles=pencil_handles)
             if target:
                 return item, target
         return None, None
@@ -502,9 +507,32 @@ class FrameAnnotationStore:
     def _clamp_norm(value: float) -> float:
         return max(0.0, min(1.0, value))
 
+    @staticmethod
+    def _pencil_line_hit(item: Dict[str, Any], norm_x: float, norm_y: float, threshold: float) -> bool:
+        """누른 점이 펜슬 메모의 어느 획의 선에서든 threshold(정규) 안인지 — 상자 안의 빈 곳은 아님. 획을 풀기 전에 경계 상자 ± threshold로 거름."""
+        left, top, right, bottom = FrameAnnotationStore.get_bounds(item)
+        if not (left - threshold <= norm_x <= right + threshold and top - threshold <= norm_y <= bottom + threshold):
+            return False
+        grid = pencil_strokes.GRID
+        px, py, limit = norm_x * grid, norm_y * grid, threshold * grid
+        for stroke in item.get("strokes", ()):
+            points = pencil_strokes.parse_stroke(stroke)
+            if len(points) == 1:
+                if math.hypot(px - points[0][0], py - points[0][1]) <= limit:
+                    return True
+                continue
+            for a, b in zip(points, points[1:]):
+                if _point_segment_distance(px, py, a[0], a[1], b[0], b[1]) <= limit:
+                    return True
+        return False
+
     @classmethod
-    def find_edit_target(cls, item: Dict[str, Any], norm_x: float, norm_y: float, threshold: float = 0.03):
-        """Return handle id or 'move' if the point hits the annotation body."""
+    def find_edit_target(cls, item: Dict[str, Any], norm_x: float, norm_y: float, threshold: float = 0.03,
+                         pencil_handles: bool = False):
+        """Return handle id or 'move' if the point hits the annotation body.
+
+        펜슬: 선 위(어느 획이든 threshold 안)면 "move", 상자 안의 빈 곳은 None. pencil_handles(손잡이가 보이는 편집 대상)면 경계 상자 네 모서리
+        tl·tr·bl·br이 선보다 먼저."""
         ann_type = item.get("type", "rect")
         x1 = item.get("norm_x1", 0.0)
         y1 = item.get("norm_y1", 0.0)
@@ -545,6 +573,16 @@ class FrameAnnotationStore:
                 return "move"
             return None
 
+        if ann_type == pencil_strokes.PENCIL_TYPE:
+            if pencil_handles:
+                left, top, right, bottom = cls.get_bounds(item)
+                for handle, (cx, cy) in (("tl", (left, top)), ("tr", (right, top)), ("bl", (left, bottom)), ("br", (right, bottom))):
+                    if near(cx, cy):
+                        return handle
+            if cls._pencil_line_hit(item, norm_x, norm_y, threshold):
+                return "move"
+            return None
+
         return None
 
     @classmethod
@@ -569,6 +607,9 @@ class FrameAnnotationStore:
                 updated["norm_x2"] = norm_x
                 updated["norm_y2"] = norm_y
             return updated
+
+        if ann_type == pencil_strokes.PENCIL_TYPE and handle in ("tl", "tr", "bl", "br"):
+            return cls._resize_pencil(snapshot, handle, norm_x, norm_y)
 
         if ann_type in ("rect", "ellipse") and handle in ("tl", "tr", "bl", "br"):
             left, top, right, bottom = cls.get_bounds(snapshot)
@@ -597,7 +638,25 @@ class FrameAnnotationStore:
         return dict(snapshot)
 
     @staticmethod
+    def _resize_pencil(snapshot: Dict[str, Any], handle: str, norm_x: float, norm_y: float) -> Dict[str, Any]:
+        """펜슬 메모의 모서리 끌기: 잡은 모서리의 맞은편이 고정점, 경계 상자가 새 상자가 되도록 모든 점을 축마다 비례로(pencil_strokes.resize_strokes).
+        폭·높이가 PENCIL_MIN_SIZE보다 작아지면 그 축은 거기서 멈춤(뒤집지 않음). 굵기·색·범위·id는 그대로, 경계 상자는 획에서 다시 구함."""
+        left, top, right, bottom = pencil_strokes.note_bounds(snapshot["strokes"])
+        if handle in ("tl", "bl"):
+            left = min(norm_x, right - PENCIL_MIN_SIZE)
+        else:
+            right = max(norm_x, left + PENCIL_MIN_SIZE)
+        if handle in ("tl", "tr"):
+            top = min(norm_y, bottom - PENCIL_MIN_SIZE)
+        else:
+            bottom = max(norm_y, top + PENCIL_MIN_SIZE)
+        return pencil_strokes.resize_note(snapshot, (left, top, right, bottom))
+
+    @staticmethod
     def move_item(item: Dict[str, Any], delta_x: float, delta_y: float) -> Dict[str, Any]:
+        if item.get("type") == pencil_strokes.PENCIL_TYPE:
+            # 모든 획의 모든 점을 같은 만큼 — 이동량을 잘라 상자가 [0, 1] 안에 머묾(점마다 자르면 모양이 찌그러짐)
+            return pencil_strokes.move_note(item, delta_x, delta_y)
         moved = dict(item)
         for key in ("norm_x1", "norm_x2"):
             if key in moved:
