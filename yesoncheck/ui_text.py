@@ -552,6 +552,7 @@ TEXTS = {
     "menu.compare.x": {"ko": "X축 (좌우)", "en": "X axis (left/right)"},
     "menu.compare.y": {"ko": "Y축 (위아래)", "en": "Y axis (top/bottom)"},
     "menu.compare.ab_buttons": {"ko": "사이드바 A·B 단추", "en": "Sidebar A·B buttons"},
+    "menu.tools.pencil": {"ko": "펜슬로 주석 (D)", "en": "Annotate with pencil (D)"},
     "menu.tools.annotation": {"ko": "주석 패널", "en": "Annotation panel"},
     "menu.tools.ocr": {"ko": "OCR 패널", "en": "OCR panel"},
     "menu.tools.toggle": {"ko": "도구 패널 열고 닫기 (N)", "en": "Open/close tool panel (N)"},

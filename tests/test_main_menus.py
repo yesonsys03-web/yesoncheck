@@ -86,7 +86,7 @@ def test_file_menu_is_what_the_design_lists(player):
     assert [a.text() for a in player.main_menus["file"].actions() if not a.isSeparator()] == [
         "영상 A 열기… (O)", "영상 B 열기…", "폴더 열기… (I)", "북마크 추가", "북마크 관리… (P)"]
     assert [a.text() for a in player.main_menus["tools"].actions() if not a.isSeparator()] == [
-        "주석 패널", "OCR 패널", "도구 패널 열고 닫기 (N)", "작품 경로 관리…"]
+        "펜슬로 주석 (D)", "주석 패널", "OCR 패널", "도구 패널 열고 닫기 (N)", "작품 경로 관리…"]
 
 
 def test_items_carry_no_real_shortcuts_only_the_note_in_the_text(player):
@@ -103,7 +103,8 @@ def test_items_carry_no_real_shortcuts_only_the_note_in_the_text(player):
 def test_checkable_items_are_the_toggles(player):
     checkable = {key for key, action in player.menu_actions.items() if action.isCheckable()}
     assert checkable == {"menu.view.overlay_text", "menu.playback.loop", "menu.compare.wipe", "menu.compare.x",
-                         "menu.compare.y", "menu.compare.ab_buttons", "menu.tools.annotation", "menu.tools.ocr"}
+                         "menu.compare.y", "menu.compare.ab_buttons", "menu.tools.pencil", "menu.tools.annotation",
+                         "menu.tools.ocr"}
 
 
 def test_retranslate_rereads_titles_and_items(player):
@@ -386,6 +387,7 @@ KEY_CASES = (  # (Qt 키, 영문 글자, 한글 자판의 같은 자리 글자, 
     (Qt.Key_I, "i", "ㅑ", "menu.file.open_folder"),
     (Qt.Key_L, "l", "ㅣ", "menu.playback.loop"),
     (Qt.Key_W, "w", "ㅈ", "menu.compare.wipe"),
+    (Qt.Key_D, "d", "ㅇ", "menu.tools.pencil"),
 )
 
 

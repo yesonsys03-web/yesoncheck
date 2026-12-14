@@ -2245,6 +2245,8 @@ class PlayerPlaybackMixin:
 
         # 메뉴 항목의 단축키 O·I·L·W (한글 ㅐ·ㅑ·ㅣ·ㅈ — player_menus.KEY_SHORTCUTS)와 사이드바 우클릭 메뉴의 키
         # C·J·M·R·[·] (ITEM_KEY_SHORTCUTS — sidebar_keys)
+        if self.handle_pencil_undo_key(event):  # ⌘Z/Ctrl+Z 펜슬 획 되돌리기 — run_key_shortcut은 Ctrl 키를 받지 않음
+            event.accept(); return
         if self.run_key_shortcut(event):
             event.accept()
             return

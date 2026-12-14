@@ -982,6 +982,23 @@ class PlayerAnnotationsMixin:
         self.annotationToolCombo.setCurrentIndex(self.annotationToolCombo.findData(pencil_strokes.PENCIL_TYPE))
         self.annotationModeButton.setChecked(True)
 
+    def handle_pencil_undo_key(self, event):
+        """⌘Z/Ctrl+Z(Mac의 ⌘는 Qt에서 Control)가 주석 모드 + 펜슬 도구에서 오면 마지막 획을 되돌리고 True(되돌릴 것이 없어도 받은 것),
+        아니면 False. 창의 키 처리 두 곳(`eventFilter`·`keyPressEvent`)이 `run_key_shortcut`보다 먼저 부름 — 그쪽은 Ctrl과 함께 누른
+        키를 받지 않음. 누르고 있으면 차례로 되돌림(자동 반복도 받음). 글자 칸은 Ctrl+Z를 자기가 받아 창까지 오지 않음.
+        가상 함수 안에서 불리므로 예외를 내보내지 않고 알림."""
+        try:
+            if event.key() != Qt.Key_Z or event.modifiers() & ~Qt.KeypadModifier != Qt.ControlModifier:
+                return False
+            if not (self.annotationModeButton.isChecked()
+                    and self.annotationToolCombo.currentData() == pencil_strokes.PENCIL_TYPE):
+                return False
+            self.pencil_undo()
+            return True
+        except BaseException:
+            error_window.report_from_handler("[펜슬]", "마지막 획을 되돌리다가 오류가 났습니다 (⌘Z/Ctrl+Z)")
+            return True
+
     def _redraw_frame_with_annotations(self, draw=True):
         if self.frame_a is None:
             return

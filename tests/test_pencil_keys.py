@@ -1,0 +1,236 @@
+"""펜슬 단축키 — D(한글 자판 ㅇ)로 펜슬 주석 켜고 끄기, ⌘Z/Ctrl+Z로 지금 묶음의 마지막 획 되돌리기, Tools 메뉴의 '펜슬로 주석 (D)'.
+
+D는 `player_menus.KEY_SHORTCUTS`의 한 줄(메뉴 항목 = `toggle_pencil_annotation`), Ctrl+Z는 창의 키 처리 두 곳(`eventFilter`·
+`keyPressEvent`)이 `run_key_shortcut`보다 먼저 `handle_pencil_undo_key`로 받음(Mac의 ⌘는 Qt에서 Control). 글자 칸(프레임 번호·
+범위 칸)에 포커스가 있으면 Ctrl+Z는 그 칸의 되돌리기.
+"""
+
+import pytest
+from PyQt5.QtCore import Qt
+from PyQt5.QtTest import QTest
+from PyQt5.QtWidgets import QApplication
+
+from tests.conftest import write_test_video
+from tests.test_main_menus import key_event, open_menu, press
+from tests.test_work_paths_ui import make_config, new_player  # noqa: F401 (new_player: fixture)
+from yesoncheck import error_window
+
+
+@pytest.fixture
+def player(new_player, dialogs, tmp_path):  # noqa: F811
+    return new_player(make_config(str(tmp_path), {}))
+
+
+@pytest.fixture
+def opened(player, tmp_path, qapp):
+    video = write_test_video(str(tmp_path / "clip.mov"), frames=24)
+    assert player.open_file("A", video)
+    qapp.processEvents()
+    return player
+
+
+@pytest.fixture
+def shown_opened(opened, qapp):
+    opened.resize(1400, 860)
+    opened.show()
+    QApplication.setActiveWindow(opened)
+    QTest.qWait(250)  # show() 100ms 뒤의 force_focus 타이머를 먼저 보냄
+    return opened
+
+
+def draw(player):
+    player.on_pencil_finished([(0.2, 0.2), (0.3, 0.25), (0.4, 0.3)])
+
+
+def pencils(player):
+    return [item for _s, _e, _a, item in player.annotation_store.all_items_sorted() if item.get("type") == "pencil"]
+
+
+def stroke_count(player):
+    (note,) = pencils(player)
+    return len(note["strokes"])
+
+
+def select_tool(player, tool):
+    combo = player.annotationToolCombo
+    combo.setCurrentIndex(combo.findData(tool))
+
+
+def pencil_mode(player):
+    return player.annotationModeButton.isChecked() and player.annotationToolCombo.currentData() == "pencil"
+
+
+def ctrl_z(modifiers=Qt.ControlModifier, repeat=False):
+    return key_event(Qt.Key_Z, "z", modifiers, repeat)
+
+
+# ---------------------------------------------------------------- D (ㅇ)
+
+def test_d_turns_pencil_mode_on_then_off(opened):
+    press(opened, Qt.Key_D, "d")
+    assert opened.annotationModeButton.isChecked() and opened.annotationToolCombo.currentData() == "pencil"
+    press(opened, 0, "ㅇ")
+    assert not opened.annotationModeButton.isChecked()
+
+
+def test_d_switches_tool_to_pencil_when_mode_is_on_with_another_tool(opened):
+    select_tool(opened, "rect")
+    opened.annotationModeButton.setChecked(True)
+    press(opened, Qt.Key_D, "d")
+    assert pencil_mode(opened)
+    assert opened.videoWidget.annotation_tool == "pencil"
+
+
+def test_d_without_video_shows_the_existing_notice(player, dialogs):
+    press(player, Qt.Key_D, "d")
+    assert not player.annotationModeButton.isChecked()
+    assert [m[:3] for m in dialogs.messages] == [("information", "주석 모드", "먼저 Video A 파일을 열어주세요.")]
+
+
+def test_menu_item_is_checked_only_in_pencil_mode(opened):
+    action = opened.menu_actions["menu.tools.pencil"]
+    assert action.isCheckable()
+    open_menu(opened, "tools")
+    assert not action.isChecked()
+    action.trigger()  # 메뉴 항목 = D와 같은 일
+    assert pencil_mode(opened) and action.isChecked()
+    select_tool(opened, "rect")  # 모드는 켜져 있어도 펜슬이 아니면 체크 없음
+    open_menu(opened, "tools")
+    assert opened.annotationModeButton.isChecked() and not action.isChecked()
+    select_tool(opened, "pencil")
+    open_menu(opened, "tools")
+    assert action.isChecked()
+    opened.annotationModeButton.setChecked(False)  # 펜슬이어도 모드가 꺼지면 체크 없음
+    open_menu(opened, "tools")
+    assert not action.isChecked()
+
+
+def test_d_from_a_focused_list_goes_through_the_filter(opened):
+    assert opened.eventFilter(opened.sidebar, key_event(Qt.Key_D, "d")) is True and opened.annotationModeButton.isChecked()
+
+
+def test_held_d_does_not_repeat(opened):
+    press(opened, Qt.Key_D, "d")
+    opened.keyPressEvent(key_event(Qt.Key_D, "d", repeat=True))
+    assert pencil_mode(opened)
+
+
+# ---------------------------------------------------------------- Ctrl+Z (Mac ⌘Z)
+
+def test_ctrl_z_undoes_last_stroke_in_pencil_mode_once(shown_opened):
+    """진짜 키 입력(창 포커스) 한 번 = 획 하나 (필터와 keyPressEvent가 두 번 처리하지 않음)."""
+    shown_opened.toggle_pencil_annotation()
+    draw(shown_opened)
+    draw(shown_opened)
+    draw(shown_opened)
+    QTest.keyClick(shown_opened, Qt.Key_Z, Qt.ControlModifier)
+    assert stroke_count(shown_opened) == 2
+
+
+def test_ctrl_z_from_a_focused_list_undoes_once(opened):
+    opened.toggle_pencil_annotation()
+    draw(opened)
+    draw(opened)
+    assert opened.eventFilter(opened.sidebar, ctrl_z()) is True
+    assert stroke_count(opened) == 1
+
+
+def test_ctrl_z_with_nothing_to_undo_is_still_taken(opened):
+    opened.toggle_pencil_annotation()
+    assert opened.handle_pencil_undo_key(ctrl_z()) is True
+    assert pencils(opened) == []
+
+
+def test_held_ctrl_z_undoes_one_after_another(opened):
+    opened.toggle_pencil_annotation()
+    for _ in range(3):
+        draw(opened)
+    opened.keyPressEvent(ctrl_z())
+    opened.keyPressEvent(ctrl_z(repeat=True))
+    assert stroke_count(opened) == 1
+
+
+@pytest.mark.parametrize("state", ["mode_off", "rect_tool"])
+def test_ctrl_z_does_nothing_outside_pencil_mode(opened, state):
+    opened.toggle_pencil_annotation()
+    draw(opened)
+    draw(opened)
+    if state == "mode_off":
+        opened.annotationModeButton.setChecked(False)
+    else:
+        select_tool(opened, "rect")
+    before = [dict(item) for item in pencils(opened)]
+    assert opened.handle_pencil_undo_key(ctrl_z()) is False
+    opened.keyPressEvent(ctrl_z())
+    opened.eventFilter(opened.sidebar, ctrl_z())
+    assert [dict(item) for item in pencils(opened)] == before
+
+
+@pytest.mark.parametrize("modifiers", [Qt.ControlModifier | Qt.ShiftModifier, Qt.AltModifier, Qt.MetaModifier,
+                                       Qt.NoModifier, Qt.ControlModifier | Qt.AltModifier])
+def test_ctrl_shift_z_and_alt_z_are_not_undo(opened, modifiers):
+    opened.toggle_pencil_annotation()
+    draw(opened)
+    draw(opened)
+    assert opened.handle_pencil_undo_key(ctrl_z(modifiers)) is False
+    opened.keyPressEvent(ctrl_z(modifiers))
+    opened.eventFilter(opened.sidebar, ctrl_z(modifiers))
+    assert stroke_count(opened) == 2
+
+
+def test_keypad_modifier_is_ignored(opened):
+    opened.toggle_pencil_annotation()
+    draw(opened)
+    draw(opened)
+    assert opened.handle_pencil_undo_key(ctrl_z(Qt.ControlModifier | Qt.KeypadModifier)) is True
+    assert stroke_count(opened) == 1
+
+
+def test_ctrl_other_key_is_not_undo(opened):
+    opened.toggle_pencil_annotation()
+    draw(opened)
+    assert opened.handle_pencil_undo_key(key_event(Qt.Key_Y, "y", Qt.ControlModifier)) is False
+    assert stroke_count(opened) == 1
+
+
+def test_failing_undo_is_reported_and_taken(opened, monkeypatch):
+    reports = []
+    monkeypatch.setattr(error_window, "report_from_handler", lambda prefix, context: reports.append((prefix, context)))
+    opened.toggle_pencil_annotation()
+
+    def failing():
+        raise RuntimeError("probe")
+
+    monkeypatch.setattr(opened, "pencil_undo", failing)
+    assert opened.handle_pencil_undo_key(ctrl_z()) is True
+    assert [prefix for prefix, _context in reports] == ["[펜슬]"]
+
+
+def test_text_fields_keep_their_own_undo(shown_opened, qapp):
+    """범위 칸·프레임 번호 칸에 포커스 → Ctrl+Z는 그 칸의 되돌리기, 획은 그대로."""
+    shown_opened.toggle_pencil_annotation()
+    shown_opened.show_tool_panel("annotation")
+    qapp.processEvents()
+    draw(shown_opened)
+    draw(shown_opened)
+    spin_edit = shown_opened.annotationRangeStartSpin.lineEdit()
+    for field in (shown_opened.transportBar.frameField, spin_edit):
+        field.setFocus()
+        qapp.processEvents()
+        assert field.hasFocus(), field
+        field.selectAll()
+        QTest.keyClicks(field, "7")
+        typed = field.text()
+        QTest.keyClick(field, Qt.Key_Z, Qt.ControlModifier)
+        assert field.text() != typed  # 그 칸의 되돌리기가 돌았음
+    assert stroke_count(shown_opened) == 2
+    assert pencil_mode(shown_opened)
+
+
+def test_typing_d_in_an_input_field_is_not_the_shortcut(shown_opened, qapp):
+    field = shown_opened.transportBar.frameField
+    field.setFocus()
+    qapp.processEvents()
+    assert field.hasFocus()
+    QTest.keyClicks(field, "d")
+    assert not shown_opened.annotationModeButton.isChecked()

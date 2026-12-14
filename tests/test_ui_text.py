@@ -70,6 +70,7 @@ SHORTCUT_TEXTS = {
     "menu.file.open_folder": "(I)",
     "menu.playback.loop": "(L)",
     "menu.compare.wipe": "(W)",
+    "menu.tools.pencil": "(D)",  # 펜슬로 주석 켜고 끄기 (한글 자판 ㅇ도 받음)
     "transport.loop": "(L)",
     "transport.wipe.tip": "(W)",
     "menu.view.fit": "(3)",
