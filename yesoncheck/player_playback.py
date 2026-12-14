@@ -315,6 +315,7 @@ class PlayerPlaybackMixin:
             # 읽지 못한 하위 폴더는 목록을 다 넣은 뒤에 알림 (창이 떠 있는 동안 목록이 반쯤 만들어진 채이지 않게)
             self._report_list_read(base_path, result)
 
+            self._pencil_flush()  # 밀린 펜슬 획 — 아래에서 filename_a를 비우기 전에
             # Close previous video files
             if self.cap_a:
                 self.cap_a.release()
@@ -395,6 +396,7 @@ class PlayerPlaybackMixin:
                     self.update_frame()  # 놓은 A의 마지막 그림이 화면에 남지 않게
 
             if video_type == 'A':
+                self._pencil_flush()  # 밀린 펜슬 획은 filename_a가 바뀌기 전에 옛 영상의 주석 파일에
                 mark = time.perf_counter()
                 if self.cap_a: self._h264_cache_release_replaced(self.cap_a, cap)  # 놓기 — (Mac) 같은 파일이면 4K H.264 보관은 맡겨 새 캡처가 넘겨받음 (PlayerH264CacheMixin)
                 steps.append(("옛 캡처 놓기", time.perf_counter() - mark))
@@ -607,6 +609,7 @@ class PlayerPlaybackMixin:
     def _release_side(self, side):
         """A 또는 B 한쪽을 비움: 캡처를 놓고 파일 이름·프레임을 지움 (이름 줄은 남은 쪽만). A는 그 영상의 소리도 놓음."""
         if side == 'A':
+            self._pencil_flush()  # 밀린 펜슬 획을 놓기 전에 이 영상의 주석 파일에
             cap, self.cap_a = self.cap_a, None
             self.filename_a = ""
             self.frame_a = None

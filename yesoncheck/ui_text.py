@@ -251,6 +251,7 @@ TEXTS = {
     "annot.mode.tip": {"ko": "활성화 후 도형을 그리거나 텍스트를 입력합니다.\n기존 주석을 클릭하면 자동으로 편집(이동·크기 조절)할 수 있습니다.",
                        "en": "Turn it on, then draw a shape or enter text.\nClick an existing annotation to edit it (move or resize)."},
     "annot.tool": {"ko": "도구:", "en": "Tool:"},
+    "annot.tool.pencil": {"ko": "펜슬", "en": "Pencil"},
     "annot.tool.text": {"ko": "텍스트", "en": "Text"},
     "annot.tool.rect": {"ko": "사각형", "en": "Rectangle"},
     "annot.tool.ellipse": {"ko": "타원", "en": "Ellipse"},
@@ -304,11 +305,15 @@ TEXTS = {
         "ko": "전체 {total}개 / {frames}개 프레임에 표시 · 목록 {total}개 · 현재 프레임 {frame}: {here}개 (자동 저장)",
         "en": "{total} in all / shown on {frames} frames · list {total} · current frame {frame}: {here} (saved automatically)"},
     # 주석의 종류 이름 — 상태 글·목록 항목에 보임. 한국어는 예전부터 보이던 글 그대로(도형은 내부 이름)
+    "annot.kind.pencil": {"ko": "펜슬", "en": "pencil"},
     "annot.kind.text": {"ko": "텍스트", "en": "text"},
     "annot.kind.rect": {"ko": "rect", "en": "rectangle"},
     "annot.kind.ellipse": {"ko": "ellipse", "en": "ellipse"},
     "annot.kind.line": {"ko": "line", "en": "line"},
     "annot.kind.arrow": {"ko": "arrow", "en": "arrow"},
+    "annot.list.pencil": {"ko": "[{range} 펜슬 {stroke}px · {count}획]", "en": "[{range} Pencil {stroke}px · {count} strokes]"},
+    "annot.pencil.hint": {"ko": "펜슬: 영상 위에 긋습니다 · 마지막 획 되돌리기 Ctrl+Z (Mac ⌘Z)",
+                          "en": "Pencil: draw on the video · undo the last stroke with Ctrl+Z (⌘Z on Mac)"},
     "annot.list.text": {"ko": "[{range} 텍스트 {size}px] {preview}", "en": "[{range} text {size}px] {preview}"},
     # OCR 쪽 (도구 패널) — 방식 이름 Titmouse·King·Bento는 두 언어에서 같음(글자 표에 없음)
     "ocr.roi.select": {"ko": "OCR ROI 지정", "en": "Set OCR ROI"},

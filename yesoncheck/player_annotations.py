@@ -1,10 +1,11 @@
 """Frame annotation UI and playback integration."""
 
+import copy
 import os
 import traceback
 
 import cv2
-from PyQt5.QtCore import Qt
+from PyQt5.QtCore import Qt, QTimer
 from PyQt5.QtGui import QColor
 from PyQt5.QtWidgets import (
     QCheckBox,
@@ -27,7 +28,7 @@ from PyQt5.QtWidgets import (
     QWidget,
 )
 
-from yesoncheck import external_tools, paths, ui_text, user_files
+from yesoncheck import error_window, external_tools, paths, pencil_strokes, ui_text, user_files
 from yesoncheck.user_files import UserFileError
 from yesoncheck.annotation_export import AnnotationExportWorker
 from yesoncheck.annotation_burn import burn_annotations_on_frame
@@ -55,12 +56,14 @@ from yesoncheck.window_layout import VerticalScrollArea
 ANNOTATION_PAGE_MARGIN = 10
 ANNOTATION_LIST_MINIMUM_HEIGHT = 90  # 패널이 낮아도 주석 목록에 남기는 높이 (그보다 낮으면 쪽이 스크롤)
 # 콤보의 항목: (값 — itemData, 글자 표의 키). 값은 코드가 쓰고(currentData) 글은 언어를 따름
-ANNOTATION_TOOLS = (("text", "annot.tool.text"), ("rect", "annot.tool.rect"), ("ellipse", "annot.tool.ellipse"),
+ANNOTATION_TOOLS = (("pencil", "annot.tool.pencil"), ("text", "annot.tool.text"), ("rect", "annot.tool.rect"), ("ellipse", "annot.tool.ellipse"),
                     ("line", "annot.tool.line"), ("arrow", "annot.tool.arrow"))
 ANNOTATION_COLORS = (("#ff3333", "annot.color.red"), ("#ffcc00", "annot.color.yellow"), ("#33cc66", "annot.color.green"),
                      ("#33aaff", "annot.color.sky"), ("#ffffff", "annot.color.white"))
 # 주석 종류 → 상태 글·목록 항목에 보이는 이름의 키 (한국어는 예전부터 보이던 글 — 도형은 내부 이름 그대로)
-ANNOTATION_KIND_KEYS = {kind: f"annot.kind.{kind}" for kind in ("text", "rect", "ellipse", "line", "arrow")}
+ANNOTATION_KIND_KEYS = {kind: f"annot.kind.{kind}" for kind in ("pencil", "text", "rect", "ellipse", "line", "arrow")}
+# 펜을 뗀 뒤 이만큼 새 획이 없으면 한 번 저장(NAS)하고 목록을 다시 만듦 — 뗄 때마다 디스크를 건드리지 않게
+PENCIL_COMMIT_DELAY_MS = 800
 
 
 class PlayerAnnotationsMixin:
@@ -76,6 +79,14 @@ class PlayerAnnotationsMixin:
         self._annotation_draft_start = 0
         self._annotation_draft_end = 0
         self._annotation_list_navigating = False
+        # 펜슬 묶음: 이어 붙이는 주석의 id와 (프레임, 색, 굵기, 시작, 끝) — 항목 객체는 쥐지 않음(save가 바꿀 수 있어 늘 id로)
+        self._pencil_note_id = None
+        self._pencil_note_key = None
+        self._pencil_stroke_frame = None  # 펜을 댄 때 보이던 프레임 (on_pencil_started)
+        self._pencil_commit_timer = QTimer(self)
+        self._pencil_commit_timer.setSingleShot(True)
+        self._pencil_commit_timer.setInterval(PENCIL_COMMIT_DELAY_MS)
+        self._pencil_commit_timer.timeout.connect(self._pencil_commit_now)
         self.annotation_export_worker = None
         self.annotation_export_dialog = None
         self.annotation_export_settings_file = os.path.join(
@@ -100,6 +111,10 @@ class PlayerAnnotationsMixin:
         for value, key in ANNOTATION_TOOLS:
             self.annotationToolCombo.addItem(ui_text.text(key), value)
         self.annotationToolCombo.currentIndexChanged.connect(self.on_annotation_tool_changed)
+        # 펜슬 도구일 때만 보이는 안내 (처음 도구가 펜슬이라 처음엔 보임). 줄을 바꾸고 가로 힌트를 무시 — build_annotation_page
+        self.annotationPencilHintLabel = self._annotation_label("annot.pencil.hint")
+        self.annotationPencilHintLabel.setWordWrap(True)
+        self.annotationPencilHintLabel.setStyleSheet("color: #aaaaaa; font-size: 11px;")
 
         color_row = self._annotation_label("annot.color")
         self.annotationColorCombo = QComboBox()
@@ -205,12 +220,15 @@ class PlayerAnnotationsMixin:
         self.videoWidget.annotationMovePressed.connect(self.on_annotation_move_pressed)
         self.videoWidget.annotationMoveDragged.connect(self.on_annotation_move_dragged)
         self.videoWidget.annotationMoveReleased.connect(self.on_annotation_move_released)
+        self.videoWidget.annotationPencilStarted.connect(self.on_pencil_started)
+        self.videoWidget.annotationPencilFinished.connect(self.on_pencil_finished)
         self._sync_annotation_style_to_widget()
 
         self.annotation_ui_widgets = [
             self.annotationModeButton,
             tool_row,
             self.annotationToolCombo,
+            self.annotationPencilHintLabel,
             color_row,
             self.annotationColorCombo,
             font_size_row,
@@ -505,6 +523,7 @@ class PlayerAnnotationsMixin:
         self._set_edit_target(self._get_selected_annotation())
 
     def on_annotation_selection_changed(self):
+        self._pencil_end_note()
         item = self._get_selected_annotation()
         if item and not self._annotation_list_navigating:
             start_frame = int(item.get("start_frame", 0))
@@ -550,9 +569,9 @@ class PlayerAnnotationsMixin:
         self.annotationStrokeWidthSpin.setEnabled(
             selected_item is None
             or selected_item.get("type") != "text"
-            or tool in ("rect", "ellipse", "line", "arrow")
+            or tool in ("pencil", "rect", "ellipse", "line", "arrow")
         )
-        if tool in ("rect", "ellipse", "line", "arrow"):
+        if tool in ("pencil", "rect", "ellipse", "line", "arrow"):
             self.annotationStrokeWidthSpin.setEnabled(True)
         if tool == "text":
             self.annotationFontSizeSpin.setEnabled(True)
@@ -598,7 +617,9 @@ class PlayerAnnotationsMixin:
         # 경로·파일 이름이 들어가는 줄 바꿈 라벨: 가로 크기 힌트를 무시하게 함 — 줄 바꿈 라벨의 최소 너비는 '끊을 데가 없는 가장
         # 긴 낱말'이라, 긴 영상 이름·폴더 이름이 쪽 → 패널 → 창의 최소 너비를 늘림(긴 이름의 영상을 여는 순간 패널이 넓어지고 좁은 창은
         # 저절로 커짐). 쪽의 너비에 맞춰 줄을 바꾸고, 그래도 넘치는 낱말은 오른쪽이 잘림(예전 가운데 열에서도 잘렸음)
-        for label in (self.annotationExportDirLabel, self.annotationStorageLabel, self.annotationStatusLabel):
+        # 펜슬 안내도 같은 까닭: 긴 한 줄 글이 쪽 → 패널 → 창의 최소 너비를 늘리지 않게 (Ruling 14)
+        for label in (self.annotationPencilHintLabel, self.annotationExportDirLabel, self.annotationStorageLabel,
+                      self.annotationStatusLabel):
             policy = label.sizePolicy()  # 줄 바꿈 라벨의 높이-너비 연동(heightForWidth)은 그대로
             policy.setHorizontalPolicy(QSizePolicy.Ignored)
             label.setSizePolicy(policy)
@@ -615,6 +636,20 @@ class PlayerAnnotationsMixin:
             return False
         return bool(self.annotation_store.get_frame(self.get_current_frame_index()))
 
+    def _burnable_items(self, frame_idx):
+        """화면에 구울 주석 — 보이는 항목 중 펜슬이 아닌 것. 펜슬은 늘 videoWidget의 층이 그림(굽기는 내보내기만)."""
+        items = self.annotation_store.get_frame(frame_idx)
+        if not self.annotation_store.has_pencil():
+            return items
+        return [item for item in items if item.get("type") != pencil_strokes.PENCIL_TYPE]
+
+    def _pencil_items_for_display(self):
+        """펜슬 공급자(videoWidget.set_pencil_provider): 보이는 프레임의 펜슬 주석. RGB 프레임마다 불리므로 펜슬이 없으면 곧바로 빈 목록."""
+        if not hasattr(self, "annotation_store") or not self.annotation_store.has_pencil():
+            return []
+        items = self.annotation_store.get_frame(self.get_current_frame_index())
+        return [item for item in items if item.get("type") == pencil_strokes.PENCIL_TYPE]
+
     def burn_frame_annotations(self, frame):
         if frame is None or not hasattr(self, "annotation_store"):
             return frame
@@ -622,7 +657,7 @@ class PlayerAnnotationsMixin:
             # 네이티브(IOSurface) 프레임은 읽기 전용 — 굽지 않고 그대로(굽기는 복사본을 만듦). 주석은 videoWidget의 주석 층이 그림(_annotations_for_native).
             # prepare_frame_for_display는 이보다 먼저 돌려주지만 이 함수를 바로 부르는 곳이 생겨도 표면을 복사하지 않게
             return frame
-        items = self.annotation_store.get_frame(self.get_current_frame_index())
+        items = self._burnable_items(self.get_current_frame_index())
         if not items:
             return frame
         return burn_annotations_on_frame(frame, items)
@@ -641,7 +676,8 @@ class PlayerAnnotationsMixin:
             # 네이티브(IOSurface) 프레임은 읽기 전용 — 복사·굽기 없이 그대로 (복사본은 손잡이 없는 4채널 배열이라 updateFrame의 RGB 길에서 실패).
             # B 키 글자는 videoWidget의 오버레이 아이템이 updateFrame에서 그리고, 주석은 이 프레임에 굽지 않음
             return frame
-        has_annotations = self.current_frame_has_annotations()
+        # 펜슬만 있는 프레임은 구울 것이 없음 — 사본도 만들지 않음 (펜슬은 층이 그림)
+        has_annotations = hasattr(self, "annotation_store") and bool(self._burnable_items(self.get_current_frame_index()))
         if not self.show_overlay and not has_annotations:
             return frame
         output = frame.copy()
@@ -652,6 +688,7 @@ class PlayerAnnotationsMixin:
         return output
 
     def auto_save_annotations(self):
+        self._pencil_commit_timer.stop()  # 밀린 펜슬 획도 이 저장에 함께 — 두 번 저장하지 않게
         if not self.filename_a:
             return False
         if self._annotation_unreadable_video == self.filename_a:
@@ -739,6 +776,13 @@ class PlayerAnnotationsMixin:
         self._show_annotation_line(self.annotationStorageLabel, lambda: ui_text.text(key, path=path))
 
     def on_video_annotations_reset(self, video_path):
+        self._pencil_end_note()
+        if self._pencil_commit_timer.isActive():
+            # 닿으면 안 되는 길: 영상을 바꾸는 길은 모두 먼저 _pencil_flush를 부름 — 그 획은 저장되지 않은 채 버려짐
+            self._pencil_commit_timer.stop()
+            error_window.show_error(
+                "[펜슬]",
+                "저장하지 않은 펜슬 획이 남은 채 영상이 바뀌었습니다 — 그 획은 저장되지 않았습니다 (프로그램 오류 — 알려 주세요).")
         fps = 0.0
         if self.cap_a:
             fps = float(self.cap_a.get(cv2.CAP_PROP_FPS) or 0.0)
@@ -774,6 +818,9 @@ class PlayerAnnotationsMixin:
             self._show_annotation_line(self.annotationStatusLabel, lambda: ui_text.text("annot.status.none_shared"))
 
     def toggle_annotation_mode(self, checked):
+        if not checked:
+            self._pencil_flush()
+            self._pencil_end_note()
         if checked and getattr(self, "ocrSelectRoiButton", None) and self.ocrSelectRoiButton.isChecked():
             self.ocrSelectRoiButton.setChecked(False)
         tool = self.annotationToolCombo.currentData()
@@ -786,6 +833,13 @@ class PlayerAnnotationsMixin:
             self.annotationModeButton.setChecked(False)
 
     def on_annotation_tool_changed(self):
+        self._pencil_end_note()
+        pencil = self.annotationToolCombo.currentData() == pencil_strokes.PENCIL_TYPE
+        if pencil:
+            # 펜슬은 기존 주석을 고르지 않음 — 고른 주석의 편집 핸들이 남아 긋기를 가리지 않게
+            self.annotationListWidget.clearSelection()
+            self.videoWidget.set_annotation_edit_target(None)
+        self.annotationPencilHintLabel.setVisible(pencil)
         self._update_style_control_enabled_state()
         if self.annotationModeButton.isChecked():
             tool = self.annotationToolCombo.currentData()
@@ -841,6 +895,86 @@ class PlayerAnnotationsMixin:
         self._focus_annotation(item)
         self._show_annotation_line(self.annotationStatusLabel, lambda: ui_text.text(
             "annot.status.added", start=start_frame + 1, end=end_frame + 1, kind=self._annotation_kind("text")))
+
+    # ---------------------------------------------------------------- 펜슬 (펜을 떼면 메모리와 층만 — 저장은 쉴 때 한 번)
+    def _pencil_range(self, frame_idx):
+        """범위 칸이 frame_idx를 품으면 그 범위, 아니면 그 프레임 하나 — 칸이 F1~F1인 채 12번에 그어도 떼자마자 사라지지 않게."""
+        start, end = self._get_annotation_range_0based()
+        if start <= frame_idx <= end:
+            return start, end
+        return frame_idx, frame_idx
+
+    def on_pencil_started(self):
+        """펜을 댐(점이 오기 전): 재생 중이면 멈추고, 그때 보이던 프레임을 획의 프레임으로."""
+        if self.timer.isActive():
+            self.pause_video()
+        self._pencil_stroke_frame = self.get_current_frame_index()
+
+    def on_pencil_finished(self, points):
+        """펜을 뗌: 획을 펴서 묶음에 붙이거나 새 묶음 → 층만 다시 그림 → 밀린 저장 타이머. 굽기·저장·목록·프레임 다시 그리기 없음."""
+        frame_idx, self._pencil_stroke_frame = self._pencil_stroke_frame, None
+        if self.frame_a is None or not points:
+            return
+        if frame_idx is None:
+            frame_idx = self.get_current_frame_index()
+        height, width = self.frame_a.shape[:2]  # 네이티브 프레임도 shape만 읽음 (픽셀은 읽지 않음)
+        stroke = pencil_strokes.finish_stroke(points, width, height)
+        color = self.annotationColorCombo.currentData() or DEFAULT_COLOR
+        stroke_width = self.annotationStrokeWidthSpin.value()
+        start, end = self._pencil_range(frame_idx)
+        key = (frame_idx, color, stroke_width, start, end)
+        count = None
+        if key == self._pencil_note_key:
+            # None: 다른 창이 지운 묶음이 저장하며 합쳐져 사라짐 — 오류가 아님, 새 묶음으로
+            count = self.annotation_store.append_pencil_stroke(self._pencil_note_id, stroke)
+        if count is None:
+            note_id = new_annotation_id()
+            self.annotation_store.add(frame_idx, pencil_strokes.new_pencil_item(stroke, color, stroke_width, note_id),
+                                      start_frame=start, end_frame=end)
+            self._pencil_note_id, self._pencil_note_key = note_id, key
+        elif count >= pencil_strokes.PENCIL_MAX_STROKES:
+            self._pencil_end_note()  # 한 주석이 너무 커지지 않게 — 다음 획은 새 묶음
+        self.videoWidget.refresh_annotation_layer()
+        self._pencil_commit_timer.start()
+
+    def _pencil_commit_now(self):
+        """밀린 펜슬 저장: 파일에 한 번 쓰고 목록·상태 글을 맞춤 (쉬는 동안 타이머가, 또는 _pencil_flush가)."""
+        self._pencil_commit_timer.stop()
+        self.auto_save_annotations()
+        self._update_annotation_list_ui()
+        self._update_annotation_status_label()
+
+    def _pencil_flush(self):
+        """파일이 지금이어야 하는 일(모드 끔·다른 영상·A 놓기·job 바꿈·창 닫기·내보내기) 앞에서 밀린 저장을 곧바로."""
+        if self._pencil_commit_timer.isActive():
+            self._pencil_commit_now()
+
+    def _pencil_end_note(self):
+        """지금 묶음을 끝냄 — 다음 획은 새 주석."""
+        self._pencil_note_id = None
+        self._pencil_note_key = None
+
+    def pencil_undo(self):
+        """지금 묶음의 마지막 획을 뺌 → 뺐으면 True. 묶음이 없거나 다 비었으면(그 주석도 지워짐) 묶음을 끝냄."""
+        if self._pencil_note_id is None:
+            return False
+        remaining = self.annotation_store.pop_pencil_stroke(self._pencil_note_id)
+        if remaining is None:
+            self._pencil_end_note()
+            return False
+        if remaining == 0:
+            self._pencil_end_note()
+        self.videoWidget.refresh_annotation_layer()
+        self._pencil_commit_timer.start()
+        return True
+
+    def toggle_pencil_annotation(self):
+        """펜슬로 주석 모드 켜기/끄기 — 켜져 있고 펜슬이면 끔, 아니면 도구를 펜슬로 하고 켬(영상이 없으면 지금의 안내 창)."""
+        if self.annotationModeButton.isChecked() and self.annotationToolCombo.currentData() == pencil_strokes.PENCIL_TYPE:
+            self.annotationModeButton.setChecked(False)
+            return
+        self.annotationToolCombo.setCurrentIndex(self.annotationToolCombo.findData(pencil_strokes.PENCIL_TYPE))
+        self.annotationModeButton.setChecked(True)
 
     def _redraw_frame_with_annotations(self, draw=True):
         if self.frame_a is None:
@@ -910,6 +1044,9 @@ class PlayerAnnotationsMixin:
         end = int(item.get("end_frame", start))
         range_label = f"F{start + 1}" if start == end else f"F{start + 1}~{end + 1}"
         ann_type = item.get("type", "rect")
+        if ann_type == pencil_strokes.PENCIL_TYPE:
+            stroke = item.get("stroke_width", DEFAULT_STROKE_WIDTH)
+            return ui_text.text("annot.list.pencil", range=range_label, stroke=stroke, count=len(item.get("strokes", ())))
         if ann_type == "text":
             text = item.get("text", "")
             preview = text if len(text) <= 24 else text[:24] + "..."
@@ -924,6 +1061,7 @@ class PlayerAnnotationsMixin:
             QMessageBox.information(self, "주석 삭제", "삭제할 주석을 목록에서 선택하세요.")
             return
         ann_id = selected.data(Qt.UserRole)
+        self._pencil_end_note()
         if self.annotation_store.remove_by_id(ann_id):
             self.auto_save_annotations()
             self.videoWidget.set_annotation_edit_target(None)
@@ -941,6 +1079,7 @@ class PlayerAnnotationsMixin:
             QMessageBox.No,
         )
         if reply == QMessageBox.Yes:
+            self._pencil_end_note()
             self.annotation_store.clear_visible_on_frame(frame_idx)
             self.auto_save_annotations()
             self.videoWidget.set_annotation_edit_target(None)
@@ -1025,11 +1164,13 @@ class PlayerAnnotationsMixin:
     def _start_annotation_export(
         self, output_path, export_mode="balanced", include_audio=True, total_frames=None
     ):
+        self._pencil_flush()  # 내보내기 전에 밀린 펜슬 획을 파일에
         ffmpeg = self.require_ffmpeg()
         if ffmpeg is None:
             return
 
-        frame_dict = self.annotation_store.as_frame_dict(total_frames=total_frames)
+        # 워커 스레드가 읽는 동안 이 창이 획을 더하거나 빼도(항목 객체를 제자리에서 고침) 워커의 것은 그대로 — 깊은 복사
+        frame_dict = copy.deepcopy(self.annotation_store.as_frame_dict(total_frames=total_frames))
         self.annotation_export_worker = AnnotationExportWorker(
             self.filename_a,
             frame_dict,

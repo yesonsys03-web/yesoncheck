@@ -1,0 +1,618 @@
+"""펜슬 도구 — 플레이어 쪽(주석 패널): 도구·묶음·밀린 저장·되돌리기.
+
+펜을 떼면 메모리와 벡터 층만 고침(굽기·디스크·목록 다시 만들기·프레임 다시 그리기 없음) — 펜슬 획은 화면에서 늘 층이 그리고, 굽기는 내보내기용.
+쉬는 동안(PENCIL_COMMIT_DELAY_MS) 새 획이 없으면 한 번 저장하고 목록을 다시 만듦. 파일이 지금이어야 하는 일(모드 끄기·다른 영상·A 놓기·job 바꾸기·
+창 닫기·내보내기)은 먼저 밀린 저장을 함. 묶음 = 주석 하나(획 목록): 프레임·색·굵기·범위가 같은 동안 이어 붙이고, 파일에서 읽은 주석에는 붙이지 않음.
+묶음은 id로만 찾음(save가 항목 객체를 바꿀 수 있음).
+"""
+
+import json
+import os
+import time
+from types import SimpleNamespace
+
+import numpy as np
+import pytest
+from PyQt5.QtCore import QEvent, QPointF, Qt
+from PyQt5.QtGui import QMouseEvent
+from PyQt5.QtTest import QTest
+from PyQt5.QtWidgets import QApplication, QGraphicsPathItem
+
+from tests.conftest import write_test_video
+from tests.native_fakes import (  # noqa: F401 (픽스처 — new_player는 native_fakes의 픽스처가 요청함)
+    fake_native_player,
+    new_player,
+    player_with_fake_native,
+)
+from tests.test_annotation_overlay import assert_untouched
+from tests.test_work_paths_ui import make_config
+from tests.test_work_season_job import season_player
+from yesoncheck import error_window, pencil_strokes, player_annotations, ui_text
+from yesoncheck.annotation_burn import burn_annotations_on_frame
+from yesoncheck.frame_annotations import FrameAnnotationStore, annotation_file_path
+
+POINTS = [(0.2, 0.2), (0.3, 0.25), (0.4, 0.3)]
+RECT = {"type": "rect", "norm_x1": 0.25, "norm_y1": 0.25, "norm_x2": 0.75, "norm_y2": 0.75,
+        "color": "#ff3333", "stroke_width": 4}
+
+
+@pytest.fixture
+def player(new_player, dialogs, tmp_path, qapp):
+    player = new_player(make_config(str(tmp_path), {}))
+    video = write_test_video(str(tmp_path / "clip.mov"), frames=24)
+    assert player.open_file("A", video)
+    qapp.processEvents()
+    return player
+
+
+@pytest.fixture
+def counters(player, monkeypatch):
+    """저장(annotation_store.save)·굽기(player_annotations.burn_annotations_on_frame)·목록 다시 만들기 수 — 진짜로도 부름."""
+    count = SimpleNamespace(saves=0, burns=0, list_rebuilds=0)
+    real_save = player.annotation_store.save
+    real_list = player._update_annotation_list_ui
+
+    def save(*args, **kwargs):
+        count.saves += 1
+        return real_save(*args, **kwargs)
+
+    def burn(frame, annotations):
+        count.burns += 1
+        return burn_annotations_on_frame(frame, annotations)
+
+    def rebuild(*args, **kwargs):
+        count.list_rebuilds += 1
+        return real_list(*args, **kwargs)
+
+    monkeypatch.setattr(player.annotation_store, "save", save)
+    monkeypatch.setattr(player_annotations, "burn_annotations_on_frame", burn)
+    monkeypatch.setattr(player, "_update_annotation_list_ui", rebuild)
+    return count
+
+
+def draw(player, points=POINTS):
+    player.on_pencil_finished(list(points))
+
+
+def pencils(player):
+    return [item for _s, _e, _a, item in player.annotation_store.all_items_sorted() if item.get("type") == "pencil"]
+
+
+def stroke_count(player):
+    (note,) = pencils(player)
+    return len(note["strokes"])
+
+
+def note_gone(player):
+    return pencils(player) == []
+
+
+def wait_commit(player):
+    """밀린 저장 타이머가 울려 멈출 때까지 (기한 3초 — PyQt5에는 QTest.qWaitFor가 없음)."""
+    deadline = time.monotonic() + 3.0
+    while player._pencil_commit_timer.isActive():
+        assert time.monotonic() < deadline, "펜슬 밀린 저장이 3초 안에 돌지 않음"
+        QTest.qWait(20)
+
+
+def annotation_file(player, video=None):
+    with open(annotation_file_path(video or player.filename_a), encoding="utf-8") as handle:
+        return json.load(handle)
+
+
+def file_pencils(data):
+    return [item for items in data["annotations"].values() for item in items if item.get("type") == "pencil"]
+
+
+def overlay_pencil_count(player):
+    layer = player.videoWidget.annotation_overlay
+    if not layer.isVisible():
+        return 0
+    return sum(1 for child in layer.childItems() if isinstance(child, QGraphicsPathItem))
+
+
+def send(widget, kind, pos, button, buttons):
+    QApplication.sendEvent(widget.viewport(), QMouseEvent(kind, QPointF(pos), button, buttons, Qt.NoModifier))
+
+
+def draw_with_mouse(player, norm_points):
+    """영상 위젯의 뷰포트에 진짜 마우스 이벤트(누름 → 움직임 → 놓음)."""
+    widget = player.videoWidget
+    views = [widget.mapFromScene(widget._normalized_point_to_scene(x, y)) for x, y in norm_points]
+    send(widget, QEvent.MouseButtonPress, views[0], Qt.LeftButton, Qt.LeftButton)
+    for view in views[1:]:
+        send(widget, QEvent.MouseMove, view, Qt.NoButton, Qt.LeftButton)
+    send(widget, QEvent.MouseButtonRelease, views[-1], Qt.LeftButton, Qt.NoButton)
+
+
+@pytest.fixture
+def shown(player, qapp):
+    player.resize(1200, 800)
+    player.show()
+    qapp.processEvents()
+    return player
+
+
+def index_of(combo, value):
+    index = combo.findData(value)
+    assert index >= 0
+    return index
+
+
+# ---------------------------------------------------------------- 도구
+
+
+def test_pencil_is_first_and_initial_tool(player):
+    assert player.annotationToolCombo.itemData(0) == "pencil" and player.annotationToolCombo.currentData() == "pencil"
+    assert player.annotationToolCombo.itemText(0) == "펜슬"
+
+
+def test_hint_label_follows_tool(shown):
+    hint = shown.annotationPencilHintLabel
+    assert hint in shown.annotation_ui_widgets
+    assert shown.annotation_ui_widgets.index(hint) == shown.annotation_ui_widgets.index(shown.annotationToolCombo) + 1
+    assert hint.text() == ui_text.text("annot.pencil.hint") and hint.wordWrap()
+    shown.show_tool_panel("annotation")
+    QApplication.processEvents()
+    assert hint.isVisible()
+    shown.annotationToolCombo.setCurrentIndex(index_of(shown.annotationToolCombo, "rect"))
+    assert not hint.isVisible()
+    shown.annotationToolCombo.setCurrentIndex(index_of(shown.annotationToolCombo, "pencil"))
+    assert hint.isVisible()
+
+
+@pytest.mark.parametrize("language", ["ko", "en"])
+def test_hint_label_does_not_widen_the_panel(shown, language):
+    """안내 라벨(긴 한 줄 글)이 보여도 주석 쪽·도구 패널·창의 최소 너비가 그대로 (Ruling 14)."""
+    shown.set_ui_language(language)
+    shown.show_tool_panel("annotation")
+    QApplication.processEvents()
+    combo = shown.annotationToolCombo
+
+    def widths():
+        for _ in range(5):  # 언어를 바꾼 뒤의 배치는 이벤트 루프 몇 바퀴 뒤에 가라앉음 (CLAUDE.md PR 3 ④)
+            QApplication.processEvents()
+        return (shown.toolPanel.minimumSizeHint().width(), shown.minimumSizeHint().width())
+
+    with_hint = widths()
+    assert shown.annotationPencilHintLabel.isVisible()
+    combo.setCurrentIndex(index_of(combo, "rect"))
+    assert not shown.annotationPencilHintLabel.isVisible()
+    assert widths() == with_hint
+
+
+def test_toggle_pencil_annotation(player):
+    combo = player.annotationToolCombo
+    combo.setCurrentIndex(index_of(combo, "rect"))
+    player.toggle_pencil_annotation()
+    assert combo.currentData() == "pencil" and player.annotationModeButton.isChecked()
+    assert player.videoWidget.annotation_tool == "pencil"
+    player.toggle_pencil_annotation()
+    assert not player.annotationModeButton.isChecked() and combo.currentData() == "pencil"
+    combo.setCurrentIndex(index_of(combo, "rect"))
+    player.annotationModeButton.setChecked(True)
+    player.toggle_pencil_annotation()  # 모드가 켜져 있어도 다른 도구면 펜슬로
+    assert combo.currentData() == "pencil" and player.annotationModeButton.isChecked()
+
+
+def test_toggle_pencil_without_video_shows_the_existing_notice(new_player, dialogs, tmp_path):
+    player = new_player(make_config(str(tmp_path), {}))
+    player.toggle_pencil_annotation()
+    assert not player.annotationModeButton.isChecked()
+    assert [m[:2] for m in dialogs.messages] == [("information", "주석 모드")]
+
+
+# ---------------------------------------------------------------- 펜을 뗄 때: 메모리·층만
+
+
+def test_stroke_end_does_no_burn_save_or_list_rebuild(shown, counters):
+    shown.annotationModeButton.setChecked(True)
+    draw_with_mouse(shown, [(0.2, 0.2), (0.3, 0.25), (0.4, 0.3)])
+    assert counters.burns == 0 and counters.saves == 0 and counters.list_rebuilds == 0
+    assert shown._pencil_commit_timer.isActive()
+    assert overlay_pencil_count(shown) == 1
+    assert len(pencils(shown)) == 1
+
+
+def test_stroke_end_does_not_redraw_the_frame(player, monkeypatch):
+    calls = []
+    monkeypatch.setattr(player.videoWidget, "updateFrame", lambda *a: calls.append(a))
+    monkeypatch.setattr(player, "_redraw_frame_with_annotations", lambda *a, **k: calls.append("redraw"))
+    draw(player)
+    assert calls == []
+
+
+def test_no_frame_or_no_points_does_nothing(player):
+    draw(player, [])
+    assert pencils(player) == [] and not player._pencil_commit_timer.isActive()
+    player.frame_a = None
+    draw(player)
+    assert pencils(player) == [] and not player._pencil_commit_timer.isActive()
+
+
+def test_commit_after_idle_saves_once_and_refreshes_list(player, counters):
+    draw(player)
+    draw(player)
+    wait_commit(player)
+    assert counters.saves == 1 and counters.list_rebuilds == 1
+    assert len(annotation_file(player)["annotations"]["0"][0]["strokes"]) == 2
+    assert player.annotationListWidget.count() == 1
+
+
+def test_commit_timer_is_single_shot_with_the_delay(player):
+    timer = player._pencil_commit_timer
+    assert timer.isSingleShot() and timer.interval() == player_annotations.PENCIL_COMMIT_DELAY_MS == 800
+
+
+def test_storage_not_writable_keeps_stroke_in_memory(player, counters, monkeypatch, dialogs):
+    monkeypatch.setattr(player_annotations, "is_annotation_storage_writable", lambda path: False)
+    draw(player)
+    wait_commit(player)
+    assert counters.saves == 0 and stroke_count(player) == 1
+    assert not player._pencil_commit_timer.isActive()  # 다시 시도하지 않음
+    assert dialogs.errors() == []
+
+
+# ---------------------------------------------------------------- 묶음
+
+
+def test_strokes_on_same_frame_style_share_one_note(player):
+    draw(player)
+    draw(player, [(0.5, 0.5), (0.6, 0.6)])
+    draw(player, [(0.1, 0.9)])
+    (note,) = pencils(player)
+    assert len(note["strokes"]) == 3 and note["id"] == player._pencil_note_id
+    assert note["start_frame"] == note["end_frame"] == 0
+
+
+@pytest.mark.parametrize("change", ["frame", "color", "width", "range", "tool", "mode_off", "select_other", "delete"])
+def test_new_note_when_something_changes(player, change):
+    player.annotationModeButton.setChecked(True)
+    if change in ("select_other", "delete"):
+        rect = player.annotation_store.add(0, RECT)
+        player._update_annotation_list_ui()
+    if change == "delete":
+        player._select_annotation_in_list(rect["id"])
+    draw(player)
+    first = player._pencil_note_id
+    assert first is not None
+    if change == "frame":
+        player.seek_to_frame(6)
+        assert player.get_current_frame_index() == 5
+    elif change == "color":
+        player.annotationColorCombo.setCurrentIndex(1)
+    elif change == "width":
+        player.annotationStrokeWidthSpin.setValue(player.annotationStrokeWidthSpin.value() + 2)
+    elif change == "range":
+        player.annotationRangeEndSpin.setValue(5)
+    elif change == "tool":
+        combo = player.annotationToolCombo
+        combo.setCurrentIndex(index_of(combo, "rect"))
+        combo.setCurrentIndex(index_of(combo, "pencil"))
+    elif change == "mode_off":
+        player.annotationModeButton.setChecked(False)
+        player.annotationModeButton.setChecked(True)
+    elif change == "select_other":
+        player._select_annotation_in_list(rect["id"])
+    elif change == "delete":
+        player.delete_selected_annotation()
+        assert player.annotation_store.find_item_by_id(rect["id"]) == (None, None)
+    draw(player)
+    notes = pencils(player)
+    assert len(notes) == 2 and player._pencil_note_id not in (None, first)
+    assert {note["id"] for note in notes} == {first, player._pencil_note_id}
+
+
+def test_max_strokes_starts_new_note(player, monkeypatch):
+    monkeypatch.setattr(pencil_strokes, "PENCIL_MAX_STROKES", 3)
+    for _ in range(4):
+        draw(player)
+    notes = sorted(pencils(player), key=lambda note: len(note["strokes"]))
+    assert [len(note["strokes"]) for note in notes] == [1, 3]
+
+
+def test_loaded_notes_are_never_extended(player, dialogs):
+    """파일에서 읽은 펜슬 주석이 같은 프레임·색·굵기여도 새 획은 새 주석."""
+    video = player.filename_a
+    color = player.annotationColorCombo.currentData()
+    width = player.annotationStrokeWidthSpin.value()
+    other = FrameAnnotationStore()
+    other.set_video(video)
+    loaded = other.add(0, pencil_strokes.new_pencil_item("1,1 2000,2000", color, width, "loaded-note"),
+                       start_frame=0, end_frame=0)
+    other.save()
+    assert player.open_file("A", video)
+    assert [note["id"] for note in pencils(player)] == [loaded["id"]]
+    draw(player)
+    notes = {note["id"]: len(note["strokes"]) for note in pencils(player)}
+    assert notes["loaded-note"] == 1 and len(notes) == 2 and dialogs.errors() == []
+
+
+def test_range_outside_current_frame_uses_current_frame(player):
+    """범위 칸이 F1~F1인데 12번 프레임에서 그으면 그 주석은 11~11 — 떼자마자 사라지지 않음 ('코드에서 확인한 것' B)."""
+    player.seek_to_frame(12)
+    assert player.get_current_frame_index() == 11
+    assert player._get_annotation_range_0based() == (0, 0)
+    draw(player)
+    (note,) = pencils(player)
+    assert note["start_frame"] == note["end_frame"] == 11
+    assert [item["id"] for item in player._pencil_items_for_display()] == [note["id"]]
+
+
+def test_range_containing_current_frame_is_used(player):
+    player.annotationRangeEndSpin.setValue(5)
+    player.seek_to_frame(3)
+    draw(player)
+    (note,) = pencils(player)
+    assert (note["start_frame"], note["end_frame"]) == (0, 4)
+
+
+def test_pen_down_while_playing_pauses_and_uses_shown_frame(player):
+    player.seek_to_frame(8)
+    player.timer.start(600000)  # 재생 중 대역 (tests/test_display_single_draw.py의 ticking과 같음)
+    player.videoWidget.annotationPencilStarted.emit()
+    assert not player.timer.isActive() and player._pencil_stroke_frame == player.get_current_frame_index() == 7
+    draw(player)
+    (note,) = pencils(player)
+    assert note["start_frame"] == 7
+
+
+def test_selecting_pencil_tool_clears_edit_target_and_selection(player):
+    combo = player.annotationToolCombo
+    combo.setCurrentIndex(index_of(combo, "rect"))
+    player.annotationModeButton.setChecked(True)
+    rect = player.annotation_store.add(0, RECT)
+    player._update_annotation_list_ui()
+    player._select_annotation_in_list(rect["id"])
+    assert player.videoWidget.annotation_edit_target["id"] == rect["id"]
+    combo.setCurrentIndex(index_of(combo, "pencil"))
+    assert player.annotationListWidget.selectedItems() == []
+    assert player.videoWidget.annotation_edit_target is None
+
+
+# ---------------------------------------------------------------- 화면: 펜슬은 굽지 않음
+
+
+def test_display_burn_skips_pencil_and_pencil_only_frame_is_not_copied(player):
+    """펜슬만 있는 프레임: prepare_frame_for_display가 받은 배열 그대로(사본 없음); 도형 + 펜슬: 구운 그림 = 도형만 구운 그림."""
+    draw(player)
+    frame = player.frame_a
+    assert player.current_frame_has_annotations()  # '주석이 있는가'는 그대로 전부
+    assert player._burnable_items(0) == []
+    assert player.prepare_frame_for_display(frame) is frame
+    rect = player.annotation_store.add(0, RECT)
+    shown = player.prepare_frame_for_display(frame)
+    assert shown is not frame
+    assert np.array_equal(shown, burn_annotations_on_frame(frame.copy(), [rect]))
+    assert np.array_equal(player.burn_frame_annotations(frame.copy()), shown)
+
+
+def test_pencil_provider_is_registered_and_cheap(player, monkeypatch):
+    assert player._pencil_items_for_display() == []
+    calls = []
+    monkeypatch.setattr(player.annotation_store, "get_frame", lambda idx: calls.append(idx) or [])
+    assert player._pencil_items_for_display() == [] and calls == []  # 펜슬이 없으면 다른 일 없이
+    monkeypatch.undo()
+    draw(player)
+    player.annotation_store.add(0, RECT)
+    assert [item["type"] for item in player._pencil_items_for_display()] == ["pencil"]
+    player.update_frame()
+    assert overlay_pencil_count(player) == 1
+
+
+def test_list_label_counts_strokes(player):
+    player.seek_to_frame(12)
+    player.annotationStrokeWidthSpin.setValue(3)
+    draw(player)
+    draw(player)
+    (note,) = pencils(player)
+    assert player._annotation_list_label(note) == "[F12 펜슬 3px · 2획]"
+    ui_text.set_language("en")
+    assert player._annotation_list_label(note) == "[F12 Pencil 3px · 2 strokes]"
+    assert player._annotation_kind("pencil") == "pencil"
+
+
+# ---------------------------------------------------------------- 되돌리기
+
+
+def test_undo_pops_last_stroke_and_rearms(player, counters):
+    draw(player)
+    draw(player)
+    player._pencil_commit_timer.stop()
+    assert player.pencil_undo()
+    assert stroke_count(player) == 1 and player._pencil_commit_timer.isActive() and counters.saves == 0
+    assert player.pencil_undo() and note_gone(player) and not player.pencil_undo()
+    assert overlay_pencil_count(player) == 0
+
+
+def test_undo_without_note_is_false(player):
+    assert not player.pencil_undo()
+    draw(player)
+    player._pencil_end_note()
+    assert not player.pencil_undo() and stroke_count(player) == 1
+
+
+def test_undo_after_commit_edits_saved_note(player):
+    """800ms 저장 뒤 되돌리기 → 저장된 묶음에서 획이 빠지고 다시 저장 (Review Focus 5)."""
+    draw(player)
+    draw(player)
+    wait_commit(player)
+    assert len(file_pencils(annotation_file(player))[0]["strokes"]) == 2
+    assert player.pencil_undo()
+    wait_commit(player)
+    assert len(file_pencils(annotation_file(player))[0]["strokes"]) == 1
+
+
+# ---------------------------------------------------------------- 묶음과 저장소의 객체 바꿈
+
+
+def test_note_survives_object_replacement_by_save(player):
+    """묶음이 있는 채 다른 길의 저장이 항목 객체를 바꿔도 다음 획은 같은 id에 붙음 (Review Focus 2).
+    (도형을 그리는 진짜 길은 도구를 바꾸고 그 도형을 고르므로 그것만으로 묶음이 끝남 — 여기서는 저장이 객체를 바꾸는 것만 봄.)"""
+    draw(player)
+    player._pencil_commit_now()  # 파일에 그 묶음 — 이 창이 바꾸지 않은 항목은 다음 저장에서 디스크의 새 객체로 바뀜
+    note_id = player._pencil_note_id
+    before = player.annotation_store.find_item_by_id(note_id)[1]
+    player.annotation_store.add(0, RECT)
+    assert player.auto_save_annotations()
+    assert player.annotation_store.find_item_by_id(note_id)[1] is not before  # 저장이 항목 객체를 바꿈
+    draw(player)
+    assert player._pencil_note_id == note_id and stroke_count(player) == 2
+
+
+def test_note_deleted_by_other_window_starts_new_note(player, dialogs):
+    """다른 저장소(다른 창)가 같은 파일에서 그 묶음을 지우고 저장 → 이 창이 저장해 합친 뒤의 획은 새 주석, 오류 창 없음 (Review Focus 2)."""
+    draw(player)
+    player._pencil_commit_now()
+    note_id = player._pencil_note_id
+    other = FrameAnnotationStore()
+    other.set_video(player.filename_a)
+    assert other.load()
+    assert other.remove_by_id(note_id)
+    other.save()
+    assert player.auto_save_annotations()
+    assert note_gone(player)
+    draw(player)
+    (note,) = pencils(player)
+    assert note["id"] != note_id and player._pencil_note_id == note["id"]
+    assert dialogs.errors() == []
+
+
+# ---------------------------------------------------------------- 파일이 지금이어야 할 때: 먼저 밀린 저장
+
+
+def test_pending_stroke_saved_before_open_other_video(player, tmp_path, dialogs):
+    """밀린 획 → 다른 영상 A 열기: 옛 영상의 주석 파일에 획, 새 영상의 저장소엔 없음, 오류 창 없음 (Review Focus 5)."""
+    old = player.filename_a
+    draw(player)
+    other = write_test_video(str(tmp_path / "other.mov"), frames=24)
+    assert player.open_file("A", other)
+    assert len(file_pencils(annotation_file(player, old))) == 1
+    assert pencils(player) == [] and not player._pencil_commit_timer.isActive()
+    assert player._pencil_note_id is None
+    assert dialogs.errors() == []
+
+
+def test_pending_stroke_saved_before_release_side_a(player):
+    old = player.filename_a
+    draw(player)
+    player._release_side("A")
+    assert len(file_pencils(annotation_file(player, old))) == 1
+    assert not player._pencil_commit_timer.isActive()
+
+
+def test_pending_stroke_saved_before_job_switch(new_player, dialogs, work_area, tmp_path):
+    """tests/test_work_season_job.py의 season_player 흐름으로 job을 고르기 전에 연 영상의 밀린 획이 그 영상 파일에 저장됨 (Review Focus 5)."""
+    player = season_player(new_player, work_area)
+    video = write_test_video(os.path.join(work_area.local, "loose", "loose.mov"), frames=24)
+    assert player.open_file("A", video)
+    draw(player)
+    assert player._pencil_commit_timer.isActive()
+    player.workComboBox.setCurrentText("BB")
+    player.seasonComboBox.setCurrentText("BB_Season1")
+    player.jobComboBox.setCurrentText("job_01")
+    assert os.path.basename(player.filename_a) == "a.mov"
+    assert len(file_pencils(annotation_file(player, video))) == 1
+    assert pencils(player) == []
+    assert dialogs.errors() == []
+
+
+def test_pending_stroke_saved_on_window_close(player):
+    old = player.filename_a
+    draw(player)
+    player.close()
+    assert len(file_pencils(annotation_file(player, old))) == 1
+
+
+def test_mode_off_flushes(player, counters):
+    player.annotationModeButton.setChecked(True)
+    draw(player)
+    player.annotationModeButton.setChecked(False)
+    assert counters.saves == 1 and not player._pencil_commit_timer.isActive()
+    assert len(file_pencils(annotation_file(player))) == 1 and player._pencil_note_id is None
+
+
+def test_export_flushes_and_passes_a_snapshot(player, monkeypatch, counters, tmp_path):
+    """player_annotations.AnnotationExportWorker를 받은 dict를 쥐는 대역으로 바꾸고 _start_annotation_export → 그 뒤 획을 더해도 워커의 dict는 그대로."""
+    workers = []
+
+    class Signal:
+        def connect(self, slot):
+            pass
+
+    class FakeWorker:
+        def __init__(self, video, frame_dict, output_path, ffmpeg, **kwargs):
+            self.frame_dict = frame_dict
+            self.progress = self.status = self.error = self.completed = Signal()
+            workers.append(self)
+
+        def start(self):
+            pass
+
+        def isRunning(self):
+            return False
+
+    monkeypatch.setattr(player_annotations, "AnnotationExportWorker", FakeWorker)
+    monkeypatch.setattr(player, "require_ffmpeg", lambda: "ffmpeg")
+    draw(player)
+    player._start_annotation_export(str(tmp_path / "out.mp4"), total_frames=24)
+    try:
+        assert counters.saves == 1 and not player._pencil_commit_timer.isActive()
+        (worker,) = workers
+        assert len(worker.frame_dict[0][0]["strokes"]) == 1
+        draw(player)
+        assert stroke_count(player) == 2
+        assert len(worker.frame_dict[0][0]["strokes"]) == 1
+    finally:
+        player._close_annotation_export_dialog()
+
+
+def test_auto_save_cancels_pending_commit(player, counters):
+    """밀린 획이 있는 채 도형을 그리면 저장 1번이고 타이머는 멈춤(두 번 저장하지 않음)."""
+    draw(player)
+    payload = dict(RECT)
+    player.on_annotation_shape_finished(payload)
+    assert counters.saves == 1 and not player._pencil_commit_timer.isActive()
+    QTest.qWait(player_annotations.PENCIL_COMMIT_DELAY_MS + 100)
+    assert counters.saves == 1
+    assert len(file_pencils(annotation_file(player))) == 1
+
+
+def test_video_reset_with_pending_commit_is_reported(player, monkeypatch):
+    """(닿으면 안 되는 길) 타이머가 돈 채 on_video_annotations_reset → 크게 알림 (error_window.show_error를 바꿔 끼워 한 번)."""
+    shown_errors = []
+    monkeypatch.setattr(error_window, "show_error", lambda prefix, text: shown_errors.append((prefix, text)))
+    draw(player)
+    player.on_video_annotations_reset(player.filename_a)
+    assert len(shown_errors) == 1 and shown_errors[0][0] == "[펜슬]"
+    assert not player._pencil_commit_timer.isActive() and player._pencil_note_id is None
+    player.on_video_annotations_reset(player.filename_a)  # 밀린 것이 없으면 알림 없음
+    assert len(shown_errors) == 1
+
+
+# ---------------------------------------------------------------- 네이티브 프레임 (플레이어가 등록한 공급자)
+
+
+def test_native_player_registers_pencil_provider(player_with_fake_native):
+    """네이티브 A → 층에 도형 + 펜슬(플레이어의 주석 공급자), 획을 더하면 refresh로 층에 붙음."""
+    rig = player_with_fake_native
+    player, layer = rig.player, rig.player.videoWidget.annotation_overlay
+    player.update_frame()
+    player.annotation_store.add(player.get_current_frame_index(), RECT)
+    draw(player)  # 펜을 뗀 뒤의 refresh_annotation_layer — 네이티브 층은 플레이어의 주석 공급자로 도형 + 펜슬
+    kinds = sorted(type(c).__name__ for c in layer.childItems())
+    assert layer.isVisible() and kinds == ["QGraphicsPathItem", "QGraphicsRectItem"]
+    assert_untouched(rig)
+
+
+def test_rgb_a_with_native_b_shows_pencils(fake_native_player):
+    """섞인 프레임(A = RGB, B = 네이티브) → 층에 펜슬만 (도형은 A에 구움) — 플레이어가 등록한 펜슬 공급자로."""
+    rig = fake_native_player(ab=True, native="B", size=(32, 16), count=24)
+    player, layer = rig.player, rig.player.videoWidget.annotation_overlay
+    player.wipeXButton.setChecked(True)
+    frame = player.get_current_frame_index()
+    player.annotation_store.add(frame, RECT)
+    player.annotation_store.add(frame, pencil_strokes.new_pencil_item("1,1 60000,60000", "#ff3333", 3, "p1"))
+    player.update_frame()
+    assert layer.isVisible() and [type(c).__name__ for c in layer.childItems()] == ["QGraphicsPathItem"]
+    assert_untouched(rig)
