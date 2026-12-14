@@ -786,7 +786,7 @@ PAGES = (
                  "The file name and frame number are not added to the image separately — turn on the B text in {{menu.view}} and they are visible, so they are captured too.",
              )),
              ("note", "On Mac, to capture a region that reaches **outside** the app window, turn on YesonCheck in System Settings → Privacy & Security → "
-                      "Screen & System Audio Recording. Without that permission nothing is copied and a notice tells you where to turn it on. "
+                      "Screen Recording (named 'Screen & System Audio Recording' from macOS 15). Without that permission nothing is copied and a notice tells you where to turn it on. "
                       "Regions inside the app window, such as the video area, are copied without the permission."),
              ("h", "Editing · deleting · exporting", "edit"),
              ("fig", "annotation_export", "The bottom of the annotation panel", (
