@@ -537,3 +537,7 @@ def test_main_fails_when_the_warmup_clip_is_missing(monkeypatch, capsys, tmp_pat
     monkeypatch.setattr(cfi, "frozen_contents", lambda bundle: (set(), set()))
     assert cfi.main() == 1
     assert WARMUP_CLIP in capsys.readouterr().out
+
+
+def test_pencil_module_is_in_source_imports():
+    assert "yesoncheck.pencil_strokes" in cfi.source_imports()
