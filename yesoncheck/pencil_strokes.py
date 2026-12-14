@@ -27,8 +27,24 @@ def _parse_value(text: str) -> int:
     return value
 
 
+# 빠른 길 — 흔한 모양(점은 한 칸 공백으로, 값은 ASCII 숫자 1~5자리)을 정규식 하나로 통째로 확인하고, 5자리 값이 65535를 넘는지 따로 찾는다.
+# 여기에 안 맞는 글자는 모두 느린 길(_parse_stroke_slow)이 판정하므로 받고 거르는 결정·오류 글은 그대로다. [0-9]·fullmatch를 쓰는 까닭은 위 _DIGITS와 같다.
+_FAST_STROKE = re.compile(r"[0-9]{1,5},[0-9]{1,5}(?:,[0-9]{1,5})?(?: [0-9]{1,5},[0-9]{1,5}(?:,[0-9]{1,5})?)*")
+_FAST_OVER_GRID = re.compile(r"(?<![0-9])(?:6553[6-9]|655[4-9][0-9]|65[6-9][0-9]{2}|6[6-9][0-9]{3}|[7-9][0-9]{4})(?![0-9])")
+
+
+def _is_fast_stroke(text) -> bool:
+    return isinstance(text, str) and _FAST_STROKE.fullmatch(text) is not None and _FAST_OVER_GRID.search(text) is None
+
+
 def parse_stroke(text: str) -> list:
     """획 글자 → 점 목록(점마다 (x, y) 또는 (x, y, p)). 어긋나면 ValueError."""
+    if _is_fast_stroke(text):
+        return [tuple(map(int, token.split(","))) for token in text.split(" ")]
+    return _parse_stroke_slow(text)
+
+
+def _parse_stroke_slow(text: str) -> list:
     if not isinstance(text, str):
         raise ValueError(f"펜슬 획은 글자여야 합니다: {text!r}")
     tokens = text.split(" ")
@@ -61,7 +77,8 @@ def check_strokes(strokes: object) -> None:
     if not isinstance(strokes, list):
         raise ValueError(f"펜슬 strokes는 글자 목록이어야 합니다: {strokes!r}")
     for stroke in strokes:
-        parse_stroke(stroke)
+        if not _is_fast_stroke(stroke):
+            _parse_stroke_slow(stroke)
 
 
 def to_grid(norm_x: float, norm_y: float) -> tuple:

@@ -2,6 +2,7 @@
 
 import math
 import random
+import re
 import subprocess
 import sys
 
@@ -213,3 +214,112 @@ def test_extend_bounds_on_item_without_bounds_recomputes():
     stale = {"strokes": ["10,10"], "norm_x1": 0.0, "norm_y1": 0.0, "norm_x2": 1.0, "norm_y2": 1.0}
     ps.extend_bounds(stale, "10,10")
     assert stale["norm_x2"] == 10 / ps.GRID
+
+
+# --- 최적화 전 구현(기준) — 빠른 길과 같은 결과인지 견주는 데만 씀 ---
+_REF_DIGITS = re.compile(r"[0-9]+")
+
+
+def _ref_parse_value(text):
+    if not _REF_DIGITS.fullmatch(text):
+        raise ValueError(f"bad {text!r}")
+    value = int(text)
+    if value > 65535:
+        raise ValueError(f"range {value}")
+    return value
+
+
+def _reference_parse_stroke(text):
+    if not isinstance(text, str):
+        raise ValueError("not str")
+    points = []
+    for token in text.split(" "):
+        parts = token.split(",")
+        if len(parts) not in (2, 3):
+            raise ValueError("shape")
+        points.append(tuple(_ref_parse_value(part) for part in parts))
+    return points
+
+
+def _reference_check_strokes(strokes):
+    if not isinstance(strokes, list):
+        raise ValueError("not list")
+    for stroke in strokes:
+        _reference_parse_stroke(stroke)
+
+
+def _outcome(fn, arg):
+    try:
+        value = fn(arg)
+    except Exception as exc:  # noqa: BLE001 — 예외 종류까지 견주려고
+        return ("raise", type(exc))
+    return ("ok", value, None if value is None else [tuple(type(v) for v in p) for p in value])
+
+
+def _corpus():
+    rng = random.Random(1234)
+    edge = [0, 1, 7, 65534, 65535, 65536, 99999, 100000, 7, 12]
+    pads = ["007", "000012", "065535", "00012", "0", "00000", "065536"]
+
+    def value():
+        r = rng.random()
+        if r < 0.15:
+            return str(rng.choice(edge))
+        if r < 0.22:
+            return rng.choice(pads)
+        return str(rng.randint(0, 65535))
+
+    def point():
+        n = 3 if rng.random() < 0.3 else 2
+        return ",".join(value() for _ in range(n))
+
+    good = [" ".join(point() for _ in range(rng.randint(1, 200))) for _ in range(1500)]
+    mutations = [
+        lambda s: s.replace(" ", "  ", 1), lambda s: " " + s, lambda s: s + " ", lambda s: s + "\n",
+        lambda s: s.replace(" ", "\t", 1), lambda s: "", lambda s: s.replace(",", "", 1),
+        lambda s: s + " 1,2,3,4", lambda s: "+1" + s[1:], lambda s: "-1," + s, lambda s: "1_0," + s,
+        lambda s: "1.0," + s, lambda s: "1e3," + s, lambda s: "\uff11" + s, lambda s: "\u0663" + s,
+        lambda s: s + ",", lambda s: s.replace(" ", ";", 1), lambda s: s.replace(",", ", ", 1),
+        lambda s: s[: len(s) // 2], lambda s: s + " 1", lambda s: s + " ,", lambda s: "999999," + s,
+        lambda s: s.replace(",", ",65536,", 1), lambda s: s + " 70000,1", lambda s: s + " 1,100000",
+    ]
+    bad = [rng.choice(mutations)(rng.choice(good)) for _ in range(1500)]
+    odd = [None, 5, b"1,2", ["1,2"], 1.5, (), "1,2", "0,0", "65535,65535", "65536,0", "1,2 3,4,5", "a,b", " ", ",", "1,", ",1"]
+    return good + bad + odd
+
+
+def test_parse_matches_reference_on_a_large_corpus():
+    corpus = _corpus()
+    assert len(corpus) >= 3000
+    for text in corpus:
+        assert _outcome(ps.parse_stroke, text) == _outcome(_reference_parse_stroke, text), repr(text)[:200]
+
+
+def test_check_strokes_matches_reference_on_a_large_corpus():
+    corpus = _corpus()
+    rng = random.Random(77)
+    lists = [[], [corpus[0]], [None], [5, "1,2"], "1,2", None, ()]
+    for _ in range(1500):
+        lists.append([rng.choice(corpus) for _ in range(rng.randint(0, 6))])
+    for _ in range(600):
+        lists.append([rng.choice(corpus[:1500]) for _ in range(rng.randint(1, 6))])
+    for strokes in lists:
+        assert _outcome(ps.check_strokes, strokes) == _outcome(_reference_check_strokes, strokes), repr(strokes)[:200]
+
+
+def test_wellformed_strokes_take_the_fast_path(monkeypatch):
+    rng = random.Random(9)
+    strokes = [" ".join(",".join(str(rng.randint(0, 65535)) for _ in range(rng.choice((2, 3)))) for _ in range(30))
+               for _ in range(49)] + ["0,0 65535,65535,65535"]
+
+    def boom(text):
+        raise AssertionError("느린 길로 갔습니다")
+
+    original = ps._parse_stroke_slow
+    monkeypatch.setattr(ps, "_parse_stroke_slow", boom)
+    ps.check_strokes(strokes)
+    for s in strokes:
+        ps.parse_stroke(s)
+    monkeypatch.setattr(ps, "_parse_stroke_slow", original)
+    with pytest.raises(ValueError):
+        ps.parse_stroke("1,2 65536,3")
