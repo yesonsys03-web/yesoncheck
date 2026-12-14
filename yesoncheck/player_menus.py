@@ -216,7 +216,10 @@ class PlayerMenusMixin:
         return menu
 
     def show_video_context_menu(self, position):
-        """영상 영역(뷰포트 좌표 position)에 우클릭 메뉴를 띄움."""
+        """영상 영역(뷰포트 좌표 position)에 우클릭 메뉴를 띄움. 펜슬 획을 긋는 중(펜 옆 단추)이면 띄우지 않음 — 메뉴가 놓음 이벤트를
+        가져가 획이 끝나지 않게 (조용히: 기록·창 없음)."""
+        if self.videoWidget.pencil_stroke_active:
+            return
         menu = self.build_video_context_menu()
         try:
             menu.exec_(self.videoWidget.viewport().mapToGlobal(position))

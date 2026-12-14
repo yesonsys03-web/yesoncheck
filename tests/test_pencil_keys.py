@@ -12,6 +12,7 @@ from PyQt5.QtWidgets import QApplication
 
 from tests.conftest import write_test_video
 from tests.test_main_menus import key_event, open_menu, press
+from tests.test_pencil_player import draw_with_mouse
 from tests.test_work_paths_ui import make_config, new_player  # noqa: F401 (new_player: fixture)
 from yesoncheck import error_window
 
@@ -234,3 +235,72 @@ def test_typing_d_in_an_input_field_is_not_the_shortcut(shown_opened, qapp):
     assert field.hasFocus()
     QTest.keyClicks(field, "d")
     assert not shown_opened.annotationModeButton.isChecked()
+
+
+# ---------------------------------------------------------------- 긋기가 키보드 포커스를 창으로 돌림 (최종 리뷰 F2)
+
+def _focus_target(player, name):
+    if name == "range_end":
+        return player.annotationRangeEndSpin.lineEdit()
+    return {"stroke_width": player.annotationStrokeWidthSpin, "color": player.annotationColorCombo}[name]
+
+
+@pytest.mark.parametrize("name", ["stroke_width", "color", "range_end", "range_end_with_choice"])
+def test_drawing_returns_focus_from_the_panel_so_keys_work(shown_opened, qapp, monkeypatch, name):
+    """패널의 칸·콤보에 포커스가 있는 채 진짜 마우스로 획 둘 → 포커스가 창으로 → 진짜 키(포커스 위젯으로 감) Ctrl+Z는 획 하나를 되돌리고 D는 모드를 끔.
+    펜을 대는 순간 저장 없음 — 포커스를 잃은 범위 칸의 editingFinished도 (고른 주석을 먼저 풀어) 저장하지 않음."""
+    player = shown_opened
+    player.toggle_pencil_annotation()
+    player.show_tool_panel("annotation")
+    qapp.processEvents()
+    if name == "range_end_with_choice":
+        rect = player.annotation_store.add(0, {"type": "rect", "norm_x1": .3, "norm_y1": .3, "norm_x2": .6, "norm_y2": .6,
+                                                "color": "#ff3333", "stroke_width": 4})
+        player._update_annotation_list_ui()
+        player._select_annotation_in_list(rect["id"])
+        assert player._get_selected_annotation()["id"] == rect["id"]
+    field = _focus_target(player, "range_end" if name.startswith("range_end") else name)
+    field.setFocus()
+    qapp.processEvents()
+    assert field.hasFocus()
+    saves = []
+    real_save = player.annotation_store.save
+    monkeypatch.setattr(player.annotation_store, "save", lambda *a, **k: saves.append(1) or real_save(*a, **k))
+    draw_with_mouse(player, [(0.2, 0.2), (0.3, 0.3)])
+    assert saves == []
+    draw_with_mouse(player, [(0.5, 0.5), (0.6, 0.6)])
+    assert saves == []
+    assert QApplication.focusWidget() is player
+    QTest.keyClick(QApplication.focusWidget(), Qt.Key_Z, Qt.ControlModifier)
+    assert stroke_count(player) == 1
+    QTest.keyClick(QApplication.focusWidget(), "d")
+    assert not player.annotationModeButton.isChecked()
+
+
+def test_drawing_does_not_take_focus_from_a_sidebar_list(shown_opened, qapp):
+    """사이드바 목록은 창의 이벤트 필터가 키를 받으므로 그대로 둠(↑↓로 영상 넘기기가 이어지게)."""
+    player = shown_opened
+    player.toggle_pencil_annotation()
+    player.sidebar.setFocus()
+    qapp.processEvents()
+    assert player.sidebar.hasFocus()
+    draw_with_mouse(player, [(0.2, 0.2), (0.3, 0.3)])
+    assert player.sidebar.hasFocus()
+
+
+def test_drawing_does_not_touch_focus_of_another_window(shown_opened, qapp):
+    """다른 최상위 창이 활성이면 건드리지 않음."""
+    from PyQt5.QtWidgets import QLineEdit
+    player = shown_opened
+    player.toggle_pencil_annotation()
+    other = QLineEdit()
+    other.show()
+    QApplication.setActiveWindow(other)
+    other.setFocus()
+    qapp.processEvents()
+    try:
+        assert QApplication.focusWidget() is other
+        draw_with_mouse(player, [(0.2, 0.2), (0.3, 0.3)])
+        assert QApplication.focusWidget() is other
+    finally:
+        other.close()

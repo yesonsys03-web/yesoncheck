@@ -368,6 +368,48 @@ def test_selecting_pencil_tool_clears_edit_target_and_selection(player):
     combo.setCurrentIndex(index_of(combo, "pencil"))
     assert player.annotationListWidget.selectedItems() == []
     assert player.videoWidget.annotation_edit_target is None
+    # 현재 항목도 풀림 — 펜슬용으로 바꾼 굵기·범위가 그 사각형을 고치지 않게 (최종 리뷰 F3)
+    assert player.annotationListWidget.currentItem() is None
+    assert player._get_annotation_range_0based() == (player._annotation_draft_start, player._annotation_draft_end)
+    player.annotationStrokeWidthSpin.setValue(9)
+    player.annotationRangeEndSpin.setValue(5)
+    _, stored = player.annotation_store.find_item_by_id(rect["id"])
+    assert stored["stroke_width"] == 4 and (stored["start_frame"], stored["end_frame"]) == (0, 0)
+    draw(player)
+    player._pencil_commit_now()  # 목록 다시 만들기 — 현재 id를 다시 고르지 않음
+    assert player.annotationListWidget.currentItem() is None and player.videoWidget.annotation_edit_target is None
+    player.seek_to_frame(2)  # 프레임 한 칸 — 핸들을 다시 겨누지 않음
+    assert player.videoWidget.annotation_edit_target is None
+    _, stored = player.annotation_store.find_item_by_id(rect["id"])
+    assert stored["stroke_width"] == 4 and (stored["start_frame"], stored["end_frame"]) == (0, 0)
+
+
+def test_pen_down_releases_a_list_choice_without_saving(player, counters):
+    """펜슬 도구인 채 목록에서 사각형을 고른 뒤 쓰기 시작 → 고르기가 풀리고(핸들·굵기·범위가 그 사각형을 겨누지 않음) 저장은 없음 (F3)."""
+    player.annotationModeButton.setChecked(True)
+    rect = player.annotation_store.add(0, RECT)
+    player._update_annotation_list_ui()
+    player._select_annotation_in_list(rect["id"])
+    assert player.videoWidget.annotation_edit_target["id"] == rect["id"]
+    saves, rebuilds = counters.saves, counters.list_rebuilds
+    player.videoWidget.annotationPencilStarted.emit()
+    assert counters.saves == saves and counters.list_rebuilds == rebuilds
+    assert player.annotationListWidget.currentItem() is None and player.videoWidget.annotation_edit_target is None
+    draw(player)
+    player.annotationStrokeWidthSpin.setValue(9)
+    _, stored = player.annotation_store.find_item_by_id(rect["id"])
+    assert stored["stroke_width"] == 4
+
+
+def test_pen_down_without_choice_keeps_the_note(player, counters):
+    """고른 것이 없으면 펜을 대도 묶음은 이어짐(펜을 댈 때마다 주석이 나뉘지 않음), 목록 다시 만들기·저장 없음 (F3)."""
+    draw(player)
+    note = player._pencil_note_id
+    saves, rebuilds = counters.saves, counters.list_rebuilds
+    player.videoWidget.annotationPencilStarted.emit()
+    draw(player)
+    assert player._pencil_note_id == note and stroke_count(player) == 2
+    assert counters.saves == saves and counters.list_rebuilds == rebuilds
 
 
 # ---------------------------------------------------------------- 화면: 펜슬은 굽지 않음
@@ -430,6 +472,31 @@ def test_undo_without_note_is_false(player):
     draw(player)
     player._pencil_end_note()
     assert not player.pencil_undo() and stroke_count(player) == 1
+
+
+def test_undo_on_a_frame_where_the_note_is_not_shown_does_nothing(player):
+    """0번 프레임에 획 둘 → 10번으로 → 되돌리기는 아무것도 하지 않음(보이지 않는 획을 지우지 않음); 0번으로 돌아오면 되돌려짐 (최종 리뷰 F4)."""
+    draw(player)
+    draw(player)
+    player._pencil_commit_now()
+    assert not player._pencil_pending
+    player.seek_to_frame(11)
+    assert player.get_current_frame_index() == 10
+    assert player.pencil_undo() is False
+    assert stroke_count(player) == 2 and not player._pencil_pending and not player._pencil_commit_timer.isActive()
+    player.seek_to_frame(1)
+    assert player.pencil_undo() is True and stroke_count(player) == 1
+
+
+def test_undo_inside_a_multi_frame_note_range(player):
+    player.annotationRangeEndSpin.setValue(5)
+    draw(player)
+    draw(player)
+    player.seek_to_frame(4)
+    assert player.get_current_frame_index() == 3
+    assert player.pencil_undo() is True and stroke_count(player) == 1
+    player.seek_to_frame(7)
+    assert player.pencil_undo() is False and stroke_count(player) == 1
 
 
 def test_undo_after_commit_edits_saved_note(player):
@@ -646,11 +713,30 @@ def test_stroke_discarded_mid_way_keeps_earlier_strokes_pending(shown, tmp_path)
     combo = shown.annotationToolCombo
     combo.setCurrentIndex(index_of(combo, "rect"))  # 위젯이 긋던 획을 신호 없이 버림
     assert not widget.pencil_stroke_active
-    assert shown._pencil_pending and not shown._pencil_commit_timer.isActive()
+    # 긋다 버린 획이 있어도 앞 획의 밀린 저장 타이머는 다시 걸림 (최종 리뷰 F10 — 전에는 멈춘 채 다음 flush까지 밀려 있었음)
+    assert shown._pencil_pending and shown._pencil_commit_timer.isActive()
     other = write_test_video(str(tmp_path / "other.mov"), frames=24)
     assert shown.open_file("A", other)
     (note,) = file_pencils(annotation_file(shown, old))
     assert len(note["strokes"]) == 1
+
+
+def test_stroke_in_progress_is_dropped_when_the_video_changes(shown, tmp_path, dialogs):
+    """19번 프레임에서 펜을 댐 → 8장짜리 영상을 엶 → 뗌: 새 영상에 F20 펜슬 주석이 생기지 않음 (최종 리뷰 F6)."""
+    shown.annotationModeButton.setChecked(True)
+    shown.seek_to_frame(20)
+    assert shown.get_current_frame_index() == 19
+    widget = shown.videoWidget
+    views = [widget.mapFromScene(widget._normalized_point_to_scene(x, y)) for x, y in [(0.5, 0.5), (0.6, 0.6)]]
+    send(widget, QEvent.MouseButtonPress, views[0], Qt.LeftButton, Qt.LeftButton)
+    send(widget, QEvent.MouseMove, views[1], Qt.NoButton, Qt.LeftButton)
+    assert widget.pencil_stroke_active
+    short = write_test_video(str(tmp_path / "short.mov"), frames=8)
+    assert shown.open_file("A", short)
+    assert pencils(shown) == [] and not widget.pencil_stroke_active and shown._pencil_stroke_frame is None
+    send(widget, QEvent.MouseButtonRelease, views[1], Qt.LeftButton, Qt.NoButton)
+    assert pencils(shown) == []
+    assert dialogs.errors() == []
 
 
 def test_any_save_consumes_pending(player, counters):
@@ -673,3 +759,57 @@ def test_undo_marks_pending(player, counters):
     player._pencil_flush()
     assert counters.saves == 2 and not player._pencil_pending
     assert len(file_pencils(annotation_file(player))[0]["strokes"]) == 1
+
+
+# ---------------------------------------------------------------- 긋는 중의 우클릭(펜 옆 단추)은 메뉴를 띄우지 않음 (최종 리뷰 F7)
+
+
+def test_video_context_menu_is_not_shown_while_drawing(shown, monkeypatch):
+    """긋는 중에 메뉴가 뜨면 놓음을 메뉴가 가져가 획이 끝나지 않음 — 그동안은 조용히 띄우지 않음, 긋지 않을 때는 지금처럼."""
+    popped = []
+
+    class FakeMenu:
+        def exec_(self, position):
+            popped.append(position)
+
+        def deleteLater(self):
+            pass
+
+    monkeypatch.setattr(shown, "build_video_context_menu", lambda: FakeMenu())  # 인스턴스 속성 — 진짜 메뉴를 띄우지 않음
+    shown.annotationModeButton.setChecked(True)
+    widget = shown.videoWidget
+    views = [widget.mapFromScene(widget._normalized_point_to_scene(x, y)) for x, y in [(0.5, 0.5), (0.6, 0.6)]]
+    send(widget, QEvent.MouseButtonPress, views[0], Qt.LeftButton, Qt.LeftButton)
+    assert widget.pencil_stroke_active
+    shown.show_video_context_menu(views[0])
+    assert popped == [] and widget.pencil_stroke_active
+    send(widget, QEvent.MouseButtonRelease, views[1], Qt.LeftButton, Qt.NoButton)
+    assert len(pencils(shown)) == 1
+    shown.show_video_context_menu(views[0])
+    assert len(popped) == 1
+
+
+def test_discarded_stroke_rearms_the_idle_save(shown):
+    """획 하나 → 둘째 획을 긋다가 도구를 사각형으로 → 타이머가 돌고, 울리면 첫 획이 파일에 (F10)."""
+    shown.annotationModeButton.setChecked(True)
+    draw(shown)
+    widget = shown.videoWidget
+    views = [widget.mapFromScene(widget._normalized_point_to_scene(x, y)) for x, y in [(0.5, 0.5), (0.6, 0.6)]]
+    send(widget, QEvent.MouseButtonPress, views[0], Qt.LeftButton, Qt.LeftButton)
+    assert not shown._pencil_commit_timer.isActive()
+    combo = shown.annotationToolCombo
+    combo.setCurrentIndex(index_of(combo, "rect"))
+    assert shown._pencil_commit_timer.isActive()
+    wait_commit(shown)
+    assert len(file_pencils(annotation_file(shown))[0]["strokes"]) == 1
+
+
+def test_empty_finish_rearms_the_idle_save(player):
+    """점 없는 끝(영상이 없어진 등)도 앞서 밀린 획의 타이머를 다시 걺 (F10)."""
+    draw(player)
+    player.videoWidget.annotationPencilStarted.emit()
+    assert not player._pencil_commit_timer.isActive()
+    draw(player, [])
+    assert player._pencil_commit_timer.isActive()
+    wait_commit(player)
+    assert len(file_pencils(annotation_file(player))) == 1

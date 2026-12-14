@@ -8,6 +8,7 @@ import cv2
 from PyQt5.QtCore import Qt, QTimer
 from PyQt5.QtGui import QColor
 from PyQt5.QtWidgets import (
+    QApplication,
     QCheckBox,
     QComboBox,
     QDialog,
@@ -779,6 +780,9 @@ class PlayerAnnotationsMixin:
 
     def on_video_annotations_reset(self, video_path):
         self._pencil_end_note()
+        # 긋는 중에 영상이 바뀜: 그 획은 옛 영상의 프레임 번호라 버림(신호 없음) — 뗄 때 새 영상에 들어가지 않게
+        self.videoWidget.discard_pencil_stroke()
+        self._pencil_stroke_frame = None
         if self._pencil_pending:
             # 닿으면 안 되는 길: 영상을 바꾸는 길은 모두 먼저 _pencil_flush를 부름 — 그 획은 저장되지 않은 채 버려짐
             self._pencil_commit_timer.stop()
@@ -839,8 +843,8 @@ class PlayerAnnotationsMixin:
         self._pencil_end_note()
         pencil = self.annotationToolCombo.currentData() == pencil_strokes.PENCIL_TYPE
         if pencil:
-            # 펜슬은 기존 주석을 고르지 않음 — 고른 주석의 편집 핸들이 남아 긋기를 가리지 않게
-            self.annotationListWidget.clearSelection()
+            # 펜슬은 기존 주석을 고르지 않음 — 고른 주석의 편집 핸들이 남아 긋기를 가리지 않게, 펜슬용으로 바꾼 굵기·범위가 그 주석을 고치지 않게
+            self._pencil_release_list_choice()
             self.videoWidget.set_annotation_edit_target(None)
         self.annotationPencilHintLabel.setVisible(pencil)
         self._update_style_control_enabled_state()
@@ -848,7 +852,10 @@ class PlayerAnnotationsMixin:
             tool = self.annotationToolCombo.currentData()
             color = self.annotationColorCombo.currentData() or DEFAULT_COLOR
             self._sync_annotation_style_to_widget()
-            self.videoWidget.enable_annotation_mode(True, tool=tool, color=color)
+            self.videoWidget.enable_annotation_mode(True, tool=tool, color=color)  # 긋던 획은 위젯이 신호 없이 버림
+        if self._pencil_pending and not self._pencil_commit_timer.isActive():
+            # 펜을 대며 멈춘 저장 타이머: 그 획이 버려져도 앞서 쓴 획은 쉴 때 저장 (다음 flush 지점까지 밀려 있지 않게)
+            self._pencil_commit_timer.start()
 
     def on_annotation_color_changed(self):
         if self.annotationModeButton.isChecked():
@@ -907,10 +914,37 @@ class PlayerAnnotationsMixin:
             return start, end
         return frame_idx, frame_idx
 
+    def _pencil_release_list_choice(self):
+        """목록의 현재 항목(고른 주석)을 풂 — clearSelection은 현재 항목을 남기고, 굵기·범위 칸과 핸들은 그 현재 항목(_get_selected_annotation)을 겨눔.
+        선택 바뀜 처리가 돌지 않아도(이미 선택이 풀린 채 현재 항목만 남음) 범위 칸은 초안 값으로. 고른 것이 없으면 아무것도 하지 않음(싸게 —
+        펜을 댈 때마다 불림). 저장·목록 다시 만들기 없음."""
+        if self.annotationListWidget.currentItem() is None:
+            return
+        self.annotationListWidget.setCurrentRow(-1)
+        self.videoWidget.set_annotation_edit_target(None)
+        self._push_range_spins_from_draft()
+        self._update_style_control_enabled_state()
+
+    def _pencil_take_keyboard_focus(self):
+        """포커스가 이 창의 패널 칸·콤보 등에 있으면 창으로 (영상 위젯은 포커스를 받지 않아 긋기만으로는 옮겨 가지 않음 — 그대로면 ⌘Z/Ctrl+Z·D가
+        그 칸으로 가 듣지 않음). 창 자신·사이드바 목록 셋(창의 이벤트 필터가 키를 받음)·다른 최상위 창·모달·팝업이면 건드리지 않음.
+        activateWindow는 부르지 않음 (force_focus와 같은 조심)."""
+        if QApplication.activeModalWidget() is not None or QApplication.activePopupWidget() is not None:
+            return
+        focus = QApplication.focusWidget()
+        if focus is None or focus is self or focus.window() is not self:
+            return
+        if focus in (getattr(self, "sidebar", None), getattr(self, "seq_sidebar", None), getattr(self, "all_sidebar", None)):
+            return
+        self.setFocus()
+
     def on_pencil_started(self):
-        """펜을 댐(점이 오기 전): 재생 중이면 멈추고, 그때 보이던 프레임을 획의 프레임으로."""
+        """펜을 댐(점이 오기 전): 재생 중이면 멈추고, 그때 보이던 프레임을 획의 프레임으로. 목록에서 고른 주석이 있으면 풀고(쓰기 시작 = 고르기 끝),
+        포커스가 패널의 칸·콤보 등에 있으면 창으로 돌림(⌘Z/Ctrl+Z·D가 다시 들음) — 둘 다 저장하지 않음."""
         if self.timer.isActive():
             self.pause_video()
+        self._pencil_release_list_choice()  # 포커스를 옮기기 전에 — 포커스를 잃은 범위 칸의 editingFinished가 고른 주석을 고쳐 저장하지 않게
+        self._pencil_take_keyboard_focus()
         self._pencil_stroke_frame = self.get_current_frame_index()
         self._pencil_commit_timer.stop()  # 긋는 동안에는 저장이 돌지 않음 — 뗄 때 다시 800ms
 
@@ -918,6 +952,8 @@ class PlayerAnnotationsMixin:
         """펜을 뗌: 획을 펴서 묶음에 붙이거나 새 묶음 → 층만 다시 그림 → 밀린 저장 타이머. 굽기·저장·목록·프레임 다시 그리기 없음."""
         frame_idx, self._pencil_stroke_frame = self._pencil_stroke_frame, None
         if self.frame_a is None or not points:
+            if self._pencil_pending:
+                self._pencil_commit_timer.start()  # 펜을 대며 멈춘 타이머 — 앞서 쓴 획은 쉴 때 저장
             return
         if frame_idx is None:
             frame_idx = self.get_current_frame_index()
@@ -960,8 +996,13 @@ class PlayerAnnotationsMixin:
         self._pencil_note_key = None
 
     def pencil_undo(self):
-        """지금 묶음의 마지막 획을 뺌 → 뺐으면 True. 묶음이 없거나 다 비었으면(그 주석도 지워짐) 묶음을 끝냄."""
+        """지금 묶음의 마지막 획을 뺌 → 뺐으면 True. 묶음이 없거나 다 비었으면(그 주석도 지워짐) 묶음을 끝냄.
+        지금 프레임이 그 묶음이 보이는 범위(시작~끝) 밖이면 아무것도 하지 않고 False — 보이지 않는 획을 지우지 않음. 묶음은 그대로(돌아와서
+        이어 쓰거나 되돌릴 수 있음)."""
         if self._pencil_note_id is None:
+            return False
+        _frame, _color, _width, start, end = self._pencil_note_key
+        if not start <= self.get_current_frame_index() <= end:
             return False
         remaining = self.annotation_store.pop_pencil_stroke(self._pencil_note_id)
         if remaining is None:

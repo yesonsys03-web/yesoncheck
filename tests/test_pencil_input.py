@@ -211,6 +211,61 @@ def test_right_button_during_stroke_does_not_end_it(widget):
     assert len(finished) == 1 and len(finished[0][0]) == 2
 
 
+def double_click(widget, pos, button=Qt.LeftButton):
+    send(widget, QEvent.MouseButtonDblClick, pos, button, button)
+
+
+def test_double_click_press_starts_a_stroke(widget):
+    """빠른 톡-긋기: 누름·놓음 뒤 둘째 누름이 더블클릭으로 와도(QGraphicsView는 mousePressEvent를 부르지 않음) 그 누름이 획을 시작 —
+    점 하나 + 끌기 획, 둘째 획이 움직임 자리들을 담음 (최종 리뷰 F1)."""
+    pencil_mode(widget)
+    started = collect(widget.annotationPencilStarted)
+    finished = collect(widget.annotationPencilFinished)
+    a = center(widget)
+    press(widget, a)
+    release(widget, a)
+    double_click(widget, a)
+    assert widget.pencil_stroke_active
+    move(widget, a + QPoint(10, 0))
+    move(widget, a + QPoint(20, 0))
+    release(widget, a + QPoint(30, 0))
+    assert len(started) == 2 and len(finished) == 2
+    assert len(finished[0][0]) == 1 and len(finished[1][0]) == 4
+    xs = [x for x, _y in finished[1][0]]
+    assert xs == sorted(xs) and xs[-1] > xs[0]
+
+
+@pytest.mark.parametrize("state", ["rect", "mode_off", "right_button"])
+def test_double_click_outside_pencil_does_not_draw(widget, state):
+    if state == "rect":
+        widget.enable_annotation_mode(True, tool="rect", color="#ff3333")
+    elif state == "mode_off":
+        pencil_mode(widget)
+        widget.enable_annotation_mode(False)
+    else:
+        pencil_mode(widget)
+    started = collect(widget.annotationPencilStarted)
+    finished = collect(widget.annotationPencilFinished)
+    a = center(widget)
+    button = Qt.RightButton if state == "right_button" else Qt.LeftButton
+    double_click(widget, a, button)
+    release(widget, a, button)
+    assert started == [] and finished == [] and not widget.pencil_stroke_active
+
+
+def test_double_click_exception_is_reported_not_raised(widget, monkeypatch):
+    reports = []
+    monkeypatch.setattr(video_widget, "error_window", SimpleNamespace(report_from_handler=lambda *args: reports.append(args)))
+    pencil_mode(widget)
+
+    def boom(_pos):
+        raise RuntimeError("시험 오류")
+
+    monkeypatch.setattr(widget, "_view_pos_to_normalized", boom)
+    double_click(widget, center(widget))
+    assert len(reports) == 1 and reports[0][0] == "[펜슬]" and not widget.pencil_stroke_active
+
+
 def test_press_without_video_starts_nothing(qapp):
     w = CustomVideoWidget()
     w.resize(400, 300)

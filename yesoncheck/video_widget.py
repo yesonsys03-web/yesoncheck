@@ -1244,6 +1244,14 @@ class CustomVideoWidget(QGraphicsView):
         else:
             super().mousePressEvent(event)
 
+    def mouseDoubleClickEvent(self, event):
+        # 빠른 톡-긋기의 둘째 누름은 더블클릭으로 옴 — QGraphicsView의 것은 mousePressEvent를 부르지 않으므로 펜슬은 누름과 같은 길로
+        # (그렇지 않으면 그 획의 끌기가 말없이 사라짐). 다른 도구·주석 모드 밖은 지금 그대로
+        if self.annotation_mode_enabled and self.annotation_tool == PENCIL_TYPE and event.button() == Qt.LeftButton:
+            self._guard_pencil(self._pencil_press, event)
+            return
+        super().mouseDoubleClickEvent(event)
+
     def mouseMoveEvent(self, event):
         if self._pencil_points is not None:  # 긋는 중이면 buttons()와 상관없이 (펜 입력이 버튼 상태를 빠뜨려도)
             self._guard_pencil(self._pencil_move, event)
@@ -1470,6 +1478,13 @@ class CustomVideoWidget(QGraphicsView):
         points = self._pencil_points
         self._pencil_discard()
         self.annotationPencilFinished.emit(points)
+        self._clear_annotation_preview()
+
+    def discard_pencil_stroke(self):
+        """긋던 획을 신호 없이 버리고 미리보기를 지움 (영상이 바뀔 때 — 옛 프레임 번호의 획이 새 영상에 들어가지 않게). 긋는 중이 아니면 아무것도 안 함."""
+        if self._pencil_points is None:
+            return
+        self._pencil_discard()
         self._clear_annotation_preview()
 
     def _pencil_discard(self):
