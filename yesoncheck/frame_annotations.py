@@ -370,7 +370,7 @@ class FrameAnnotationStore:
             return None
         pencil_strokes.check_strokes([stroke])
         item["strokes"].append(stroke)
-        pencil_strokes.apply_bounds(item)
+        pencil_strokes.extend_bounds(item, stroke)  # 붙인 뒤에 — 그 획만 풀어 경계를 넓힘
         return len(item["strokes"])
 
     def pop_pencil_stroke(self, annotation_id: str) -> Optional[int]:

@@ -189,3 +189,50 @@ def test_unknown_type_with_strokes_round_trips_untouched(tmp_path):
     store.add(4, rect())
     store.save()
     assert read_json(tmp_path)["annotations"]["1"] == [original]
+
+
+def _count_parses(monkeypatch):
+    calls = []
+    real = ps.parse_stroke
+
+    def counting(text):
+        calls.append(text)
+        return real(text)
+
+    monkeypatch.setattr(ps, "parse_stroke", counting)  # frame_annotations·pencil_strokes 모두 모듈 속성으로 부름
+    return calls
+
+
+def _note(store, count):
+    strokes = [f"{i * 100},{i * 50} {i * 100 + 40},{i * 50 + 30}" for i in range(count)]
+    item = ps.new_pencil_item(strokes[0], "#ff3333", 3, "p1")
+    item["strokes"] = strokes
+    ps.apply_bounds(item)
+    store.add(0, item)
+
+
+def test_append_parses_only_the_new_stroke(store, monkeypatch):
+    counts = []
+    for size in (10, 100):
+        s = fa.FrameAnnotationStore()
+        s.set_video(store.video_path, 24.0)
+        _note(s, size)
+        calls = _count_parses(monkeypatch)
+        assert s.append_pencil_stroke("p1", "5000,5000 60000,60000") == size + 1
+        counts.append(len(calls))
+        monkeypatch.undo()
+    assert counts[0] == counts[1] and counts[1] <= 3
+
+
+def test_append_bounds_match_full_recompute_after_many_appends(store):
+    import random
+    rng = random.Random(3)
+    store.add(0, ps.new_pencil_item("30000,30000", "#ff3333", 3, "p1"))
+    for _ in range(40):
+        pts = " ".join(f"{rng.randint(0, 65535)},{rng.randint(0, 65535)}" for _ in range(rng.randint(1, 6)))
+        store.append_pencil_stroke("p1", pts)
+        _, item = store.find_item_by_id("p1")
+        expected = {"strokes": list(item["strokes"])}
+        ps.apply_bounds(expected)
+        for key in ("norm_x1", "norm_y1", "norm_x2", "norm_y2"):
+            assert item[key] == expected[key]

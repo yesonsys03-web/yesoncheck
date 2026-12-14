@@ -193,6 +193,24 @@ def apply_bounds(item: dict) -> None:
     item["norm_x1"], item["norm_y1"], item["norm_x2"], item["norm_y2"] = bounds
 
 
+def extend_bounds(item: dict, stroke: str) -> None:
+    """획 하나(stroke)가 item["strokes"]에 이미 붙은 *뒤에* 불러, 그 획만 풀어 경계를 넓힘 (apply_bounds와 같은 값).
+
+    붙인 뒤에 불러야 한다 — 경계가 아직 없거나 획이 하나뿐이면(낡은 값이 남았을 수 있음) 전체를 다시 계산하기 때문.
+    """
+    keys = ("norm_x1", "norm_y1", "norm_x2", "norm_y2")
+    if len(item["strokes"]) <= 1 or not all(isinstance(item.get(k), (int, float)) for k in keys):
+        apply_bounds(item)
+        return
+    points = parse_stroke(stroke)
+    xs = [p[0] for p in points]
+    ys = [p[1] for p in points]
+    item["norm_x1"] = min(item["norm_x1"], min(xs) / GRID)
+    item["norm_y1"] = min(item["norm_y1"], min(ys) / GRID)
+    item["norm_x2"] = max(item["norm_x2"], max(xs) / GRID)
+    item["norm_y2"] = max(item["norm_y2"], max(ys) / GRID)
+
+
 def new_pencil_item(stroke: str, color: str, stroke_width: int, annotation_id: str) -> dict:
     """획 하나를 든 새 펜슬 주석 항목."""
     item = {

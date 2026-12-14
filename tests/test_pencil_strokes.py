@@ -169,3 +169,47 @@ def test_simplify_zigzag_keeps_every_extreme_point():
     pts = _zigzag()
     out = ps.simplify(pts)
     assert all(p in out for p in pts)
+
+
+def _rand_stroke(rng, kind):
+    if kind == "single":
+        return f"{rng.randint(0, 65535)},{rng.randint(0, 65535)}"
+    if kind == "pressure":
+        return " ".join(f"{rng.randint(0, 65535)},{rng.randint(0, 65535)},{rng.randint(0, 65535)}" for _ in range(4))
+    if kind == "inside":
+        return " ".join(f"{rng.randint(30000, 35000)},{rng.randint(30000, 35000)}" for _ in range(5))
+    lo, hi = {"left": (0, 100), "right": (65400, 65535), "top": (0, 100), "bottom": (65400, 65535)}[kind]
+    pts = []
+    for _ in range(5):
+        a = rng.randint(lo, hi) if kind in ("left", "right") else rng.randint(0, 65535)
+        b = rng.randint(lo, hi) if kind in ("top", "bottom") else rng.randint(0, 65535)
+        pts.append(f"{a},{b}")
+    return " ".join(pts)
+
+
+def test_extend_bounds_equals_full_recompute():
+    rng = random.Random(11)
+    item = ps.new_pencil_item("30000,30000 33000,33000", "#ff3333", 3, "p")
+    kinds = ["inside", "left", "right", "top", "bottom", "single", "pressure"]
+    for n in range(60):
+        stroke = _rand_stroke(rng, kinds[n % len(kinds)])
+        item["strokes"].append(stroke)
+        ps.extend_bounds(item, stroke)
+        expected = {"strokes": list(item["strokes"])}
+        ps.apply_bounds(expected)
+        for key in ("norm_x1", "norm_y1", "norm_x2", "norm_y2"):
+            assert item[key] == expected[key]
+
+
+def test_extend_bounds_on_item_without_bounds_recomputes():
+    item = {"type": "pencil", "id": "p", "strokes": []}
+    item["strokes"].append("100,200 300,400")
+    ps.extend_bounds(item, "100,200 300,400")
+    expected = {"strokes": list(item["strokes"])}
+    ps.apply_bounds(expected)
+    assert (item["norm_x1"], item["norm_y1"], item["norm_x2"], item["norm_y2"]) == (
+        expected["norm_x1"], expected["norm_y1"], expected["norm_x2"], expected["norm_y2"])
+    # 획이 하나뿐이면 낡은 경계 값이 남아 있어도 전체를 다시 계산
+    stale = {"strokes": ["10,10"], "norm_x1": 0.0, "norm_y1": 0.0, "norm_x2": 1.0, "norm_y2": 1.0}
+    ps.extend_bounds(stale, "10,10")
+    assert stale["norm_x2"] == 10 / ps.GRID
