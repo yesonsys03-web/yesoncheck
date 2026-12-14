@@ -788,6 +788,14 @@ def annotation_player(st):
     }, start_frame=start, end_frame=end)
     player.on_annotation_shape_finished(
         {"type": "arrow", "norm_x1": 0.585, "norm_y1": 0.37, "norm_x2": 0.685, "norm_y2": 0.475, "color": "#ffcc00"})
+    # 펜슬 주석 하나: 지어낸 체크 표시와 짧은 물결 — 이어 쓴 두 획이 한 주석으로 묶임 (색은 기본 빨강, 범위는 위 칸 값)
+    sc.require(player.annotationToolCombo.currentData() == "pencil", "기본 도구가 펜슬이 아님")
+    check = [(0.10 + 0.002 * i, 0.64 + 0.003 * i) for i in range(20)] + [(0.14 + 0.006 * i, 0.70 - 0.0085 * i) for i in range(1, 21)]
+    wave = [(0.30 + 0.004 * i, 0.68 + 0.025 * (1 if (i // 4) % 2 == 0 else -1) * ((i % 4) - 1.5) / 1.5) for i in range(32)]
+    for points in (check, wave):
+        player.on_pencil_started()
+        player.on_pencil_finished(points)
+    player._pencil_flush()
     player.auto_save_annotations()
     player.refresh_annotation_ui(redraw=True)
     st.pump()

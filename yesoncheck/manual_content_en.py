@@ -56,7 +56,7 @@ PAGES = (
                  ("{{menu.playback}}", "Play/pause, step one frame, go to start and end, loop playback, play the selected videos in a "
                                        "row → [[playback]]"),
                  ("{{menu.compare}}", "Enable wipe, X axis and Y axis → [[compare]]"),
-                 ("{{menu.tools}}", "Annotation panel, OCR panel, open/close the tool panel, manage show paths → [[annotations]] · "
+                 ("{{menu.tools}}", "{{menu.tools.pencil}}, Annotation panel, OCR panel, open/close the tool panel, manage show paths → [[annotations]] · "
                                     "[[ocr]]"),
                  ("Settings · Help", "Settings, and the user guide and updates → [[settings]] · [[update]]"),
              )),
@@ -196,6 +196,8 @@ PAGES = (
              ("keys", (
                  ("O (ㅐ)", "Open video A"),
                  ("I (ㅑ)", "Open a folder"),
+                 ("D (ㅇ)", "Turn pencil annotation mode on ↔ off — turning it on switches the tool to the pencil (separate from D in the OCR review window) → [[annotations/pencil|Pencil]]"),
+                 ("Ctrl+Z", "Undo the last pencil stroke (only in annotation mode with the pencil tool; ⌘+Z on Mac)"),
                  ("P (ㅔ)", "Open the bookmark manager window (if there are no bookmarks at all, only a notice appears)"),
                  ("R (ㄱ)", "Regenerate the thumbnails of the items selected in the list — same as {{side_menu.thumbnails}} in the "
                             "right-click menu on the Mov tab and {{side_menu.seq.thumbnails}} on the Seq tab; on the All tab, both "
@@ -710,9 +712,10 @@ PAGES = (
          "Leave a “please fix this” note on a specific scene of a video, as drawings and text. Annotations are saved automatically, "
          "and can be exported as a video that includes them.",
          (
-             ("fig", "annotation", "Annotation mode on, with an ellipse, text and an arrow drawn", (
+             ("fig", "annotation", "Annotation mode on, with an ellipse, text, an arrow and pencil strokes drawn", (
                  "{{annot.mode}} — turns red when it is on. While it is on, you draw on the video.",
-                 "**Tool · Color** — Text / Rectangle / Ellipse / Line / Arrow; Red · Yellow · Green · Sky blue · White.",
+                 "**Tool · Color** — Pencil / Text / Rectangle / Ellipse / Line / Arrow; Red · Yellow · Green · Sky blue · White. At first the "
+                 "{{annot.tool.pencil}} tool is selected.",
                  "**Text size · Line width · Frames (from ~ to)** — the frames are the range in which the annotation is visible.",
                  "**Annotation list** — select an annotation to go to its start frame; you can then change its display frames, "
                  "size and line width.",
@@ -726,13 +729,38 @@ PAGES = (
                  "({N} opens the panel you used last, so it may open the OCR panel instead).",
                  "Turn on {{annot.mode}}.",
                  "Choose a **Tool** and a **Color**.",
-                 "For shapes (rectangle, ellipse, line, arrow), **drag** on the video; for text, **click** and type the text in "
-                 "the dialog that appears.",
+                 "With the {{annot.tool.pencil}} tool, **put the pen down and draw** on the video and the line stays as drawn. For shapes "
+                 "(rectangle, ellipse, line, arrow), **drag** on the video; for text, **click** and type the text in the dialog that appears.",
                  "Set the range in which the annotation is visible with the start and end of **Frames**. If the start and end are "
                  "the same, it is visible on that one frame only.",
              )),
              ("note", "The text input dialog appears only with the {{annot.tool.text}} tool. With a shape tool, clicking without "
                       "dragging draws nothing."),
+             ("h", "Pencil", "pencil"),
+             ("p", "Write directly on the video like handwriting, with a tablet pen or the mouse. When you choose the {{annot.tool.pencil}} "
+                   "tool, a hint appears in the panel."),
+             ("list", (
+                 "Press **{D}** for {{menu.tools.pencil}} — the tool switches to the {{annot.tool.pencil}} tool and annotation mode turns on; "
+                 "press it again in that state and annotation mode turns off (you do not need to open the panel with {{transport.annotate}} "
+                 "on the playback bar).",
+                 "From pen down to pen up is **one stroke**. Strokes written in a row are grouped into **one annotation**, which appears in "
+                 "the list as `Pencil … · n strokes`.",
+                 "A new annotation starts when you write on another frame, change the color, line width or frames, reach 200 strokes in one "
+                 "annotation, turn annotation mode off or change the video, change the tool, or select another annotation in the list.",
+                 "**{Ctrl+Z}** (⌘+Z on Mac) undoes the last stroke of the annotation you are writing — it works only while annotation mode "
+                 "is on and the tool is the {{annot.tool.pencil}} tool, and holding it undoes stroke after stroke.",
+                 "Display frames: if the Frames (from ~ to) fields of the panel contain the current frame, the annotation is visible in that "
+                 "range; otherwise only on the frame you wrote on. The values in the fields are not changed.",
+                 "A pencil annotation cannot be dragged to move or resize like a shape. You can select it in the list and delete it with "
+                 "the {{annot.delete}} button, or change its line width and display frames.",
+                 "It is **saved automatically** a moment (about 0.8 seconds) after you stop writing. Nothing is saved while you write; turning "
+                 "annotation mode off, changing the video or clicking the {{annot.export}} button saves immediately.",
+                 "It is included in the video made with the {{annot.export}} button.",
+             )),
+             ("note", "The line width is constant — pen pressure is not used yet. During a wipe, the pencil is visible over the B side as well. "
+                      "The screen is drawn by Qt and the exported video by another method, so the edges can look slightly different."),
+             ("warn", "Versions older than this one draw pencil annotations neither on screen nor in exports — in their list they appear only "
+                      "as the word `pencil`, and the data stays in the file. Update every PC that uses the same shared folder."),
              ("h", "Editing · deleting · exporting", "edit"),
              ("fig", "annotation_export", "The bottom of the annotation panel", (
                  "{{annot.delete}} — deletes the one annotation selected in the list. {{annot.clear_frame}} — deletes all the "
