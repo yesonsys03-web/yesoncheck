@@ -1,4 +1,4 @@
-"""스크린샷 복사를 창에 잇는 길 — S(ㄴ) 키·주석 패널 단추·Tools 메뉴·창을 닫을 때 틀 닫기.
+"""스크린샷 복사를 창에 잇는 길 — S(ㄴ) 키·재생 줄 단추·Tools 메뉴·창을 닫을 때 틀 닫기.
 
 틀 자체(자리·키·찍기)는 test_screenshot_frame·test_screenshot_capture가 봄 — 여기는 주인 창과의 이음만.
 """
@@ -113,11 +113,13 @@ def test_keys_while_frame_is_up_do_not_reach_the_main_window(player, monkeypatch
     assert frame.is_open and frame.rect == rect and player._screenshot_pending is None
 
 
-def test_panel_button_and_tools_menu_open_the_frame(player):
+def test_transport_button_and_tools_menu_open_the_frame(player):
     assert not player.annotationModeButton.isChecked() and player.cap_a is None  # 영상·주석 모드 없이도
-    assert player.annotationScreenshotButton.isEnabled()
-    player.annotationScreenshotButton.click()
+    assert player.screenshotButton is player.transportBar.screenshotButton
+    assert player.screenshotButton.isEnabled()
+    player.screenshotButton.click()
     assert player._screenshot_frame is not None
+    assert not player.screenshotButton.isChecked()  # 누르는 단추 — 켜진 채 남지 않음
     player._screenshot_close()
     open_menu(player, "tools")
     player.menu_actions["menu.tools.screenshot"].trigger()
@@ -129,21 +131,27 @@ def test_tools_item_is_a_plain_action(player):
     assert not action.isCheckable() and action.text() == "스크린샷 복사 (S)"
 
 
-def test_button_is_in_the_annotation_page_after_the_mode_button(player):
-    widgets = player.annotation_ui_widgets
-    assert widgets[widgets.index(player.annotationModeButton) + 1] is player.annotationScreenshotButton
-    assert player.annotationScreenshotButton.styleSheet() == ""
+def test_button_is_on_the_transport_bar_not_in_the_annotation_page(player):
+    assert not hasattr(player, "annotationScreenshotButton")
+    assert player.screenshotButton not in player.annotation_ui_widgets
+    assert player.screenshotButton.parentWidget() is player.transportBar.toolGroup
 
 
-def test_button_stays_enabled_with_annotation_mode_on_and_off(player):
+def test_button_stays_enabled_with_annotation_mode_playlist_and_no_video(player):
+    assert player.cap_a is None and player.screenshotButton.isEnabled()
     player.annotationModeButton.setChecked(True)
-    assert player.annotationScreenshotButton.isEnabled()
+    assert player.screenshotButton.isEnabled()
     player.annotationModeButton.setChecked(False)
-    assert player.annotationScreenshotButton.isEnabled()
+    assert player.screenshotButton.isEnabled()
+    player.is_playlist_playing = True
+    try:
+        assert player.screenshotButton.isEnabled()
+    finally:
+        player.is_playlist_playing = False
 
 
-def test_panel_button_follows_language(player):
-    button = player.annotationScreenshotButton
+def test_transport_button_follows_language(player):
+    button = player.screenshotButton
     assert button.text() == "스크린샷"
     player.set_ui_language("en")
     assert button.text() == "Screenshot" and button.toolTip().endswith("(S)")

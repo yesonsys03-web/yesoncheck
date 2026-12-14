@@ -71,7 +71,7 @@ SHORTCUT_TEXTS = {
     "menu.playback.loop": "(L)",
     "menu.compare.wipe": "(W)",
     "menu.tools.screenshot": "(S)",
-    "annot.screenshot.tip": "(S)",
+    "transport.screenshot.tip": "(S)",
     "menu.tools.pencil": "(D)",  # 펜슬로 주석 켜고 끄기 (한글 자판 ㅇ도 받음)
     "transport.loop": "(L)",
     "transport.wipe.tip": "(W)",
@@ -109,6 +109,7 @@ LAYOUT_KEYS = (
     "sidebar.works", "sidebar.open_folder", "sidebar.bookmarks", "sidebar.bookmark.add", "sidebar.bookmark.manage",
     "sidebar.refresh", "sidebar.refresh.tip", "sidebar.mode.list", "sidebar.mode.thumb",
     "playlist.play", "playlist.pause", "playlist.play.tip",
+    "transport.screenshot", "transport.screenshot.tip",
     "transport.wipe", "transport.wipe.tip", "transport.wipe.x", "transport.wipe.x.tip", "transport.wipe.y",
     "transport.wipe.y.tip", "transport.annotate", "transport.annotate.tip", "transport.ocr", "transport.ocr.tip",
     "panel.annotation", "panel.ocr", "panel.close.tip", "ocr.section.roi", "ocr.section.analysis",
@@ -122,6 +123,11 @@ LAYOUT_KEYS = (
     "menu.compare.wipe", "menu.compare.x", "menu.compare.y",
     "menu.tools.annotation", "menu.tools.ocr", "menu.tools.toggle", "menu.tools.work_paths",
 )
+
+
+def test_screenshot_keys_moved_from_the_annotation_page_to_the_transport_bar():
+    assert "annot.screenshot" not in ui_text.TEXTS and "annot.screenshot.tip" not in ui_text.TEXTS
+    assert ui_text.TEXTS["transport.screenshot"] == {"ko": "스크린샷", "en": "Screenshot"}
 
 
 def test_layout_keys_exist_in_both_languages():

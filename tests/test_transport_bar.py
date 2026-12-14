@@ -487,7 +487,7 @@ def test_language_change_event_is_not_needed_for_plain_use(bar):
 # ---------------------------------------------------------------- 도구 토글 (와이프 X Y · 주석 · OCR)
 
 def toggles(bar):
-    return [bar.wipeButton, bar.annotationButton, bar.ocrButton]
+    return [bar.screenshotButton, bar.wipeButton, bar.annotationButton, bar.ocrButton]
 
 
 def left_of(bar, widget):
@@ -536,9 +536,47 @@ def test_tool_toggles_are_checkable_and_read_the_text_table(bar):
     assert bar.annotationButton.text() == "주석"
 
 
+def test_screenshot_button_is_a_plain_push_button_reading_the_text_table(bar, qapp):
+    """스크린샷 단추(2026-12-15 — 주석 패널에서 옮김): 옆 토글과 같은 모양이지만 켜짐/꺼짐이 없는 누르는 단추."""
+    button = bar.screenshotButton
+    assert isinstance(button, ToolToggle) and not button.isCheckable()
+    assert button.objectName() == "transportToggle" and button.focusPolicy() == Qt.NoFocus
+    assert button.isEnabled() and not button.icon().isNull()
+    assert button.text() == "스크린샷"
+    assert button.toolTip() == "화면의 영역을 그림으로 클립보드에 복사합니다 — 틀을 맞추고 Enter (S)"
+    pressed = []
+    button.clicked.connect(lambda: pressed.append(button.isChecked()))
+    button.click()
+    button.click()
+    assert pressed == [False, False]  # 눌러도 켜진 채 남지 않음
+    ui_text.set_language("en")
+    try:
+        bar.retranslate()
+        assert button.text() == "Screenshot" and button.toolTip().endswith("(S)")
+        assert button.toolTip().startswith("Copies a screen region to the clipboard")
+    finally:
+        ui_text.set_language("ko")
+        bar.retranslate()
+    assert button.text() == "스크린샷"
+
+
+def test_screenshot_button_sits_just_left_of_the_wipe_toggle(bar, qapp):
+    for width in (bar.sizeHint().width() + 40, bar.sizeHint().width() - 1):  # 글자까지 · 아이콘만
+        set_width(bar, width, qapp)
+        shot, wipe = bar.screenshotButton, bar.wipeButton
+        assert shot.parentWidget() is bar.toolGroup and shot.isVisible()
+        right_edge = left_of(bar, shot) + shot.width()
+        assert right_edge <= left_of(bar, wipe)
+        # 사이에 다른 단추가 없음 — 묶음의 자식 가운데 와이프 바로 앞
+        between = [w for w in bar.toolGroup.findChildren(QToolButton)
+                   if w.isVisible() and right_edge <= left_of(bar, w) < left_of(bar, wipe)]
+        assert between == []
+        assert left_of(bar, shot) == min(left_of(bar, w) for w in bar.toolGroup.findChildren(QToolButton))
+
+
 def test_tool_toggles_sit_between_the_fps_and_the_volume_in_order(bar, qapp):
     set_width(bar, bar.sizeHint().width() + 40, qapp)
-    row = [bar.fpsLabel, bar.wipeButton, bar.wipeXButton, bar.wipeYButton, bar.annotationButton, bar.ocrButton,
+    row = [bar.fpsLabel, bar.screenshotButton, bar.wipeButton, bar.wipeXButton, bar.wipeYButton, bar.annotationButton, bar.ocrButton,
            bar.volumeIcon, bar.volumeSlider]
     xs = [left_of(bar, widget) for widget in row]
     assert xs == sorted(xs) and len(set(xs)) == len(xs)
@@ -633,7 +671,8 @@ def test_toggle_group_width_does_not_follow_the_checked_state(bar, qapp):
 
 def test_theme_recolours_the_toggle_icons(bar, qapp):
     bar.apply_theme("light")
-    for button, kind in ((bar.wipeButton, "wipe"), (bar.annotationButton, "annotate"), (bar.ocrButton, "ocr")):
+    for button, kind in ((bar.screenshotButton, "screenshot"), (bar.wipeButton, "wipe"),
+                         (bar.annotationButton, "annotate"), (bar.ocrButton, "ocr")):
         expected = transport_icons.icon(kind, QColor("#333333")).pixmap(18, 18).toImage().convertToFormat(QImage.Format_ARGB32)
         assert icon_pixels(button) == bytes(expected.bits().asarray(expected.byteCount())), kind
     bar.apply_theme("dark")

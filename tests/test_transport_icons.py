@@ -27,7 +27,7 @@ def test_each_kind_draws_in_the_given_colour_on_transparent(qapp, kind):
 
 def test_kinds_are_the_transport_and_tool_pictures():
     assert transport_icons.KINDS == ("first", "prev", "play", "pause", "next", "last", "loop", "volume",
-                                     "wipe", "annotate", "ocr", "close")
+                                     "wipe", "annotate", "ocr", "close", "screenshot")
 
 
 def test_wipe_picture_is_split_into_a_filled_and_an_open_half(qapp):
@@ -43,6 +43,17 @@ def test_ocr_picture_has_marks_in_all_four_corners(qapp):
                        (slice(12, 18), slice(0, 6)), (slice(12, 18), slice(12, 18))):
         assert (alpha[rows, cols] == 255).any()
     assert (alpha[7:11, 6:12] == 255).any()  # 가운데의 글자 줄
+
+
+def test_screenshot_picture_is_four_corner_brackets_around_an_empty_middle(qapp):
+    """스크린샷 = 찍을 영역의 틀: 네 모서리에 ㄱ자 꺾쇠(가로·세로 팔 둘 다), 가운데와 변의 가운데는 비어 있음."""
+    alpha = pixels(transport_icons.pixmap("screenshot", QColor("#ffffff"), 18))[..., 3]
+    for rows, cols in ((slice(0, 6), slice(0, 6)), (slice(0, 6), slice(12, 18)),
+                       (slice(12, 18), slice(0, 6)), (slice(12, 18), slice(12, 18))):
+        corner = alpha[rows, cols]
+        assert (corner == 255).sum() >= 6, (rows, cols)  # 팔 둘 — 점 하나가 아님
+    assert not alpha[6:12, 6:12].any()  # 가운데는 비어 있음 (OCR과 달리 글자 줄 없음)
+    assert not alpha[8:10, :].any() and not alpha[:, 8:10].any()  # 변의 가운데도 비어 있음 — 이어진 테두리가 아님
 
 
 def test_annotate_picture_is_a_diagonal_pencil(qapp):

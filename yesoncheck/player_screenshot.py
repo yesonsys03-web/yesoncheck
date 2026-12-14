@@ -95,7 +95,7 @@ def _where(spec: sr.ScreenSpec, rect: sr.Rect) -> str:
 
 
 class PlayerScreenshotMixin:
-    """S 키·주석 패널 단추·Tools 메뉴(다음 과제에서 이음)가 부르는 start_screenshot과 그 뒤의 찍기."""
+    """S 키·재생 줄의 스크린샷 단추·Tools 메뉴가 부르는 start_screenshot과 그 뒤의 찍기."""
 
     def _init_screenshot(self) -> None:
         """상태와 찍기 타이머 (VideoPlayerBase.__init__ — videoWidget을 만든 뒤)."""

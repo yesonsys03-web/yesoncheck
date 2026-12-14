@@ -37,6 +37,9 @@ TEXTS = {
     "playlist.play.tip": {"ko": "목록에서 고른 영상을 차례로 재생합니다 (Enter)",
                           "en": "Plays the videos selected in the list one after another (Enter)"},
     # 재생 줄의 도구 토글
+    "transport.screenshot": {"ko": "스크린샷", "en": "Screenshot"},
+    "transport.screenshot.tip": {"ko": "화면의 영역을 그림으로 클립보드에 복사합니다 — 틀을 맞추고 Enter (S)",
+                                 "en": "Copies a screen region to the clipboard as an image — adjust the frame, then press Enter (S)"},
     "transport.wipe": {"ko": "A|B 와이프", "en": "A|B Wipe"},
     "transport.wipe.tip": {"ko": "A와 B를 와이프로 견줍니다 (W)", "en": "Compare A and B with a wipe (W)"},
     "transport.wipe.x": {"ko": "X", "en": "X"},
@@ -252,9 +255,6 @@ TEXTS = {
                              "펜슬 도구에서는 클릭이 점을 찍으므로 기존 주석을 고치려면 다른 도구로 바꾼 뒤 클릭합니다.",
                        "en": "Turn it on, then draw a shape or enter text.\nClick an existing annotation to edit it (move or resize).\n"
                              "With the pencil tool a click draws a dot — switch to another tool to click an existing annotation."},
-    "annot.screenshot": {"ko": "스크린샷", "en": "Screenshot"},
-    "annot.screenshot.tip": {"ko": "화면의 영역을 그림으로 클립보드에 복사합니다 — 틀을 맞추고 Enter (S)",
-                             "en": "Copies a screen region to the clipboard as an image — adjust the frame, then press Enter (S)"},
     "annot.tool": {"ko": "도구:", "en": "Tool:"},
     "annot.tool.pencil": {"ko": "펜슬", "en": "Pencil"},
     "annot.tool.text": {"ko": "텍스트", "en": "Text"},
