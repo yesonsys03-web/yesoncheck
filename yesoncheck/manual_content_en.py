@@ -418,7 +418,7 @@ PAGES = (
                  "→ [[sidebar/sort|Sorting]]",
                  "**Video list** — click an item to open it in A. Selected items are orange. When turned on, moving the mouse over a "
                  "row shows the **A**·**B** buttons at its right end. → [[sidebar/ab|A·B buttons]]",
-                 "**Count line** — the number of items in the tab you are viewing.",
+                 "**Count line** — the number of items in the tab you are viewing, and how many of them are selected.",
                  "{{playlist.play}} — plays the selected videos one after another. → [[playback/playlist|Playing selected videos]]",
              )),
              ("h", "Tabs", "tabs"),
@@ -454,6 +454,10 @@ PAGES = (
                  "The Seq tab counts sequences, not frames. Example: `3 sequences`",
                  "The All tab shows the count per format on the first line (`10 items — mov 7 · png 3`) and the kinds and versions "
                  "on the second line.",
+                 "When rows are selected in the list, the **number selected** comes before the total. Example: `12 of 450 items "
+                 "selected — Base 225 (TK1 225) · HD 225 (TK1 225)` — only the selection in the list of the tab you are viewing "
+                 "is counted (on the All tab, videos and sequences alike), and the numbers per kind and version are those of "
+                 "the whole list, not of the selection.",
              )),
              ("h", "Sorting", "sort"),
              ("p", "Click the **Sort** button next to the All tab to choose the order of the list. The button reads `Sort: Name ▾` "

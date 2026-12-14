@@ -530,6 +530,7 @@ class VideoPlayerBase(PlayerHoverThumbsMixin, PlayerColorMixin, PlayerFastSeekMi
         # 이번 실행에서 목록 문제 창을 띄운 (제목, 폴더 키, 오류) — 같은 문제는 한 번, 그 폴더를 다시 읽으면 기록을 지움
         self._list_problems_shown = set()
         self._sidebar_refresh_holds = 0  # 목록을 쓰는 중(썸네일 반복·job 목록 만들기·메뉴) — 그동안 다시 읽기는 미룸
+        self._sidebar_count_line = None  # 개수 줄의 재료(sidebar_counts.CountLine) — 목록·탭·언어가 바뀌면 다시 만들고, 고른 것만 바뀌면 그대로 씀 (SidebarAllMixin)
         self.sidebar_sort_mode = sidebar_sort.DEFAULT_MODE  # 사이드바 정렬 기준 — 이름(기본)·종류·버전·시간 (SidebarSortMixin, 창이 떠 있는 동안 유지)
         self._sidebar_times_stale = False  # 시간 정렬: 사용자가 '시간'을 (다시) 골랐음 — 다음에 줄을 옮길 때 모든 영상의 고친 시각을 다시 읽음
         self._sidebar_seq_times = {}  # 시간 정렬: 시퀀스 → 첫 프레임을 고친 시각 (한 번 읽어 기억 — '시간'을 다시 고르거나 Seq 목록을 비우면 비움)

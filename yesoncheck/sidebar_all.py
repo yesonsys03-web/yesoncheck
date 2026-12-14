@@ -8,6 +8,7 @@
 않음 — 사용자 결정). 우클릭 메뉴는 맨 위 'Mov만 모두 선택' + 누른 항목 종류의 기존 메뉴(선택을 원본 목록에 비춘 뒤
 그 목록의 메뉴 동작을 그대로 씀 — 동작이 Mov·Seq 탭과 달라지지 않음).
 목록 아래 개수 줄(self.sidebar_count_label)도 Mov·Seq 목록에서 파생된 보기라 여기서 갱신 — 원본 목록에서 셈(글은 sidebar_counts).
+지금 보는 탭에서 고른 개수도 그 줄에(`12개 중 3개 선택` — 2026-12-14): 고른 것만 바뀌면 목록은 다시 세지 않고 쥐고 있던 재료로 글만 다시.
 
 player_sidebar를 모듈 수준에서 import하지 말 것 (순환 — 다른 사이드바 믹스인과 같음).
 """
@@ -20,7 +21,7 @@ from PyQt5.QtWidgets import QMenu
 
 from yesoncheck import paths, sidebar_sort, ui_text
 from yesoncheck.file_names import natural_key
-from yesoncheck.sidebar_counts import count_text
+from yesoncheck.sidebar_counts import count_line
 from yesoncheck.sidebar_items import ALL_KIND_ROLE
 from yesoncheck.sidebar_take_colors import count_line_html, take_color
 
@@ -86,6 +87,14 @@ class SidebarAllMixin:
             model.rowsRemoved.connect(self._schedule_sidebar_count)
             model.modelReset.connect(self._schedule_sidebar_count)
         self.sidebar_tabs.currentChanged.connect(self._schedule_sidebar_count)
+        # 고른 개수: 고른 것만 바뀌면 글만 다시(0ms로 미뤄 한 번 — 목록 전체를 세는 일은 600줄 2.5ms·5,000줄 15ms라 화살표로 넘길 때마다
+        # 하지 않음). 위젯의 itemSelectionChanged가 아니라 선택 모델의 신호 — 위젯 신호를 막은 채 고른 것을 바꾸는 코드(정렬)에서도 닿게
+        self._selected_count_timer = QTimer(self)
+        self._selected_count_timer.setSingleShot(True)
+        self._selected_count_timer.setInterval(0)
+        self._selected_count_timer.timeout.connect(self._show_selected_count)
+        for widget in (self.sidebar, self.seq_sidebar, self.all_sidebar):
+            widget.selectionModel().selectionChanged.connect(self._schedule_selected_count)
         self._update_sidebar_count()
         # 테이크 색: Mov 목록에 항목이 들어올 때만(탭을 바꾸거나 Seq 목록이 바뀔 때는 아님) 미뤄서 한 번 — 항목의 경로(UserRole)는
         # 넣은 뒤에 붙으므로 이번 이벤트 처리가 끝난 뒤에 칠함
@@ -100,16 +109,32 @@ class SidebarAllMixin:
         """신호의 인자는 버림 (QTimer.start(int)에 바로 이으면 탭 번호가 밀리초로 들어감)."""
         self._count_timer.start()
 
+    def _schedule_selected_count(self, *_args):
+        """신호의 인자(고른 것·푼 것)는 버림 — 개수는 미룬 뒤에 목록에서 직접 셈."""
+        self._selected_count_timer.start()
+
     def _update_sidebar_count(self):
-        """목록 아래 개수 줄을 지금 보는 탭의 개수로 — 원본 Mov·Seq 목록에서 셈 (All 목록은 미뤄서 다시 만들어지므로 세지 않음)."""
+        """목록 아래 개수 줄을 지금 보는 탭의 개수로 — 원본 Mov·Seq 목록에서 셈 (All 목록은 미뤄서 다시 만들어지므로 세지 않음).
+        센 재료(self._sidebar_count_line)는 쥐고 있다가, 고른 것만 바뀌면 그대로 다시 씀(_show_selected_count)."""
         tabs = {id(self.sidebar): "mov", id(self.seq_sidebar): "seq", id(self.all_sidebar): "all"}
         tab = tabs[id(self.sidebar_tabs.currentWidget())]  # 모르는 탭은 All로 치지 않음 (탭을 더하면 여기서 KeyError)
         movies = [self.sidebar.item(i).data(Qt.UserRole) for i in range(self.sidebar.count())]
         sequences = [(seq.base, seq.ext) for seq in (self.seq_sidebar.item(i).data(Qt.UserRole)
                                                        for i in range(self.seq_sidebar.count()))]
-        line = count_text(tab, movies, sequences)
+        self._sidebar_count_line = count_line(tab, movies, sequences)
+        self._show_sidebar_count()
+
+    def _show_selected_count(self):
+        """고른 것이 바뀜(미룬 뒤 한 번): 쥐고 있는 재료에 고른 개수만 바꿔 다시 보임. 목록·탭이 바뀌어 다시 세기가 밀려 있으면
+        그쪽이 곧 보이므로 아무것도 안 함 (탭을 막 바꾼 순간 — 재료는 옛 탭의 것)."""
+        if not self._count_timer.isActive():
+            self._show_sidebar_count()
+
+    def _show_sidebar_count(self):
+        """쥐고 있는 재료 + 지금 보는 탭의 목록에서 고른 줄 수 → 개수 줄의 글 (All 탭은 All 목록의 선택 — 영상·시퀀스 모두)."""
+        line = self._sidebar_count_line.text(len(self.sidebar_tabs.currentWidget().selectedItems()))
         # 버전·테이크 토막을 목록과 같은 색으로(줄이 곧 범례) — 목록에 테이크 색이 없는 Seq 탭은 칠하지 않음, 칠할 토막이 없으면 평문 그대로
-        colored = None if tab == "seq" else count_line_html(line, self.current_theme)
+        colored = None if self._sidebar_count_line.tab == "seq" else count_line_html(line, self.current_theme)
         self.sidebar_count_label.setTextFormat(Qt.PlainText if colored is None else Qt.RichText)
         self.sidebar_count_label.setText(line if colored is None else colored)
 
@@ -190,6 +215,8 @@ class SidebarAllMixin:
         finally:
             widget.setUpdatesEnabled(True)
         widget.verticalScrollBar().setValue(scroll)
+        # 고른 것이 달라졌을 수 있음(원본에서 빠진 줄) — 목록을 비울 때 오는 선택 신호(Qt 안의 동작)에 기대지 않고 개수 줄을 한 번 맞춤
+        self._schedule_selected_count()
 
     # ---------------------------------------------------------------- 누르기·선택
 

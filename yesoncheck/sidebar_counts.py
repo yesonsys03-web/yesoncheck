@@ -4,6 +4,11 @@
   Seq  `시퀀스 3개`                              (프레임 수가 아니라 시퀀스 수 — 종류·버전은 시퀀스 이름으로)
   All  `15개 — mov 10 · mp4 2 · tga 2 · exr 1`  나눌 것이 있으면 둘째 줄에 종류(버전) — 괄호가 두 겹이 되지 않게
 
+**고른 개수**(사용자 요청 2026-12-14 '사이드바 리스트에서 선택한 파일 개수 표시'): 그 탭의 목록에서 고른 줄이 있으면 전체 개수 바로 뒤에
+`12개 중 3개 선택`·`시퀀스 3개 중 2개 선택`(영문 `3 of 12 items selected`). 고른 것이 없으면 예전 글 그대로이고, 나눔(종류·버전·포맷)은
+늘 목록 전체의 것. 목록이 그대로면 재료(`count_line` → `CountLine`)를 쥐고 `text(고른 개수)`만 다시 — 목록 전체를 세는 일(600줄 2.5ms·
+5,000줄 15ms, 이 Mac)을 고를 때마다 하지 않게.
+
 All의 포맷은 확장자(소문자) — 영상은 파일 확장자, 시퀀스는 프레임 확장자. 영상 포맷을 먼저, 그다음 시퀀스 포맷이고 각각 많은 순
 (같으면 이름 순). 창에서 셀 때는 원본 Mov·Seq 목록에서 셈 (sidebar_all — All 목록은 보일 때만 미뤄서 다시 만들어짐).
 
@@ -22,6 +27,7 @@ All의 포맷은 확장자(소문자) — 영상은 파일 확장자, 시퀀스�
 import os
 import re
 from collections import Counter, defaultdict
+from typing import NamedTuple
 
 from yesoncheck import ui_text
 
@@ -90,29 +96,48 @@ def _stem(path):
     return os.path.splitext(os.path.basename(path))[0]
 
 
-def _items(count):
-    return ui_text.text("count.item" if count == 1 else "count.items", count=count)
+def _head(tab, count, selected):
+    """줄의 앞머리: 전체 개수(`12개`·`시퀀스 3개`), 고른 것이 있으면 `12개 중 3개 선택`. 영문의 단·복수는 전체 개수로."""
+    unit = "sequence" if tab == "seq" else "item"
+    key = f"count.{unit}" + ("" if count == 1 else "s")
+    if selected:
+        return ui_text.text(key + ".selected", count=count, selected=selected)
+    return ui_text.text(key, count=count)
 
 
-def _sequences(count):
-    return ui_text.text("count.sequence" if count == 1 else "count.sequences", count=count)
+class CountLine(NamedTuple):
+    """개수 줄의 재료 — 목록이 그대로인 동안에는 이것을 쥐고 고른 개수만 바꿔 글로(`text`).
+    tab·전체 개수 total·나눔 글 detail(전체 개수 뒤에 그대로 붙음 — ` — …`, All은 줄 바꿈 포함; 없으면 "").
+    detail에는 만든 때의 언어 글('기본'·'없음')이 들어 있으므로 언어가 바뀌면 다시 만들 것."""
+    tab: str
+    total: int
+    detail: str
+
+    def text(self, selected=0) -> str:
+        """개수 줄의 글 — selected: 이 탭에서 고른 개수(0이면 전체 개수만)."""
+        return _head(self.tab, self.total, selected) + self.detail
 
 
-def count_text(tab, movie_paths, sequences) -> str:
-    """tab("mov"·"seq"·"all")의 개수 줄. movie_paths: Mov 목록의 영상 경로, sequences: Seq 목록의 시퀀스마다 (이름 base, 프레임 확장자)."""
+def count_line(tab, movie_paths, sequences) -> CountLine:
+    """tab("mov"·"seq"·"all")의 개수 줄 재료. movie_paths: Mov 목록의 영상 경로, sequences: Seq 목록의 시퀀스마다 (이름 base, 프레임 확장자)."""
     if tab == "mov":
         split = kind_version_text([_stem(path) for path in movie_paths])
-        return _items(len(movie_paths)) + (f" — {split}" if split else "")
+        return CountLine(tab, len(movie_paths), f" — {split}" if split else "")
     if tab == "seq":
         split = kind_version_text([base for base, _ext in sequences])
-        return _sequences(len(sequences)) + (f" — {split}" if split else "")
+        return CountLine(tab, len(sequences), f" — {split}" if split else "")
     if tab != "all":
         raise ValueError(f"tab은 {', '.join(TABS)} 중 하나여야 합니다: {tab!r}")
     total = len(movie_paths) + len(sequences)
     if total == 0:
-        return _items(0)
+        return CountLine(tab, 0, "")
     movies = _breakdown(os.path.splitext(path)[1].lstrip(".").lower() for path in movie_paths)
     frames = _breakdown(ext.lower() for _base, ext in sequences)
-    line = f"{_items(total)} — " + " · ".join(f"{name} {count}" for name, count in movies + frames)
+    detail = " — " + " · ".join(f"{name} {count}" for name, count in movies + frames)
     split = kind_version_text([_stem(path) for path in movie_paths] + [base for base, _ext in sequences])
-    return line + (f"\n{split}" if split else "")
+    return CountLine(tab, total, detail + (f"\n{split}" if split else ""))
+
+
+def count_text(tab, movie_paths, sequences, selected=0) -> str:
+    """tab의 개수 줄 (count_line(…).text(selected)) — 목록이 그대로인 채 고른 개수만 바뀌는 곳은 count_line을 쥐고 쓸 것."""
+    return count_line(tab, movie_paths, sequences).text(selected)
