@@ -317,8 +317,8 @@ TEXTS = {
     "annot.kind.line": {"ko": "line", "en": "line"},
     "annot.kind.arrow": {"ko": "arrow", "en": "arrow"},
     "annot.list.pencil": {"ko": "[{range} 펜슬 {stroke}px · {count}획]", "en": "[{range} Pencil {stroke}px · {count} strokes]"},
-    "annot.pencil.hint": {"ko": "펜슬: 영상 위에 긋습니다 · 마지막 획 되돌리기 Ctrl+Z (Mac ⌘Z)",
-                          "en": "Pencil: draw on the video · undo the last stroke with Ctrl+Z (⌘Z on Mac)"},
+    "annot.pencil.hint": {"ko": "펜슬: 영상 위에 긋습니다 · 마지막 획 되돌리기 Ctrl+Z (Mac ⌘Z) · 옮기거나 크기를 바꾸려면 다른 도구로 바꾼 뒤 선을 누르세요",
+                          "en": "Pencil: draw on the video · undo the last stroke with Ctrl+Z (⌘Z on Mac) · to move or resize, switch to another tool and press on a line"},
     # 스크린샷 틀 (screenshot_frame) — 틀 아래 안내 줄의 뒤쪽 (앞쪽은 찍을 픽셀 크기)
     "shot.hint": {"ko": "Enter 복사 · Esc 취소 · R 영상 영역으로", "en": "Enter copy · Esc cancel · R video area"},
     # 스크린샷을 클립보드에 복사한 뒤 영상 영역 오른쪽 위에 잠깐 (player_screenshot — size는 찍은 그림의 픽셀 크기)

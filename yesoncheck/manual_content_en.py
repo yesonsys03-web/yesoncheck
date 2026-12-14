@@ -754,8 +754,13 @@ PAGES = (
                  "nothing); holding it undoes stroke after stroke.",
                  "Display frames: if the Frames (from ~ to) fields of the panel contain the current frame, the annotation is visible in that "
                  "range; otherwise only on the frame you wrote on. The values in the fields are not changed.",
-                 "A pencil annotation cannot be dragged to move or resize like a shape. You can select it in the list and delete it with "
-                 "the {{annot.delete}} button, or change its line width and display frames.",
+                 "**Moving · resizing**: switch to another tool (for example the rectangle), then press **on a line** of the pencil annotation and "
+                 "drag to move it as a whole — empty space without a line is not picked, so you can still draw a new shape inside the area around "
+                 "a pencil annotation. When you pick it or select it in the list, yellow dots appear at the four corners of the box around it; "
+                 "dragging a corner resizes it while the opposite corner stays fixed (it never flips). The line width, color and display frames "
+                 "stay the same. When a moved or resized annotation is saved, this window's strokes are kept — strokes added to it in another "
+                 "window in the meantime are lost. You can also select it in the list and delete it with the {{annot.delete}} button, or change "
+                 "its line width and display frames.",
                  "It is **saved automatically** a moment (about 0.8 seconds) after you stop writing. Nothing is saved while you write; turning "
                  "annotation mode off, changing the video or clicking the {{annot.export}} button saves immediately.",
                  "It is included in the video made with the {{annot.export}} button.",
