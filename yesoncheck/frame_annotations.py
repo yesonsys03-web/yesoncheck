@@ -16,10 +16,11 @@ import uuid
 from typing import Any, Dict, List, Optional, Set, Tuple
 
 from yesoncheck import paths, user_files
+from yesoncheck import pencil_strokes
 from yesoncheck.sequence_scan import is_sequence_path
 
 
-ANNOTATION_TYPES = ("text", "rect", "ellipse", "line", "arrow")
+ANNOTATION_TYPES = ("text", "rect", "ellipse", "line", "arrow", "pencil")
 DEFAULT_COLOR = "#ff3333"
 DEFAULT_FONT_SIZE = 28
 DEFAULT_STROKE_WIDTH = 3
@@ -204,6 +205,17 @@ def _derived_id(frame_idx: int, item: Dict[str, Any], seen: Set[str]) -> str:
         serial += 1
 
 
+def _check_pencil_item(item: Dict[str, Any], path: str) -> None:
+    """펜슬 항목의 strokes가 올바른지 봄 — 아니면 파일을 읽을 수 없는 것(항목을 건너뛰거나 빈 값으로 두지 않음).
+    획 수 상한은 쓰는 쪽의 규칙이라 읽을 때는 보지 않는다."""
+    if item.get("type") != pencil_strokes.PENCIL_TYPE:
+        return
+    try:
+        pencil_strokes.check_strokes(item.get("strokes"))
+    except ValueError as exc:
+        raise AnnotationFileError(path, f"펜슬 주석 {item.get('id')}의 strokes가 올바르지 않습니다: {exc}") from exc
+
+
 def _parse_annotation_data(data: Any, path: str) -> Tuple[Dict[int, List[Dict[str, Any]]], Set[str]]:
     """파일 내용 → ({앵커 프레임: [항목]}, 지운 id 집합). 모양이 맞지 않으면 AnnotationFileError(path, 이유).
 
@@ -234,6 +246,7 @@ def _parse_annotation_data(data: Any, path: str) -> Tuple[Dict[int, List[Dict[st
             if not item.get("id") or item["id"] in seen:
                 item["id"] = _derived_id(frame_idx, item, seen)
             seen.add(item["id"])
+            _check_pencil_item(item, path)
             parsed.append(item)
         annotations[frame_idx] = parsed
     return annotations, set(deleted)
@@ -265,6 +278,10 @@ class FrameAnnotationStore:
         # 마지막으로 디스크와 맞춘(읽거나 저장한) 모습과 그 파일의 deleted_ids — save가 '이 창이 바꾼 것'을 가려내는 기준
         self._base: Entries = {}
         self._deleted_ids: Set[str] = set()
+        self._pencil_count = 0
+
+    def has_pencil(self) -> bool:
+        return self._pencil_count > 0
 
     def clear(self):
         self.video_path = None
@@ -281,6 +298,10 @@ class FrameAnnotationStore:
         self.annotations = annotations
         self._deleted_ids = set(deleted_ids)
         self._base = copy.deepcopy(_flatten(annotations))
+        self._pencil_count = sum(
+            1 for items in annotations.values() for item in items
+            if item.get("type") == pencil_strokes.PENCIL_TYPE
+        )
 
     def get_frame(self, frame_idx: int) -> List[Dict[str, Any]]:
         result = []
@@ -314,6 +335,8 @@ class FrameAnnotationStore:
         item["start_frame"] = start
         item["end_frame"] = end
         self.annotations.setdefault(frame_idx, []).append(item)
+        if item.get("type") == pencil_strokes.PENCIL_TYPE:
+            self._pencil_count += 1
         return item
 
     def remove(self, frame_idx: int, annotation_id: str) -> bool:
@@ -324,10 +347,43 @@ class FrameAnnotationStore:
             for idx, item in enumerate(items):
                 if item.get("id") == annotation_id:
                     items.pop(idx)
+                    if item.get("type") == pencil_strokes.PENCIL_TYPE:
+                        self._pencil_count -= 1
                     if not items:
                         del self.annotations[storage_frame]
                     return True
         return False
+
+    def _find_pencil(self, annotation_id: str) -> Optional[Dict[str, Any]]:
+        """id로 펜슬 항목을 찾음 (save가 항목 객체를 바꿀 수 있어 늘 id로). 없으면 None, 펜슬이 아니면 ValueError."""
+        _, item = self.find_item_by_id(annotation_id)
+        if item is None:
+            return None
+        if item.get("type") != pencil_strokes.PENCIL_TYPE:
+            raise ValueError(f"펜슬 주석이 아닙니다: {annotation_id} ({item.get('type')})")
+        return item
+
+    def append_pencil_stroke(self, annotation_id: str, stroke: str) -> Optional[int]:
+        """펜슬 항목에 획을 붙이고 경계를 고침 → 새 획 수. 없으면 None."""
+        item = self._find_pencil(annotation_id)
+        if item is None:
+            return None
+        pencil_strokes.check_strokes([stroke])
+        item["strokes"].append(stroke)
+        pencil_strokes.apply_bounds(item)
+        return len(item["strokes"])
+
+    def pop_pencil_stroke(self, annotation_id: str) -> Optional[int]:
+        """마지막 획을 뺌 → 남은 획 수 (0이 되면 항목도 지움). 없으면 None."""
+        item = self._find_pencil(annotation_id)
+        if item is None:
+            return None
+        item["strokes"].pop()
+        if not item["strokes"]:
+            self.remove_by_id(annotation_id)
+            return 0
+        pencil_strokes.apply_bounds(item)
+        return len(item["strokes"])
 
     def clear_frame(self, frame_idx: int):
         self.clear_visible_on_frame(frame_idx)
