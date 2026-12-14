@@ -689,3 +689,11 @@ def test_write_png_all_denied_raises_and_cleans_tmp(tmp_path, monkeypatch):
     with pytest.raises(PermissionError):
         player_screenshot.write_png(QImage(4, 3, QImage.Format_RGB32), str(tmp_path), "a.png")
     assert os.listdir(tmp_path) == []
+
+
+def test_written_png_is_compressed(tmp_path):
+    """평평한 한 색 그림의 PNG가 원본 바이트(가로×세로×3)의 1/10보다 작음 — 압축 없는 품질(90)로 쓰면 실패."""
+    image = QImage(800, 600, QImage.Format_RGB32)
+    image.fill(0xFF1E78C8)
+    path = player_screenshot.write_png(image, str(tmp_path), "flat.png")
+    assert os.path.getsize(path) < 800 * 600 * 3 // 10

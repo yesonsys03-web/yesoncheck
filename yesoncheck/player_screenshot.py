@@ -33,8 +33,8 @@ from yesoncheck.screenshot_frame import ScreenshotFrame
 
 CAPTURE_DELAY_MS = 150  # 틀 창을 숨긴 뒤 찍기까지 — 창이 화면에서 실제로 사라질 시간
 LOG_PREFIX = "[스크린샷]"
-# Qt의 PNG 품질은 클수록 압축이 약하고 빠름 — 재 본 결과(이 Mac, 합성 그림) 2560×1440에서 100ms 이하인 값은 90뿐(96ms·10.8MB, 75는 241ms)
-PNG_QUALITY = 90
+# Qt의 PNG 품질 90은 압축이 없어(zlib 단계 0) 파일이 원본 크기 — 75는 평평한 그림에서 더 빠르고 수십 분의 1 크기(2560×1440 73~75ms·0.2MB 대 90 88~120ms·11MB)
+PNG_QUALITY = 75
 MAX_SAME_NAME = 9      # 같은 이름을 다른 프로그램이 열고 있을 때(Windows) 붙이는 _2 … _9까지
 
 
