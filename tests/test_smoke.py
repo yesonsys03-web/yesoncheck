@@ -1,5 +1,6 @@
 import json
 import os
+import re
 import signal
 import subprocess
 import sys
@@ -59,8 +60,32 @@ def test_smoke_from_source(tmp_path):
     # PYTHONFAULTHANDLER: 앱이 네이티브 코드에서 죽으면(SIGSEGV 등) 그때의 파이썬 스택을 stderr에 남김
     env = dict(os.environ, YESONCHECK_CONFIG_DIR=str(share / ".yesoncheck"), QT_QPA_PLATFORM="offscreen",
                PYTHONFAULTHANDLER="1")
+    # 앱의 main()을 그대로 부르되 만들어진 창을 적어 둠 — 실행 시험이 창을 지우지 않고 끝나면 Windows 빌드 앱이
+    # 끝나는 순간 죽었음(CLAUDE.md 2026-12-14 '실행 시험이 창을 살려 둔 채 끝남')
+    child = (
+        "import sys\n"
+        "from PyQt5 import sip\n"
+        "from yesoncheck import app, main_window\n"
+        "made = []\n"
+        "orig = main_window.VideoPlayer.__init__\n"
+        "def wrapped(self, *a, **k):\n"
+        "    made.append(self)\n"
+        "    orig(self, *a, **k)\n"
+        "main_window.VideoPlayer.__init__ = wrapped\n"
+        "seen = []\n"
+        "def watch(frame, event, arg):\n"
+        "    # run()의 finish()가 돌려주는 순간(지역 변수 app이 풀리기 전)의 창 상태 — 돌아간 뒤에는 PyQt가 창을 대신 지움\n"
+        "    if event == 'return' and frame.f_code.co_name == 'finish' and frame.f_code.co_filename.endswith('smoke_test.py'):\n"
+        "        seen.append([sip.isdeleted(w) for w in made])\n"
+        "sys.setprofile(watch)\n"
+        "sys.argv = ['yesoncheck', '--smoke-test', sys.argv[1]]\n"
+        "code = app.main()\n"
+        "sys.setprofile(None)\n"
+        "print('CHILD: 끝날 때 창 지워짐', seen[-1] if seen else None, flush=True)\n"
+        "sys.exit(code)\n"
+    )
     returncode, out, err, timed_out = run_capturing(
-        [sys.executable, "-m", "yesoncheck.app", "--smoke-test", str(workdir)], env, SMOKE_TIMEOUT_S)
+        [sys.executable, "-c", child, str(workdir)], env, SMOKE_TIMEOUT_S)
     sys.stdout.write(out)  # 예전처럼 실패하면 pytest가 앱 출력 전체를 보여 줌
     sys.stderr.write(err)
     result_path = workdir / "smoke_result.json"
@@ -70,6 +95,10 @@ def test_smoke_from_source(tmp_path):
     failed = [c for c in report["checks"] if not c["ok"]]
     assert returncode == 0 and not failed and not report["dialogs"], (
         f"종료 코드 {returncode}\n" + json.dumps(report, ensure_ascii=False, indent=2))
+    deleted = re.search(r"CHILD: 끝날 때 창 지워짐 (\[.*\])", out)
+    assert deleted, "자식 스크립트의 창 확인 줄이 없음 — " + describe_run(returncode, out, err, timed_out, SMOKE_TIMEOUT_S)
+    flags = json.loads(deleted.group(1).lower())
+    assert flags and all(flags), f"실행 시험이 끝날 때 지워지지 않은 창이 있음: {flags}"
     # 플랫폼 단계(Mac — H.264 깨우기·두 색 기준)가 run()에서 정말 돌았는지: 단계가 빠지면 '실패 없음'만으로는 못 잡음
     from yesoncheck.smoke_test import platform_steps
 

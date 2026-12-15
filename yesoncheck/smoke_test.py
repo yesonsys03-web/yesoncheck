@@ -322,6 +322,7 @@ def wait_released_workers(report, timeout_s):
 def run(workdir):
     import cv2
     import numpy as np
+    from PyQt5 import sip
     from PyQt5.QtCore import Qt
     from PyQt5.QtWidgets import QApplication, QDialog, QInputDialog, QMessageBox
 
@@ -414,6 +415,11 @@ def run(workdir):
         with open(os.path.join(workdir, "smoke_result.json"), "w", encoding="utf-8") as fh:
             json.dump(report, fh, ensure_ascii=False, indent=2)
         print(json.dumps(report, ensure_ascii=False, indent=2))
+        # 창을 지우지 않고 돌아가면 지역 변수 app이 풀릴 때 PyQt가 살아 있는 래퍼를 돌며 창을 지움 — Windows 빌드 앱은
+        # 그 순간 죽었음(종료 코드 0xC0000005). 앱도 같은 까닭으로 launch가 돌아가기 전에 창을 먼저 지움
+        # (app.release_windows_before_app). 이 뒤에는 창의 Qt 메서드를 부르지 말 것
+        if player is not None and not sip.isdeleted(player):
+            sip.delete(player)
         code = 0 if ok else 1
         if still_running:
             # 결과는 위에 씀 — 남은 QThread가 파이썬이 끝나며 파괴되어 죽지 않게 바로 끝냄 (app.finish_released_workers처럼)
