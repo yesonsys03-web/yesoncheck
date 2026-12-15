@@ -1,5 +1,5 @@
 """스크린샷 틀 안 표시의 순수 규칙 (Qt 없음) — 도구·색·굵기, 표시 자료, 화살촉, 둘레, 도구 줄 자리, 고르기·옮기기·크기 바꾸기,
-수정 문구(글자 표시 — 종류 "text": 도구가 아니라 오른쪽 클릭의 문구 메뉴가 만드는 표시).
+수정 문구(글자 표시 — 종류 "text": 도구가 아니라 오른쪽 클릭의 문구 메뉴가 만드는 표시, 넣은 뒤에는 상자 모서리 손잡이로 크기를 바꿈).
 
 좌표는 전역 논리 픽셀(틀의 `Rect`와 같은 좌표계), 굵기도 논리 픽셀 — 그림에 그릴 때 `scale_for`의
 배율을 곱함. 화면 위의 틀과 그려 넣는 쪽이 이 규칙을 부름 — 여기는 계산만.
@@ -33,6 +33,7 @@ PHRASES = ("컬러팝업", "레그수정", "DX처리", "효과빠짐", "톤 빠�
 TEXT_SIZE: Dict[int, int] = {2: 16, 4: 22, 8: 32}     # 글자 크기 (논리 px, 굵게) — 굵기 단추가 글자 크기
 TEXT_GAP = 6            # 글자 상자의 왼쪽 끝 = 오른쪽 클릭한 x + 이만큼
 TEXT_PAD = 2            # 글자 표시의 둘레 = 상자 + 이만큼 (그리기의 어두운 테두리 폭 3의 반을 덮음)
+TEXT_MIN_HEIGHT = 10    # 글자 크기 바꾸기 — 상자 높이의 바닥 (논리 px; 원래 이보다 낮던 상자는 원래 높이가 바닥)
 
 Point = Tuple[float, float]
 
@@ -44,7 +45,8 @@ class Style(NamedTuple):
 
 
 class Mark(NamedTuple):
-    """tool = 표시 종류(도구 이름, 또는 글자 표시 "text"). 글자 표시의 points = 글자 상자의 (왼쪽 위, 오른쪽 아래), text = 그 글."""
+    """tool = 표시 종류(도구 이름, 또는 글자 표시 "text"). 글자 표시의 points = 글자 상자의 (왼쪽 위, 오른쪽 아래) — 그려지는 상자(크기를
+    바꾸면 이 상자가 커지고 그리기가 그 높이에 맞춰 글자를 키움), text = 그 글."""
     tool: str
     color: str
     width: int
@@ -235,12 +237,11 @@ def hit_mark(marks: Sequence[Mark], point: Point) -> Optional[int]:
 
 
 def handles(mark: Mark) -> Tuple[Tuple[str, Point], ...]:
-    """손잡이 (이름, 점). 사각형·타원·펜슬은 둘레 상자(굵기 제외)의 네 모서리, 선·화살표는 두 끝. 점 하나인 펜슬·글자 표시는 ()."""
-    if mark.tool == "text":
-        return ()
+    """손잡이 (이름, 점). 사각형·타원·펜슬·글자 표시는 둘레 상자(굵기 제외 — 글자는 글자 상자)의 네 모서리, 선·화살표는 두 끝.
+    점 하나인 펜슬은 ()."""
     if mark.tool in ("line", "arrow"):
         return (("start", mark.points[0]), ("end", mark.points[-1]))
-    if mark.tool not in ("rect", "ellipse", "pencil"):
+    if mark.tool not in ("rect", "ellipse", "pencil", "text"):
         raise ValueError(f"모르는 표시 도구: {mark.tool!r}")
     x0, y0, x1, y1 = _box(mark.points)
     if mark.tool == "pencil" and x0 == x1 and y0 == y1:
@@ -271,9 +272,9 @@ def resize_mark(mark: Mark, handle: str, point: Point) -> Optional[Mark]:
 
     사각형·타원은 맞은편 모서리 고정(뒤집혀도 됨), 선·화살표는 그 끝만, 펜슬은 맞은편 고정·축마다 비례·뒤집지 않음
     (축마다 바닥 = min(원래 길이, MIN_EDIT) — 원래 작던 축은 원래 길이 밑으로만 안 내려감, 원래 길이 0인 축은 그대로). 그 도구에 없는 손잡이는 ValueError.
-    글자 표시는 크기를 바꾸지 않음 — 늘 None (글자 크기는 굵기 단추)."""
+    글자 표시는 `_resize_text` (맞은편 고정·글자 비율 유지·뒤집지 않음 — None을 돌려주지 않음)."""
     if mark.tool == "text":
-        return None
+        return _resize_text(mark, handle, point)
     if mark.tool in ("line", "arrow"):
         if handle not in END_HANDLES:
             raise ValueError(f"{mark.tool}에 없는 손잡이: {handle!r}")
@@ -302,6 +303,27 @@ def resize_mark(mark: Mark, handle: str, point: Point) -> Optional[Mark]:
 
     return mark._replace(points=tuple((scaled(x, ox, old_w, new_w), scaled(y, oy, old_h, new_h))
                                       for x, y in mark.points))
+
+
+def _resize_text(mark: Mark, handle: str, point: Point) -> Mark:
+    """글자 상자를 맞은편 모서리 고정·가로:세로 유지로 키우거나 줄임 (Task 15). 배율 = max(가로로 끈 거리 ÷ 원래 폭, 세로로 끈 거리 ÷ 원래 높이)
+    — 끈 거리는 맞은편 모서리에서 그 손잡이 쪽으로 잰 값(반대쪽이면 음수). 새 높이 = max(바닥, 배율 × 원래 높이), 바닥 =
+    min(원래 높이, TEXT_MIN_HEIGHT) — 맞은편을 넘어가도 뒤집지 않고 바닥에서 멈춤, 원래 낮던 상자는 커지지 않음. 새 폭 = 새 높이 × 원래 폭 ÷ 원래 높이.
+    돌려주는 points = (왼쪽 위, 오른쪽 아래). 상자의 가로·세로가 0 이하이면 ValueError."""
+    if handle not in BOX_HANDLES:
+        raise ValueError(f"text에 없는 손잡이: {handle!r}")
+    box = _box(mark.points)
+    old_w, old_h = box[2] - box[0], box[3] - box[1]
+    if old_w <= 0 or old_h <= 0:
+        raise ValueError(f"글자 상자의 크기가 0 이하: {mark.points}")
+    ox, oy = _opposite(box, handle)
+    sx = 1 if handle in ("tr", "br") else -1        # 끄는 모서리가 맞은편의 어느 쪽인지 (오른쪽 +1)
+    sy = 1 if handle in ("bl", "br") else -1
+    factor = max(sx * (point[0] - ox) / old_w, sy * (point[1] - oy) / old_h)
+    new_h = max(min(old_h, float(TEXT_MIN_HEIGHT)), factor * old_h)
+    new_w = new_h * old_w / old_h
+    fx, fy = ox + sx * new_w, oy + sy * new_h
+    return mark._replace(points=((min(ox, fx), min(oy, fy)), (max(ox, fx), max(oy, fy))))
 
 
 def mark_rect(mark: Mark) -> Rect:

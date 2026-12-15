@@ -2004,3 +2004,66 @@ def test_real_menu_signal_order_hide_first_then_trigger_still_places_text(frame_
     assert frame_for.asks == [(160, 170)]
     assert f.marks[1] == expected_text_mark("직접 쓴 수정", (160, 170), FRAME)
     assert frame_for.cancelled == []
+
+
+# 넣은 글자의 크기 바꾸기 — 모서리 손잡이 (Task 15) ----------------------------------------------------------
+
+def placed_text(frame_for, style, phrase="바이팩", at=(150, 140)):
+    """그 도구로 틀을 띄워 at에 문구를 넣고 상자 한가운데를 눌렀다 떼어 고름 — (틀, 넣은 표시, 오른쪽 아래 손잡이의 정수 자리)."""
+    f = frame_for([A], (A, FRAME), style=style)
+    f.show()
+    right_click(f.overlays[0], at)
+    phrase_action(frame_for.menus[-1][0], phrase).trigger()
+    placed = f.marks[0]
+    (x0, y0), (x1, y1) = placed.points
+    middle = (int((x0 + x1) / 2), int((y0 + y1) / 2))
+    press(f.overlays[0], middle)
+    release(f.overlays[0], middle)
+    assert f.selected_mark == 0 and f.marks == (placed,)
+    return f, placed, (int(round(x1)), int(round(y1)))
+
+
+@pytest.mark.parametrize("style", [sm.DEFAULT_STYLE, RECT_TOOL], ids=["move", "rect"])
+def test_dragging_a_selected_text_corner_resizes_it_and_ctrl_z_brings_the_size_back(frame_for, style):
+    f, placed, corner = placed_text(frame_for, style)
+    target = (corner[0] + 40, corner[1] + 30)
+    drag(f.overlays[0], corner, target)
+    grown = sm.resize_mark(placed, "br", target)
+    assert f.marks == (grown,) and f.selected_mark == 0 and f.rect == FRAME and not f.user_adjusted
+    (gx0, gy0), (gx1, gy1) = grown.points
+    (x0, y0), (x1, y1) = placed.points
+    assert (gx0, gy0) == (x0, y0) and gy1 - gy0 > (y1 - y0) * 1.5 and gx1 - gx0 > (x1 - x0) * 1.5     # 왼쪽 위 고정·커짐
+    assert frame_for.cancelled == []
+    mod_key(f.overlays[0], Qt.Key_Z, "z", Qt.ControlModifier)
+    assert f.marks == (placed,)                                       # 되돌리기 한 단계 = 원래 크기
+    mod_key(f.overlays[0], Qt.Key_Z, "z", Qt.ControlModifier)
+    assert f.marks == ()                                              # 그 앞 단계 = 글자를 넣기 전
+
+
+def test_escape_while_resizing_a_text_keeps_its_size(frame_for):
+    f, placed, corner = placed_text(frame_for, sm.DEFAULT_STYLE)
+    press(f.overlays[0], corner)
+    move(f.overlays[0], (corner[0] + 40, corner[1] + 30))
+    assert f._layer.editing and f._layer._shown(0) == sm.resize_mark(placed, "br", (corner[0] + 40, corner[1] + 30))   # 화면에는 끄는 중의 큰 상자
+    key(f.overlays[0], Qt.Key_Escape, "\x1b")
+    assert f.marks == (placed,) and f.is_open and frame_for.cancelled == [] and f.selected_mark == 0
+    move(f.overlays[0], (corner[0] + 60, corner[1] + 40))             # 끌기는 버렸음
+    release(f.overlays[0], (corner[0] + 60, corner[1] + 40))
+    assert f.marks == (placed,)
+
+
+def test_a_wobble_within_click_slop_on_a_text_corner_changes_nothing(frame_for):
+    f, placed, corner = placed_text(frame_for, sm.DEFAULT_STYLE)
+    press(f.overlays[0], corner)
+    move(f.overlays[0], (corner[0] + sr.CLICK_SLOP, corner[1] - sr.CLICK_SLOP))
+    release(f.overlays[0], (corner[0] + sr.CLICK_SLOP, corner[1] - sr.CLICK_SLOP))
+    assert f.marks == (placed,) and f.selected_mark == 0
+    assert f.undo() is True and f.marks == ()                         # 되돌릴 것은 글자 넣기 한 단계뿐
+
+
+def test_pencil_on_a_text_corner_draws_a_new_stroke(frame_for):
+    f, placed, corner = placed_text(frame_for, sm.DEFAULT_STYLE)
+    f.set_tool("pencil")
+    drag(f.overlays[0], corner, (corner[0] + 40, corner[1] + 30))
+    assert len(f.marks) == 2 and f.marks[0] == placed and f.marks[1].tool == "pencil"
+    assert f.selected_mark is None

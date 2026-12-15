@@ -906,3 +906,178 @@ def test_paint_marks_only_does_not_skip_a_text(qapp, monkeypatch):
         assert drawn == []
     finally:
         painter.end()
+
+
+# 글자 크기 바꾸기 — 모서리 손잡이 (Task 15) --------------------------------------------------------------
+
+from PyQt5.QtCore import QPointF, Qt  # noqa: E402
+from PyQt5.QtGui import QBrush, QFontMetricsF, QPainterPath, QPen  # noqa: E402
+
+
+def task14_paint_text(painter, mark):
+    """Task 14의 _paint_text 그대로 (크기 바꾸기 전 코드) — 크기를 안 바꾼 글자의 그림이 바뀌지 않았는지 대조용."""
+    (x0, y0), _ = mark.points
+    font = markup.text_font(mark.width)
+    path = QPainterPath()
+    path.addText(QPointF(float(x0), float(y0) + QFontMetricsF(font).ascent()), font, mark.text)
+    outline = QPen(QColor(markup.TEXT_OUTLINE))
+    outline.setWidthF(float(markup.TEXT_OUTLINE_WIDTH))
+    outline.setJoinStyle(Qt.RoundJoin)
+    outline.setCapStyle(Qt.RoundCap)
+    painter.setPen(outline)
+    painter.setBrush(Qt.NoBrush)
+    painter.drawPath(path)
+    painter.fillPath(path, QBrush(QColor(mark.color)))
+
+
+def scaled_text(mark, factor):
+    """그 글자 표시의 상자를 왼쪽 위 고정으로 factor배 — resize_mark를 거치지 않고 직접 (그리기 규칙만 보려고)."""
+    (x0, y0), (x1, y1) = mark.points
+    return mark._replace(points=((x0, y0), (x0 + (x1 - x0) * factor, y0 + (y1 - y0) * factor)))
+
+
+def draw_screen_and_picture(marks, origin, rect, scale, size=(500, 300)):
+    screen = solid(*size)
+    painter = QPainter(screen)
+    try:
+        markup.paint_marks(painter, marks, origin, rect)
+    finally:
+        painter.end()
+    picture = solid(int(rect[2] * scale), int(rect[3] * scale))
+    markup.draw_marks_on_image(picture, marks, rect)
+    return screen, picture
+
+
+@pytest.mark.parametrize("width", sm.WIDTHS)
+def test_text_at_its_own_size_draws_exactly_as_before(qapp, monkeypatch, width):
+    """넣은 그대로의 글자(배율 1)는 Task 14 코드로 그린 그림과 바이트까지 같음 — 화면과 찍은 그림(배율 1.5) 모두.
+    (글리프가 없는 환경에서는 둘 다 빈 그림이라 같음 — 대조할 잉크가 없을 뿐 단언은 그대로 맞음.)"""
+    rect = (100, 50, 220, 100)
+    marks = [text_mark(at=(117, 83), phrase=phrase, width=width) for phrase in ("컬러팝업", "DX처리", "하이라이트 빠짐")]
+    marks = [m for m in marks if sm.touches(m, rect)]
+    new_screen, new_picture = draw_screen_and_picture(marks, (37, 21), rect, 1.5)
+    monkeypatch.setattr(markup, "_paint_text", task14_paint_text)
+    old_screen, old_picture = draw_screen_and_picture(marks, (37, 21), rect, 1.5)
+    assert image_bytes(new_screen) == image_bytes(old_screen)
+    assert image_bytes(new_picture) == image_bytes(old_picture)
+
+
+@pytest.mark.parametrize("scale", [1.0, 2.0, 1.5])
+def test_doubled_text_lands_at_the_same_place_and_size_on_screen_and_in_the_picture(qapp, scale):
+    origin = (40, 20)
+    rect = (100, 50, 260, 120)
+    mark = scaled_text(text_mark(at=(120, 70)), 2.0)
+    screen, picture = draw_screen_and_picture([mark], origin, rect, scale)
+    assert markup.draw_marks_on_image(solid(10, 10), [mark], rect) == 1     # 그림에 들어가 셈
+    if not glyphs_draw(qapp):
+        pytest.skip("이 환경은 글리프를 그리지 않음(글꼴 없음 — Windows CI의 offscreen) — 잉크 대조를 건너뜀, 상자·수만 봄")
+    lx, ly = rect[0] - origin[0], rect[1] - origin[1]
+    screen_part = screen.copy(lx, ly, rect[2], rect[3])
+    background = (30, 120, 200)
+    s_mask = ~painted(screen_part, background, tolerance=20)
+    p_mask = ~painted(picture, background, tolerance=20)
+    sx, sy = centroid(s_mask)
+    px, py = centroid(p_mask)
+    px, py = (px + 0.5) / scale - 0.5, (py + 0.5) / scale - 0.5
+    assert abs(sx - px) <= 1.0 and abs(sy - py) <= 1.0
+    s_fill = painted(screen_part, hex_rgb(mark.color), tolerance=40)
+    p_fill = painted(picture, hex_rgb(mark.color), tolerance=40)
+    for mask, k in ((s_fill, 1.0), (p_fill, scale)):                    # 같은 크기 — 채운 잉크의 높이·폭이 배율만큼
+        ys, xs = np.nonzero(mask)
+        assert abs((ys.max() - ys.min() + 1) / k - (np.nonzero(s_fill)[0].max() - np.nonzero(s_fill)[0].min() + 1)) <= 2
+        assert abs((xs.max() - xs.min() + 1) / k - (np.nonzero(s_fill)[1].max() - np.nonzero(s_fill)[1].min() + 1)) <= 2
+    (x0, y0), (x1, y1) = mark.points
+    ys, xs = np.nonzero(s_mask)                                         # 잉크는 키운 상자 안(테두리 여유)
+    assert xs.min() >= x0 - rect[0] - 3 and xs.max() <= x1 - rect[0] + 3
+    assert ys.min() >= y0 - rect[1] - 3 and ys.max() <= y1 - rect[1] + 3
+
+
+def fill_extent(image, color):
+    ys, xs = np.nonzero(painted(image, hex_rgb(color), tolerance=40))
+    return xs.max() - xs.min() + 1, ys.max() - ys.min() + 1
+
+
+def test_doubled_text_ink_is_twice_as_tall_and_wide_but_the_outline_stays_3px(qapp):
+    if not glyphs_draw(qapp):
+        pytest.skip("이 환경은 글리프를 그리지 않음(글꼴 없음 — Windows CI의 offscreen) — 잉크 대조를 건너뜀")
+    base = text_mark(at=(120, 70), phrase="렌더링에러")
+    images = {}
+    for factor in (1.0, 2.0):
+        image = solid(500, 300)
+        painter = QPainter(image)
+        try:
+            markup.paint_marks(painter, [scaled_text(base, factor)], (100, 50), None)
+        finally:
+            painter.end()
+        images[factor] = image
+    w1, h1 = fill_extent(images[1.0], base.color)
+    w2, h2 = fill_extent(images[2.0], base.color)
+    assert abs(h2 - 2 * h1) <= 3 and abs(w2 - 2 * w1) <= 3
+    outline = hex_rgb(markup.TEXT_OUTLINE)
+    ratio = {f: painted(img, outline, tolerance=25).sum() / painted(img, hex_rgb(base.color), tolerance=40).sum()
+             for f, img in images.items()}
+    assert ratio[2.0] < 0.75 * ratio[1.0]           # 테두리를 함께 키우면(펜도 2배) 이 비율이 그대로 — 3px 그대로면 약 절반
+
+
+@pytest.mark.parametrize("width", sm.WIDTHS)
+def test_text_blown_up_four_times_keeps_its_ink_inside_its_bounds(qapp, width):
+    """부분 다시 그리기의 잔상 방지 — 4배 글자의 잉크(테두리 포함)가 sm.bounds(그리고 mark_rect) 안에 다 들어감 (문구 12개)."""
+    if not glyphs_draw(qapp):
+        pytest.skip("이 환경은 글리프를 그리지 않음(글꼴 없음 — Windows CI의 offscreen) — 잉크 대조를 건너뜀")
+    for phrase in sm.PHRASES:
+        w, h = markup.text_box_size(phrase, width)
+        mark = sm.Mark("text", "#ffcc00", width, ((20.25, 30.5), (20.25 + 4 * w, 30.5 + 4 * h)), text=phrase)
+        bx, by, bw, bh = sm.bounds(mark)
+        image = solid(int(bx + bw) + 40, int(by + bh) + 40)
+        painter = QPainter(image)
+        try:
+            markup.paint_marks(painter, [mark], (0, 0), None)
+        finally:
+            painter.end()
+        ys, xs = np.nonzero(~painted(image, (30, 120, 200), tolerance=0))
+        assert len(xs) > 0, phrase
+        assert xs.min() >= np.floor(bx) and xs.max() + 1 <= np.ceil(bx + bw), phrase
+        assert ys.min() >= np.floor(by) and ys.max() + 1 <= np.ceil(by + bh), phrase
+        rx, ry, rw, rh = sm.mark_rect(mark)
+        assert rx <= bx and ry <= by and rx + rw >= bx + bw and ry + rh >= by + bh
+
+
+def test_text_drawing_refuses_a_non_positive_measured_height(qapp, monkeypatch):
+    monkeypatch.setattr(markup, "text_box_size", lambda text, width: (40.0, 0.0))
+    image = solid(200, 100)
+    painter = QPainter(image)
+    try:
+        with pytest.raises(ValueError, match="높이"):
+            markup.paint_marks(painter, [sm.Mark("text", "#ff3333", 4, ((10, 10), (50, 30)), text="멀티팬")], (0, 0), None)
+    finally:
+        painter.end()
+
+
+def test_selected_text_gets_corner_handles_on_screen_only(qapp):
+    mark = sm.Mark("text", "#33cc66", 4, ((100, 100), (180, 126)), text="톤 빠짐")
+    layer = markup.MarkLayer(sm.Style("rect", "#ff3333", 4))
+    layer.add_text(mark)
+    layer.select(0)
+    screen = paint_layer(layer)
+    for cx, cy in ((100, 100), (180, 100), (100, 126), (180, 126)):          # 흰 손잡이 — 상자 둘레 선보다 바깥·안쪽까지
+        assert rgb(screen, cx - 3, cy - 3) == WHITE and rgb(screen, cx + 2, cy + 2) == WHITE, (cx, cy)
+    assert painted(screen, hex_rgb(markup.SELECTION_BORDER), tolerance=10).any()     # 둘레 선도 그대로
+    picture = solid(400, 300)
+    markup.draw_marks_on_image(picture, layer.marks, (0, 0, 400, 300))
+    assert not painted(picture, WHITE, tolerance=10).any()
+
+
+def test_layer_resizes_a_text_by_its_handle_in_one_undo_step():
+    mark = sm.Mark("text", "#ff3333", 4, ((100, 100), (160, 122)), text="바이팩")
+    layer = markup.MarkLayer(sm.Style("move", "#ff3333", 4))
+    layer.add_text(mark)
+    layer.begin_edit(0, "br", (160, 122))
+    assert layer.edit_to((162, 123)) is None                    # CLICK_SLOP 안의 떨림은 안 바뀜
+    r = layer.edit_to((220, 144))
+    grown = sm.resize_mark(mark, "br", (220, 144))
+    assert r is not None and covers(r, grown) and covers(r, mark)
+    assert layer.marks == [mark]                                # 끄는 동안 저장된 표시는 그대로
+    assert covers(layer.end_edit(), grown)
+    assert layer.marks == [grown] and layer.selected == 0
+    assert layer.undo() is not None and layer.marks == [mark]  # 원래 상자로
+    assert layer.undo() is not None and layer.marks == [] and not layer.can_undo

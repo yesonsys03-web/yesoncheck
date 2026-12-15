@@ -361,12 +361,94 @@ def test_text_hit_inside_the_box_and_near_it_but_not_far():
     assert sm.hit_mark([TEXT], (300, 300)) is None
 
 
-def test_text_moves_but_has_no_handles_and_no_resize():
+def test_text_moves_and_has_four_corner_handles():
+    """Task 15 — 글자 표시에도 손잡이 넷(상자의 네 모서리). Task 14의 '손잡이·크기 바꾸기 없음'을 바꿈."""
     assert sm.move_mark(TEXT, 10, -5) == TEXT._replace(points=((110, 95), (170, 117)))
     assert sm.move_mark(TEXT, 10, -5).text == "컬러팝업"
-    assert sm.handles(TEXT) == ()
-    assert sm.hit_handle(TEXT, (100, 100)) is None
-    assert sm.resize_mark(TEXT, "br", (300, 300)) is None
+    corners = (("tl", (100, 100)), ("tr", (160, 100)), ("bl", (100, 122)), ("br", (160, 122)))
+    assert sm.handles(TEXT) == corners
+    assert sm.handles(TEXT._replace(points=((160, 122), (100, 100)))) == corners       # 저장된 차례와 무관
+    assert sm.hit_handle(TEXT, (100, 100)) == "tl"
+    assert sm.hit_handle(TEXT, (160 + sm.HANDLE_GRAB, 122 - sm.HANDLE_GRAB)) == "br"
+    assert sm.hit_handle(TEXT, (130, 111)) is None                                    # 상자 한가운데는 손잡이가 아님
+    assert sm.hit_handle(TEXT, (160 + sm.HANDLE_GRAB + 1, 122)) is None
+
+
+# 글자 크기 바꾸기 (Task 15) — 맞은편 고정·비율 유지·뒤집지 않음·바닥 TEXT_MIN_HEIGHT ----------------------------
+
+def box_of(mark):
+    (x0, y0), (x1, y1) = mark.points
+    return (x0, y0, x1, y1)
+
+
+def test_text_min_height_value():
+    assert sm.TEXT_MIN_HEIGHT == 10
+
+
+@pytest.mark.parametrize("handle, point, expected", [
+    ("br", (220, 144), (100, 100, 220, 144)),       # 맞은편 tl (100, 100)
+    ("tl", (40, 78), (40, 78, 160, 122)),           # 맞은편 br (160, 122)
+    ("tr", (220, 78), (100, 78, 220, 122)),         # 맞은편 bl (100, 122)
+    ("bl", (40, 144), (40, 100, 160, 144)),         # 맞은편 tr (160, 100)
+])
+def test_text_resize_keeps_the_opposite_corner_and_doubles(handle, point, expected):
+    resized = sm.resize_mark(TEXT, handle, point)
+    assert box_of(resized) == pytest.approx(expected, abs=1e-9)
+    assert resized._replace(points=TEXT.points) == TEXT                     # 글·색·굵기는 그대로
+    ox, oy = dict(sm.handles(TEXT))[{"tl": "br", "tr": "bl", "bl": "tr", "br": "tl"}[handle]]
+    assert dict(sm.handles(resized))[{"tl": "br", "tr": "bl", "bl": "tr", "br": "tl"}[handle]] == (ox, oy)   # 맞은편 고정(정확히)
+
+
+@pytest.mark.parametrize("handle", sm.BOX_HANDLES)
+@pytest.mark.parametrize("point", [(0, 0), (37, 151), (290, 101), (131, 400), (161, 123), (99, 99), (500, 20)])
+def test_text_resize_keeps_the_ratio_and_the_opposite_corner(handle, point):
+    resized = sm.resize_mark(TEXT, handle, point)
+    x0, y0, x1, y1 = box_of(resized)
+    assert x1 > x0 and y1 > y0                                                  # 뒤집지 않음 (왼쪽 위, 오른쪽 아래)
+    assert abs((x1 - x0) / (y1 - y0) - 60 / 22) <= 1e-9                         # 가로:세로가 원래와 같음
+    assert y1 - y0 >= sm.TEXT_MIN_HEIGHT - 1e-9
+    opposite = {"tl": "br", "tr": "bl", "bl": "tr", "br": "tl"}[handle]
+    assert dict(sm.handles(resized))[opposite] == dict(sm.handles(TEXT))[opposite]
+
+
+def test_text_resize_takes_the_larger_of_the_two_drags():
+    assert box_of(sm.resize_mark(TEXT, "br", (190, 122))) == pytest.approx((100, 100, 190, 133), abs=1e-9)   # 가로로만 1.5배
+    assert box_of(sm.resize_mark(TEXT, "br", (160, 166))) == pytest.approx((100, 100, 280, 166), abs=1e-9)   # 세로로만 3배
+    assert box_of(sm.resize_mark(TEXT, "br", (250, 130))) == pytest.approx((100, 100, 250, 155), abs=1e-9)   # 가로 2.5 > 세로 1.36
+    assert box_of(sm.resize_mark(TEXT, "tl", (130, 34))) == pytest.approx((-80, 34, 160, 122), abs=1e-9)     # 세로 4배 > 가로 0.5
+
+
+def test_text_resize_can_grow_large():
+    assert box_of(sm.resize_mark(TEXT, "br", (700, 320))) == pytest.approx((100, 100, 700, 320), abs=1e-9)   # 10배
+
+
+def test_text_resize_past_the_opposite_corner_stops_at_the_minimum_height_without_flipping():
+    floor_w = sm.TEXT_MIN_HEIGHT * 60 / 22
+    assert box_of(sm.resize_mark(TEXT, "br", (50, 50))) == pytest.approx((100, 100, 100 + floor_w, 110), abs=1e-9)
+    assert box_of(sm.resize_mark(TEXT, "br", (100, 100))) == pytest.approx((100, 100, 100 + floor_w, 110), abs=1e-9)
+    assert box_of(sm.resize_mark(TEXT, "tl", (300, 300))) == pytest.approx((160 - floor_w, 112, 160, 122), abs=1e-9)
+    assert box_of(sm.resize_mark(TEXT, "tr", (0, 400))) == pytest.approx((100, 112, 100 + floor_w, 122), abs=1e-9)
+    assert box_of(sm.resize_mark(TEXT, "bl", (400, 0))) == pytest.approx((160 - floor_w, 100, 160, 110), abs=1e-9)
+
+
+def test_text_smaller_than_the_minimum_stops_at_its_own_height():
+    small = sm.Mark("text", "#ff3333", 2, ((100, 100), (124, 108)), text="DX")      # 높이 8 < TEXT_MIN_HEIGHT
+    assert box_of(sm.resize_mark(small, "br", (90, 90))) == pytest.approx((100, 100, 124, 108), abs=1e-9)    # 커지지 않음
+    assert box_of(sm.resize_mark(small, "br", (112, 104))) == pytest.approx((100, 100, 124, 108), abs=1e-9)
+    assert box_of(sm.resize_mark(small, "br", (148, 116))) == pytest.approx((100, 100, 148, 116), abs=1e-9)  # 키우기는 됨
+
+
+def test_text_resize_never_returns_none_and_refuses_unknown_handles():
+    for point in ((0, 0), (100, 100), (160, 122), (10000, 10000)):
+        assert sm.resize_mark(TEXT, "br", point) is not None
+    for handle in ("start", "end", "middle"):
+        with pytest.raises(ValueError, match=handle):
+            sm.resize_mark(TEXT, handle, (200, 200))
+
+
+def test_text_resize_ignores_the_stored_order_of_the_corners():
+    flipped = TEXT._replace(points=((160, 122), (100, 100)))
+    assert sm.resize_mark(flipped, "br", (220, 144)) == sm.resize_mark(TEXT, "br", (220, 144))
 
 
 def test_eraser_takes_a_touched_text_whole():

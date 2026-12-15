@@ -1223,3 +1223,41 @@ def glyphs_draw_here():
     finally:
         painter.end()
     return any(image.pixelColor(xx, yy).red() < 128 for yy in range(60) for xx in range(200))
+
+
+# --- 넣은 글자의 크기 바꾸기 (모서리 손잡이, Task 15) ---
+
+def test_resized_phrase_text_goes_into_the_copied_picture_at_its_new_size(player, shots, tmp_path, capsys):
+    open_video(player, tmp_path)
+    frame = open_frame(player)
+    x, y = frame.rect[:2]
+    place_phrase(frame, (x + 20, y + 40), "렌더링에러")
+    placed = frame.marks[0]
+    (bx0, by0), (bx1, by1) = placed.points
+    overlay = active_overlay(frame)
+    middle = (int((bx0 + bx1) / 2), int((by0 + by1) / 2))
+    drag(overlay, frame.spec, middle, middle)                                   # 고르기만 (옮기기 도구)
+    assert frame.selected_mark == 0 and frame.marks == (placed,)
+    corner = (int(round(bx1)), int(round(by1)))
+    target = (int(bx0 + 1.6 * (bx1 - bx0)), int(by0 + 1.6 * (by1 - by0)))
+    drag(overlay, frame.spec, corner, target)                                   # 오른쪽 아래 손잡이
+    grown = sm.resize_mark(placed, "br", target)
+    assert frame.marks == (grown,) and frame.selected_mark == 0
+    (gx0, gy0), (gx1, gy1) = grown.points
+    assert gx1 - x <= 200 and gy1 - y <= 150                                    # 키운 상자도 틀 안
+    copy_and_wait(player)
+    image = QApplication.clipboard().image()
+    assert (image.width(), image.height()) == (200, 150)
+    ink = [(px, py) for py in range(150) for px in range(200) if rgb(image, px, py) != BLUE]
+    if ink:                                         # 글리프를 그리는 환경 — 잉크가 키운 상자를 채움
+        xs = [p[0] for p in ink]
+        ys = [p[1] for p in ink]
+        assert min(xs) >= gx0 - x - 3 and max(xs) <= gx1 - x + 3
+        assert min(ys) >= gy0 - y - 3 and max(ys) <= gy1 - y + 3
+        assert max(xs) > bx1 - x + 10 and max(ys) > by1 - y + 5             # 원래 상자보다 오른쪽·아래로 나감
+        assert any(near(rgb(image, *p), RED, 40) for p in ink)
+        assert not any(near(rgb(image, *p), (255, 255, 255), 20) for p in ink)   # 손잡이·둘레 선은 그림에 없음
+    else:
+        assert not glyphs_draw_here(), "글리프를 그리는 환경인데 그림에 잉크가 없음"
+    name = os.path.basename(QApplication.clipboard().mimeData().urls()[0].toLocalFile())
+    assert f"— 파일 {name} · 표시 1개\n" in capsys.readouterr().out

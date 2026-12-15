@@ -1,10 +1,13 @@
 """스크린샷 틀 안 표시 그리기 — 화면(`paint_marks`)과 찍은 그림(`draw_marks_on_image`)이 같은 그리기 코드, 틀이 쥐는 표시 묶음(`MarkLayer`).
 
 고른 표시의 손잡이(`paint_handles`)는 화면의 틀(`MarkLayer.paint`)에만 — `paint_marks`·`draw_marks_on_image`는 그리지 않음(찍은 그림에 안 들어감).
-고른 글자 표시는 손잡이 대신 상자 둘레의 두 겹 사각형(`paint_text_selection`) — 그것도 화면에만.
+고른 글자 표시는 상자 둘레의 두 겹 사각형(`paint_text_selection`) + 상자 네 모서리의 손잡이 — 둘 다 화면에만.
 
-글자 표시(종류 "text" — 오른쪽 클릭의 문구 메뉴): 글꼴은 앱 기본 글꼴을 굵게·`sm.TEXT_SIZE[굵기]` 픽셀(`text_font`), 상자 크기는
+글자 표시(종류 "text" — 오른쪽 클릭의 문구 메뉴): 글꼴은 앱 기본 글꼴을 굵게·`sm.TEXT_SIZE[굵기]` 픽셀(`text_font`), 넣을 때의 상자 크기는
 `text_box_size`가 그 글꼴로 잼. 그리기는 글자의 윤곽 경로를 어두운 테두리(TEXT_OUTLINE, 폭 TEXT_OUTLINE_WIDTH)로 먼저 긋고 표시 색으로 채움.
+크기를 바꾼 글자(Task 15 — 모서리 손잡이)는 points의 상자가 그대로 그려지는 상자: 배율 = 상자 높이 ÷ `text_box_size(글, 굵기)`의 높이,
+경로를 상자 왼쪽 위를 중심으로 그 배율만큼 키워 그림(경로에 변환을 걸어서 — 테두리 펜은 키우지 않아 늘 3px). 넣은 그대로(배율 1)면 변환이
+항등이라 크기 바꾸기 전과 같은 그림.
 
 표시의 좌표·굵기는 전역 논리 픽셀(`screenshot_marks` 참고). 화면은 `origin`(그리는 장치의 전역 왼쪽 위)을 빼서,
 그림은 `scale_for`의 배율로 늘린 뒤 영역의 왼쪽 위를 빼서 같은 `_paint_one`으로 그림 — 화면에서 본 표시 = 그림의 표시.
@@ -13,7 +16,7 @@
 from typing import Iterable, List, Optional, Sequence, Tuple
 
 from PyQt5.QtCore import QPointF, QRect, QRectF, Qt
-from PyQt5.QtGui import QBrush, QColor, QFont, QFontMetricsF, QGuiApplication, QImage, QPainter, QPainterPath, QPen
+from PyQt5.QtGui import QBrush, QColor, QFont, QFontMetricsF, QGuiApplication, QImage, QPainter, QPainterPath, QPen, QTransform
 
 from yesoncheck import screenshot_marks as sm
 from yesoncheck import screenshot_rules as sr
@@ -40,10 +43,20 @@ def text_box_size(text: str, width: int) -> Tuple[float, float]:
 
 
 def _paint_text(painter: QPainter, mark: sm.Mark) -> None:
-    (x0, y0), _ = mark.points
+    """글자 표시 — 원래 글꼴(text_font(굵기))로 상자 왼쪽 위에 만든 경로를, 상자 높이 ÷ 원래 상자 높이만큼 상자 왼쪽 위를 중심으로 키워 그림.
+    잰 원래 높이가 0 이하이면 ValueError (나누지 않음)."""
+    x0 = min(p[0] for p in mark.points)
+    y0 = min(p[1] for p in mark.points)
+    y1 = max(p[1] for p in mark.points)
+    base_height = text_box_size(mark.text, mark.width)[1]
+    if base_height <= 0:
+        raise ValueError(f"글자 상자의 잰 높이가 0 이하: {base_height!r} (글 {mark.text!r}, 굵기 {mark.width})")
+    s = (y1 - y0) / base_height
     font = text_font(mark.width)
     path = QPainterPath()
     path.addText(QPointF(float(x0), float(y0) + QFontMetricsF(font).ascent()), font, mark.text)
+    # 왼쪽 위 (x0, y0)를 중심으로 s배 — s == 1이면 항등 변환이라 map이 경로를 그대로 돌려줌(크기 바꾸기 전과 같은 그림)
+    path = QTransform(s, 0.0, 0.0, s, float(x0) - s * float(x0), float(y0) - s * float(y0)).map(path)
     outline = QPen(QColor(TEXT_OUTLINE))
     outline.setWidthF(float(TEXT_OUTLINE_WIDTH))
     outline.setJoinStyle(Qt.RoundJoin)
@@ -505,8 +518,7 @@ class MarkLayer:
                 painter.setClipRect(QRectF(clip[0] - origin[0], clip[1] - origin[1], clip[2], clip[3]), Qt.IntersectClip)
             shown = self._shown(self._selected)
             if shown.tool == "text":
-                paint_text_selection(painter, shown, origin)
-            else:
-                paint_handles(painter, shown, origin)
+                paint_text_selection(painter, shown, origin)        # 글자는 둘레 선 + 모서리 손잡이 (Task 15)
+            paint_handles(painter, shown, origin)
         finally:
             painter.restore()
