@@ -2,7 +2,8 @@
 
 고른 표시의 손잡이(`paint_handles`)는 화면의 틀(`MarkLayer.paint`)에만 — `paint_marks`·`draw_marks_on_image`는 그리지 않음(찍은 그림에 안 들어감).
 고른 글자 표시는 상자 둘레의 두 겹 사각형(`paint_text_selection`) + 상자 네 모서리의 손잡이 — 둘 다 화면에만.
-표시를 고른 채 `MarkLayer.set_color`면 그 표시의 색도 바뀜(Task 16 — 되돌리기 한 단계, 같은 그리기 코드라 찍은 그림에도 새 색).
+표시를 고른 채 `MarkLayer.set_color`면 그 표시의 색도, 도형·펜슬을 고른 채 `set_width`면 그 표시의 굵기도 바뀜(Task 16·17 — 되돌리기 한 단계,
+같은 그리기 코드라 찍은 그림에도 새 값; 고른 글자의 크기는 굵기로 바뀌지 않음 — 모서리 손잡이로만).
 
 글자 표시(종류 "text" — 오른쪽 클릭의 문구 메뉴): 글꼴은 앱 기본 글꼴을 굵게·`sm.TEXT_SIZE[굵기]` 픽셀(`text_font`), 넣을 때의 상자 크기는
 `text_box_size`가 그 글꼴로 잼. 그리기는 글자의 윤곽 경로를 어두운 테두리(TEXT_OUTLINE, 폭 TEXT_OUTLINE_WIDTH)로 먼저 긋고 표시 색으로 채움.
@@ -215,7 +216,7 @@ class MarkLayer:
     """틀이 쥐는 표시 상태 — 끝난 표시, 그리는 중인 획·도형, 고른 표시와 그 편집 끌기, 되돌리기 기록 (위젯 아님).
 
     되돌리기 기록: 표시가 더해질 때·편집이 끝나 모양이 바뀐 때·고른 표시를 지울 때·지우개 끌기가 하나라도 지우고 끝날 때·고른 표시의
-    색을 바꿀 때(Task 16) 그 직전의 표시 묶음을 한 단계로 쌓음 — undo는 한 단계 앞의 묶음으로."""
+    색·굵기를 바꿀 때(Task 16·17) 그 직전의 표시 묶음을 한 단계로 쌓음 — undo는 한 단계 앞의 묶음으로."""
 
     def __init__(self, style: sm.Style = sm.DEFAULT_STYLE):
         self.style: sm.Style = sm.check_style(style)
@@ -253,8 +254,8 @@ class MarkLayer:
             return self._edit["current"]
         return self.marks[index]
 
-    # 모양 고르기 — 값이 바뀌고 그리는 중이면 그 획은 버림(같은 값이면 아무것도 안 함 — 단 set_color는 고른 표시의 색을 바꿈, Task 16).
-    # 돌려주는 값 = 버린 획을 지울 사각형(없으면 None)
+    # 모양 고르기 — 값이 바뀌고 그리는 중이면 그 획은 버림(같은 값이면 아무것도 안 함 — 단 set_color·set_width는 고른 표시를 바꿈,
+    # Task 16·17). 돌려주는 값 = 버린 획을 지울 사각형(없으면 None)
 
     def set_tool(self, tool: str) -> Optional[sr.Rect]:
         return self._set_style(self.style._replace(tool=tool))
@@ -263,22 +264,32 @@ class MarkLayer:
         """다음에 그릴 표시의 색 — 표시를 고른 채면 그 표시의 색도 (Task 16, Ruling 24). 모양이 같아도 고른 표시는 바뀜(이미 눌린 색 단추를
         다시 눌러도 적용). 돌려주는 값 = 버린 것과 색을 바꾼 표시(손잡이 포함)를 덮는 사각형(없으면 None)."""
         dirty = self._set_style(self.style._replace(color=color))
-        return sm.union_rect(dirty, self._recolor_selected(color))
-
-    def _recolor_selected(self, color: str) -> Optional[sr.Rect]:
-        """고른 표시가 그 색이 아니면 그 색으로 (되돌리기 한 단계 — 되돌리면 옛 색). 끄는 중이면 그 끌기를 먼저 버리고 원본에 색
-        (모양이 바뀔 때 끌기를 버리는 규칙과 같음). 고른 것이 없거나 이미 그 색이면 None."""
-        index = self._selected
-        if index is None or self.marks[index].color == color:
-            return None
-        dirty = self.cancel_edit()
-        recolored = self.marks[index]._replace(color=color)
-        self._history.append(tuple(self.marks))
-        self.marks[index] = recolored
-        return sm.union_rect(dirty, sm.mark_rect(recolored))
+        return sm.union_rect(dirty, self._change_selected(color=color))
 
     def set_width(self, width: int) -> Optional[sr.Rect]:
-        return self._set_style(self.style._replace(width=width))
+        """다음에 그릴 표시의 굵기 — 도형·펜슬을 고른 채면 그 표시의 굵기도 (Task 17). 고른 것이 글자면 글자는 그대로(글자 크기는 모서리
+        손잡이로만 — 다음에 넣을 글자의 크기만 바뀜). 모양이 같아도 고른 도형·펜슬은 바뀜(이미 눌린 굵기 단추를 다시 눌러도 적용).
+        돌려주는 값 = 버린 것과 바뀐 표시의 옛·새 모양(손잡이 포함)을 덮는 사각형(없으면 None)."""
+        dirty = self._set_style(self.style._replace(width=width))
+        if self._selected is not None and self.marks[self._selected].tool == "text":
+            return dirty
+        return sm.union_rect(dirty, self._change_selected(width=width))
+
+    def _change_selected(self, **change) -> Optional[sr.Rect]:
+        """고른 표시의 색·굵기(change — Mark 필드)를 바꿈 (되돌리기 한 단계 — 되돌리면 옛 값). 끄는 중이면 그 끌기를 먼저 버리고 원본에
+        (모양이 바뀔 때 끌기를 버리는 규칙과 같음). 고른 것이 없거나 이미 그 값이면 None. 다시 그릴 사각형은 옛·새 모양을 모두 덮음
+        (굵기가 줄면 옛 둘레 자리에 잔상이 남지 않게)."""
+        index = self._selected
+        if index is None:
+            return None
+        before = self.marks[index]
+        after = before._replace(**change)
+        if after == before:
+            return None
+        dirty = self.cancel_edit()
+        self._history.append(tuple(self.marks))
+        self.marks[index] = after
+        return sm.union_rect(dirty, sm.union_rect(sm.mark_rect(before), sm.mark_rect(after)))
 
     def _set_style(self, style: sm.Style) -> Optional[sr.Rect]:
         sm.check_style(style)

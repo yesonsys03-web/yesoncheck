@@ -560,8 +560,14 @@ def test_style_change_mid_edit_drops_the_drag():
     layer = layer_with(BOX)
     layer.begin_edit(0, None, (200, 100))
     layer.edit_to((250, 150))
-    d = layer.set_width(8)
+    d = layer.set_tool("ellipse")
     assert covers(d, sm.move_mark(BOX, 50, 50)) and not layer.editing and layer.marks == [BOX]
+    layer.begin_edit(0, None, (200, 100))
+    layer.edit_to((250, 150))
+    d = layer.set_width(8)                             # 굵기도 끌기를 버림 — 그 뒤 고른 도형에 굵기 (Task 17)
+    assert covers(d, sm.move_mark(BOX, 50, 50)) and not layer.editing and layer.marks == [BOX._replace(width=8)]
+    layer.undo()
+    layer.select(0)
     layer.begin_edit(0, None, (200, 100))
     layer.edit_to((250, 150))
     d = layer.set_color("#ffcc00")                     # 색도 끌기를 버림 — 그 뒤 고른 표시가 남아 있으면 그 표시에 색 (Task 16)
@@ -1159,10 +1165,9 @@ def test_set_color_without_a_selection_changes_no_mark():
     assert layer.marks == [BOX] and layer.style.color == "#33aaff" and not layer.can_undo
 
 
-def test_width_and_tool_do_not_change_the_selected_mark():
+def test_tool_does_not_change_the_selected_mark():
     layer = layer_holding(BOX)
     layer.select(0)
-    layer.set_width(8)
     layer.set_tool("ellipse")
     assert layer.marks == [BOX] and layer.selected == 0 and not layer.can_undo
 
@@ -1199,3 +1204,131 @@ def test_recolored_mark_paints_in_its_new_color(qapp):
     finally:
         painter.end()
     assert painted(image, hex_rgb("#33aaff"))[100].any() and not painted(image, RED).any()
+
+
+# 고른 도형·펜슬의 굵기 바꾸기 — 굵기 단추 (Task 17) ---------------------------------------------------------
+
+REWIDTH_MARKS = dict({k: v for k, v in RECOLOR_MARKS.items() if k != "text"},
+                     dot=sm.Mark("pencil", "#ff3333", 4, ((150, 150),)))     # 점 하나짜리 펜슬(채운 원)
+
+
+def holds(rect, inner):
+    """rect가 inner 사각형을 다 덮는지."""
+    return (rect[0] <= inner[0] and rect[1] <= inner[1]
+            and rect[0] + rect[2] >= inner[0] + inner[2] and rect[1] + rect[3] >= inner[1] + inner[3])
+
+
+def layer_holding_width(mark, width):
+    layer = layer_holding(mark)
+    layer.set_width(width)
+    return layer
+
+
+@pytest.mark.parametrize("kind", list(REWIDTH_MARKS))
+def test_set_width_changes_the_selected_shape_and_the_next_style(kind):
+    mark = REWIDTH_MARKS[kind]
+    for target in [w for w in sm.WIDTHS if w != mark.width]:          # 굵게도·가늘게도
+        layer = layer_holding(mark)
+        layer.select(0)
+        d = layer.set_width(target)
+        changed = mark._replace(width=target)
+        assert layer.marks == [changed] and layer.selected == 0, target
+        assert layer.style == sm.Style("move", "#ff3333", target)     # 다음에 그릴 표시의 굵기도
+        assert holds(d, sm.mark_rect(mark)) and holds(d, sm.mark_rect(changed)), target   # 옛·새 모양 모두 다시 그림
+        assert layer.can_undo
+        u = layer.undo()
+        assert layer.marks == [mark] and holds(u, sm.mark_rect(changed)) and not layer.can_undo, target
+
+
+def test_each_rewidth_is_its_own_undo_step_and_mixes_with_recolor():
+    layer = layer_holding(BOX)
+    layer.select(0)
+    layer.set_width(8)
+    layer.select(0)
+    layer.set_color("#33aaff")
+    layer.select(0)
+    layer.set_width(2)
+    assert layer.marks == [BOX._replace(width=2, color="#33aaff")]
+    layer.undo()
+    assert layer.marks == [BOX._replace(width=8, color="#33aaff")]
+    layer.undo()
+    assert layer.marks == [BOX._replace(width=8)]
+    layer.undo()
+    assert layer.marks == [BOX] and not layer.can_undo
+
+
+def test_set_width_to_the_selected_marks_own_width_leaves_no_undo_step():
+    layer = layer_holding_width(BOX, 8)
+    layer.select(0)
+    assert layer.set_width(4) is None                             # 표시는 이미 그 굵기 — 모양(굵기)만 바뀜
+    assert layer.marks == [BOX] and layer.style.width == 4 and not layer.can_undo
+
+
+def test_set_width_already_in_the_style_still_changes_the_selected_shape():
+    thick = BOX._replace(width=8)
+    layer = layer_holding(thick)                                  # 도구 줄은 4, 고른 표시는 8
+    layer.select(0)
+    d = layer.set_width(4)                                        # 이미 눌려 있는 굵기 단추를 다시 누름
+    assert layer.marks == [BOX] and layer.style.width == 4
+    assert holds(d, sm.mark_rect(thick)) and layer.can_undo       # 가늘어져도 옛(굵은) 둘레까지 다시 그림
+    layer.undo()
+    assert layer.marks == [thick]
+
+
+def test_set_width_on_a_selected_text_changes_only_the_next_text_size():
+    text = RECOLOR_MARKS["text"]
+    layer = layer_holding(text)
+    layer.select(0)
+    assert layer.set_width(8) is None                             # 글자는 그대로 — 다시 그릴 것 없음
+    assert layer.marks == [text] and layer.selected == 0 and not layer.can_undo
+    assert layer.style.width == 8                                 # 다음에 넣을 글자의 크기만
+    layer.set_width(4)                                            # 모양이 같은 값이어도 글자는 그대로
+    layer.set_width(4)
+    assert layer.marks == [text] and not layer.can_undo
+
+
+def test_set_width_without_a_selection_changes_no_mark():
+    layer = layer_holding(BOX)
+    assert layer.set_width(8) is None
+    assert layer.marks == [BOX] and layer.style.width == 8 and not layer.can_undo
+
+
+def test_unknown_width_with_a_selection_changes_nothing():
+    layer = layer_holding(BOX)
+    layer.select(0)
+    with pytest.raises(ValueError):
+        layer.set_width(5)
+    assert layer.marks == [BOX] and layer.style.width == 4 and not layer.can_undo
+
+
+def test_same_style_width_mid_edit_drops_the_drag_and_changes_the_selected_shape():
+    thick = BOX._replace(width=8)
+    layer = layer_holding(thick)
+    layer.begin_edit(0, None, (200, 100))
+    layer.edit_to((250, 150))
+    d = layer.set_width(4)                                        # 모양은 그대로인데 고른 표시는 바뀜 — 끌기를 버린 뒤 굵기
+    assert not layer.editing and layer.marks == [BOX]
+    assert holds(d, sm.mark_rect(sm.move_mark(thick, 50, 50))) and holds(d, sm.mark_rect(thick))
+    layer.undo()
+    assert layer.marks == [thick]
+
+
+def stroke_rows(image, x, color, rows):
+    """x 열에서 그 색으로 칠해진 줄의 수."""
+    mask = painted(image, color)
+    return int(mask[rows[0]:rows[1], x].sum())
+
+
+def test_rewidthed_shape_paints_with_its_new_width(qapp):
+    thin = BOX._replace(width=2)
+    layer = layer_holding(thin)
+    layer.select(0)
+    layer.set_width(8)
+    layer.select(None)
+    image = solid(400, 300, "#000000")
+    painter = QPainter(image)
+    try:
+        layer.paint(painter, (0, 0), None)
+    finally:
+        painter.end()
+    assert 7 <= stroke_rows(image, 200, RED, (85, 115)) <= 9       # 윗변(y 100)이 8픽셀 두께

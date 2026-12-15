@@ -1305,3 +1305,42 @@ def test_recolored_marks_go_into_the_copied_picture_in_their_new_color(player, s
         assert not any(near(rgb(image, *p), RED, 40) for p in ink)
     else:
         assert not glyphs_draw_here(), "글리프를 그리는 환경인데 상자 안에 잉크가 없음"
+
+
+# --- 고른 도형·펜슬의 굵기 바꾸기 (Task 17) ---
+
+def click_width(frame, width):
+    """틀이 있는 화면 창의 도구 줄에서 그 굵기의 단추를 진짜로 누름 (buttonClicked → widthChosen 길)."""
+    from PyQt5.QtWidgets import QToolButton
+    from yesoncheck import screenshot_toolbar
+    (bar,) = active_overlay(frame).findChildren(screenshot_toolbar.MarkToolbar)
+    bar.findChild(QToolButton, f"shotWidth_{width}").click()
+
+
+def red_rows(image, x, rows):
+    return sum(1 for py in range(*rows) if near(rgb(image, x, py), RED, 40))
+
+
+def red_columns(image, y, columns):
+    return sum(1 for px in range(*columns) if near(rgb(image, px, y), RED, 40))
+
+
+def test_rewidthed_shape_goes_into_the_copied_picture_with_its_new_width(player, shots):
+    frame = open_frame(player)
+    x, y = frame.rect[:2]
+    frame.set_width(2)
+    draw_line(frame, (x + 20, y + 40), (x + 180, y + 120), tool="rect")       # 굵기 2 사각형
+    draw_line(frame, (x + 40, y + 140), (x + 160, y + 140), tool="line")      # 굵기 2 선 — 그대로 둘 것
+    frame.set_tool("move")
+    box, line = frame.marks
+    assert box.width == line.width == 2
+    drag(active_overlay(frame), frame.spec, (x + 100, y + 40), (x + 100, y + 40))   # 사각형의 윗변을 눌러 고름
+    assert frame.selected_mark == 0
+    click_width(frame, 8)
+    assert frame.marks == (box._replace(width=8), line)
+    copy_and_wait(player)
+    image = QApplication.clipboard().image()
+    assert (image.width(), image.height()) == (200, 150)
+    assert 7 <= red_rows(image, 100, (30, 50)) <= 9                           # 윗변(y 40)이 8픽셀 두께
+    assert 7 <= red_columns(image, 80, (10, 30)) <= 9                          # 왼변(x 20)도
+    assert 1 <= red_rows(image, 100, (134, 146)) <= 3                          # 고르지 않은 선은 2픽셀 그대로

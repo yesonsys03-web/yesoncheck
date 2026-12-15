@@ -2161,3 +2161,103 @@ def test_width_button_does_not_recolor_or_resize_the_selected_mark(frame_for):
     f.set_tool("rect")
     assert f.marks == (placed,) and f.selected_mark == 0
     assert f.undo() is True and f.marks == ()                              # 되돌릴 것은 글자 넣기 한 단계뿐
+
+
+# 고른 도형·펜슬의 굵기 바꾸기 — 도구 줄의 굵기 단추 (Task 17) ---------------------------------------------
+
+def width_button(f, width):
+    """틀이 있는 화면 창의 도구 줄에서 그 굵기의 단추(진짜 QToolButton)."""
+    from PyQt5.QtWidgets import QToolButton
+    from yesoncheck import screenshot_toolbar
+    (bar,) = f.overlays[0].findChildren(screenshot_toolbar.MarkToolbar)
+    return bar.findChild(QToolButton, f"shotWidth_{width}")
+
+
+def update_calls(overlay):
+    """overlay.update 호출을 적는 목록과 되돌리는 함수."""
+    calls = []
+    real_update = overlay.update
+    overlay.update = lambda *args: (calls.append(args), real_update(*args))
+    return calls, lambda: delattr(overlay, "update")
+
+
+def test_width_button_rewidths_the_selected_shape_and_ctrl_z_brings_the_old_width_back(frame_for):
+    f = frame_with_rect(frame_for, sm.DEFAULT_STYLE)                      # 굵기 4 사각형, 옮기기 도구
+    press(f.overlays[0], (180, 120))
+    release(f.overlays[0], (180, 120))
+    assert f.selected_mark == 0
+    styles = []
+    f.styleChanged.connect(styles.append)
+    calls, restore = update_calls(f.overlays[0])
+    try:
+        width_button(f, 8).click()                                         # buttonClicked → widthChosen 길까지
+    finally:
+        restore()
+    thick = DRAWN._replace(width=8)
+    assert f.marks == (thick,) and f.selected_mark == 0
+    assert f.style == sm.Style("move", "#ff3333", 8) and styles == [f.style] and width_button(f, 8).isChecked()
+    assert calls and all(len(args) == 1 for args in calls), calls          # 부분 다시 그리기 — 굵어진 둘레까지
+    x, y, w, h = sm.mark_rect(thick)
+    assert any(args[0].contains(QRect(x, y, w, h)) for args in calls), (calls, (x, y, w, h))
+    mod_key(f.overlays[0], Qt.Key_Z, "z", Qt.ControlModifier)
+    assert f.marks == (DRAWN,)                                             # 되돌리기 한 단계 = 옛 굵기
+
+
+def test_pressing_the_already_checked_width_button_rewidths_the_selected_shape(frame_for):
+    f = frame_for([A], (A, FRAME), style=sm.Style("rect", "#ff3333", 8))
+    f.show()
+    drag(f.overlays[0], (130, 120), (230, 180))
+    thick = DRAWN._replace(width=8)
+    assert f.marks == (thick,)
+    f.set_width(4)                                                         # 고른 것이 없을 때 — 다음 표시의 굵기만
+    f.set_tool("move")
+    assert f.marks == (thick,) and width_button(f, 4).isChecked()
+    press(f.overlays[0], (180, 120))
+    release(f.overlays[0], (180, 120))
+    assert f.selected_mark == 0
+    styles = []
+    f.styleChanged.connect(styles.append)
+    calls, restore = update_calls(f.overlays[0])
+    try:
+        width_button(f, 4).click()                                         # 이미 눌려 있는 단추를 다시 누름
+    finally:
+        restore()
+    assert f.marks == (DRAWN,) and f.selected_mark == 0
+    assert styles == [] and width_button(f, 4).isChecked()                 # 모양은 그대로 — styleChanged 없음
+    x, y, w, h = sm.mark_rect(thick)
+    assert any(args[0].contains(QRect(x, y, w, h)) for args in calls)     # 가늘어져도 옛 둘레까지 지움
+    mod_key(f.overlays[0], Qt.Key_Z, "z", Qt.ControlModifier)
+    assert f.marks == (thick,)
+
+
+def test_rewidthing_emits_undo_changed_before_style_changed(frame_for):
+    f = frame_for([A], (A, FRAME))
+    f.show()
+    f._layer.marks.append(DRAWN)                       # 되돌리기 기록이 없는 표시 하나 — 굵기 바꾸기가 첫 단계가 되게
+    f._repaint()
+    press(f.overlays[0], (180, 120))
+    release(f.overlays[0], (180, 120))
+    assert f.selected_mark == 0 and not f._layer.can_undo
+    order = []
+    f.undoChanged.connect(lambda can: order.append(("undo", can)))
+    f.styleChanged.connect(lambda style: order.append(("style", style)))
+    f.marksChanged.connect(lambda count: order.append(("count", count)))
+    width_button(f, 2).click()
+    assert order == [("undo", True), ("style", sm.Style("move", "#ff3333", 2))]   # 표시 수는 그대로 — marksChanged 없음
+    assert f.marks == (DRAWN._replace(width=2),)
+
+
+def test_width_button_on_a_selected_text_changes_only_the_next_text_size(frame_for):
+    f, placed, _ = placed_text(frame_for, sm.DEFAULT_STYLE)
+    order = []
+    f.undoChanged.connect(lambda can: order.append(("undo", can)))
+    f.styleChanged.connect(lambda style: order.append(("style", style)))
+    calls, restore = update_calls(f.overlays[0])
+    try:
+        width_button(f, 8).click()
+        width_button(f, 8).click()                                         # 다시 눌러도
+    finally:
+        restore()
+    assert f.marks == (placed,) and f.selected_mark == 0                   # 글자는 그대로 (크기는 모서리 손잡이로)
+    assert order == [("style", sm.Style("move", "#ff3333", 8))] and calls == []   # 다시 그리기·되돌리기 단계 없음
+    assert f.undo() is True and f.marks == ()                              # 되돌릴 것은 글자 넣기 한 단계뿐
