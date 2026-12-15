@@ -1062,3 +1062,19 @@ def test_tool_used_just_before_the_eraser_is_remembered(player, shots):
     copy_and_wait(player)
     player.start_screenshot()
     assert player._screenshot_frame.style.tool == "pencil"
+
+
+def test_partly_erased_line_in_the_picture(player, shots):
+    frame = open_frame(player)
+    x, y = frame.rect[:2]
+    draw_line(frame, (x + 40, y + 75), (x + 160, y + 75), tool="line")
+    frame.set_tool("eraser")
+    drag(active_overlay(frame), frame.spec, (x + 100, y + 50), (x + 100, y + 100))   # 가운데를 가로질러 지움
+    assert len(frame.marks) == 2
+    copy_and_wait(player)
+    image = QApplication.clipboard().image()
+    assert rgb(image, 100, 75) == BLUE                       # 지운 자리는 원래 화면 색
+    assert near(rgb(image, 60, 75), RED) and near(rgb(image, 140, 75), RED)
+    ring_colour = [rgb(image, xx, yy) for yy in range(image.height()) for xx in range(image.width())
+                   if near(rgb(image, xx, yy), (255, 255, 255), 20)]
+    assert ring_colour == []                                 # 지우개 동그라미는 그림에 없음

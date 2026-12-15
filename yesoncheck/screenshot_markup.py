@@ -92,6 +92,25 @@ def paint_handles(painter: QPainter, mark: sm.Mark, origin: Tuple[float, float])
         painter.restore()
 
 
+ERASER_RING_BORDER = "#202020"
+
+
+def paint_eraser_ring(painter: QPainter, center: sm.Point, radius: float, origin: Tuple[float, float]) -> None:
+    """지우개 동그라미 — 화면의 틀에만(틀의 _paint가 부름; paint_marks·draw_marks_on_image에는 없음). 1px 흰 선 + 바깥 1px 어두운 선,
+    채우지 않음. 전역 center에서 origin을 뺀 자리. painter 상태는 되돌림."""
+    painter.save()
+    try:
+        painter.setRenderHint(QPainter.Antialiasing, True)
+        painter.setBrush(Qt.NoBrush)
+        c = QPointF(center[0] - origin[0] + 0.5, center[1] - origin[1] + 0.5)   # 픽셀 가운데 — 1px 선이 두 픽셀에 번지지 않게
+        painter.setPen(QPen(QColor(ERASER_RING_BORDER), 1))
+        painter.drawEllipse(c, radius + 1, radius + 1)
+        painter.setPen(QPen(QColor(255, 255, 255), 1))
+        painter.drawEllipse(c, radius, radius)
+    finally:
+        painter.restore()
+
+
 def draw_marks_on_image(image: QImage, marks: Sequence[sm.Mark], rect: sr.Rect) -> int:
     """`rect` 영역을 찍은 그림(배율 1.0)에 표시를 그려 넣음. 돌려주는 값 = 영역과 겹쳐 그린 표시 수.
 
@@ -127,7 +146,7 @@ class MarkLayer:
         self._points: List[sm.Point] = []
         self._selected: Optional[int] = None
         self._edit: Optional[dict] = None       # 끄는 중: index·handle·start·original·current
-        self._erase: Optional[dict] = None      # 지우개 끌기 중: before(끌기 전 표시 묶음)·last(앞 자리)·removed(지운 표시)
+        self._erase: Optional[dict] = None      # 지우개 끌기 중: before(끌기 전 표시 묶음)·last(앞 자리)·dirty(이 끌기에서 바뀐 자리)·changed
         self._history: List[Tuple[sm.Mark, ...]] = []
 
     @property
@@ -240,18 +259,18 @@ class MarkLayer:
     # 지우개 — 끌기 한 번(begin~end)이 되돌리기 한 단계
 
     def begin_erase(self, point: sm.Point) -> Optional[sr.Rect]:
-        """지우개 끌기를 시작하고 누른 자리에 닿은 표시를 곧바로 지움. 지운 자리의 사각형(없으면 None).
+        """지우개 끌기를 시작하고 누른 자리의 지우개 안에 든 선 부분을 곧바로 지움. 바뀐 자리의 사각형(없으면 None).
         지우개 도구가 아니거나 그리는·편집·지우는 중이면 ValueError."""
         if self.style.tool != "eraser":
             raise ValueError(f"지우개 도구가 아님: {self.style.tool!r} (부른 쪽의 오류)")
         if self.drawing or self._edit is not None or self._erase is not None:
             raise ValueError("그리는·편집·지우는 중에 지우개를 시작함 (부른 쪽의 오류)")
         self._selected = None
-        self._erase = {"before": tuple(self.marks), "last": point, "removed": []}
+        self._erase = {"before": tuple(self.marks), "last": point, "dirty": None, "changed": False}
         return self._erase_between(point, point)
 
     def erase_to(self, point: sm.Point) -> Optional[sr.Rect]:
-        """앞 자리 → point의 선분에 닿은 표시를 지움. 지운 자리의 사각형(없으면 None), 지우는 중이 아니면 None."""
+        """앞 자리 → point의 선분 둘레(지우개)에 든 선 부분을 지움. 바뀐 자리의 사각형(없으면 None), 지우는 중이 아니면 None."""
         erase = self._erase
         if erase is None:
             return None
@@ -259,33 +278,38 @@ class MarkLayer:
         return self._erase_between(last, point)
 
     def _erase_between(self, a: sm.Point, b: sm.Point) -> Optional[sr.Rect]:
+        """지우개 반지름 = sm.ERASE_RADIUS[지금 굵기]. 바뀐 표시(잘리거나 사라진 표시)의 옛 모양을 덮는 사각형."""
+        after = sm.erase_marks(self.marks, a, b, sm.ERASE_RADIUS[self.style.width])
+        if after is None:
+            return None
+        kept = {id(m) for m in after}
         dirty = None
-        for index in reversed(sm.marks_touched(self.marks, a, b)):
-            mark = self.marks.pop(index)
-            self._erase["removed"].append(mark)
-            dirty = sm.union_rect(dirty, sm.mark_rect(mark))
+        for mark in self.marks:
+            if id(mark) not in kept:
+                dirty = sm.union_rect(dirty, sm.mark_rect(mark))
+        self.marks = list(after)
+        erase = self._erase
+        erase["changed"] = True
+        erase["dirty"] = sm.union_rect(erase["dirty"], dirty)
         return dirty
 
     def end_erase(self) -> None:
-        """지우개 끌기를 끝냄 — 하나라도 지웠으면 끌기 전 묶음을 되돌리기 기록에 한 단계."""
+        """지우개 끌기를 끝냄 — 조금이라도 지웠으면 끌기 전 묶음을 되돌리기 기록에 한 단계 (되돌리면 잘린 도형도 도형으로)."""
         erase = self._erase
         if erase is None:
             return
         self._erase = None
-        if erase["removed"]:
+        if erase["changed"]:
             self._history.append(erase["before"])
 
     def cancel_erase(self) -> Optional[sr.Rect]:
-        """지우개 끌기만 버림 — 그 끌기에서 지운 표시를 제 번호로 되살림(기록 없음). 다시 그릴 사각형(없으면 None)."""
+        """지우개 끌기만 버림 — 끌기 전 묶음으로 되살림(기록 없음). 다시 그릴 사각형(이 끌기에서 바뀐 자리, 없으면 None)."""
         erase = self._erase
         if erase is None:
             return None
         self._erase = None
         self.marks = list(erase["before"])
-        dirty = None
-        for mark in erase["removed"]:
-            dirty = sm.union_rect(dirty, sm.mark_rect(mark))
-        return dirty
+        return erase["dirty"]
 
     def end_edit(self) -> Optional[sr.Rect]:
         """끌기를 끝냄 — 모양이 원본과 다르면 되돌리기 기록에 한 단계. 편집 중이 아니거나 그대로면 None."""

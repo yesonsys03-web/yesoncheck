@@ -123,6 +123,12 @@ class _FrameOverlay(QWidget):
         except BaseException:
             self._frame._handler_failed("틀의 마우스 놓음을 처리하다가 오류가 났습니다")
 
+    def leaveEvent(self, event):
+        try:
+            self._frame._pointer_left()
+        except BaseException:
+            self._frame._handler_failed("틀 창의 포인터 떠남을 처리하다가 오류가 났습니다")
+
     def mouseDoubleClickEvent(self, event):
         try:
             event.accept()
@@ -191,6 +197,7 @@ class ScreenshotFrame(QObject):
         self._finished = False      # copyRequested·cancelled를 냈음 — 그 뒤 입력 무시
         self._drag: Optional[dict] = None
         self._last: Optional[Tuple[int, int]] = None     # 마지막으로 받은 누름·움직임 자리 (놓음을 놓친 뒤의 누름)
+        self._ring: Optional[Tuple[int, int]] = None     # 지우개 동그라미의 전역 자리 (지우개 도구 + 포인터가 틀 안일 때만)
         self._failed = False        # 처리기 실패를 이미 알렸음 (틀마다 한 번)
         self._toolbar: Optional[screenshot_toolbar.MarkToolbar] = None
         self._seen_can_undo = self._layer.can_undo     # undoChanged·selectionChanged를 바뀔 때만 내려고
@@ -222,6 +229,11 @@ class ScreenshotFrame(QObject):
         return self._layer.style
 
     @property
+    def eraser_ring(self) -> Optional[Tuple[int, int]]:
+        """지우개 동그라미의 전역 자리 (없으면 None) — 화면의 틀에만 그림."""
+        return self._ring
+
+    @property
     def remembered_style(self) -> sm.Style:
         """다음 틀에 넘길 도구·색·굵기 — 지금 색·굵기 + (도구가 지우개면 이 틀에서 지우개 직전에 쓴 도구, 아니면 지금 도구)."""
         style = self._layer.style
@@ -247,6 +259,7 @@ class ScreenshotFrame(QObject):
     def show(self) -> None:
         for index in range(len(self.screens)):
             overlay = _FrameOverlay(self, index, self._parent)
+            overlay.setMouseTracking(self._layer.style.tool == "eraser")   # 누르지 않은 움직임은 지우개 동그라미에만 필요
             self._overlays.append(overlay)
             overlay.show()
         self._make_toolbar()
@@ -271,6 +284,7 @@ class ScreenshotFrame(QObject):
     def hide_overlays(self) -> None:
         """찍기 전에 창을 숨기기만 — 이제부터 화면 바뀜·앱 비활성은 취소가 아님 (사용자가 이미 복사를 청함)."""
         self._disconnect()
+        self._ring = None
         for overlay in self._overlays:
             if not sip.isdeleted(overlay):
                 _hide_overlay(overlay)
@@ -393,6 +407,15 @@ class ScreenshotFrame(QObject):
         if self._layer.style.tool != "eraser":
             self._last_drawing_tool = self._layer.style.tool
         if self._layer.style != before:
+            eraser = self._layer.style.tool == "eraser"
+            for overlay in self._overlays:
+                if not sip.isdeleted(overlay):
+                    overlay.setMouseTracking(eraser)
+            if not eraser:
+                self._set_ring(None)
+            elif self._ring is not None and before.width != self._layer.style.width:
+                self._repaint_ring(self._ring, before.width)      # 지우개 크기가 바뀜 — 옛 동그라미를 지우고
+                self._repaint_ring(self._ring, self._layer.style.width)
             self.styleChanged.emit(self._layer.style)
 
     def undo(self) -> bool:
@@ -536,9 +559,39 @@ class ScreenshotFrame(QObject):
         self._repaint_marks(self._layer.begin_edit(index, None, point))
         return True
 
+    def _ring_at(self, point: Tuple[int, int]) -> Optional[Tuple[int, int]]:
+        """지우개 동그라미가 그 자리에 있어야 하는지 — 지우개 도구이고 점이 틀 안이면 그 점, 아니면 None."""
+        if self._layer.style.tool != "eraser":
+            return None
+        x, y, w, h = self._rect
+        return point if x <= point[0] < x + w and y <= point[1] < y + h else None
+
+    def _ring_rect(self, center: Tuple[int, int], width: int) -> sr.Rect:
+        r = sm.ERASE_RADIUS[width] + 3
+        return (int(center[0]) - r, int(center[1]) - r, 2 * r + 1, 2 * r + 1)
+
+    def _repaint_ring(self, center: Tuple[int, int], width: int) -> None:
+        self._repaint(self._ring_rect(center, width))
+
+    def _set_ring(self, center: Optional[Tuple[int, int]]) -> None:
+        """동그라미 자리를 바꿈 — 바뀌었으면 옛·새 자리만 다시 그림."""
+        if center == self._ring:
+            return
+        old, self._ring = self._ring, center
+        width = self._layer.style.width
+        if old is not None:
+            self._repaint_ring(old, width)
+        if center is not None:
+            self._repaint_ring(center, width)
+
+    def _pointer_left(self) -> None:
+        """틀 창이 포인터가 떠남(Leave)을 받음 — 동그라미를 거둠."""
+        self._set_ring(None)
+
     def _move(self, point: Tuple[int, int]) -> None:
         if self._finished:
             return
+        self._set_ring(self._ring_at(point))
         if self._in_progress():
             self._last = point
         if self._layer.editing:
@@ -686,6 +739,8 @@ class ScreenshotFrame(QObject):
         painter.fillRect(lx, ly, w, h, INSIDE)
         painter.setCompositionMode(QPainter.CompositionMode_SourceOver)
         self._layer.paint(painter, (gx, gy), self._rect)
+        if self._ring is not None:
+            markup.paint_eraser_ring(painter, self._ring, sm.ERASE_RADIUS[self._layer.style.width], (gx, gy))
         painter.setPen(QPen(QColor(255, 255, 255), 1))
         painter.setBrush(Qt.NoBrush)
         painter.drawRect(lx, ly, w - 1, h - 1)
@@ -704,6 +759,7 @@ class ScreenshotFrame(QObject):
         bar.widthChosen.connect(self._bar_width)
         bar.undoRequested.connect(self._bar_undo)
         bar.deleteRequested.connect(self._bar_delete)
+        bar.pointerEntered.connect(self._bar_pointer_entered)
         bar.resetRequested.connect(self._bar_reset)
         bar.copyRequested.connect(self._bar_copy)
         bar.cancelRequested.connect(self._bar_cancel)
@@ -766,6 +822,13 @@ class ScreenshotFrame(QObject):
             self.delete_selected()
         except BaseException:
             self._handler_failed("도구 줄의 지우기 단추를 처리하다가 오류가 났습니다")
+
+    def _bar_pointer_entered(self) -> None:
+        """포인터가 도구 줄 위로 — 지우개 동그라미를 거둠 (도구 줄이 움직임을 삼켜 틀 창은 그 뒤 움직임을 못 받음)."""
+        try:
+            self._set_ring(None)
+        except BaseException:
+            self._handler_failed("도구 줄에 들어온 포인터를 처리하다가 오류가 났습니다")
 
     def _bar_can_undo(self, can_undo: bool) -> None:
         """undoChanged → 되돌리기 단추의 켜짐."""

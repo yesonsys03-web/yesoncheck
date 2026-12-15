@@ -74,6 +74,7 @@ class MarkToolbar(QWidget):
     resetRequested = pyqtSignal()
     copyRequested = pyqtSignal()
     cancelRequested = pyqtSignal()
+    pointerEntered = pyqtSignal()       # 포인터가 도구 줄 위로 들어옴 — 틀이 지우개 동그라미를 거둠 (도구 줄이 움직임을 삼키므로)
 
     def __init__(self, parent: QWidget):
         super().__init__(parent)
@@ -188,6 +189,9 @@ class MarkToolbar(QWidget):
 
     def set_hint(self, text: str) -> None:
         self._hint.setText(text)
+
+    def enterEvent(self, event):
+        self.pointerEntered.emit()
 
     # 마우스 — 받아서 끝냄 (Qt는 받지 않은 마우스 이벤트를 부모인 틀 창으로 넘김)
     def mousePressEvent(self, event):

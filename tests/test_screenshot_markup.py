@@ -649,27 +649,39 @@ def test_delete_selected_does_nothing_while_drawing_or_editing():
     assert layer.delete_selected() is None and layer.marks == [BOX]
 
 
-# 지우개 (Task 10 C) ---------------------------------------------------------------------------
+# 지우개 (Task 10 C → Task 11 B: 지나간 부분만) -----------------------------------------------------
 
 FAR = sm.Mark("line", "#ff3333", 2, ((100, 250), (200, 250)))
 
 
-def test_eraser_drag_removes_touched_marks_and_undoes_in_one_step():
+def test_eraser_drag_cuts_marks_and_undoes_in_one_step_back_to_shapes():
     layer = layer_with(BOX, LINE, FAR, tool="eraser")
     assert not layer.erasing
+    far = layer.marks[2]
     d0 = layer.begin_erase((200, 50))                    # 아무것도 안 닿음
     assert layer.erasing and d0 is None and layer.marks == [BOX, LINE, FAR]
-    d1 = layer.erase_to((200, 150))                       # 사각형 위 변과 선을 가로지름
-    assert layer.marks == [FAR]
+    d1 = layer.erase_to((200, 150))                       # 사각형 위 변과 선을 가로지름 — 지나간 부분만
     assert covers(d1, BOX) and covers(d1, LINE)
-    layer.erase_to((150, 260))                            # 먼 선
-    assert layer.marks == []
+    assert layer.marks[-1] is far and len(layer.marks) == 3  # 안 닿은 표시는 같은 객체, 사각형·선은 남은 조각 하나씩
+    assert all(m.tool == "pencil" for m in layer.marks[:-1])
     layer.end_erase()
     assert not layer.erasing and layer.can_undo
     layer.undo()
-    assert layer.marks == [BOX, LINE, FAR]                # 한 단계 — 모두 제 번호로
+    assert layer.marks == [BOX, LINE, FAR] and layer.marks[0].tool == "rect"   # 한 단계 — 도형이 도형으로
     layer.undo()
     assert layer.marks == [BOX, LINE]
+
+
+def test_eraser_radius_follows_the_width_button():
+    erased = {}
+    for width in (2, 8):
+        line = sm.Mark("line", "#ff3333", 2, ((0, 100), (300, 100)))
+        layer = layer_with(line, tool="eraser")
+        layer.set_width(width)
+        layer.begin_erase((150, 100)); layer.end_erase()
+        left, right = layer.marks
+        erased[width] = right.points[0][0] - left.points[-1][0]
+    assert erased[8] > erased[2] + 10
 
 
 def test_eraser_that_erases_nothing_leaves_no_undo_step():
@@ -682,7 +694,7 @@ def test_eraser_that_erases_nothing_leaves_no_undo_step():
 def test_cancel_erase_brings_marks_back_and_covers_them():
     layer = layer_with(BOX, LINE, tool="eraser")
     layer.begin_erase((150, 90)); layer.erase_to((150, 110))
-    assert layer.marks == []
+    assert layer.marks != [BOX, LINE]
     c = layer.cancel_erase()
     assert layer.marks == [BOX, LINE] and not layer.erasing and covers(c, BOX) and covers(c, LINE)
     assert layer.cancel_erase() is None
@@ -703,6 +715,21 @@ def test_eraser_contract():
     layer.erase_to((200, 110))
     assert layer.undo() is not None and layer.marks == [BOX] and not layer.erasing   # 끄는 중의 되돌리기 = 끌기만 버림
     layer.begin_erase((200, 100))
-    assert layer.marks == []
+    assert layer.marks != [BOX]
     layer.set_color("#ffcc00")                            # 값이 바뀌면 끌기를 버림
     assert layer.marks == [BOX] and not layer.erasing
+    layer.begin_erase((200, 100))
+    layer.set_width(8)                                    # 굵기(= 지우개 크기)가 바뀌어도
+    assert layer.marks == [BOX] and not layer.erasing
+
+
+def test_eraser_ring_is_drawn_by_its_own_function_only(qapp):
+    image = solid(100, 100, "#000000")
+    painter = QPainter(image)
+    try:
+        markup.paint_eraser_ring(painter, (60, 60), 10, (10, 10))
+    finally:
+        painter.end()
+    assert min(rgb(image, 60, 50)) > 150 and min(rgb(image, 50, 60)) > 150   # 원 위(중심 (50, 50) 지역, 반지름 10) — 흰 선(안티앨리어싱)
+    assert max(rgb(image, 61, 50)) < 120                                     # 바깥의 어두운 선
+    assert rgb(image, 50, 50) == (0, 0, 0)                                  # 채우지 않음

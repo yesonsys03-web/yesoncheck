@@ -22,7 +22,9 @@ MIN_EDIT = 4        # 펜슬 크기 바꾸기 — 둘레 상자의 가장 작은
 ELLIPSE_STEPS = 72  # 타원 둘레를 이만큼의 다각형으로 보고 잡기를 셈
 BOX_HANDLES = ("tl", "tr", "bl", "br")
 END_HANDLES = ("start", "end")
-ERASE_REACH = 8     # 지우개 — 끈 선분과 표시의 선이 이만큼 + 굵기의 반 안이면 그 표시를 통째로 지움 (논리 px)
+ERASE_RADIUS: Dict[int, int] = {2: 6, 4: 10, 8: 16}    # 지우개 반지름 (논리 px) — 굵기 단추가 지우개 크기
+ERASE_STEP = 2              # 지우개가 닿은 선을 이 간격 이하로 잘게 나눠 봄 (논리 px)
+ELLIPSE_ERASE_STEPS = 180   # 지우개가 보는 타원 둘레의 꺾은선 변 수
 
 Point = Tuple[float, float]
 
@@ -185,33 +187,6 @@ def _segments(mark: Mark) -> List[Tuple[Point, Point]]:
     raise ValueError(f"모르는 표시 도구: {mark.tool!r}")
 
 
-def _segments_cross(a: Point, b: Point, c: Point, d: Point) -> bool:
-    """선분 ab와 cd가 엄밀히 가로지르는지 — 끝점이 다른 선분 위에 있거나 한 줄 위에 놓인 경우는 교차로 치지 않음
-    (그 경우는 _segment_segment_distance의 끝점 거리가 0으로 메움)."""
-    def side(p: Point, q: Point, r: Point) -> float:
-        return (q[0] - p[0]) * (r[1] - p[1]) - (q[1] - p[1]) * (r[0] - p[0])
-    d1, d2, d3, d4 = side(c, d, a), side(c, d, b), side(a, b, c), side(a, b, d)
-    return ((d1 > 0) != (d2 > 0) and d1 != 0 and d2 != 0) and ((d3 > 0) != (d4 > 0) and d3 != 0 and d4 != 0)
-
-
-def _segment_segment_distance(a: Point, b: Point, c: Point, d: Point) -> float:
-    if _segments_cross(a, b, c, d):
-        return 0.0
-    return min(_segment_distance(a, c, d), _segment_distance(b, c, d),
-               _segment_distance(c, a, b), _segment_distance(d, a, b))
-
-
-def marks_touched(marks: Sequence[Mark], a: Point, b: Point) -> Tuple[int, ...]:
-    """지우개 — 선분 ab(a == b면 점)와 표시의 선(hit_mark와 같은 선 — 사각형·타원은 둘레만)의 거리가 ERASE_REACH + 굵기의 반 이하인
-    표시의 번호, 오름차순. 선분과 선분의 거리로 봐서 빠르게 그어도 건너뛰지 않음."""
-    touched = []
-    for index, mark in enumerate(marks):
-        reach = ERASE_REACH + mark.width / 2
-        if any(_segment_segment_distance(a, b, c, d) <= reach for c, d in _segments(mark)):
-            touched.append(index)
-    return tuple(touched)
-
-
 def hit_mark(marks: Sequence[Mark], point: Point) -> Optional[int]:
     """위에 그려진 것(뒤쪽 번호)부터 — 선까지의 거리가 GRAB + 굵기의 반 이하인 첫 표시의 번호, 없으면 None.
 
@@ -303,3 +278,95 @@ def union_rect(a: Optional[Rect], b: Optional[Rect]) -> Optional[Rect]:
     x0, y0 = min(a[0], b[0]), min(a[1], b[1])
     x1, y1 = max(a[0] + a[2], b[0] + b[2]), max(a[1] + a[3], b[1] + b[3])
     return (x0, y0, x1 - x0, y1 - y0)
+
+
+# 지우개 — 지나간 부분만 ---------------------------------------------------------------------
+
+def outlines(mark: Mark) -> Tuple[Tuple[Point, ...], ...]:
+    """표시의 선을 꺾은선들로 — 펜슬은 점들 그대로, 사각형은 네 모서리를 돌아 처음으로 닫힌 5점, 타원은 ELLIPSE_ERASE_STEPS각형(닫힘),
+    선은 2점, 화살표는 몸통(2점) + 촉(a → 끝점 → b, 3점)."""
+    pts = mark.points
+    if mark.tool == "pencil":
+        return (tuple(pts),)
+    first, last = pts[0], pts[-1]
+    if mark.tool == "rect":
+        x0, y0, x1, y1 = _box((first, last))
+        return (((x0, y0), (x1, y0), (x1, y1), (x0, y1), (x0, y0)),)
+    if mark.tool == "ellipse":
+        x0, y0, x1, y1 = _box((first, last))
+        cx, cy, rx, ry = (x0 + x1) / 2, (y0 + y1) / 2, (x1 - x0) / 2, (y1 - y0) / 2
+        ring = tuple((cx + rx * math.cos(2 * math.pi * k / ELLIPSE_ERASE_STEPS),
+                      cy + ry * math.sin(2 * math.pi * k / ELLIPSE_ERASE_STEPS)) for k in range(ELLIPSE_ERASE_STEPS))
+        return (ring + (ring[0],),)
+    if mark.tool == "line":
+        return ((first, last),)
+    if mark.tool == "arrow":
+        a, b = arrow_head(first, last, mark.width)
+        return ((first, last), (a, last, b))
+    raise ValueError(f"모르는 표시 도구: {mark.tool!r}")
+
+
+def _erase_one(mark: Mark, a: Point, b: Point, radius: float) -> Optional[Tuple[Mark, ...]]:
+    """한 표시를 지운 뒤의 조각들 (지운 것이 없으면 None). 조각은 2점 이상의 펜슬 표시."""
+    reach = radius + mark.width / 2
+    ex0, ey0 = min(a[0], b[0]) - reach, min(a[1], b[1]) - reach
+    ex1, ey1 = max(a[0], b[0]) + reach, max(a[1], b[1]) + reach
+    x, y, w, h = bounds(mark)
+    if x > ex1 or x + w < ex0 or y > ey1 or y + h < ey0:
+        return None         # 둘레 상자로 먼저 거름
+
+    def inside(p: Point) -> bool:
+        return _segment_distance(p, a, b) <= reach
+
+    pts = mark.points
+    if mark.tool == "pencil" and all(p == pts[0] for p in pts):
+        return () if inside(pts[0]) else None       # 점 — 안이면 통째로, 밖이면 그대로
+    closed = mark.tool in ("rect", "ellipse")
+    changed = False
+    pieces: List[List[Point]] = []
+    for line in outlines(mark):
+        runs: List[List[Point]] = []
+        start_erased = inside(line[0])
+        line_changed = start_erased
+        current: List[Point] = [] if start_erased else [line[0]]
+        for p, q in zip(line[:-1], line[1:]):
+            if min(p[0], q[0]) > ex1 or max(p[0], q[0]) < ex0 or min(p[1], q[1]) > ey1 or max(p[1], q[1]) < ey0:
+                current.append(q)       # 이 선분은 지우개에서 멂 — 원래 점만
+                continue
+            n = max(1, math.ceil(math.hypot(q[0] - p[0], q[1] - p[1]) / ERASE_STEP))
+            for k in range(1, n + 1):
+                point = q if k == n else (p[0] + (q[0] - p[0]) * k / n, p[1] + (q[1] - p[1]) * k / n)
+                if inside(point):
+                    line_changed = True
+                    if current:
+                        runs.append(current)
+                        current = []
+                else:
+                    current.append(point)
+        if current:
+            runs.append(current)
+        if line_changed:
+            changed = True
+            if closed and not start_erased and len(runs) >= 2:
+                runs = [runs[-1] + runs[0][1:]] + runs[1:-1]    # 시작점에서 끊기지 않게 끝 조각과 첫 조각을 이음
+        pieces.extend(runs)
+    if not changed:
+        return None
+    return tuple(Mark("pencil", mark.color, mark.width, tuple(run)) for run in pieces if len(run) >= 2)
+
+
+def erase_marks(marks: Sequence[Mark], a: Point, b: Point, radius: float) -> Optional[Tuple[Mark, ...]]:
+    """선분 a–b(같으면 점) 둘레의 지우개(반지름 radius)가 지운 뒤의 묶음 — 바뀐 것이 없으면 None.
+
+    닿음 = 선의 가운데까지의 거리가 radius + 굵기의 반 이하. 닿지 않은 표시는 같은 객체 그대로, 닿은 표시는 남은 조각들(펜슬 표시)이
+    그 쌓임 자리에 차례대로. 점 하나만 남은 조각은 버림."""
+    out: List[Mark] = []
+    changed = False
+    for mark in marks:
+        pieces = _erase_one(mark, a, b, radius)
+        if pieces is None:
+            out.append(mark)
+        else:
+            changed = True
+            out.extend(pieces)
+    return tuple(out) if changed else None

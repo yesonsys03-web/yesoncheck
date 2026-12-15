@@ -1373,19 +1373,30 @@ def frame_with_two_marks(frame_for):
     return f, second
 
 
-def test_eraser_drag_removes_two_marks_and_undoes_in_one_step(frame_for):
-    f, second = frame_with_two_marks(frame_for)
+LINE_TOOL = sm.Style("line", "#ff3333", 2)
+LONG = sm.Mark("line", "#ff3333", 2, ((110, 150), (290, 150)))
+
+
+def frame_with_line(frame_for):
+    f = frame_for([A], (A, FRAME), style=LINE_TOOL)
+    f.show()
+    drag(f.overlays[0], (110, 150), (290, 150))
+    assert f.marks == (LONG,)
+    f.set_tool("eraser")
+    return f
+
+
+def test_eraser_drag_cuts_a_line_and_undo_brings_the_line_back(frame_for):
+    f = frame_with_line(frame_for)
     started, counts, undos = [], [], []
     f.markStarted.connect(lambda: started.append(1))
     f.marksChanged.connect(counts.append)
     f.undoChanged.connect(undos.append)
     o = f.overlays[0]
-    press(o, (180, 110)); move(o, (180, 130))             # 첫 사각형의 위 변
-    assert f.marks == (second,)
-    move(o, (270, 125)); release(o, (270, 125))            # 둘째의 위 변
-    assert f.marks == () and started == [] and counts == [1, 0] and f.rect == FRAME
-    assert undos == []                                     # 되돌릴 것은 처음부터 있었음 — 바뀌지 않음
-    assert f.undo() is True and f.marks == (DRAWN, second) and counts == [1, 0, 2] and undos == []
+    press(o, (200, 130)); move(o, (200, 170)); release(o, (200, 170))
+    assert len(f.marks) == 2 and all(m.tool == "pencil" for m in f.marks)
+    assert started == [] and counts == [2] and undos == [] and f.rect == FRAME
+    assert f.undo() is True and f.marks == (LONG,) and f.marks[0].tool == "line" and counts == [2, 1]
 
 
 def test_eraser_does_not_select_or_move(frame_for):
@@ -1398,32 +1409,33 @@ def test_eraser_does_not_select_or_move(frame_for):
 
 @pytest.mark.parametrize("how", ["esc", "right", "undo"])
 def test_eraser_drag_dropped_mid_way_restores(frame_for, how):
-    f, second = frame_with_two_marks(frame_for)
+    f = frame_with_line(frame_for)
     counts = []
     f.marksChanged.connect(counts.append)
     o = f.overlays[0]
-    press(o, (180, 110)); move(o, (180, 130))
-    assert f.marks == (second,)
+    press(o, (200, 130)); move(o, (200, 170))
+    assert len(f.marks) == 2
     if how == "esc":
         key(o, Qt.Key_Escape, "\x1b")
     elif how == "right":
-        mouse(o, QEvent.MouseButtonPress, (180, 130), Qt.RightButton, Qt.LeftButton | Qt.RightButton)
-        mouse(o, QEvent.MouseButtonRelease, (180, 130), Qt.RightButton, Qt.LeftButton)
+        mouse(o, QEvent.MouseButtonPress, (200, 170), Qt.RightButton, Qt.LeftButton | Qt.RightButton)
+        mouse(o, QEvent.MouseButtonRelease, (200, 170), Qt.RightButton, Qt.LeftButton)
     else:
         assert f.undo() is True
-    assert f.marks == (DRAWN, second) and frame_for.cancelled == [] and counts == [1, 2]
-    move(o, (270, 125)); release(o, (270, 125))
-    assert f.marks == (DRAWN, second)
+    assert f.marks == (LONG,) and frame_for.cancelled == [] and counts == [2, 1]
+    move(o, (150, 170)); release(o, (150, 170))
+    assert f.marks == (LONG,)
+    assert f.undo() is True and f.marks == ()                # 버린 끌기는 기록을 남기지 않음
 
 
 def test_press_while_erasing_ends_the_erase_drag(frame_for):
-    f, second = frame_with_two_marks(frame_for)
+    f = frame_with_line(frame_for)
     o = f.overlays[0]
-    press(o, (180, 110)); move(o, (180, 130))
-    press(o, (270, 110)); move(o, (270, 130)); release(o, (270, 130))   # 놓음을 놓친 누름
-    assert f.marks == () and frame_for.cancelled == []
-    assert f.undo() is True and f.marks == (second,)
-    assert f.undo() is True and f.marks == (DRAWN, second)
+    press(o, (200, 130)); move(o, (200, 170))
+    press(o, (150, 130)); move(o, (150, 170)); release(o, (150, 170))   # 놓음을 놓친 누름
+    assert len(f.marks) == 3 and frame_for.cancelled == []
+    assert f.undo() is True and len(f.marks) == 2
+    assert f.undo() is True and f.marks == (LONG,)
 
 
 def test_eraser_double_click_is_a_press_not_a_copy(frame_for):
@@ -1431,7 +1443,108 @@ def test_eraser_double_click_is_a_press_not_a_copy(frame_for):
     f.set_tool("eraser")
     mouse(f.overlays[0], QEvent.MouseButtonDblClick, (180, 120))
     release(f.overlays[0], (180, 120))
-    assert frame_for.copied == [] and f.marks == ()
+    assert frame_for.copied == [] and f.marks != (DRAWN,) and f.marks[0].tool == "pencil"
+
+
+def test_cut_rectangle_piece_is_a_pencil_mark_that_can_be_moved(frame_for):
+    f = frame_with_rect(frame_for)
+    f.set_tool("eraser")
+    o = f.overlays[0]
+    press(o, (180, 105)); move(o, (180, 135)); release(o, (180, 135))   # 위 변의 가운데
+    assert len(f.marks) == 1 and f.marks[0].tool == "pencil"
+    piece = f.marks[0]
+    f.set_tool("move")
+    drag(o, (130, 150), (140, 160))                                    # 왼쪽 변을 끌어 옮김
+    assert f.marks == (sm.move_mark(piece, 10, 10),) and f.rect == FRAME
+
+
+# 지우개 동그라미 (Task 11 B)
+
+def update_spy(overlay):
+    calls = []
+    real = overlay.update
+    overlay.update = lambda *args: (calls.append(args), real(*args))
+    return calls
+
+
+def test_eraser_ring_follows_the_pointer_without_pressing(frame_for):
+    f = frame_with_line(frame_for)
+    o = f.overlays[0]
+    assert f.eraser_ring is None
+    calls = update_spy(o)
+    try:
+        move(o, (180, 120), Qt.NoButton)
+        assert f.eraser_ring == (180, 120) and f.marks == (LONG,)
+        calls.clear()
+        move(o, (230, 170), Qt.NoButton)
+        assert f.eraser_ring == (230, 170)
+        r = sm.ERASE_RADIUS[f.style.width]
+        assert calls and all(len(a) == 1 for a in calls)
+        union = calls[0][0]
+        for a in calls[1:]:
+            union = union.united(a[0])
+        for x, y in ((180 - r - 1, 120), (180 + r + 1, 120), (230 - r - 1, 170), (230 + r + 1, 170)):
+            assert union.contains(QPoint(x, y)), (union, x, y)
+    finally:
+        del o.update
+    image = o.grab().toImage()
+    ring = [QColor.fromRgba(image.pixel(230 + dx, 170)) for dx in (r - 1, r, r + 1)]
+    assert any(c.red() > 150 and c.green() > 150 and c.blue() > 150 and c.alpha() > 150 for c in ring)
+
+
+def test_no_eraser_ring_for_other_tools_or_outside_or_after_hiding(frame_for):
+    f = frame_with_line(frame_for)
+    o = f.overlays[0]
+    move(o, (500, 400), Qt.NoButton)                       # 틀 밖
+    assert f.eraser_ring is None
+    move(o, (180, 120), Qt.NoButton)
+    QApplication.sendEvent(o, QEvent(QEvent.Leave))         # 포인터가 틀 창을 떠남
+    assert f.eraser_ring is None
+    move(o, (180, 120), Qt.NoButton)
+    f.set_tool("rect")
+    assert f.eraser_ring is None
+    f.set_tool("eraser")
+    move(o, (180, 120), Qt.NoButton)
+    f.hide_overlays()
+    assert f.eraser_ring is None
+
+
+def test_eraser_ring_goes_away_when_the_pointer_enters_the_toolbar(frame_for):
+    f = frame_with_line(frame_for)
+    o = f.overlays[0]
+    move(o, (180, 120), Qt.NoButton)
+    bar = [b for b in o.children() if b.objectName() == "shotToolbar"][0]
+    QApplication.sendEvent(bar, QEvent(QEvent.Enter))
+    assert f.eraser_ring is None
+
+
+def test_hover_with_other_tools_changes_nothing_and_repaints_nothing(frame_for):
+    for style in (sm.DEFAULT_STYLE, PENCIL, RECT_TOOL):
+        f = frame_for([A], (A, FRAME), style=style)
+        f.show()
+        o = f.overlays[0]
+        calls = update_spy(o)
+        try:
+            for p in ((150, 150), (200, 160), (500, 400)):
+                move(o, p, Qt.NoButton)
+            assert calls == [] and f.rect == FRAME and f.marks == () and f.eraser_ring is None
+        finally:
+            del o.update
+        f.close(immediate=True)
+
+
+def test_last_point_for_a_missed_release_is_not_moved_by_hover(frame_for):
+    """마우스 추적(지우개 도구)을 켜도 '놓음을 놓친 누름'의 마지막 자리는 끌기 중의 마지막 자리 — 펜슬 획 뒤 지우개로 바꾸고 떠돌아도."""
+    f = frame_for([A], (A, FRAME), style=PENCIL)
+    f.show()
+    o = f.overlays[0]
+    press(o, (150, 150)); move(o, (180, 160)); release(o, (180, 160))
+    f.set_tool("eraser")
+    move(o, (250, 190), Qt.NoButton)                       # 누르지 않고 떠돎
+    f.set_tool("pencil")
+    press(o, (200, 120)); move(o, (240, 130))
+    press(o, (120, 180)); release(o, (120, 180))           # 놓음을 놓친 누름 — 둘째 획은 (240, 130)에서 끝
+    assert f.marks[1].points[-1] == (240, 130)
 
 
 # Task 11 A — 더블클릭으로 온 놓친 놓음, undoChanged의 가드

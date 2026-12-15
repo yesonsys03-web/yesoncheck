@@ -211,37 +211,87 @@ def test_resize_small_pencil_does_not_grow_a_short_axis():
     assert sm.resize_mark(thin, "br", (110, 200)).points == ((100, 100), (110, 200))     # 늘리기는 됨
 
 
-# 지우개 (Task 10 C) ---------------------------------------------------------------------------
+# 지우개 (Task 10 C → Task 11 B: 지나간 부분만) -----------------------------------------------------
 
 def test_eraser_values_and_keys():
-    assert sm.ERASE_REACH == 8
+    assert sm.ERASE_RADIUS == {2: 6, 4: 10, 8: 16} and sm.ERASE_STEP == 2 and sm.ELLIPSE_ERASE_STEPS == 180
+    assert set(sm.ERASE_RADIUS) == set(sm.WIDTHS)
+    assert not hasattr(sm, "ERASE_REACH") and not hasattr(sm, "marks_touched")
     assert sm.KEY_TOOLS["7"] == "eraser" and len(sm.KEY_TOOLS) == 7
     assert sm.check_style(sm.Style("eraser", "#ff3333", 4)).tool == "eraser"
     with pytest.raises(ValueError, match="eraser"):
         sm.finish(sm.Style("eraser", "#ff3333", 4), [(0, 0), (9, 9)])
 
 
-def test_marks_touched_by_a_point():
-    assert sm.marks_touched([RECT], (200, 110), (200, 110)) == (0,)     # 10 <= 8 + 2
-    assert sm.marks_touched([RECT], (200, 111), (200, 111)) == ()       # 11 > 10
-    assert sm.marks_touched([RECT], (200, 150), (200, 150)) == ()       # 안쪽 빈 곳
-    assert sm.marks_touched([], (0, 0), (0, 0)) == ()
+def test_erase_cuts_a_line_in_two():
+    line = M("line", "#ff3333", 2, ((0, 0), (100, 0)))
+    out = sm.erase_marks([line], (50, -20), (50, 20), 6)          # 세로로 가로지름 — 닿음 = 6 + 1 = 7
+    assert out is not None and len(out) == 2 and all(m.tool == "pencil" and m[1:3] == line[1:3] for m in out)
+    left, right = out
+    assert left.points[0] == (0, 0) and left.points[-1][0] < 43 and left.points[-1][0] >= 41      # x <= 43 - 간격 안
+    assert right.points[-1] == (100, 0) and right.points[0][0] > 57 and right.points[0][0] <= 59
+    assert all(y == 0 for _, y in left.points + right.points)
 
 
-def test_marks_touched_inside_a_rect_only_when_crossing_an_edge():
-    assert sm.marks_touched([RECT], (150, 130), (250, 170)) == ()       # 안에서만 움직임
-    assert sm.marks_touched([RECT], (150, 150), (150, 250)) == (0,)     # 아래 변을 가로지름
+def test_erase_leaves_untouched_marks_as_they_are():
+    line = M("line", "#ff3333", 2, ((0, 0), (100, 0)))
+    rect = M("rect", "#ffcc00", 4, ((200, 200), (300, 260)))
+    assert sm.erase_marks([line, rect], (50, 40), (60, 40), 6) is None          # 아무것도 안 닿음
+    out = sm.erase_marks([line, rect], (50, -20), (50, 20), 6)
+    assert out[-1] is rect                                                      # 안 닿은 표시는 같은 객체
+    assert sm.erase_marks([rect], (250, 230), (251, 231), 6) is None            # 사각형 안쪽 빈 곳
 
 
-def test_marks_touched_by_a_fast_long_segment_does_not_skip_a_thin_line():
-    thin = M("line", "#ff3333", 2, ((500, 0), (500, 400)))
-    assert sm.marks_touched([thin], (0, 200), (1000, 210)) == (0,)      # 두 끝은 선에서 멂 — 가로지름
-    assert sm.marks_touched([thin], (0, 200), (480, 200)) == ()         # 20 > 8 + 1
-    assert sm.marks_touched([thin], (0, 200), (491, 200)) == (0,)       # 9 <= 9 (경계)
-
-
-def test_marks_touched_returns_every_touched_index_ascending():
+def test_erase_keeps_the_stacking_place_of_the_pieces():
     a = M("line", "#ff3333", 2, ((0, 100), (100, 100)))
-    b = M("line", "#ff3333", 2, ((0, 300), (100, 300)))
-    c = M("line", "#ff3333", 2, ((300, 0), (300, 50)))
-    assert sm.marks_touched([a, b, c], (50, 0), (50, 400)) == (0, 1)
+    b = M("line", "#33cc66", 2, ((0, 0), (100, 0)))
+    c = M("line", "#33aaff", 2, ((0, 200), (100, 200)))
+    out = sm.erase_marks([a, b, c], (50, -20), (50, 20), 6)
+    assert out[0] is a and out[-1] is c and [m.color for m in out] == ["#ff3333", "#33cc66", "#33cc66", "#33aaff"]
+
+
+def test_erase_a_rectangle_side_keeps_one_open_piece():
+    rect = M("rect", "#ffcc00", 2, ((0, 0), (100, 60)))
+    out = sm.erase_marks([rect], (50, -20), (50, 20), 6)          # 위 변의 가운데만
+    assert len(out) == 1 and out[0].tool == "pencil"              # 닫힌 둘레는 시작점에서 끊기지 않음 → 조각 하나
+    xs = [p[0] for p in out[0].points if p[1] == 0]
+    assert min(xs) == 0 and max(xs) == 100 and not any(43 < x < 57 for x in xs)
+
+
+def test_erase_removes_what_is_wholly_inside_and_dots():
+    small = M("line", "#ff3333", 2, ((48, 0), (52, 0)))
+    dot = M("pencil", "#ff3333", 4, ((50, 3),))
+    far = M("pencil", "#ff3333", 4, ((200, 200),))
+    assert sm.erase_marks([small, dot, far], (50, 0), (50, 0), 6) == (far,)     # a == b — 원 하나
+    assert sm.erase_marks([far], (50, 0), (50, 0), 6) is None
+
+
+def test_erase_follows_a_fast_long_move():
+    pen = M("pencil", "#ff3333", 2, tuple((x, 50) for x in range(0, 201, 40)))   # 점이 40px씩 — 성긴 획
+    out = sm.erase_marks([pen], (100, 0), (100, 100), 6)                         # 점 사이를 가로지름
+    assert out is not None and len(out) == 2
+    assert out[0].points[-1][0] < 93 + 2 and out[1].points[0][0] > 107 - 2       # 잘린 끝이 지우개 가장자리에서 간격 안
+
+
+def test_erase_keeps_the_original_points_of_a_stroke():
+    pen = M("pencil", "#ff3333", 2, ((0, 0), (13, 7), (31, 2), (200, 0)))
+    out = sm.erase_marks([pen], (150, -20), (150, 20), 6)
+    assert out[0].points[:3] == pen.points[:3]                                   # 원래 점은 그대로 남음
+
+
+def test_erase_shape_pieces_become_pencil_and_untouched_shape_stays_a_shape():
+    ell = M("ellipse", "#33aaff", 4, ((0, 0), (100, 60)))
+    arrow = M("arrow", "#ff3333", 4, ((300, 0), (400, 0)))
+    out = sm.erase_marks([ell, arrow], (50, -20), (50, 20), 6)                   # 타원의 위쪽만
+    assert out[-1] is arrow and out[-1].tool == "arrow"
+    assert all(m.tool == "pencil" and m.color == "#33aaff" and m.width == 4 for m in out[:-1])
+
+
+def test_outlines_shapes():
+    assert sm.outlines(M("line", "#ff3333", 2, ((0, 0), (10, 0)))) == (((0, 0), (10, 0)),)
+    r = sm.outlines(M("rect", "#ff3333", 2, ((0, 0), (10, 6))))
+    assert len(r) == 1 and r[0][0] == r[0][-1] and len(r[0]) == 5
+    e = sm.outlines(M("ellipse", "#ff3333", 2, ((0, 0), (100, 60))))
+    assert len(e) == 1 and len(e[0]) == sm.ELLIPSE_ERASE_STEPS + 1 and e[0][0] == e[0][-1]
+    assert len(sm.outlines(M("arrow", "#ff3333", 4, ((0, 0), (100, 0))))) == 2
+    assert sm.outlines(PEN) == (PEN.points,)
