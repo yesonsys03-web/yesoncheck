@@ -2247,6 +2247,8 @@ class PlayerPlaybackMixin:
         # C·J·M·R·[·] (ITEM_KEY_SHORTCUTS — sidebar_keys)
         if self.handle_pencil_undo_key(event):  # ⌘Z/Ctrl+Z 펜슬 획 되돌리기 — run_key_shortcut은 Ctrl 키를 받지 않음
             event.accept(); return
+        if self.handle_annotation_escape_key(event):  # Esc 주석 모드 끄기 (player_annotations)
+            event.accept(); return
         if self.run_key_shortcut(event):
             event.accept()
             return

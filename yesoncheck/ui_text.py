@@ -252,9 +252,9 @@ TEXTS = {
     # 주석 쪽 (도구 패널) — 고정된 글·툴팁
     "annot.mode": {"ko": "주석 모드", "en": "Annotation mode"},
     "annot.mode.tip": {"ko": "활성화 후 도형을 그리거나 텍스트를 입력합니다.\n기존 주석을 클릭하면 자동으로 편집(이동·크기 조절)할 수 있습니다.\n"
-                             "펜슬 도구에서는 클릭이 점을 찍으므로 기존 주석을 고치려면 다른 도구로 바꾼 뒤 클릭합니다.",
+                             "펜슬 도구에서는 클릭이 점을 찍으므로 기존 주석을 고치려면 다른 도구로 바꾼 뒤 클릭합니다.\nEsc로 주석 모드를 끕니다.",
                        "en": "Turn it on, then draw a shape or enter text.\nClick an existing annotation to edit it (move or resize).\n"
-                             "With the pencil tool a click draws a dot — switch to another tool to click an existing annotation."},
+                             "With the pencil tool a click draws a dot — switch to another tool to click an existing annotation.\nEsc turns annotation mode off."},
     "annot.tool": {"ko": "도구:", "en": "Tool:"},
     "annot.tool.pencil": {"ko": "펜슬", "en": "Pencil"},
     "annot.tool.text": {"ko": "텍스트", "en": "Text"},

@@ -8,6 +8,7 @@ import cv2
 from PyQt5.QtCore import Qt, QTimer
 from PyQt5.QtGui import QColor
 from PyQt5.QtWidgets import (
+    QAbstractSpinBox,
     QApplication,
     QCheckBox,
     QComboBox,
@@ -17,6 +18,7 @@ from PyQt5.QtWidgets import (
     QHBoxLayout,
     QInputDialog,
     QLabel,
+    QLineEdit,
     QListWidget,
     QListWidgetItem,
     QMessageBox,
@@ -1057,6 +1059,31 @@ class PlayerAnnotationsMixin:
             return True
         except BaseException:
             error_window.report_from_handler("[펜슬]", "마지막 획을 되돌리다가 오류가 났습니다 (⌘Z/Ctrl+Z)")
+            return True
+
+    def handle_annotation_escape_key(self, event):
+        """메인 창의 Esc — 주석 모드가 켜져 있으면 받고 True, 꺼져 있으면(또는 Ctrl·Alt·Meta와 함께면) 받지 않고 False.
+        긋는 중인 펜슬 획이면 그 획만 버림(모드는 그대로), 도형 그리기·주석 옮기기/크기 끌기 중이면 아무것도 안 함(끄는 도중에 모드를
+        끄지 않음), 그 밖에는 주석 모드 단추를 눌러 끄는 것과 같은 길(`annotationModeButton.setChecked(False)` → `toggle_annotation_mode`).
+        글자를 치는 칸·콤보에 포커스가 있으면 받지 않음(그 칸을 벗어나려는 Esc). 누르고 있을 때의 자동 반복은 삼킴.
+        창의 키 처리 두 곳(`eventFilter`·`keyPressEvent`)이 부름 — 가상 함수 안이라 예외를 내보내지 않고 알림."""
+        try:
+            if event.key() != Qt.Key_Escape or event.modifiers() & (Qt.ControlModifier | Qt.AltModifier | Qt.MetaModifier):
+                return False
+            if not self.annotationModeButton.isChecked():
+                return False
+            if isinstance(QApplication.focusWidget(), (QLineEdit, QAbstractSpinBox, QComboBox)):
+                return False
+            if event.isAutoRepeat():
+                return True
+            widget = self.videoWidget
+            if widget.pencil_stroke_active:
+                widget.discard_pencil_stroke()
+            elif widget.annotation_start_view_pos is None and not widget.annotation_edit_interaction:
+                self.annotationModeButton.setChecked(False)
+            return True
+        except BaseException:
+            error_window.report_from_handler("[주석]", "Esc로 주석 모드를 끄다가 오류가 났습니다")
             return True
 
     def _redraw_frame_with_annotations(self, draw=True):
