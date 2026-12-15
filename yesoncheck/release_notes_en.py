@@ -7,6 +7,65 @@ entry for entry (no Qt). The deploy notes (GitHub Release, update banner) still 
 from yesoncheck.release_notes import Release
 
 RELEASES = (
+    Release("2.6.0", "2026-12-15",
+            "Annotations have a new **pencil** tool for writing directly on the video with a tablet pen or the mouse. The **S** key "
+            "copies a region of the screen as an image that you can paste into a chat, and before copying you can draw marks in "
+            "the frame with the pencil, shapes and correction phrases. The sidebar count line also shows how many rows are "
+            "selected.",
+            (
+                ("Annotations", (
+                    "Annotations now have a **pencil** tool — write directly on the video with a tablet pen or the mouse. Press `D` "
+                    "to turn pencil annotation mode on and off, and Ctrl+Z (⌘Z on Mac) to undo the last stroke. Strokes written in a "
+                    "row are grouped into one annotation and are included when you export with annotations. Line width is constant "
+                    "(pen pressure is not used yet).",
+                    "A pencil memo can also be moved by switching to any tool other than the pencil and dragging on its line, and "
+                    "resized with the corner handles of the selected memo.",
+                    "Annotation mode can also be turned off with `Esc` in the main window (while drawing a stroke, only that stroke "
+                    "is dropped).",
+                    "Older versions do not show pencil annotations (they stay in the file), and changing a pencil annotation's line "
+                    "width or frames in an older version can drop strokes added in another window — update every PC that shares the "
+                    "annotation files.",
+                )),
+                ("Copy screenshot", (
+                    "Press **S** (or the Screenshot button on the playback bar, left of `A|B Wipe`, or Tools → `Copy screenshot`) to "
+                    "show a frame on the screen; move or resize it and press Enter to copy that region to the clipboard as an image. "
+                    "Paste it into a chat with Ctrl+V (⌘V on Mac) and it arrives as a file named after the video and frame (for "
+                    "example `EP101_SC001_TK1_f0042.png`).",
+                    "The frame starts fitted to the video picture and can also cover another monitor or regions outside the app. "
+                    "`Esc` cancels, `R` fits it to the video again.",
+                    "The files for pasting are kept for a while in your user folder on this PC, and files older than 7 days are "
+                    "deleted automatically.",
+                    "**Mac**: to capture a region that reaches outside the app window, turn on YesonCheck in System Settings → "
+                    "Privacy & Security → Screen Recording (named 'Screen & System Audio Recording' from macOS 15). Without that "
+                    "permission nothing is copied and a notice tells you where to turn it on. Regions inside the app window, such as "
+                    "the video area, are copied without the permission.",
+                )),
+                ("Marks inside the screenshot frame", (
+                    "You can draw marks right inside the frame before copying — pick pencil, rectangle, ellipse, line or arrow plus "
+                    "a color and width in the tool bar below the frame, drag inside the frame to draw, then press Enter to copy an "
+                    "image that includes your marks.",
+                    "**Right-click** inside the frame (a tablet pen's side button) for a menu of correction phrases — pick one (such "
+                    "as `컬러팝업`, `레그수정` or `DX처리`) and it goes in as text next to that spot, or choose `Type your own…` (the "
+                    "width buttons set the text size before you place it).",
+                    "Drawn marks can be moved by pressing on their line with any tool other than the pencil, and resized by their "
+                    "handles (placed text by its corner handles). Pressing a color button while a mark is selected changes that "
+                    "mark's color, and pressing a width button while a shape or pencil stroke is selected changes its line width. The "
+                    "selected mark is deleted with the trash button or the `Delete` key, and the eraser tool removes only the parts "
+                    "it passes over.",
+                    "Undo with Ctrl+Z (⌘Z on Mac) or the undo button on the tool bar. The marks go only into the copied image and are "
+                    "not saved as annotations on the shot, and starting a mark pauses a playing video. The last tool, color and width "
+                    "are remembered while the window stays open.",
+                )),
+                ("Sidebar", (
+                    "The count line below the list now also shows how many rows are selected — for example `12 of 638 items "
+                    "selected`. It counts the selection in the tab you are viewing (Mov, Seq or All).",
+                )),
+                ("Good to know", (
+                    "This has not been checked with a tablet pen yet — the pencil annotations, the marks inside the frame and the "
+                    "pen's side button (right-click) were checked with a mouse only. Please tell us if anything feels wrong when "
+                    "writing with a pen.",
+                )),
+            )),
     Release("2.5.1", "2026-12-11",
             "Fixes `Open scene in Harmony` on Macs where the shared folders (NAS) are connected at a different place than usual "
             "(Apple Silicon Macs, for example). When the app is started with a video that is not there, it opens an empty window "
