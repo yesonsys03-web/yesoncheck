@@ -314,17 +314,21 @@ def test_adjusted_rect_is_remembered_and_r_forgets(player):
     assert player._screenshot_frame.rect == default_rect
 
 
-def test_cancel_after_adjusting_also_remembers(player, capsys):
+def test_cancel_after_adjusting_does_not_remember(player, capsys):
+    """Ruling 18 — 취소(Esc)로 끝난 틀은 옮긴 자리를 기억하지 않음: 다음 S는 기본 자리."""
     player.start_screenshot()
     frame = player._screenshot_frame
+    default_rect, default_name = frame.rect, frame.spec.name
     resize_to(frame, 110, 70)
-    spec, rect = frame.spec, frame.rect
+    assert frame.rect != default_rect
     press_key(active_overlay(frame), Qt.Key_Escape)
     assert player._screenshot_frame is None
-    assert player._screenshot_memory == (spec.name, spec.geometry, rect)
+    assert player._screenshot_memory is None
     assert "[스크린샷] 취소 (esc)" in capsys.readouterr().out
     player.start_screenshot()
-    assert player._screenshot_frame.rect == rect
+    frame = player._screenshot_frame
+    assert (frame.spec.name, frame.rect) == (default_name, default_rect)
+    assert not frame.user_adjusted
 
 
 def test_cancel_without_adjusting_forgets(player):
@@ -388,18 +392,69 @@ def test_remembered_rect_survives_reuse_without_adjusting(player):
     assert player._screenshot_frame.rect == rect
 
 
-def test_escape_on_restored_frame_keeps_memory(player):
+def test_escape_on_restored_frame_forgets_memory(player):
+    """복사로 기억한 자리에서 연 틀을 (옮기지 않고) Esc로 닫으면 기억이 지워짐 — 다음 틀은 기본 자리."""
     order = []
     player._screenshot_grab = fake_grab(order, player)
     player.start_screenshot()
+    default_rect = player._screenshot_frame.rect
     resize_to(player._screenshot_frame, 120, 90)
     rect = player._screenshot_frame.rect
     copy_and_wait(player)
-    player.start_screenshot()
-    press_key(active_overlay(player._screenshot_frame), Qt.Key_Escape)
-    assert player._screenshot_frame is None
+    assert player._screenshot_memory is not None
     player.start_screenshot()
     assert player._screenshot_frame.rect == rect
+    press_key(active_overlay(player._screenshot_frame), Qt.Key_Escape)
+    assert player._screenshot_frame is None
+    assert player._screenshot_memory is None
+    player.start_screenshot()
+    assert player._screenshot_frame.rect == default_rect
+    assert not player._screenshot_frame.user_adjusted
+
+
+def test_every_real_cancel_route_forgets_the_moved_rect(player):
+    """Esc·오른쪽 클릭·도구 줄의 취소 단추·앱 비활성 — 어느 길로 취소해도 같은 결과."""
+    def esc(frame):
+        press_key(active_overlay(frame), Qt.Key_Escape)
+
+    def right_click(frame):
+        o = active_overlay(frame)
+        gx, gy = frame.spec.geometry[:2]
+        local = (frame.rect[0] + 5 - gx, frame.rect[1] + 5 - gy)
+        mouse(o, QEvent.MouseButtonPress, local, Qt.RightButton)
+        mouse(o, QEvent.MouseButtonRelease, local, Qt.RightButton)
+
+    def button(frame):
+        frame.request_cancel()
+
+    def inactive(frame):
+        frame._on_application_state(Qt.ApplicationInactive)
+
+    for route in (esc, right_click, button, inactive):
+        player.start_screenshot()
+        frame = player._screenshot_frame
+        default_rect = frame.rect
+        resize_to(frame, 110, 70)
+        route(frame)
+        assert player._screenshot_frame is None, route.__name__
+        assert player._screenshot_memory is None, route.__name__
+        player.start_screenshot()
+        assert player._screenshot_frame.rect == default_rect, route.__name__
+        press_key(active_overlay(player._screenshot_frame), Qt.Key_Escape)
+
+
+def test_cancel_still_remembers_tool_color_and_width(player):
+    """취소해도 도구·색·굵기는 기억 — 자리만 잊음."""
+    player.start_screenshot()
+    frame = player._screenshot_frame
+    frame.set_tool("rect")
+    frame.set_color("#33cc66")
+    frame.set_width(8)
+    resize_to(frame, 110, 70)
+    press_key(active_overlay(frame), Qt.Key_Escape)
+    assert player._screenshot_memory is None
+    player.start_screenshot()
+    assert tuple(player._screenshot_frame.style) == ("rect", "#33cc66", 8)
 
 
 def test_copied_note_is_hidden_before_the_next_capture(player, monkeypatch):

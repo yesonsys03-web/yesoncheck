@@ -128,7 +128,7 @@ class PlayerScreenshotMixin:
     def start_screenshot(self, _checked=False) -> None:
         """틀을 엶 — 이미 열려 있으면 그 틀을 다시 활성화(새 틀 없음), 찍기를 기다리면 아무것도 안 함. 재생은 건드리지 않음.
 
-        기억한 자리에서 열면 그 틀은 '조정한 것'(adjusted=True) — 조정 없이 다시 써도 기억이 남음(R만 지움).
+        기억한 자리에서 열면 그 틀은 '조정한 것'(adjusted=True) — 조정 없이 복사해도 기억이 남음(R로 되돌리거나 취소하면 지움).
         틀을 만들거나 보이다가 예외면 정리(죽은 틀 참조가 남아 S가 막히지 않게)한 뒤 그 예외를 그대로 올림 — 부른 쪽이 알림."""
         if self._screenshot_pending is not None:
             return
@@ -177,10 +177,12 @@ class PlayerScreenshotMixin:
         """틀의 R 키 — 그때의 화면들과 보이는 영상 그림으로 처음 자리."""
         return sr.default_rect(self._screenshot_video_area(), screen_specs())
 
-    def _screenshot_remember(self, frame) -> None:
-        """사용자가 맞춘 사각형만 기억 — R로 처음 자리로 되돌렸으면(맞추지 않음) 잊음. 도구·색·굵기는 늘 기억(표시는 아님) —
-        단 지우개 도구는 기억하지 않음(틀의 remembered_style — 그 틀에서 지우개 직전에 쓴 도구, 색·굵기는 새 값)."""
-        if frame.user_adjusted:
+    def _screenshot_remember(self, frame, keep_rect: bool = True) -> None:
+        """복사로 끝난 틀: 사용자가 맞춘 사각형만 기억 — R로 처음 자리로 되돌렸으면(맞추지 않음) 잊음.
+        keep_rect=False(취소로 끝난 틀)면 자리는 기억하지 않고 이미 있던 기억도 지움 — 다음 S는 기본 자리.
+        도구·색·굵기는 어느 쪽이든 기억(표시는 아님) — 단 지우개 도구는 기억하지 않음
+        (틀의 remembered_style — 그 틀에서 지우개 직전에 쓴 도구, 색·굵기는 새 값)."""
+        if keep_rect and frame.user_adjusted:
             self._screenshot_memory = (frame.spec.name, frame.spec.geometry, frame.rect)
         else:
             self._screenshot_memory = None
@@ -200,7 +202,7 @@ class PlayerScreenshotMixin:
         try:
             frame = self._screenshot_frame
             if frame is not None:
-                self._screenshot_remember(frame)
+                self._screenshot_remember(frame, keep_rect=False)
             self._screenshot_close()
             print(f"{LOG_PREFIX} 취소 ({reason})", flush=True)
         except Exception:

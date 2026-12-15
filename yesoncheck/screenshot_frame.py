@@ -176,7 +176,7 @@ class ScreenshotFrame(QObject):
     "app_inactive"(앱이 비활성)·"focus_left"(포커스가 틀 창이 아닌 이 앱의 창으로)·"error"(처리기 실패 — 알림 뒤)·
     "window_closed"(창 관리자가 틀의 창을 닫음 — 닫기는 받아들이고 알림: 앱 끝내기·로그아웃을 막지 않게).
 
-    adjusted: user_adjusted의 처음 값 — 기억한 자리에서 연 틀은 True(조정 없이 다시 써도 기억이 남음, R만 지움).
+    adjusted: user_adjusted의 처음 값 — 기억한 자리에서 연 틀은 True(조정 없이 복사해도 기억이 남음 — R로 되돌리거나 취소하면 플레이어가 지움).
     style: 처음 도구·색·굵기 (sm.Style). 표시는 copyRequested를 받은 쪽이 frame.marks로 읽음(그리던 획은 그 전에 버림)."""
 
     copyRequested = pyqtSignal(object, object)
