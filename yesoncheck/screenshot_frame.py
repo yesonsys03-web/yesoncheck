@@ -24,7 +24,7 @@
 - 창을 숨길 때는 불투명도 0 뒤 hide(_hide_overlay) + 그림자 없음 — 사라지는 애니메이션이 찍기에 섞이지 않게(진짜 화면에서 확인 전).
 - 표시(그리기 도구로 틀 안에 그린 것)는 screenshot_markup.MarkLayer가 쥐고 그림 — 여기는 입력을 가르기만. 처음 도구는 옮기기(move)라
   표시를 쓰지 않으면 예전 틀 그대로. 그리기 도구면 틀 안 누름이 표시(손잡이·틀 밖은 그대로), 오른쪽 놓음은 한 단계 뒤로(진행 중인 것(그리던
-  획·끄던 편집·지우개 끌기)이 있으면 그것만 버림 → 아니면 (틀 끌기는 놓고) 마지막 단계를 되돌림 → 되돌릴 것이 없으면 취소). 표시는 전역 좌표로 남고(틀을 옮기거나 R을 눌러도) 그릴 때 틀로 자름.
+  획·끄던 편집·지우개 끌기)이 있으면 그것만 버림 → 아니면 (틀 끌기는 놓고) 마지막 단계를 되돌림 → 되돌릴 것이 없으면 아무 일도 없음 — 틀을 닫지 않음, Ruling 19). 표시는 전역 좌표로 남고(틀을 옮기거나 R을 눌러도) 그릴 때 틀로 자름.
   펜슬이 아닌 도구에서 틀 안을 누를 때: 고른 표시의 손잡이 → 크기 바꾸기 끌기, 표시의 선 → 고르고 옮기기 끌기, 그 밖 → 고른 것을 풀고
   예전 갈래(그리기·틀 옮기기). 펜슬 도구는 늘 그리기. 편집·지우개 끌기는 그리던 획과 같은 자리에서 버려짐(Esc·오른쪽 놓음·되돌리기·R·
   취소·도구/색/굵기 바뀜), 복사와 놓음을 놓친 누름은 마지막으로 받은 자리에서 끝냄(Ruling 11·16), 끝난 편집은 되돌리기 한 단계.
@@ -172,7 +172,7 @@ class _FrameOverlay(QWidget):
 class ScreenshotFrame(QObject):
     """찍을 사각형을 고르는 틀 — 화면마다 창 하나. 고르면 copyRequested(spec, rect), 그만두면 cancelled(사유).
 
-    사유: "esc"(Esc 키)·"right_click"(오른쪽 놓음 — 되돌릴 것이 없을 때)·"button"(request_cancel — 도구 줄의 취소)·"screens_changed"(화면이 생기거나 빠짐, R이 틀이 모르는 화면을 줌)·
+    사유: "esc"(Esc 키)·"button"(request_cancel — 도구 줄의 취소)·"screens_changed"(화면이 생기거나 빠짐, R이 틀이 모르는 화면을 줌)·
     "app_inactive"(앱이 비활성)·"focus_left"(포커스가 틀 창이 아닌 이 앱의 창으로)·"error"(처리기 실패 — 알림 뒤)·
     "window_closed"(창 관리자가 틀의 창을 닫음 — 닫기는 받아들이고 알림: 앱 끝내기·로그아웃을 막지 않게).
 
@@ -496,16 +496,14 @@ class ScreenshotFrame(QObject):
         return True
 
     def _step_back(self) -> None:
-        """오른쪽 놓음 — 그리던 획·편집 끌기 → (틀 끌기는 버리고) 마지막 단계 → 되돌릴 것이 없으면 취소 (표시가 0이어도 지운 것이 있으면 되돌림)."""
+        """오른쪽 놓음 — 그리던 획·편집 끌기 → (틀 끌기는 버리고) 마지막 단계 → 되돌릴 것이 없으면 아무 일도 없음 (표시가 0이어도 지운 것이 있으면 되돌림)."""
         if self._finished:
             return
         if self._layer.drawing or self._layer.editing or self._layer.erasing:
             self._discard_stroke()
             return
         self._drag = None
-        if self.undo():
-            return
-        self._cancel("right_click")
+        self.undo()       # 되돌릴 것이 없으면 아무 일도 없음 — 틀은 열린 채 (Ruling 19: 닫는 것은 Esc·취소 단추만)
 
     # 마우스 ---------------------------------------------------------------
     def _screen_index(self, spec: sr.ScreenSpec) -> int:
@@ -514,7 +512,7 @@ class ScreenshotFrame(QObject):
     def _press(self, index: int, point: Tuple[int, int], button) -> None:
         if self._finished:
             return
-        if button != Qt.LeftButton:       # 오른쪽은 놓을 때 취소 (_release) — 누름은 삼키기만, 끌기도 건드리지 않음
+        if button != Qt.LeftButton:       # 오른쪽은 놓을 때 처리 (_release → _step_back) — 누름은 삼키기만, 끌기도 건드리지 않음
             return
         self._finish_missed_release()
         self._last = point

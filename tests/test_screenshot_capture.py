@@ -413,16 +413,9 @@ def test_escape_on_restored_frame_forgets_memory(player):
 
 
 def test_every_real_cancel_route_forgets_the_moved_rect(player):
-    """Esc·오른쪽 클릭·도구 줄의 취소 단추·앱 비활성 — 어느 길로 취소해도 같은 결과."""
+    """Esc·도구 줄의 취소 단추·앱 비활성 — 어느 길로 취소해도 같은 결과 (오른쪽 클릭은 취소가 아님 — 아래 시험)."""
     def esc(frame):
         press_key(active_overlay(frame), Qt.Key_Escape)
-
-    def right_click(frame):
-        o = active_overlay(frame)
-        gx, gy = frame.spec.geometry[:2]
-        local = (frame.rect[0] + 5 - gx, frame.rect[1] + 5 - gy)
-        mouse(o, QEvent.MouseButtonPress, local, Qt.RightButton)
-        mouse(o, QEvent.MouseButtonRelease, local, Qt.RightButton)
 
     def button(frame):
         frame.request_cancel()
@@ -430,7 +423,7 @@ def test_every_real_cancel_route_forgets_the_moved_rect(player):
     def inactive(frame):
         frame._on_application_state(Qt.ApplicationInactive)
 
-    for route in (esc, right_click, button, inactive):
+    for route in (esc, button, inactive):
         player.start_screenshot()
         frame = player._screenshot_frame
         default_rect = frame.rect
@@ -441,6 +434,23 @@ def test_every_real_cancel_route_forgets_the_moved_rect(player):
         player.start_screenshot()
         assert player._screenshot_frame.rect == default_rect, route.__name__
         press_key(active_overlay(player._screenshot_frame), Qt.Key_Escape)
+
+
+def test_right_click_leaves_the_frame_open_and_the_memory_alone(player, capsys):
+    """Ruling 19 — 오른쪽 클릭은 취소가 아님: 틀이 그대로 떠 있고 기록에 취소 줄이 없음."""
+    player.start_screenshot()
+    frame = player._screenshot_frame
+    resize_to(frame, 110, 70)
+    rect = frame.rect
+    o = active_overlay(frame)
+    gx, gy = frame.spec.geometry[:2]
+    local = (rect[0] + 5 - gx, rect[1] + 5 - gy)
+    mouse(o, QEvent.MouseButtonPress, local, Qt.RightButton)
+    mouse(o, QEvent.MouseButtonRelease, local, Qt.RightButton)
+    assert player._screenshot_frame is frame and frame.rect == rect
+    assert "right_click" not in capsys.readouterr().out
+    press_key(active_overlay(frame), Qt.Key_Escape)
+    assert player._screenshot_frame is None and player._screenshot_memory is None
 
 
 def test_cancel_still_remembers_tool_color_and_width(player):

@@ -821,7 +821,7 @@ PAGES = (
                  "**Undo** is the {{shot.undo}} button, one step at a time — a drawn mark is removed, a moved or resized mark goes back to its earlier shape, and a deleted mark comes back in its place (everything one eraser drag erased comes back together — a cut shape comes back as a shape). "
                  "While you are drawing it drops only that stroke, and while you are dragging a mark or the eraser only that drag (what the eraser deleted comes back). "
                  "A tablet pen's side button is usually a right click, so a right click **steps one back** — "
-                 "if you are drawing or dragging a mark or the eraser, only that is dropped; otherwise the last step is undone (a frame drag in progress is let go too), and the frame closes only when there is nothing left to undo. "
+                 "if you are drawing or dragging a mark or the eraser, only that is dropped; otherwise the last step is undone (a frame drag in progress is let go too), and when there is nothing left to undo, nothing happens and the frame stays open (close it with {Esc} or the {{shot.cancel}} button). "
                  "{Esc} drops only the current stroke or mark or eraser drag while there is one, otherwise it closes everything together with the marks.",
                  "With a drawing tool or the eraser, a double-click inside the frame does not copy (a pencil draws dots; a rectangle, ellipse, line or arrow is under 3 pixels, so nothing is created). Copy with {S} or the {{shot.copy}} button.",
                  "Marks stick to **that spot on the screen** — move or resize the frame and they stay where they are, and the parts outside the frame are neither shown nor put into the image (they show again when the frame returns). "

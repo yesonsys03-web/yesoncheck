@@ -246,20 +246,22 @@ def test_double_click_press_outside_starts_a_drag(frame_for):
     assert f.rect == (500, 400, 100, 80) and frame_for.copied == []
 
 
-def test_escape_and_right_click_cancel(frame_for):
+def test_escape_cancels_but_right_click_does_not(frame_for):
+    """Ruling 19 — 오른쪽 클릭은 되돌리기만: 되돌릴 것이 없어도 틀을 닫지 않음. Esc는 닫음."""
     f = frame_for([A], (A, (100, 100, 200, 100)))
     f.show()
     assert key(f.overlays[0], Qt.Key_Escape, "\x1b").isAccepted()
     assert frame_for.cancelled == ["esc"]
     g = frame_for([A], (A, (100, 100, 200, 100)))
     g.show()
-    press(g.overlays[0], (200, 150), Qt.RightButton)
-    assert frame_for.cancelled == ["esc"]                # 누를 때는 삼키기만 (Windows의 우클릭 메뉴는 놓을 때 생김)
+    tool = g.style.tool
+    press(g.overlays[0], (200, 150), Qt.RightButton)     # 누를 때는 삼키기만 (Windows의 우클릭 메뉴는 놓을 때 생김)
     release(g.overlays[0], (200, 150), Qt.RightButton)
-    assert frame_for.cancelled == ["esc", "right_click"]
-    press(g.overlays[0], (200, 150), Qt.RightButton)     # 한 번만
-    release(g.overlays[0], (200, 150), Qt.RightButton)
-    assert frame_for.cancelled == ["esc", "right_click"] and frame_for.copied == []
+    assert frame_for.cancelled == ["esc"] and frame_for.copied == []
+    assert g.rect == (100, 100, 200, 100) and g.style.tool == tool and g.marks == ()
+    assert all(o.isVisible() for o in g.overlays)
+    key(g.overlays[0], Qt.Key_Escape, "\x1b")
+    assert frame_for.cancelled == ["esc", "esc"]
 
 
 @pytest.mark.parametrize("k,text", [(Qt.Key_R, "r"), (0, "ㄱ")])
@@ -585,8 +587,8 @@ def test_close_hides_at_opacity_zero(frame_for):
     assert overlay.windowOpacity() == 0.0 and not overlay.isVisible()
 
 
-def test_right_click_during_left_drag_cancels_and_drops_the_drag(frame_for):
-    """F10 — 왼쪽 끌기 도중의 오른쪽 누름은 끌기를 깨지 않음, 오른쪽 놓음에서 취소 (끌던 것은 버림)."""
+def test_right_click_during_left_drag_drops_the_drag_without_cancelling(frame_for):
+    """F10 — 왼쪽 끌기 도중의 오른쪽 누름은 끌기를 깨지 않음, 오른쪽 놓음에서 끌기를 놓음 (되돌릴 것이 없으면 거기서 끝 — 취소하지 않음)."""
     f = frame_for([A], (A, (100, 100, 200, 100)))
     f.show()
     press(f.overlays[0], (150, 150))
@@ -596,7 +598,8 @@ def test_right_click_during_left_drag_cancels_and_drops_the_drag(frame_for):
     move(f.overlays[0], (180, 170))
     assert f.rect == (130, 120, 200, 100) and frame_for.cancelled == []     # 끌기는 그대로
     release(f.overlays[0], (180, 170), Qt.RightButton)
-    assert frame_for.cancelled == ["right_click"]
+    assert frame_for.cancelled == [] and f.rect == (130, 120, 200, 100)
+    assert all(o.isVisible() for o in f.overlays)
     move(f.overlays[0], (300, 300))
     release(f.overlays[0], (300, 300))
     assert f.rect == (130, 120, 200, 100) and frame_for.copied == []
@@ -773,7 +776,7 @@ def test_right_release_while_drawing_discards_only_that_stroke(frame_for):
     assert f.marks == first and f.rect == FRAME and frame_for.cancelled == []
 
 
-def test_right_click_with_marks_undoes_one_and_without_marks_cancels(frame_for):
+def test_right_click_with_marks_undoes_one_and_without_marks_does_nothing(frame_for):
     f = frame_for([A], (A, FRAME), style=PENCIL)
     f.show()
     drag(f.overlays[0], (150, 150), (220, 180))
@@ -788,7 +791,10 @@ def test_right_click_with_marks_undoes_one_and_without_marks_cancels(frame_for):
     assert f.marks == () and frame_for.cancelled == []
     press(f.overlays[0], (200, 150), Qt.RightButton)
     release(f.overlays[0], (200, 150), Qt.RightButton)
-    assert frame_for.cancelled == ["right_click"] and frame_for.copied == []
+    assert f.marks == () and frame_for.cancelled == [] and frame_for.copied == []
+    assert all(o.isVisible() for o in f.overlays)
+    key(f.overlays[0], Qt.Key_Escape, "\x1b")
+    assert frame_for.cancelled == ["esc"]
 
 
 def test_right_release_during_a_frame_drag_with_marks_drops_the_drag_and_undoes(frame_for):
@@ -1140,7 +1146,7 @@ def right_click(overlay, local):
     release(overlay, local, Qt.RightButton)
 
 
-def test_right_click_after_moving_steps_back_then_cancels(frame_for):
+def test_right_click_after_moving_steps_back_then_does_nothing(frame_for):
     f = frame_with_rect(frame_for)
     drag(f.overlays[0], (180, 120), (200, 130))
     right_click(f.overlays[0], (290, 190))
@@ -1148,7 +1154,7 @@ def test_right_click_after_moving_steps_back_then_cancels(frame_for):
     right_click(f.overlays[0], (290, 190))
     assert f.marks == () and frame_for.cancelled == []
     right_click(f.overlays[0], (290, 190))
-    assert frame_for.cancelled == ["right_click"]
+    assert f.marks == () and frame_for.cancelled == []
 
 
 def test_undo_mid_edit_drops_the_drag_and_says_true(frame_for):
@@ -1305,7 +1311,7 @@ def test_delete_key_ignored_with_modifiers_autorepeat_and_mid_drag(frame_for):
     assert len(f.marks) == 1
 
 
-def test_right_click_after_deleting_the_only_mark_brings_it_back_then_cancels(frame_for):
+def test_right_click_after_deleting_the_only_mark_brings_it_back_then_does_nothing(frame_for):
     f = frame_with_rect(frame_for)
     select_drawn(f)
     assert f.delete_selected() is True and f.marks == ()
@@ -1314,7 +1320,7 @@ def test_right_click_after_deleting_the_only_mark_brings_it_back_then_cancels(fr
     right_click(f.overlays[0], (290, 190))
     assert f.marks == () and frame_for.cancelled == []
     right_click(f.overlays[0], (290, 190))
-    assert frame_for.cancelled == ["right_click"]
+    assert f.marks == () and frame_for.cancelled == []
 
 
 def test_undo_and_selection_signals_only_on_change(frame_for):
