@@ -49,9 +49,12 @@ def test_folder_per_platform(monkeypatch, tmp_path):
 
 
 def test_folder_reads_home_each_call(monkeypatch, tmp_path):
+    # Windows의 expanduser는 HOME이 아니라 USERPROFILE을 읽으므로 둘 다 바꿈
     monkeypatch.setenv("HOME", str(tmp_path / "a"))
+    monkeypatch.setenv("USERPROFILE", str(tmp_path / "a"))
     first = sf.folder("linux")
     monkeypatch.setenv("HOME", str(tmp_path / "b"))
+    monkeypatch.setenv("USERPROFILE", str(tmp_path / "b"))
     assert sf.folder("linux") != first
 
 

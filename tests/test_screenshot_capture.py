@@ -6,6 +6,7 @@
 """
 
 import os
+import pathlib
 import re
 import time
 from types import SimpleNamespace
@@ -593,7 +594,7 @@ def test_clipboard_has_image_and_one_file_url(player, shots, tmp_path):
     mime = QApplication.clipboard().mimeData()
     assert mime.hasImage() and len(mime.urls()) == 1
     path = mime.urls()[0].toLocalFile()
-    assert os.path.dirname(path) == str(shots)
+    assert pathlib.Path(path).parent == shots  # toLocalFile은 Windows에서도 '/' 경로라 글자가 아니라 경로로 견줌
     assert os.path.basename(path) == f"EP101_SC001_TK1_f{player.get_current_frame_index() + 1:04d}.png"
     saved = QImage(path)
     assert (saved.width(), saved.height()) == (40, 30)
