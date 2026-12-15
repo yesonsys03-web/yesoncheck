@@ -782,21 +782,43 @@ PAGES = (
                  "**Three ways to start** — press **{S}** (the same key on a Korean keyboard layout), the {{transport.screenshot}} button on the "
                  "playback bar just left of {{transport.wipe}} (always available, whatever annotation mode or video you have — icon only in a narrow window), or {{menu.tools}} → {{menu.tools.screenshot}}. "
                  "It is also in the {{menu.tools}} entry of the menu that opens when you right-click the video.",
-                 "Each time, the screen dims slightly and a **frame** appears that shows only the region to capture brightly. Below the frame you "
-                 "see the size to capture (in pixels) and the key hints.",
+                 "Each time, the screen dims slightly and a **frame** appears that shows only the region to capture brightly. In the tool bar below "
+                 "the frame you see the size to capture (in pixels), and hovering a button shows its key.",
                  "Drag inside the frame to **move** it, drag a handle on an edge or corner to **resize** it. Dragging on the dimmed area outside the frame "
                  "creates a **new region** there (also on another monitor); the frame moves within one screen only.",
-                 "**{Enter}**, **{S}** (the same key on a Korean keyboard layout) or a double-click inside the frame copies, **{Esc}** or a right click cancels, and **{R}** puts the frame back on the "
+                 "**{Enter}** or **{S}** (the same key on a Korean keyboard layout) copies (with the Move tool a double-click inside the frame copies too), **{Esc}** cancels (while you are drawing a mark it only drops that stroke), "
+                 "a right click steps one back (see 'Marking inside the frame' below), and **{R}** puts the frame back on the "
                  "video area. Switching to another app, or connecting or disconnecting a monitor, also cancels.",
                  "At first the frame fits the video area; a position you adjusted is remembered while the window stays open (it is not saved to disk).",
                  "The copied image is exactly what you see, in **device pixels** (twice the size on a 2x screen), and the frame is not in it. "
                  "Paste it in a chat window with **{Ctrl+V}** (⌘+V on Mac).",
-                 "When it is copied, `Screenshot copied (width×height)` appears at the top right of the video for 1.5 seconds. Playback does not stop.",
+                 "When it is copied, `Screenshot copied (width×height)` appears at the top right of the video for 1.5 seconds. Playback does not stop unless you start a mark.",
                  "The file name and frame number are not added to the image separately — turn on the B text in {{menu.view}} and they are visible, so they are captured too.",
              )),
              ("note", "On Mac, to capture a region that reaches **outside** the app window, turn on YesonCheck in System Settings → Privacy & Security → "
                       "Screen Recording (named 'Screen & System Audio Recording' from macOS 15). Without that permission nothing is copied and a notice tells you where to turn it on. "
                       "Regions inside the app window, such as the video area, are copied without the permission."),
+             ("h", "Marking inside the frame", "screenshot_marks"),
+             ("p", "While the frame is up, use the **tool bar** below it to draw marks such as circles and arrows right away, then copy. "
+                   "The marks go **only into the copied image** and are not saved as annotations on the shot — to keep them on the video so other PCs see them, use annotation mode (pencil)."),
+             ("list", (
+                 "The **tool bar** sits right below the frame (above it if there is no room below, inside the bottom of the frame if neither fits). From the left it has six tools — "
+                 "{{shot.tool.move}}·{{shot.tool.pencil}}·{{shot.tool.rect}}·{{shot.tool.ellipse}}·{{shot.tool.line}}·{{shot.tool.arrow}} — "
+                 "of which exactly one is pressed, then five colors (red, yellow, green, sky blue, white), three widths (2·4·8), "
+                 "the {{shot.undo}}, {{shot.reset}}, {{shot.copy}} and {{shot.cancel}} buttons, and the size to capture at the far right. The key in parentheses next to a tool name also switches to that tool.",
+                 "The first tool is Move — the frame behaves exactly as before. Pick another tool and **drag inside the frame** to draw. The handles on edges and corners still resize, and dragging outside the frame still makes a new region.",
+                 "The pencil follows your drag as a free curve (a tap makes a dot), a rectangle or ellipse uses the two dragged points as opposite corners, and a line or arrow runs from start to end (the arrowhead scales with the width). "
+                 "A shape dragged less than 3 pixels is not created. The width goes into the image exactly as you saw it (on a 2x screen it is twice as many pixels in the image), and pen pressure is not used.",
+                 "**Undo** is the {{shot.undo}} button and {Ctrl+Z} (⌘+Z on Mac); while you are drawing it drops only that stroke. A tablet pen's side button is usually a right click, so a right click **steps one back** — "
+                 "the stroke you are drawing, then a frame drag in progress, then the last mark, one at a time — and cancels only when there is no mark at all. {Esc} drops only the current stroke while you are drawing, otherwise it closes everything together with the marks.",
+                 "With a drawing tool, a double-click inside the frame does not copy (it draws dots). Copy with {Enter}, {S} or the {{shot.copy}} button.",
+                 "Marks stick to **that spot on the screen** — move or resize the frame and they stay where they are, and the parts outside the frame are neither shown nor put into the image (they show again when the frame returns). "
+                 "Marks show only on the monitor where you drew them; if you make a new region on another monitor, the first monitor's marks are hidden. {R} puts back only the frame and leaves the marks as they are.",
+                 "Starting a mark with a drawing tool **pauses** a video that is playing (if the picture moved, the marks would drift off it). While you use only the Move tool, playback is left alone.",
+                 "The last tool, color and width are remembered while the window stays open, whether you copied or cancelled (not saved to disk) — from the second time on, press {S} and draw straight away. The marks themselves are not remembered, so the next frame opens empty.",
+                 "When you copy, the frame disappears and the marks are drawn onto the captured image. With no marks at all the image is exactly as captured.",
+             )),
+             ("note", "There is no text tool — write the explanation in the chat. A drawn mark cannot be moved or resized, so undo it and draw it again (there is no redo). The tool bar covers the bottom left of the region, so when the frame fills the screen you cannot draw on that spot."),
              ("h", "Editing · deleting · exporting", "edit"),
              ("fig", "annotation_export", "The bottom of the annotation panel", (
                  "{{annot.delete}} — deletes the one annotation selected in the list. {{annot.clear_frame}} — deletes all the "
