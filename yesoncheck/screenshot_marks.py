@@ -1,4 +1,5 @@
-"""스크린샷 틀 안 표시의 순수 규칙 (Qt 없음) — 도구·색·굵기, 표시 자료, 화살촉, 둘레, 도구 줄 자리, 고르기·옮기기·크기 바꾸기.
+"""스크린샷 틀 안 표시의 순수 규칙 (Qt 없음) — 도구·색·굵기, 표시 자료, 화살촉, 둘레, 도구 줄 자리, 고르기·옮기기·크기 바꾸기,
+수정 문구(글자 표시 — 종류 "text": 도구가 아니라 오른쪽 클릭의 문구 메뉴가 만드는 표시).
 
 좌표는 전역 논리 픽셀(틀의 `Rect`와 같은 좌표계), 굵기도 논리 픽셀 — 그림에 그릴 때 `scale_for`의
 배율을 곱함. 화면 위의 틀과 그려 넣는 쪽이 이 규칙을 부름 — 여기는 계산만.
@@ -26,6 +27,13 @@ ERASE_RADIUS: Dict[int, int] = {2: 6, 4: 10, 8: 16}    # 지우개 반지름 (�
 ERASE_STEP = 2              # 지우개가 닿은 선을 이 간격 이하로 잘게 나눠 봄 (논리 px)
 ELLIPSE_ERASE_STEPS = 180   # 지우개가 보는 타원 둘레의 꺾은선 변 수
 
+# 수정 문구 — 화면 글자 표(ui_text)가 아니라 내용 자료: 화면 언어가 English여도 같은 문구 (이 차례 그대로 메뉴에)
+PHRASES = ("컬러팝업", "레그수정", "DX처리", "효과빠짐", "톤 빠짐", "하이라이트 빠짐", "그림자 빠짐",
+           "이지인아웃추가", "카메라팬수정", "멀티팬", "바이팩", "렌더링에러")
+TEXT_SIZE: Dict[int, int] = {2: 16, 4: 22, 8: 32}     # 글자 크기 (논리 px, 굵게) — 굵기 단추가 글자 크기
+TEXT_GAP = 6            # 글자 상자의 왼쪽 끝 = 오른쪽 클릭한 x + 이만큼
+TEXT_PAD = 2            # 글자 표시의 둘레 = 상자 + 이만큼 (그리기의 어두운 테두리 폭 3의 반을 덮음)
+
 Point = Tuple[float, float]
 
 
@@ -36,10 +44,12 @@ class Style(NamedTuple):
 
 
 class Mark(NamedTuple):
+    """tool = 표시 종류(도구 이름, 또는 글자 표시 "text"). 글자 표시의 points = 글자 상자의 (왼쪽 위, 오른쪽 아래), text = 그 글."""
     tool: str
     color: str
     width: int
     points: Tuple[Point, ...]
+    text: str = ""
 
 
 DEFAULT_STYLE = Style("move", "#ff3333", 4)
@@ -94,7 +104,10 @@ def arrow_head(start: Point, end: Point, width: int) -> Tuple[Point, Point]:
 
 
 def bounds(mark: Mark) -> Tuple[float, float, float, float]:
-    """(x, y, w, h) — 굵기의 반과 화살촉까지."""
+    """(x, y, w, h) — 굵기의 반과 화살촉까지. 글자 표시는 상자 + TEXT_PAD (테두리까지)."""
+    if mark.tool == "text":
+        x0, y0, x1, y1 = _box(mark.points)
+        return (x0 - TEXT_PAD, y0 - TEXT_PAD, x1 - x0 + 2 * TEXT_PAD, y1 - y0 + 2 * TEXT_PAD)
     pts = list(mark.points)
     if mark.tool == "arrow":
         pts.extend(arrow_head(mark.points[0], mark.points[-1], mark.width))
@@ -127,6 +140,17 @@ def scale_for(image_size: Tuple[int, int], rect: Rect) -> Tuple[float, float]:
     if rect[2] <= 0 or rect[3] <= 0:
         raise ValueError(f"영역 크기가 0 이하: {rect}")
     return (image_size[0] / rect[2], image_size[1] / rect[3])
+
+
+def place_text(point: Point, size: Tuple[float, float], frame: Rect) -> Tuple[Point, Point]:
+    """글자 상자의 (왼쪽 위, 오른쪽 아래) — 왼쪽 끝 = 클릭 x + TEXT_GAP, 클릭 y가 상자 세로 가운데. 그 뒤 틀 안으로 밂: 오른쪽·아래가
+    넘치면 왼쪽·위로, 왼쪽·위는 틀의 왼쪽·위보다 앞서지 않게 (상자가 틀보다 크면 왼쪽 위 = 틀의 왼쪽 위)."""
+    w, h = size
+    fx, fy, fw, fh = frame
+    left = min(point[0] + TEXT_GAP, fx + fw - w)
+    top = min(point[1] - h / 2, fy + fh - h)
+    left, top = max(fx, left), max(fy, top)
+    return ((left, top), (left + w, top + h))
 
 
 def toolbar_place(frame: Rect, bar: Tuple[int, int], screen: Tuple[int, int], gap: int) -> Tuple[int, int]:
@@ -188,13 +212,19 @@ def _segments(mark: Mark) -> List[Tuple[Point, Point]]:
 
 
 def hit_mark(marks: Sequence[Mark], point: Point) -> Optional[int]:
-    """위에 그려진 것(뒤쪽 번호)부터 — 선까지의 거리가 GRAB + 굵기의 반 이하인 첫 표시의 번호, 없으면 None.
+    """위에 그려진 것(뒤쪽 번호)부터 — 선까지의 거리가 GRAB + 굵기의 반 이하인 첫 표시의 번호, 없으면 None. 글자 표시는 상자 안쪽 전체
+    (사방 GRAB 여유)가 잡힘.
 
     사각형·타원의 안쪽 빈 곳은 잡히지 않음 (큰 사각형 안에도 그릴 수 있게). 둘레 상자(굵기 포함)를 GRAB + 굵기의 반만큼 넓힌
     상자 밖의 점이면 그 표시는 선을 보지 않고 건너뜀 (결과는 같음 — 선은 그 상자 안에 있으므로)."""
     px, py = point
     for index in range(len(marks) - 1, -1, -1):
         mark = marks[index]
+        if mark.tool == "text":     # 글자는 상자 안쪽 전체 (GRAB 여유)
+            x0, y0, x1, y1 = _box(mark.points)
+            if x0 - GRAB <= px <= x1 + GRAB and y0 - GRAB <= py <= y1 + GRAB:
+                return index
+            continue
         reach = GRAB + mark.width / 2
         x, y, w, h = bounds(mark)
         if px < x - reach or px > x + w + reach or py < y - reach or py > y + h + reach:
@@ -205,7 +235,9 @@ def hit_mark(marks: Sequence[Mark], point: Point) -> Optional[int]:
 
 
 def handles(mark: Mark) -> Tuple[Tuple[str, Point], ...]:
-    """손잡이 (이름, 점). 사각형·타원·펜슬은 둘레 상자(굵기 제외)의 네 모서리, 선·화살표는 두 끝. 점 하나인 펜슬은 ()."""
+    """손잡이 (이름, 점). 사각형·타원·펜슬은 둘레 상자(굵기 제외)의 네 모서리, 선·화살표는 두 끝. 점 하나인 펜슬·글자 표시는 ()."""
+    if mark.tool == "text":
+        return ()
     if mark.tool in ("line", "arrow"):
         return (("start", mark.points[0]), ("end", mark.points[-1]))
     if mark.tool not in ("rect", "ellipse", "pencil"):
@@ -238,7 +270,10 @@ def resize_mark(mark: Mark, handle: str, point: Point) -> Optional[Mark]:
     """손잡이 handle을 point로 끈 모양. None = 너무 작아 받지 않음 (부른 쪽은 화면의 모양을 그대로 둠).
 
     사각형·타원은 맞은편 모서리 고정(뒤집혀도 됨), 선·화살표는 그 끝만, 펜슬은 맞은편 고정·축마다 비례·뒤집지 않음
-    (축마다 바닥 = min(원래 길이, MIN_EDIT) — 원래 작던 축은 원래 길이 밑으로만 안 내려감, 원래 길이 0인 축은 그대로). 그 도구에 없는 손잡이는 ValueError."""
+    (축마다 바닥 = min(원래 길이, MIN_EDIT) — 원래 작던 축은 원래 길이 밑으로만 안 내려감, 원래 길이 0인 축은 그대로). 그 도구에 없는 손잡이는 ValueError.
+    글자 표시는 크기를 바꾸지 않음 — 늘 None (글자 크기는 굵기 단추)."""
+    if mark.tool == "text":
+        return None
     if mark.tool in ("line", "arrow"):
         if handle not in END_HANDLES:
             raise ValueError(f"{mark.tool}에 없는 손잡이: {handle!r}")
@@ -311,8 +346,35 @@ def outlines(mark: Mark) -> Tuple[Tuple[Point, ...], ...]:
     raise ValueError(f"모르는 표시 도구: {mark.tool!r}")
 
 
+def _crosses(p: Point, q: Point, r: Point, s: Point) -> bool:
+    """선분 p–q와 r–s가 만나는지 (끝이 닿는 것 포함)."""
+    def side(a: Point, b: Point, c: Point) -> float:
+        return (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])
+    d1, d2, d3, d4 = side(r, s, p), side(r, s, q), side(p, q, r), side(p, q, s)
+    if ((d1 > 0 > d2) or (d1 < 0 < d2)) and ((d3 > 0 > d4) or (d3 < 0 < d4)):
+        return True
+    return (d1 == 0 and _segment_distance(p, r, s) == 0) or (d2 == 0 and _segment_distance(q, r, s) == 0) or \
+        (d3 == 0 and _segment_distance(r, p, q) == 0) or (d4 == 0 and _segment_distance(s, p, q) == 0)
+
+
+def _segment_box_distance(a: Point, b: Point, points: Sequence[Point]) -> float:
+    """선분 a–b와 사각형(points의 둘레 상자)의 거리 — 선분이 상자 안에 있거나 가로지르면 0."""
+    x0, y0, x1, y1 = _box(points)
+    if any(x0 <= p[0] <= x1 and y0 <= p[1] <= y1 for p in (a, b)):
+        return 0.0
+    corners = ((x0, y0), (x1, y0), (x1, y1), (x0, y1))
+    edges = [(corners[i], corners[(i + 1) % 4]) for i in range(4)]
+    if any(_crosses(a, b, c, d) for c, d in edges):
+        return 0.0
+    return min([_segment_distance(c, a, b) for c in corners] +
+               [_segment_distance(p, c, d) for p in (a, b) for c, d in edges])
+
+
 def _erase_one(mark: Mark, a: Point, b: Point, radius: float) -> Optional[Tuple[Mark, ...]]:
-    """한 표시를 지운 뒤의 조각들 (지운 것이 없으면 None). 조각은 2점 이상의 펜슬 표시."""
+    """한 표시를 지운 뒤의 조각들 (지운 것이 없으면 None). 조각은 2점 이상의 펜슬 표시. 글자 표시는 조각내지 않음 — 지우개(선분과
+    상자의 거리 ≤ radius)가 닿으면 통째로 빠짐(())."""
+    if mark.tool == "text":
+        return () if _segment_box_distance(a, b, mark.points) <= radius else None
     reach = radius + mark.width / 2
     ex0, ey0 = min(a[0], b[0]) - reach, min(a[1], b[1]) - reach
     ex1, ey1 = max(a[0], b[0]) + reach, max(a[1], b[1]) + reach
@@ -364,7 +426,7 @@ def erase_marks(marks: Sequence[Mark], a: Point, b: Point, radius: float) -> Opt
     """선분 a–b(같으면 점) 둘레의 지우개(반지름 radius)가 지운 뒤의 묶음 — 바뀐 것이 없으면 None.
 
     닿음 = 선의 가운데까지의 거리가 radius + 굵기의 반 이하. 닿지 않은 표시는 같은 객체 그대로, 닿은 표시는 남은 조각들(펜슬 표시)이
-    그 쌓임 자리에 차례대로. 점 하나만 남은 조각은 버림."""
+    그 쌓임 자리에 차례대로. 점 하나만 남은 조각은 버림. 글자 표시는 상자에 닿으면 통째로 빠짐."""
     out: List[Mark] = []
     changed = False
     for mark in marks:

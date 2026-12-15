@@ -297,9 +297,11 @@ def test_tooltips_come_from_the_text_table_in_both_languages(frame_for):
         if language == "en":
             assert button(f, "shotTool_pencil").toolTip() == "Pencil (2, D)"
             assert button(f, "shotReset").toolTip() == "Fit to the video (R)"
+            assert button(f, "shotUndo").toolTip() == "Undo (Ctrl+Z · ⌘Z on Mac)"     # 오른쪽 클릭은 이제 문구 메뉴 (Task 14)
         else:
             assert button(f, "shotTool_pencil").toolTip() == "펜슬 (2, D)"
             assert button(f, "shotReset").toolTip() == "영상에 맞춤 (R)"
+            assert button(f, "shotUndo").toolTip() == "되돌리기 (Ctrl+Z · Mac ⌘Z)"
         f.close(immediate=True)
 
 

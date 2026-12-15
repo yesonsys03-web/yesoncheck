@@ -20,6 +20,7 @@ from PyQt5.QtWidgets import QApplication
 from tests.conftest import write_test_video
 from tests.test_work_paths_ui import make_config, new_player  # noqa: F401 (픽스처)
 from yesoncheck import player_screenshot, video_widget
+from yesoncheck import screenshot_markup as markup_mod
 from yesoncheck import screenshot_marks as sm
 from yesoncheck import screenshot_rules as sr
 
@@ -437,9 +438,11 @@ def test_every_real_cancel_route_forgets_the_moved_rect(player):
 
 
 def test_right_click_leaves_the_frame_open_and_the_memory_alone(player, capsys):
-    """Ruling 19 — 오른쪽 클릭은 취소가 아님: 틀이 그대로 떠 있고 기록에 취소 줄이 없음."""
+    """Ruling 19 — 오른쪽 클릭은 취소가 아님: 틀이 그대로 떠 있고 기록에 취소 줄이 없음. 틀 안이면 문구 메뉴(Task 14 — 띄우지 않는 대역)."""
     player.start_screenshot()
     frame = player._screenshot_frame
+    menus = []
+    frame.show_phrase_menu = lambda menu, point: menus.append(point)
     resize_to(frame, 110, 70)
     rect = frame.rect
     o = active_overlay(frame)
@@ -448,6 +451,7 @@ def test_right_click_leaves_the_frame_open_and_the_memory_alone(player, capsys):
     mouse(o, QEvent.MouseButtonPress, local, Qt.RightButton)
     mouse(o, QEvent.MouseButtonRelease, local, Qt.RightButton)
     assert player._screenshot_frame is frame and frame.rect == rect
+    assert menus == [(rect[0] + 5, rect[1] + 5)] and frame.marks == ()
     assert "right_click" not in capsys.readouterr().out
     press_key(active_overlay(frame), Qt.Key_Escape)
     assert player._screenshot_frame is None and player._screenshot_memory is None
@@ -1156,3 +1160,66 @@ def test_enter_while_drawing_puts_the_stroke_into_the_picture(player, shots):
     copy_and_wait(player)                                   # 놓기 전에 복사 — 긋던 획이 그림에 (Ruling 16)
     image = QApplication.clipboard().image()
     assert near(rgb(image, 100, 75), RED)
+
+
+# --- 수정 문구 (오른쪽 클릭 → 문구 → 글자 표시, Task 14) ---
+
+def place_phrase(frame, at, phrase):
+    """틀 창에 오른쪽 클릭(전역 at)을 보내고 받은 메뉴(띄우지 않는 대역)에서 phrase를 고름."""
+    menus = []
+    frame.show_phrase_menu = lambda menu, point: menus.append(menu)
+    o = active_overlay(frame)
+    gx, gy = frame.spec.geometry[:2]
+    local = (at[0] - gx, at[1] - gy)
+    mouse(o, QEvent.MouseButtonPress, local, Qt.RightButton)
+    mouse(o, QEvent.MouseButtonRelease, local, Qt.RightButton)
+    assert len(menus) == 1
+    [action] = [a for a in menus[0].actions() if a.text() == phrase]
+    action.trigger()
+
+
+def test_phrase_text_goes_into_the_copied_picture_and_the_log(player, shots, tmp_path, capsys):
+    open_video(player, tmp_path)
+    frame = open_frame(player)
+    x, y = frame.rect[:2]
+    place_phrase(frame, (x + 20, y + 40), "렌더링에러")
+    assert [m.tool for m in frame.marks] == ["text"] and frame.marks[0].text == "렌더링에러"
+    (bx0, by0), (bx1, by1) = frame.marks[0].points
+    copy_and_wait(player)
+    image = QApplication.clipboard().image()
+    assert (image.width(), image.height()) == (200, 150)
+    inside = [(px, py) for py in range(int(by0 - y), int(by1 - y)) for px in range(int(bx0 - x), int(bx1 - x))]
+    changed = [p for p in inside if rgb(image, *p) != BLUE]
+    if changed:                                     # 글리프를 그리는 환경 — 상자 안에 잉크
+        assert any(near(rgb(image, *p), RED, 40) for p in changed)
+    else:
+        assert not glyphs_draw_here(), "글리프를 그리는 환경인데 상자 안에 잉크가 없음"
+    assert rgb(image, 195, 145) == BLUE and rgb(image, 2, 2) == BLUE      # 상자 밖은 그대로
+    name = os.path.basename(QApplication.clipboard().mimeData().urls()[0].toLocalFile())
+    assert f"— 파일 {name} · 표시 1개\n" in capsys.readouterr().out
+
+
+def test_phrase_text_is_not_saved_anywhere(player, shots):
+    before = player.annotation_store.total_count()
+    frame = open_frame(player)
+    x, y = frame.rect[:2]
+    place_phrase(frame, (x + 20, y + 40), "카메라팬수정")
+    copy_and_wait(player)
+    assert player.annotation_store.total_count() == before
+    assert [n for n in os.listdir(shots) if n.endswith(".png")] == os.listdir(shots)
+    player.start_screenshot()
+    assert player._screenshot_frame.marks == ()
+
+
+def glyphs_draw_here():
+    from PyQt5.QtGui import QPainter
+    image = QImage(200, 60, QImage.Format_RGB32)
+    image.fill(QColor("#ffffff"))
+    painter = QPainter(image)
+    try:
+        painter.setPen(QColor("#000000"))
+        painter.setFont(markup_mod.text_font(4))
+        painter.drawText(5, 40, "렌더링에러 DX")
+    finally:
+        painter.end()
+    return any(image.pixelColor(xx, yy).red() < 128 for yy in range(60) for xx in range(200))

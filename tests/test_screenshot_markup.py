@@ -240,7 +240,7 @@ def test_paint_marks_restores_the_painter_when_drawing_fails(qapp):
     try:
         painter.translate(3, 4)
         before = QTransform(painter.transform())
-        bad = sm.Mark("text", "#ff3333", 4, ((10, 10), (50, 50)))   # 모르는 도구 — 직접 만듦
+        bad = sm.Mark("nope", "#ff3333", 4, ((10, 10), (50, 50)))   # 모르는 도구 — 직접 만듦 ("text"는 이제 글자 표시)
         with pytest.raises(ValueError):
             markup.paint_marks(painter, [TOOL_MARKS["rect"], bad], (0, 0), (0, 0, 120, 80))
         assert painter.transform() == before
@@ -760,6 +760,149 @@ def test_paint_marks_only_draws_marks_touching_the_area(qapp, monkeypatch):
         assert drawn == [THREE[0]]
         drawn.clear()
         markup.paint_marks(painter, THREE, (0, 0), None, only=(x + w + 3, y, 10, h))
+        assert drawn == []
+    finally:
+        painter.end()
+
+
+# 글자 표시 (Task 14) ---------------------------------------------------------------------------
+
+def text_mark(at=(120, 70), phrase="컬러팝업", color="#ff3333", width=4):
+    size = markup.text_box_size(phrase, width)
+    return sm.Mark("text", color, width, sm.place_text(at, size, (100, 50, 200, 100)), text=phrase)
+
+
+def glyphs_draw(qapp):
+    """이 환경이 글리프를 그리는지 — 흰 바탕에 검게 글자를 그려 잉크가 있는지 잼 (글꼴 없는 Windows CI는 잉크가 없음)."""
+    image = solid(200, 60, "#ffffff")
+    painter = QPainter(image)
+    try:
+        painter.setPen(QColor("#000000"))
+        painter.setFont(markup.text_font(4))
+        painter.drawText(5, 40, "컬러팝업 DX")
+    finally:
+        painter.end()
+    return bool(painted(image, (0, 0, 0), tolerance=80).any())
+
+
+def test_text_constants_and_font():
+    assert markup.TEXT_OUTLINE == "#202020" and markup.TEXT_OUTLINE_WIDTH == 3
+    for width, size in sm.TEXT_SIZE.items():
+        font = markup.text_font(width)
+        assert font.pixelSize() == size and font.bold()
+
+
+def test_text_box_size_is_measured_and_grows_with_the_width(qapp):
+    small = markup.text_box_size("컬러팝업", 2)
+    large = markup.text_box_size("컬러팝업", 8)
+    assert small[0] > 0 and small[1] > 0
+    assert large[0] > small[0] and large[1] > small[1]
+    assert markup.text_box_size("컬러팝업 컬러팝업", 4)[0] > markup.text_box_size("컬러팝업", 4)[0]
+
+
+@pytest.mark.parametrize("scale", [1.0, 2.0, 1.5])
+def test_text_lands_at_the_same_place_on_screen_and_in_the_picture(qapp, scale):
+    origin = (40, 20)
+    rect = (100, 50, 200, 100)
+    mark = text_mark()
+    picture = solid(int(rect[2] * scale), int(rect[3] * scale))
+    assert markup.draw_marks_on_image(picture, [mark], rect) == 1      # 그림에 들어가 셈
+    if not glyphs_draw(qapp):
+        pytest.skip("이 환경은 글리프를 그리지 않음(글꼴 없음 — Windows CI의 offscreen) — 잉크 대조를 건너뜀, 상자·수만 봄")
+    screen = solid(500, 300)
+    painter = QPainter(screen)
+    try:
+        markup.paint_marks(painter, [mark], origin, rect)
+    finally:
+        painter.end()
+    lx, ly = rect[0] - origin[0], rect[1] - origin[1]
+    screen_part = screen.copy(lx, ly, rect[2], rect[3])
+    background = (30, 120, 200)                                       # 글자 잉크 = 바탕과 다른 픽셀 (채움 + 어두운 테두리)
+    s_mask = ~painted(screen_part, background, tolerance=20)
+    p_mask = ~painted(picture, background, tolerance=20)
+    assert painted(screen_part, hex_rgb(mark.color)).any()            # 표시 색으로 채움
+    sx, sy = centroid(s_mask)
+    px, py = centroid(p_mask)
+    px, py = (px + 0.5) / scale - 0.5, (py + 0.5) / scale - 0.5
+    assert abs(sx - px) <= 1.0 and abs(sy - py) <= 1.0
+    (x0, y0), (x1, y1) = mark.points
+    ys, xs = np.nonzero(s_mask)                                       # 글자 잉크는 상자 안(테두리 여유)
+    assert xs.min() >= x0 - rect[0] - 3 and xs.max() <= x1 - rect[0] + 3
+    assert ys.min() >= y0 - rect[1] - 3 and ys.max() <= y1 - rect[1] + 3
+    outline = painted(screen_part, hex_rgb(markup.TEXT_OUTLINE), tolerance=25)
+    assert outline.any()                                               # 어두운 테두리도
+
+
+def test_layer_add_text_is_one_undo_step():
+    layer = markup.MarkLayer(sm.Style("pencil", "#ff3333", 4))
+    mark = sm.Mark("text", "#ff3333", 4, ((100, 100), (160, 122)), text="멀티팬")
+    assert not layer.can_undo
+    dirty = layer.add_text(mark)
+    assert layer.marks == [mark] and layer.can_undo
+    x, y, w, h = sm.bounds(mark)
+    assert dirty[0] <= x and dirty[1] <= y and dirty[0] + dirty[2] >= x + w and dirty[1] + dirty[3] >= y + h
+    assert layer.undo() is not None and layer.marks == [] and not layer.can_undo
+
+
+def test_layer_add_text_refuses_non_text_and_work_in_progress():
+    layer = markup.MarkLayer(sm.Style("pencil", "#ff3333", 4))
+    with pytest.raises(ValueError):
+        layer.add_text(sm.Mark("pencil", "#ff3333", 4, ((1, 1), (2, 2))))
+    layer.press((10, 10))
+    with pytest.raises(ValueError):
+        layer.add_text(sm.Mark("text", "#ff3333", 4, ((1, 1), (2, 2)), text="x"))
+
+
+def test_layer_selects_moves_deletes_and_erases_a_text():
+    mark = sm.Mark("text", "#ff3333", 4, ((100, 100), (160, 122)), text="바이팩")
+    layer = markup.MarkLayer(sm.Style("rect", "#ff3333", 4))
+    layer.add_text(mark)
+    assert sm.hit_mark(layer.marks, (130, 111)) == 0
+    layer.begin_edit(0, None, (130, 111))
+    layer.edit_to((150, 131))
+    layer.end_edit()
+    assert layer.marks == [sm.move_mark(mark, 20, 20)] and layer.selected == 0
+    assert layer.delete_selected() is not None and layer.marks == []
+    layer.undo()
+    assert layer.marks == [sm.move_mark(mark, 20, 20)]
+    layer.set_tool("eraser")
+    layer.begin_erase((10, 10))
+    layer.erase_to((300, 300))                                         # 상자를 가로지름
+    layer.end_erase()
+    assert layer.marks == []
+    assert layer.undo() is not None and layer.marks == [sm.move_mark(mark, 20, 20)]
+
+
+def test_selected_text_gets_a_box_on_screen_only(qapp):
+    mark = sm.Mark("text", "#33cc66", 4, ((100, 100), (180, 126)), text="톤 빠짐")
+    layer = markup.MarkLayer(sm.Style("rect", "#ff3333", 4))
+    layer.add_text(mark)
+    plain = paint_layer(layer)
+    assert not painted(plain, WHITE, tolerance=10).any()
+    layer.select(0)
+    screen = paint_layer(layer)
+    white = painted(screen, WHITE, tolerance=10)
+    assert white.any()
+    ys, xs = np.nonzero(white)
+    assert xs.min() <= 100 and xs.max() >= 179 and ys.min() <= 100 and ys.max() >= 125     # 상자 둘레
+    assert painted(screen, hex_rgb(markup.SELECTION_BORDER), tolerance=10).any()      # 바깥 어두운 선
+    picture = solid(400, 300)
+    markup.draw_marks_on_image(picture, layer.marks, (0, 0, 400, 300))
+    assert not painted(picture, WHITE, tolerance=10).any()
+
+
+def test_paint_marks_only_does_not_skip_a_text(qapp, monkeypatch):
+    drawn = []
+    real = markup._paint_one
+    monkeypatch.setattr(markup, "_paint_one", lambda painter, mark: (drawn.append(mark), real(painter, mark)))
+    mark = sm.Mark("text", "#ff3333", 4, ((100, 100), (160, 122)), text="DX처리")
+    image = solid(300, 300)
+    painter = QPainter(image)
+    try:
+        markup.paint_marks(painter, [mark], (0, 0), None, only=(130, 110, 4, 4))    # 상자 안쪽만
+        assert drawn == [mark]
+        drawn.clear()
+        markup.paint_marks(painter, [mark], (0, 0), None, only=(200, 200, 4, 4))
         assert drawn == []
     finally:
         painter.end()

@@ -20,11 +20,15 @@
 - 부모 창(플레이어)의 단축키(QShortcut·메뉴 단축키·니모닉)는 틀 창에서 돌지 않음 — 틀 창이 ShortcutOverride를 받아들여 그 키가
   보통 키 누름으로 틀에 옴(삼켜짐).
 - 포커스가 틀 창이 아닌 이 앱의 창으로 가면 cancelled("focus_left") — 어두운 틀이 남은 채 S·Esc가 안 먹고 Space가 재생을 토글하지 않게.
-- 오른쪽 클릭은 놓을 때 처리(한 단계 뒤로 — 아래) — 누를 때 숨기면 놓음이 밑의 영상으로 가서 Windows의 우클릭 메뉴가 뜰 수 있음.
+- 오른쪽 클릭은 놓을 때 처리(수정 문구 메뉴 — 아래) — 누를 때 숨기면 놓음이 밑의 영상으로 가서 Windows의 우클릭 메뉴가 뜰 수 있음.
 - 창을 숨길 때는 불투명도 0 뒤 hide(_hide_overlay) + 그림자 없음 — 사라지는 애니메이션이 찍기에 섞이지 않게(진짜 화면에서 확인 전).
 - 표시(그리기 도구로 틀 안에 그린 것)는 screenshot_markup.MarkLayer가 쥐고 그림 — 여기는 입력을 가르기만. 처음 도구는 옮기기(move)라
-  표시를 쓰지 않으면 예전 틀 그대로. 그리기 도구면 틀 안 누름이 표시(손잡이·틀 밖은 그대로), 오른쪽 놓음은 한 단계 뒤로(진행 중인 것(그리던
-  획·끄던 편집·지우개 끌기)이 있으면 그것만 버림 → 아니면 (틀 끌기는 놓고) 마지막 단계를 되돌림 → 되돌릴 것이 없으면 아무 일도 없음 — 틀을 닫지 않음, Ruling 19). 표시는 전역 좌표로 남고(틀을 옮기거나 R을 눌러도) 그릴 때 틀로 자름.
+  표시를 쓰지 않으면 예전 틀 그대로. 그리기 도구면 틀 안 누름이 표시(손잡이·틀 밖은 그대로). 오른쪽 놓음(Task 14 — 되돌리기가 아님,
+  틀을 닫지도 않음): 진행 중인 것(그리던 획·끄던 편집·지우개 끌기·틀 끌기)이 있으면 그것만 버림 → 아니면 틀 안이면 그 자리에 수정 문구
+  메뉴(sm.PHRASES + 직접 입력…) → 고른 문구가 그 자리 옆에 글자 표시(종류 "text", sm.place_text, 색·굵기 = 메뉴를 띄운 때의 것) → 틀 밖이면
+  아무 일도 없음. 메뉴는 인스턴스 속성 show_phrase_menu(menu, 전역 점)가, 직접 입력 창은 ask_phrase_text(전역 점) → 글|None이 띄움(시험이
+  바꿔 끼움). 메뉴·입력 창으로 간 포커스는 focus_left가 아님(그 창의 transientParent가 틀 창), 틀이 닫히는 모든 길(취소·복사·hide_overlays·
+  close)은 떠 있는 메뉴·입력 창도 닫음. 표시는 전역 좌표로 남고(틀을 옮기거나 R을 눌러도) 그릴 때 틀로 자름.
   펜슬이 아닌 도구에서 틀 안을 누를 때: 고른 표시의 손잡이 → 크기 바꾸기 끌기, 표시의 선 → 고르고 옮기기 끌기, 그 밖 → 고른 것을 풀고
   예전 갈래(그리기·틀 옮기기). 펜슬 도구는 늘 그리기. 편집·지우개 끌기는 그리던 획과 같은 자리에서 버려짐(Esc·오른쪽 놓음·되돌리기·R·
   취소·도구/색/굵기 바뀜), 복사와 놓음을 놓친 누름은 마지막으로 받은 자리에서 끝냄(Ruling 11·16), 끝난 편집은 되돌리기 한 단계.
@@ -37,11 +41,12 @@ import sys
 from typing import Callable, List, Optional, Sequence, Tuple
 
 from PyQt5 import sip
-from PyQt5.QtCore import QEvent, QObject, QRect, Qt, pyqtSignal
+from PyQt5.QtCore import QEvent, QObject, QPoint, QRect, Qt, QTimer, pyqtSignal
 from PyQt5.QtGui import QColor, QGuiApplication, QPainter, QPen
-from PyQt5.QtWidgets import QWidget
+from PyQt5.QtWidgets import QDialog, QInputDialog, QMenu, QWidget
 
 from yesoncheck import error_window
+from yesoncheck import ui_text
 from yesoncheck import screenshot_marks as sm
 from yesoncheck import screenshot_markup as markup
 from yesoncheck import screenshot_rules as sr
@@ -62,6 +67,7 @@ ERASER_KEYS = (Qt.Key_E,)
 ERASER_TEXTS = ("ㄷ",)
 DELETE_KEYS = (Qt.Key_Delete, Qt.Key_Backspace)
 TOOL_KEYS = {Qt.Key_1 + i: tool for i, tool in enumerate(sm.TOOLS)}     # 1~7 — sm.KEY_TOOLS와 같은 차례
+CUSTOM_PHRASE = "shotPhraseCustom"      # 문구 메뉴의 '직접 입력…' 항목 objectName
 
 
 def _hide_overlay(overlay: QWidget) -> None:
@@ -177,7 +183,10 @@ class ScreenshotFrame(QObject):
     "window_closed"(창 관리자가 틀의 창을 닫음 — 닫기는 받아들이고 알림: 앱 끝내기·로그아웃을 막지 않게).
 
     adjusted: user_adjusted의 처음 값 — 기억한 자리에서 연 틀은 True(조정 없이 복사해도 기억이 남음 — R로 되돌리거나 취소하면 플레이어가 지움).
-    style: 처음 도구·색·굵기 (sm.Style). 표시는 copyRequested를 받은 쪽이 frame.marks로 읽음(그리던 획은 그 전에 버림)."""
+    style: 처음 도구·색·굵기 (sm.Style). 표시는 copyRequested를 받은 쪽이 frame.marks로 읽음(그리던 획은 그 전에 버림).
+
+    show_phrase_menu(menu, 전역 점) — 문구 메뉴를 띄움(기본 menu.popup), ask_phrase_text(전역 점) → 글|None — 직접 입력 창(기본 QInputDialog).
+    둘 다 인스턴스 속성이라 시험이 진짜 창을 띄우지 않게 바꿔 끼움."""
 
     copyRequested = pyqtSignal(object, object)
     cancelled = pyqtSignal(str)
@@ -209,6 +218,12 @@ class ScreenshotFrame(QObject):
         self._toolbar: Optional[screenshot_toolbar.MarkToolbar] = None
         self._seen_can_undo = self._layer.can_undo     # undoChanged·selectionChanged를 바뀔 때만 내려고
         self._seen_selected = self._layer.selected
+        self._phrase_menu: Optional[QMenu] = None
+        self._phrase_dialog: Optional[QDialog] = None
+        self._phrase_at: Optional[Tuple[Tuple[int, int], str, int]] = None     # 메뉴를 띄운 (전역 점, 색, 굵기)
+        self._phrase_pending: Optional[Tuple[Tuple[int, int], str, int]] = None  # 직접 입력을 물을 (전역 점, 색, 굵기)
+        self.show_phrase_menu: Callable[[QMenu, Tuple[int, int]], None] = self._popup_phrase_menu
+        self.ask_phrase_text: Callable[[Tuple[int, int]], Optional[str]] = self._dialog_phrase_text
 
     # 읽기 속성 ------------------------------------------------------------
     @property
@@ -254,6 +269,11 @@ class ScreenshotFrame(QObject):
         return self._layer.selected
 
     @property
+    def phrase_menu(self) -> Optional[QMenu]:
+        """떠 있는 문구 메뉴 (없으면 None)."""
+        return self._phrase_menu
+
+    @property
     def marks(self) -> Tuple[sm.Mark, ...]:
         """끝난 표시 (그리는 중인 획은 들지 않음)."""
         return tuple(self._layer.marks)
@@ -291,6 +311,7 @@ class ScreenshotFrame(QObject):
     def hide_overlays(self) -> None:
         """찍기 전에 창을 숨기기만 — 이제부터 화면 바뀜·앱 비활성은 취소가 아님 (사용자가 이미 복사를 청함)."""
         self._disconnect()
+        self._close_phrase_ui()
         self._ring = None
         for overlay in self._overlays:
             if not sip.isdeleted(overlay):
@@ -307,6 +328,7 @@ class ScreenshotFrame(QObject):
             self._overlays = []
             return
         self._disconnect()
+        self._close_phrase_ui()
         overlays, self._overlays = self._overlays, []
         for overlay in overlays:
             if sip.isdeleted(overlay):
@@ -346,8 +368,14 @@ class ScreenshotFrame(QObject):
             return
         mine = {sip.unwrapinstance(o.windowHandle()) for o in self._overlays
                 if not sip.isdeleted(o) and o.windowHandle() is not None}
-        if sip.unwrapinstance(window) not in mine:
-            self._cancel("focus_left")
+        seen = window
+        for _ in range(8):      # 문구 메뉴·입력 창(틀 창의 자식 창 — transientParent가 틀 창)도 틀의 것
+            if sip.unwrapinstance(seen) in mine:
+                return
+            seen = seen.transientParent()
+            if seen is None:
+                break
+        self._cancel("focus_left")
 
     def _handler_failed(self, context: str) -> None:
         """(틀 창 처리기의 except 블록 안에서) 그 틀에서 처음이면 알림 + cancelled("error"), 그 뒤는 stderr 한 줄. 예외를 내지 않음."""
@@ -372,16 +400,19 @@ class ScreenshotFrame(QObject):
         if self._finished:
             return
         self._discard_stroke()
+        self._close_phrase_ui()
         self._finished = True
         self._drag = None
         self.cancelled.emit(reason)
 
     def _copy(self) -> None:
         """복사(Enter·S·ㄴ·복사 단추·request_copy·더블클릭) — 진행 중인 것(그리던 획·끄던 편집·지우개 끌기·틀 끌기)을 마지막으로 받은
-        자리에서 놓은 것으로 끝낸 뒤 copyRequested (화면에 보이던 것이 그림에 — Ruling 16). 취소·Esc·오른쪽 클릭·R·모양 바뀜은 버림."""
+        자리에서 놓은 것으로 끝낸 뒤 copyRequested (화면에 보이던 것이 그림에 — Ruling 16). 취소·Esc·오른쪽 클릭·R·모양 바뀜은 버림.
+        떠 있는 문구 메뉴·입력 창은 닫음."""
         if self._finished:
             return
         self._finish_missed_release()
+        self._close_phrase_ui()
         self._check_overlay_place()
         self._finished = True
         self._drag = None
@@ -495,15 +526,124 @@ class ScreenshotFrame(QObject):
         self.marksChanged.emit(count)
         return True
 
-    def _step_back(self) -> None:
-        """오른쪽 놓음 — 그리던 획·편집 끌기 → (틀 끌기는 버리고) 마지막 단계 → 되돌릴 것이 없으면 아무 일도 없음 (표시가 0이어도 지운 것이 있으면 되돌림)."""
+    def _right_release(self, point: Tuple[int, int]) -> None:
+        """오른쪽 놓음 (Task 14) — 진행 중인 것(그리던 획·편집·지우개 끌기·틀 끌기)이 있으면 그것만 버리고 끝, 아니면 틀 안이면 그 자리에
+        문구 메뉴, 틀 밖이면 아무 일도 없음. 되돌리지 않고 틀을 닫지도 않음 (Ruling 19: 닫는 것은 Esc·취소 단추만)."""
         if self._finished:
             return
-        if self._layer.drawing or self._layer.editing or self._layer.erasing:
+        if self._in_progress():
             self._discard_stroke()
+            self._drag = None
             return
-        self._drag = None
-        self.undo()       # 되돌릴 것이 없으면 아무 일도 없음 — 틀은 열린 채 (Ruling 19: 닫는 것은 Esc·취소 단추만)
+        x, y, w, h = self._rect
+        if x <= point[0] < x + w and y <= point[1] < y + h:
+            self._open_phrase_menu(point)
+
+    # 수정 문구 ------------------------------------------------------------
+    def _open_phrase_menu(self, point: Tuple[int, int]) -> None:
+        self._close_phrase_ui()
+        overlay = self._overlays[self._screen_index(self._spec)]
+        menu = QMenu(overlay)
+        for phrase in sm.PHRASES:
+            menu.addAction(phrase).setData(phrase)
+        menu.addSeparator()
+        menu.addAction(ui_text.text("shot.phrase.custom")).setObjectName(CUSTOM_PHRASE)
+        menu.triggered.connect(self._phrase_triggered)
+        menu.aboutToHide.connect(self._phrase_menu_hidden)
+        style = self._layer.style
+        self._phrase_menu = menu
+        self._phrase_at = (point, style.color, style.width)
+        self.show_phrase_menu(menu, point)
+
+    def _popup_phrase_menu(self, menu: QMenu, point: Tuple[int, int]) -> None:
+        """기본 show_phrase_menu — 그 전역 점에 띄움 (막지 않음)."""
+        menu.popup(QPoint(int(point[0]), int(point[1])))
+
+    def _dialog_phrase_text(self, point: Tuple[int, int]) -> Optional[str]:
+        """기본 ask_phrase_text — 그 자리 근처에 한 줄 입력 창(틀 창의 자식). 확인이면 글, 취소·틀이 닫혀 거절됐으면 None."""
+        overlay = self._overlays[self._screen_index(self._spec)]
+        dialog = QInputDialog(overlay)
+        dialog.setInputMode(QInputDialog.TextInput)
+        dialog.setWindowTitle(ui_text.text("shot.phrase.ask.title"))
+        dialog.setLabelText(ui_text.text("shot.phrase.ask.label"))
+        dialog.adjustSize()
+        dialog.move(int(point[0]) + sm.TEXT_GAP, int(point[1]))
+        self._phrase_dialog = dialog
+        try:
+            accepted = dialog.exec_() == QDialog.Accepted
+            if sip.isdeleted(dialog) or not accepted:
+                return None
+            return dialog.textValue()
+        finally:
+            self._phrase_dialog = None
+            if not sip.isdeleted(dialog):
+                dialog.deleteLater()
+
+    def _phrase_triggered(self, action) -> None:
+        """메뉴 항목을 고름 — 문구면 바로 글자 표시, '직접 입력…'이면 메뉴가 닫힌 뒤(다음 이벤트 차례) 입력 창. 신호 슬롯이라 예외는 _handler_failed."""
+        try:
+            at = self._phrase_at
+            self._phrase_at = None
+            self._close_phrase_menu()
+            if at is None or self._finished:
+                return
+            if action.objectName() == CUSTOM_PHRASE:
+                self._phrase_pending = at
+                QTimer.singleShot(0, self._ask_custom_phrase)
+                return
+            self._place_text(action.data(), at)
+        except BaseException:
+            self._handler_failed("수정 문구를 넣다가 오류가 났습니다")
+
+    def _phrase_menu_hidden(self) -> None:
+        """메뉴가 닫힘(고르지 않고 닫은 것 포함) — 메뉴만 놓음 (고른 항목은 이 뒤의 triggered가 _phrase_at으로 받음)."""
+        try:
+            self._close_phrase_menu()
+        except BaseException:
+            self._handler_failed("수정 문구 메뉴를 닫다가 오류가 났습니다")
+
+    def _ask_custom_phrase(self) -> None:
+        """'직접 입력…' — 입력 창의 글(앞뒤 공백을 뺌)이 비지 않으면 그 자리에 글자 표시. 그사이 틀이 닫혔으면 아무것도 안 함."""
+        try:
+            if sip.isdeleted(self):
+                return
+            pending, self._phrase_pending = self._phrase_pending, None
+            if pending is None or self._finished or not self._open:
+                return
+            text = self.ask_phrase_text(pending[0])
+            if sip.isdeleted(self) or self._finished or not self._open or text is None:
+                return
+            text = text.strip()
+            if text:
+                self._place_text(text, pending)
+        except BaseException:
+            self._handler_failed("수정 문구 입력을 처리하다가 오류가 났습니다")
+
+    def _place_text(self, text: str, at: Tuple[Tuple[int, int], str, int]) -> None:
+        point, color, width = at
+        self._discard_stroke()
+        size = markup.text_box_size(text, width)
+        mark = sm.Mark("text", color, width, sm.place_text(point, size, self._rect), text=text)
+        count = len(self._layer.marks)
+        self._repaint_marks(self._layer.add_text(mark))
+        self._marks_counted(count)
+
+    def _close_phrase_menu(self) -> None:
+        menu, self._phrase_menu = self._phrase_menu, None
+        if menu is None or sip.isdeleted(menu):
+            return
+        menu.aboutToHide.disconnect(self._phrase_menu_hidden)
+        menu.hide()
+        menu.deleteLater()
+
+    def _close_phrase_ui(self) -> None:
+        """떠 있는 문구 메뉴·입력 창을 닫고 기다리던 직접 입력을 버림 (틀이 닫히는 모든 길)."""
+        self._phrase_at = None
+        self._phrase_pending = None
+        self._close_phrase_menu()
+        dialog = self._phrase_dialog
+        if dialog is not None and not sip.isdeleted(dialog):
+            dialog.reject()
 
     # 마우스 ---------------------------------------------------------------
     def _screen_index(self, spec: sr.ScreenSpec) -> int:
@@ -512,7 +652,7 @@ class ScreenshotFrame(QObject):
     def _press(self, index: int, point: Tuple[int, int], button) -> None:
         if self._finished:
             return
-        if button != Qt.LeftButton:       # 오른쪽은 놓을 때 처리 (_release → _step_back) — 누름은 삼키기만, 끌기도 건드리지 않음
+        if button != Qt.LeftButton:       # 오른쪽은 놓을 때 처리 (_release → _right_release) — 누름은 삼키기만, 끌기도 건드리지 않음
             return
         self._finish_missed_release()
         self._last = point
@@ -642,7 +782,7 @@ class ScreenshotFrame(QObject):
 
     def _release(self, point: Tuple[int, int], button) -> None:
         if button == Qt.RightButton:
-            self._step_back()
+            self._right_release(point)
             return
         if button != Qt.LeftButton or self._finished:
             return

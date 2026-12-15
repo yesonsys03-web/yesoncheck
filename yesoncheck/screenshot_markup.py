@@ -1,6 +1,10 @@
 """스크린샷 틀 안 표시 그리기 — 화면(`paint_marks`)과 찍은 그림(`draw_marks_on_image`)이 같은 그리기 코드, 틀이 쥐는 표시 묶음(`MarkLayer`).
 
 고른 표시의 손잡이(`paint_handles`)는 화면의 틀(`MarkLayer.paint`)에만 — `paint_marks`·`draw_marks_on_image`는 그리지 않음(찍은 그림에 안 들어감).
+고른 글자 표시는 손잡이 대신 상자 둘레의 두 겹 사각형(`paint_text_selection`) — 그것도 화면에만.
+
+글자 표시(종류 "text" — 오른쪽 클릭의 문구 메뉴): 글꼴은 앱 기본 글꼴을 굵게·`sm.TEXT_SIZE[굵기]` 픽셀(`text_font`), 상자 크기는
+`text_box_size`가 그 글꼴로 잼. 그리기는 글자의 윤곽 경로를 어두운 테두리(TEXT_OUTLINE, 폭 TEXT_OUTLINE_WIDTH)로 먼저 긋고 표시 색으로 채움.
 
 표시의 좌표·굵기는 전역 논리 픽셀(`screenshot_marks` 참고). 화면은 `origin`(그리는 장치의 전역 왼쪽 위)을 빼서,
 그림은 `scale_for`의 배율로 늘린 뒤 영역의 왼쪽 위를 빼서 같은 `_paint_one`으로 그림 — 화면에서 본 표시 = 그림의 표시.
@@ -9,17 +13,52 @@
 from typing import Iterable, List, Optional, Sequence, Tuple
 
 from PyQt5.QtCore import QPointF, QRect, QRectF, Qt
-from PyQt5.QtGui import QBrush, QColor, QImage, QPainter, QPainterPath, QPen
+from PyQt5.QtGui import QBrush, QColor, QFont, QFontMetricsF, QGuiApplication, QImage, QPainter, QPainterPath, QPen
 
 from yesoncheck import screenshot_marks as sm
 from yesoncheck import screenshot_rules as sr
 
 HANDLE_SIZE = 8                 # 고른 표시의 손잡이 한 변 (논리 px)
 HANDLE_BORDER = "#202020"
+TEXT_OUTLINE = "#202020"        # 글자 표시의 어두운 테두리 (밝은·어두운 그림 위에서 모두 읽히게)
+TEXT_OUTLINE_WIDTH = 3
+SELECTION_BORDER = "#202020"    # 고른 글자 표시의 둘레 — 1px 흰 선 + 바깥 1px 이 색
+
+
+def text_font(width: int) -> QFont:
+    """글자 표시의 글꼴 — 앱 기본 글꼴을 굵게, 픽셀 크기 sm.TEXT_SIZE[width] (모르는 굵기는 KeyError)."""
+    font = QFont(QGuiApplication.font())
+    font.setPixelSize(sm.TEXT_SIZE[width])
+    font.setBold(True)
+    return font
+
+
+def text_box_size(text: str, width: int) -> Tuple[float, float]:
+    """그 글을 text_font(width)로 쓴 상자 (가로 = 글 폭, 세로 = ascent + descent) — 논리 px."""
+    metrics = QFontMetricsF(text_font(width))
+    return (metrics.horizontalAdvance(text), metrics.ascent() + metrics.descent())
+
+
+def _paint_text(painter: QPainter, mark: sm.Mark) -> None:
+    (x0, y0), _ = mark.points
+    font = text_font(mark.width)
+    path = QPainterPath()
+    path.addText(QPointF(float(x0), float(y0) + QFontMetricsF(font).ascent()), font, mark.text)
+    outline = QPen(QColor(TEXT_OUTLINE))
+    outline.setWidthF(float(TEXT_OUTLINE_WIDTH))
+    outline.setJoinStyle(Qt.RoundJoin)
+    outline.setCapStyle(Qt.RoundCap)
+    painter.setPen(outline)
+    painter.setBrush(Qt.NoBrush)
+    painter.drawPath(path)
+    painter.fillPath(path, QBrush(QColor(mark.color)))
 
 
 def _paint_one(painter: QPainter, mark: sm.Mark) -> None:
     """표시 하나를 painter의 지금 좌표계(전역 논리 좌표)로 그림. 펜·붓은 부른 쪽이 되돌림."""
+    if mark.tool == "text":
+        _paint_text(painter, mark)
+        return
     color = QColor(mark.color)
     pts = [QPointF(float(x), float(y)) for x, y in mark.points]
     if mark.tool == "pencil" and all(p == pts[0] for p in pts):
@@ -96,6 +135,23 @@ def paint_handles(painter: QPainter, mark: sm.Mark, origin: Tuple[float, float])
             top = int(round(y - origin[1])) - half
             painter.fillRect(left, top, HANDLE_SIZE, HANDLE_SIZE, QColor(255, 255, 255))
             painter.drawRect(QRect(left, top, HANDLE_SIZE - 1, HANDLE_SIZE - 1))
+    finally:
+        painter.restore()
+
+
+def paint_text_selection(painter: QPainter, mark: sm.Mark, origin: Tuple[float, float]) -> None:
+    """고른 글자 표시의 둘레 — 상자 바깥에 1px 흰 사각형 + 그 바깥 1px 어두운 사각형 (화면에만). painter 상태는 되돌림."""
+    (x0, y0), (x1, y1) = mark.points
+    left, top = int(round(x0 - origin[0])) - 1, int(round(y0 - origin[1])) - 1
+    right, bottom = int(round(x1 - origin[0])), int(round(y1 - origin[1]))
+    painter.save()
+    try:
+        painter.setRenderHint(QPainter.Antialiasing, False)
+        painter.setBrush(Qt.NoBrush)
+        painter.setPen(QPen(QColor(SELECTION_BORDER), 1))
+        painter.drawRect(QRect(left - 1, top - 1, right - left + 2, bottom - top + 2))
+        painter.setPen(QPen(QColor(255, 255, 255), 1))
+        painter.drawRect(QRect(left, top, right - left, bottom - top))
     finally:
         painter.restore()
 
@@ -263,6 +319,17 @@ class MarkLayer:
         mark = self.marks.pop(index)
         self._selected = None
         return sm.mark_rect(mark)
+
+    def add_text(self, mark: sm.Mark) -> sr.Rect:
+        """글자 표시를 끝에 더함 (되돌리기 한 단계, 고른 것을 풂). 다시 그릴 사각형. 글자 표시가 아니거나 그리는·편집·지우는 중이면 ValueError."""
+        if mark.tool != "text":
+            raise ValueError(f"글자 표시가 아님: {mark.tool!r} (부른 쪽의 오류)")
+        if self.drawing or self._edit is not None or self._erase is not None:
+            raise ValueError("그리는·편집·지우는 중에 글자를 넣음 (부른 쪽의 오류)")
+        dirty = self.select(None)
+        self._history.append(tuple(self.marks))
+        self.marks.append(mark)
+        return sm.union_rect(dirty, sm.mark_rect(mark))
 
     # 지우개 — 끌기 한 번(begin~end)이 되돌리기 한 단계
 
@@ -436,6 +503,10 @@ class MarkLayer:
         try:
             if clip is not None:
                 painter.setClipRect(QRectF(clip[0] - origin[0], clip[1] - origin[1], clip[2], clip[3]), Qt.IntersectClip)
-            paint_handles(painter, self._shown(self._selected), origin)
+            shown = self._shown(self._selected)
+            if shown.tool == "text":
+                paint_text_selection(painter, shown, origin)
+            else:
+                paint_handles(painter, shown, origin)
         finally:
             painter.restore()

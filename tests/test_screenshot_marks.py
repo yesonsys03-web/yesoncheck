@@ -304,3 +304,80 @@ def test_hit_mark_box_prefilter_keeps_the_edge_values():
     assert sm.hit_mark([line], (100, 93)) == 0                                   # 위로 7
     assert sm.hit_mark([line], (100, 92)) is None
     assert sm.hit_mark([line], (208, 100)) is None
+
+
+# 수정 문구 — 글자 표시 (Task 14) ---------------------------------------------------------------
+
+TEXT = sm.Mark("text", "#ff3333", 4, ((100, 100), (160, 122)), text="컬러팝업")
+
+
+def test_phrases_are_the_twelve_in_order():
+    assert sm.PHRASES == ("컬러팝업", "레그수정", "DX처리", "효과빠짐", "톤 빠짐", "하이라이트 빠짐", "그림자 빠짐",
+                          "이지인아웃추가", "카메라팬수정", "멀티팬", "바이팩", "렌더링에러")
+    assert isinstance(sm.PHRASES, tuple)
+
+
+def test_text_values_and_text_is_not_a_tool():
+    assert sm.TEXT_SIZE == {2: 16, 4: 22, 8: 32} and sm.TEXT_GAP == 6
+    assert "text" not in sm.TOOLS and "text" not in sm.DRAW_TOOLS and "text" not in sm.KEY_TOOLS.values()
+
+
+def test_mark_text_defaults_to_empty():
+    assert sm.Mark("pencil", "#ff3333", 4, ((1, 1),)).text == ""
+    assert TEXT.text == "컬러팝업"
+
+
+def test_place_text_normal_place():
+    assert sm.place_text((200, 150), (60, 20), (100, 100, 300, 200)) == ((206, 140), (266, 160))
+
+
+def test_place_text_pushes_left_when_the_right_overflows():
+    assert sm.place_text((380, 150), (60, 20), (100, 100, 300, 200)) == ((340, 140), (400, 160))
+
+
+def test_place_text_pushes_up_when_the_bottom_overflows():
+    assert sm.place_text((200, 295), (60, 20), (100, 100, 300, 200)) == ((206, 280), (266, 300))
+
+
+def test_place_text_never_goes_above_or_left_of_the_frame():
+    assert sm.place_text((200, 101), (60, 20), (100, 100, 300, 200)) == ((206, 100), (266, 120))
+    assert sm.place_text((200, 150), (400, 300), (100, 100, 300, 200)) == ((100, 100), (500, 400))
+
+
+def test_text_bounds_touches_and_dirty_rect_cover_the_box():
+    x, y, w, h = sm.bounds(TEXT)
+    assert x <= 100 and y <= 100 and x + w >= 160 and y + h >= 122
+    assert x >= 100 - 3 and x + w <= 160 + 3                 # 테두리 폭만큼만 넓음
+    assert sm.touches(TEXT, (150, 110, 5, 5))
+    assert not sm.touches(TEXT, (200, 200, 10, 10))
+    rx, ry, rw, rh = sm.mark_rect(TEXT)
+    assert rx <= x and ry <= y and rx + rw >= x + w and ry + rh >= y + h
+
+
+def test_text_hit_inside_the_box_and_near_it_but_not_far():
+    assert sm.hit_mark([TEXT], (130, 111)) == 0                # 상자 한가운데
+    assert sm.hit_mark([TEXT], (100 - sm.GRAB, 111)) == 0
+    assert sm.hit_mark([TEXT], (130, 122 + sm.GRAB + 4)) is None
+    assert sm.hit_mark([TEXT], (300, 300)) is None
+
+
+def test_text_moves_but_has_no_handles_and_no_resize():
+    assert sm.move_mark(TEXT, 10, -5) == TEXT._replace(points=((110, 95), (170, 117)))
+    assert sm.move_mark(TEXT, 10, -5).text == "컬러팝업"
+    assert sm.handles(TEXT) == ()
+    assert sm.hit_handle(TEXT, (100, 100)) is None
+    assert sm.resize_mark(TEXT, "br", (300, 300)) is None
+
+
+def test_eraser_takes_a_touched_text_whole():
+    assert sm.erase_marks([TEXT], (130, 140), (130, 140), 18) == ()       # 상자 아래 18 — 닿음
+    assert sm.erase_marks([TEXT], (80, 90), (200, 90), 10) == ()           # 선분이 상자 위 10 — 닿음
+    assert sm.erase_marks([TEXT], (40, 0), (240, 250), 1) == ()            # 상자를 가로지름 (끝점은 밖)
+
+
+def test_eraser_leaves_an_untouched_text_as_the_same_object():
+    assert sm.erase_marks([TEXT], (130, 140), (130, 140), 17) is None     # 상자 아래 18 — 안 닿음
+    stroke = sm.Mark("pencil", "#ff3333", 4, ((0, 300), (100, 300)))
+    after = sm.erase_marks([TEXT, stroke], (50, 300), (50, 300), 6)
+    assert after[0] is TEXT
+    assert len(after) == 3 and all(m.tool == "pencil" for m in after[1:])   # 다른 표시는 지금처럼 조각

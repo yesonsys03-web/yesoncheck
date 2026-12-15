@@ -3,6 +3,7 @@
 화면은 offscreen이라 ScreenSpec은 지어낸 것(창 자리만 그 geometry로 놓음). 마우스·키는 QApplication.sendEvent로 창에 직접 보냄.
 """
 
+import sys
 import time
 from types import SimpleNamespace
 
@@ -56,6 +57,8 @@ def frame_for(qapp, monkeypatch):
     def make(specs, start, **kwargs):
         parent = QWidget()
         frame = screenshot_frame.ScreenshotFrame(specs, start, lambda: (specs[0], DEFAULT_RECT), parent, **kwargs)
+        frame.show_phrase_menu = lambda menu, point: make.menus.append((menu, point))     # 진짜 popup을 띄우지 않음
+        frame.ask_phrase_text = lambda point: (make.asks.append(point), make.answers.pop(0) if make.answers else None)[1]
         frame.copyRequested.connect(lambda spec, rect: make.copied.append((spec, rect)))
         frame.cancelled.connect(make.cancelled.append)
         make.parent_of[id(frame)] = parent
@@ -64,6 +67,9 @@ def frame_for(qapp, monkeypatch):
 
     make.copied = []
     make.cancelled = []
+    make.menus = []         # 문구 메뉴 (menu, 전역 자리) — 띄우지 않고 적어 둠
+    make.asks = []          # 직접 입력을 물은 자리
+    make.answers = []       # 직접 입력의 답 (차례로, 없으면 None)
     make.parent_of = {}
     make.errors = errors
     make.expect_errors = False
@@ -247,7 +253,7 @@ def test_double_click_press_outside_starts_a_drag(frame_for):
 
 
 def test_escape_cancels_but_right_click_does_not(frame_for):
-    """Ruling 19 — 오른쪽 클릭은 되돌리기만: 되돌릴 것이 없어도 틀을 닫지 않음. Esc는 닫음."""
+    """오른쪽 클릭은 틀을 닫지 않음(Ruling 19) — 틀 안이면 문구 메뉴(Task 14). Esc는 닫음."""
     f = frame_for([A], (A, (100, 100, 200, 100)))
     f.show()
     assert key(f.overlays[0], Qt.Key_Escape, "\x1b").isAccepted()
@@ -259,6 +265,7 @@ def test_escape_cancels_but_right_click_does_not(frame_for):
     release(g.overlays[0], (200, 150), Qt.RightButton)
     assert frame_for.cancelled == ["esc"] and frame_for.copied == []
     assert g.rect == (100, 100, 200, 100) and g.style.tool == tool and g.marks == ()
+    assert [p for _m, p in frame_for.menus] == [(200, 150)]
     assert all(o.isVisible() for o in g.overlays)
     key(g.overlays[0], Qt.Key_Escape, "\x1b")
     assert frame_for.cancelled == ["esc", "esc"]
@@ -598,7 +605,7 @@ def test_right_click_during_left_drag_drops_the_drag_without_cancelling(frame_fo
     move(f.overlays[0], (180, 170))
     assert f.rect == (130, 120, 200, 100) and frame_for.cancelled == []     # 끌기는 그대로
     release(f.overlays[0], (180, 170), Qt.RightButton)
-    assert frame_for.cancelled == [] and f.rect == (130, 120, 200, 100)
+    assert frame_for.cancelled == [] and f.rect == (130, 120, 200, 100) and frame_for.menus == []    # 끌기만 놓음 — 메뉴 없음
     assert all(o.isVisible() for o in f.overlays)
     move(f.overlays[0], (300, 300))
     release(f.overlays[0], (300, 300))
@@ -770,34 +777,31 @@ def test_right_release_while_drawing_discards_only_that_stroke(frame_for):
     move(f.overlays[0], (200, 130))
     mouse(f.overlays[0], QEvent.MouseButtonPress, (200, 130), Qt.RightButton, Qt.LeftButton | Qt.RightButton)
     mouse(f.overlays[0], QEvent.MouseButtonRelease, (200, 130), Qt.RightButton, Qt.LeftButton)
-    assert f.marks == first and frame_for.cancelled == []
+    assert f.marks == first and frame_for.cancelled == [] and frame_for.menus == []
     move(f.overlays[0], (240, 140))
     release(f.overlays[0], (240, 140))
     assert f.marks == first and f.rect == FRAME and frame_for.cancelled == []
 
 
-def test_right_click_with_marks_undoes_one_and_without_marks_does_nothing(frame_for):
+def test_right_click_with_marks_opens_the_menu_and_does_not_undo(frame_for):
+    """Task 14 — 오른쪽 클릭은 더는 되돌리기가 아님: 표시가 그대로, 누를 때마다 문구 메뉴."""
     f = frame_for([A], (A, FRAME), style=PENCIL)
     f.show()
     drag(f.overlays[0], (150, 150), (220, 180))
     drag(f.overlays[0], (150, 120), (220, 130))
     assert len(f.marks) == 2
-    first = f.marks[0]
-    press(f.overlays[0], (200, 150), Qt.RightButton)
-    release(f.overlays[0], (200, 150), Qt.RightButton)
-    assert f.marks == (first,) and frame_for.cancelled == []
-    press(f.overlays[0], (200, 150), Qt.RightButton)
-    release(f.overlays[0], (200, 150), Qt.RightButton)
-    assert f.marks == () and frame_for.cancelled == []
-    press(f.overlays[0], (200, 150), Qt.RightButton)
-    release(f.overlays[0], (200, 150), Qt.RightButton)
-    assert f.marks == () and frame_for.cancelled == [] and frame_for.copied == []
+    marks = f.marks
+    for _ in range(3):
+        press(f.overlays[0], (200, 150), Qt.RightButton)
+        release(f.overlays[0], (200, 150), Qt.RightButton)
+    assert f.marks == marks and frame_for.cancelled == [] and frame_for.copied == []
+    assert len(frame_for.menus) == 3
     assert all(o.isVisible() for o in f.overlays)
     key(f.overlays[0], Qt.Key_Escape, "\x1b")
     assert frame_for.cancelled == ["esc"]
 
 
-def test_right_release_during_a_frame_drag_with_marks_drops_the_drag_and_undoes(frame_for):
+def test_right_release_during_a_frame_drag_with_marks_drops_the_drag_and_keeps_the_marks(frame_for):
     f = frame_for([A], (A, FRAME), style=PENCIL)
     f.show()
     drag(f.overlays[0], (150, 150), (220, 180))
@@ -807,7 +811,7 @@ def test_right_release_during_a_frame_drag_with_marks_drops_the_drag_and_undoes(
     assert f.rect == (120, 110, 200, 100)
     mouse(f.overlays[0], QEvent.MouseButtonPress, (270, 160), Qt.RightButton, Qt.LeftButton | Qt.RightButton)
     mouse(f.overlays[0], QEvent.MouseButtonRelease, (270, 160), Qt.RightButton, Qt.LeftButton)
-    assert f.marks == () and frame_for.cancelled == []
+    assert len(f.marks) == 1 and frame_for.cancelled == [] and frame_for.menus == []   # 끌기만 놓음 — 되돌리지도 메뉴도 없음
     move(f.overlays[0], (400, 300))                       # 끌기는 버렸음
     release(f.overlays[0], (400, 300))
     assert f.rect == (120, 110, 200, 100) and frame_for.cancelled == [] and frame_for.copied == []
@@ -953,9 +957,10 @@ def test_marks_changed_reports_the_count(frame_for):
     assert counts == [1, 2] and len(f.marks) == 2
     assert f.undo() is True
     assert counts == [1, 2, 1]
-    press(f.overlays[0], (200, 150), Qt.RightButton)
+    press(f.overlays[0], (200, 150), Qt.RightButton)           # 오른쪽 클릭은 되돌리지 않음 (Task 14 — 문구 메뉴)
     release(f.overlays[0], (200, 150), Qt.RightButton)
-    assert counts == [1, 2, 1, 0]
+    assert counts == [1, 2, 1]
+    assert f.undo() is True and counts == [1, 2, 1, 0]
     assert f.undo() is False and counts == [1, 2, 1, 0]
 
 
@@ -1038,7 +1043,7 @@ def test_input_after_copy_ignores_tools_and_undo(frame_for):
     release(f.overlays[0], (200, 150), Qt.RightButton)
     drag(f.overlays[0], (150, 120), (220, 130))
     assert f.style == PENCIL and f.marks == marks and changed == [] and counts == [1]
-    assert len(frame_for.copied) == 1 and frame_for.cancelled == []
+    assert len(frame_for.copied) == 1 and frame_for.cancelled == [] and frame_for.menus == []
 
 
 # 그린 표시 고르기·옮기기·크기 바꾸기 -------------------------------------------------------------
@@ -1146,15 +1151,15 @@ def right_click(overlay, local):
     release(overlay, local, Qt.RightButton)
 
 
-def test_right_click_after_moving_steps_back_then_does_nothing(frame_for):
+def test_right_click_after_moving_keeps_the_moved_mark(frame_for):
+    """Task 14 — 옮긴 뒤의 오른쪽 클릭은 되돌리지 않음 (되돌리기는 Ctrl+Z·단추)."""
     f = frame_with_rect(frame_for)
     drag(f.overlays[0], (180, 120), (200, 130))
+    moved = f.marks
     right_click(f.overlays[0], (290, 190))
-    assert f.marks == (DRAWN,) and frame_for.cancelled == []
     right_click(f.overlays[0], (290, 190))
-    assert f.marks == () and frame_for.cancelled == []
-    right_click(f.overlays[0], (290, 190))
-    assert f.marks == () and frame_for.cancelled == []
+    assert f.marks == moved and frame_for.cancelled == [] and len(frame_for.menus) == 2
+    assert f.undo() is True and f.marks == (DRAWN,)
 
 
 def test_undo_mid_edit_drops_the_drag_and_says_true(frame_for):
@@ -1311,16 +1316,13 @@ def test_delete_key_ignored_with_modifiers_autorepeat_and_mid_drag(frame_for):
     assert len(f.marks) == 1
 
 
-def test_right_click_after_deleting_the_only_mark_brings_it_back_then_does_nothing(frame_for):
+def test_right_click_after_deleting_the_only_mark_does_not_bring_it_back(frame_for):
     f = frame_with_rect(frame_for)
     select_drawn(f)
     assert f.delete_selected() is True and f.marks == ()
     right_click(f.overlays[0], (290, 190))
-    assert f.marks == (DRAWN,) and frame_for.cancelled == []
-    right_click(f.overlays[0], (290, 190))
-    assert f.marks == () and frame_for.cancelled == []
-    right_click(f.overlays[0], (290, 190))
-    assert f.marks == () and frame_for.cancelled == []
+    assert f.marks == () and frame_for.cancelled == [] and len(frame_for.menus) == 1
+    assert f.undo() is True and f.marks == (DRAWN,)
 
 
 def test_undo_and_selection_signals_only_on_change(frame_for):
@@ -1732,3 +1734,253 @@ def test_partial_repaint_keeps_marks_outside_the_area(frame_for):
     for x, y in ((200, 100), (170, 300), (200, 300), (200, 500)):   # (170, 300)은 다시 그린 자리 안
         c = QColor.fromRgba(image.pixel(x, y))
         assert (c.red(), c.green(), c.blue()) == (0x33, 0xcc, 0x66), (x, y, c.name())
+
+
+# 오른쪽 클릭 = 수정 문구 넣기 (Task 14) --------------------------------------------------------------
+
+from PyQt5.QtWidgets import QInputDialog, QMenu  # noqa: E402
+from PyQt5.QtGui import QWindow  # noqa: E402
+
+from yesoncheck import screenshot_markup as markup  # noqa: E402
+
+
+def menu_texts(menu):
+    return [None if a.isSeparator() else a.text() for a in menu.actions()]
+
+
+def phrase_action(menu, text):
+    found = [a for a in menu.actions() if not a.isSeparator() and a.text() == text]
+    assert len(found) == 1, text
+    return found[0]
+
+
+def expected_text_mark(phrase, at, rect, color="#ff3333", width=4):
+    return sm.Mark("text", color, width, sm.place_text(at, markup.text_box_size(phrase, width), rect), text=phrase)
+
+
+def test_right_click_inside_opens_the_phrase_menu_at_that_place(frame_for):
+    f = frame_for([A, B], (B, (900, 100, 300, 200)), style=PENCIL)
+    f.show()
+    right_click(f.overlays[1], (200, 150))                     # 전역 (1000, 150)
+    assert len(frame_for.menus) == 1
+    menu, point = frame_for.menus[0]
+    assert point == (1000, 150) and f.phrase_menu is menu
+    assert isinstance(menu, QMenu) and menu.parent() is f.overlays[1]
+    assert menu_texts(menu) == list(sm.PHRASES) + [None, ui_text.text("shot.phrase.custom")]
+    assert f.marks == () and frame_for.cancelled == []
+
+
+def test_right_click_outside_the_frame_opens_nothing(frame_for):
+    f = frame_for([A, B], (A, FRAME), style=PENCIL)
+    f.show()
+    right_click(f.overlays[0], (50, 50))
+    right_click(f.overlays[1], (100, 100))
+    assert frame_for.menus == [] and f.phrase_menu is None and frame_for.cancelled == []
+
+
+def test_choosing_a_phrase_places_a_text_mark_next_to_the_click(frame_for):
+    f = frame_for([A], (A, FRAME), style=sm.Style("rect", "#33cc66", 8))
+    counts, undos = [], []
+    f.marksChanged.connect(counts.append)
+    f.undoChanged.connect(undos.append)
+    f.show()
+    right_click(f.overlays[0], (150, 140))
+    menu, _ = frame_for.menus[0]
+    phrase_action(menu, "하이라이트 빠짐").trigger()
+    assert f.marks == (expected_text_mark("하이라이트 빠짐", (150, 140), FRAME, "#33cc66", 8),)
+    assert counts == [1] and undos == [True] and f.phrase_menu is None
+    assert f.undo() is True and f.marks == () and counts == [1, 0]
+
+
+def test_text_near_the_frame_edge_is_pushed_inside(frame_for):
+    f = frame_for([A], (A, FRAME), style=PENCIL)
+    f.show()
+    right_click(f.overlays[0], (295, 198))
+    phrase_action(frame_for.menus[0][0], "이지인아웃추가").trigger()
+    (x0, y0), (x1, y1) = f.marks[0].points
+    assert x1 <= 300 and y1 <= 200 and x0 >= 100 and y0 >= 100
+    assert f.marks[0] == expected_text_mark("이지인아웃추가", (295, 198), FRAME)
+
+
+def test_style_is_the_one_when_the_menu_opened_and_placed_text_keeps_it(frame_for):
+    f = frame_for([A], (A, FRAME), style=PENCIL)
+    f.show()
+    right_click(f.overlays[0], (150, 140))
+    f.set_color("#ffcc00")                                    # 메뉴를 띄운 뒤 바꿈 — 띄운 때의 색
+    f.set_width(2)
+    phrase_action(frame_for.menus[0][0], "멀티팬").trigger()
+    placed = f.marks[0]
+    assert placed == expected_text_mark("멀티팬", (150, 140), FRAME, "#ff3333", 4)
+    f.set_color("#33aaff")
+    f.set_width(8)
+    assert f.marks == (placed,)
+
+
+def test_custom_phrase_asks_after_the_menu_closes_and_places_stripped_text(frame_for):
+    f = frame_for([A], (A, FRAME), style=PENCIL)
+    f.show()
+    frame_for.answers = ["  수정 바람  "]
+    right_click(f.overlays[0], (150, 140))
+    phrase_action(frame_for.menus[0][0], ui_text.text("shot.phrase.custom")).trigger()
+    assert frame_for.asks == [] and f.marks == ()             # 다음 이벤트 차례에
+    assert wait_until(lambda: frame_for.asks == [(150, 140)])
+    assert wait_until(lambda: len(f.marks) == 1)
+    assert f.marks[0] == expected_text_mark("수정 바람", (150, 140), FRAME)
+
+
+@pytest.mark.parametrize("answer", [None, "", "   "])
+def test_custom_phrase_cancelled_or_empty_places_nothing(frame_for, answer):
+    f = frame_for([A], (A, FRAME), style=PENCIL)
+    counts = []
+    f.marksChanged.connect(counts.append)
+    f.show()
+    frame_for.answers = [answer]
+    right_click(f.overlays[0], (150, 140))
+    phrase_action(frame_for.menus[0][0], ui_text.text("shot.phrase.custom")).trigger()
+    assert wait_until(lambda: frame_for.asks == [(150, 140)])
+    QTest.qWait(30)
+    assert f.marks == () and counts == [] and frame_for.cancelled == [] and f.is_open
+
+
+def test_custom_phrase_answered_after_the_frame_was_cancelled_places_nothing(frame_for, qapp):
+    f = frame_for([A], (A, FRAME), style=PENCIL)
+    f.show()
+
+    def ask(point):
+        qapp.applicationStateChanged.emit(Qt.ApplicationInactive)     # 입력 창이 떠 있는 동안 다른 앱으로
+        return "늦은 글"
+
+    f.ask_phrase_text = ask
+    right_click(f.overlays[0], (150, 140))
+    phrase_action(frame_for.menus[0][0], ui_text.text("shot.phrase.custom")).trigger()
+    assert wait_until(lambda: frame_for.cancelled == ["app_inactive"])
+    QTest.qWait(30)
+    assert f.marks == ()
+
+
+def test_focus_going_to_the_menu_or_the_dialog_does_not_cancel(frame_for, qapp):
+    """메뉴·입력 창은 틀 창의 자식 창 — 그 창(과 그 창의 자식 창)의 transientParent를 따라가면 틀 창. 진짜 창을 만들면(winId) 형제
+    위젯까지 네이티브 창이 되어 다른 포커스 신호가 섞이므로 transientParent만 정한 QWindow로 봄 (진짜 popup은 아래 시험)."""
+    f = frame_for([A], (A, FRAME), style=PENCIL)
+    f.show()
+    menu_window = QWindow()
+    menu_window.setTransientParent(f.overlays[0].windowHandle())
+    nested = QWindow()
+    nested.setTransientParent(menu_window)
+    qapp.focusWindowChanged.emit(menu_window)
+    qapp.focusWindowChanged.emit(nested)
+    assert frame_for.cancelled == []
+    stranger = QWindow()
+    qapp.focusWindowChanged.emit(stranger)                    # 그 밖의 이 앱 창은 그대로 취소
+    assert frame_for.cancelled == ["focus_left"]
+
+
+@pytest.mark.parametrize("how", ["app_inactive", "hide", "close"])
+def test_the_menu_is_closed_whenever_the_frame_goes(frame_for, qapp, how):
+    f = frame_for([A], (A, FRAME), style=PENCIL)
+    f.show()
+    right_click(f.overlays[0], (150, 140))
+    menu = frame_for.menus[0][0]
+    if how == "app_inactive":
+        qapp.applicationStateChanged.emit(Qt.ApplicationInactive)
+    elif how == "hide":
+        f.hide_overlays()
+    else:
+        f.close()
+    assert f.phrase_menu is None
+    assert sip.isdeleted(menu) or not menu.isVisible()
+    QTest.qWait(20)
+    assert sip.isdeleted(menu)
+
+
+def test_text_mark_moves_with_a_drag_inside_its_box_and_erases_whole(frame_for):
+    f = frame_for([A], (A, FRAME), style=sm.DEFAULT_STYLE)
+    f.show()
+    right_click(f.overlays[0], (150, 140))
+    phrase_action(frame_for.menus[0][0], "바이팩").trigger()
+    placed = f.marks[0]
+    (x0, y0), (x1, y1) = placed.points
+    middle = (int((x0 + x1) / 2), int((y0 + y1) / 2))
+    drag(f.overlays[0], middle, (middle[0] + 20, middle[1] + 10))
+    assert f.marks == (sm.move_mark(placed, 20, 10),) and f.rect == FRAME and f.selected_mark == 0
+    f.set_tool("eraser")
+    drag(f.overlays[0], (middle[0] + 20, 112), (middle[0] + 20, 188))    # 상자를 세로로 가로지름 (틀 손잡이는 피함)
+    assert f.marks == ()
+
+
+def test_phrase_slot_error_is_reported_and_cancels(frame_for, monkeypatch):
+    frame_for.expect_errors = True
+    f = frame_for([A], (A, FRAME), style=PENCIL)
+    f.show()
+    right_click(f.overlays[0], (150, 140))
+
+    def broken(_text, _width):
+        raise RuntimeError("글자 재기 실패")
+
+    monkeypatch.setattr(screenshot_frame.markup, "text_box_size", broken)
+    phrase_action(frame_for.menus[0][0], "컬러팝업").trigger()
+    assert len(frame_for.errors.reports) == 1 and frame_for.cancelled == ["error"]
+    assert f.marks == ()
+
+
+class _FakeDialog(QInputDialog):
+    """기본 입력 창 시험용 — exec_를 띄우지 않고 정해 둔 일을 함."""
+    plan = None
+    seen = []
+
+    def exec_(self):
+        _FakeDialog.seen.append((self.windowTitle(), self.labelText(), self.parent()))
+        return _FakeDialog.plan(self)
+
+    def reject(self):
+        _FakeDialog.seen.append("reject")
+        super().reject()
+
+
+def test_default_dialog_returns_the_text_or_none(frame_for, monkeypatch):
+    monkeypatch.setattr(screenshot_frame, "QInputDialog", _FakeDialog)
+    f = frame_for([A], (A, FRAME), style=PENCIL)
+    f.show()
+    _FakeDialog.seen = []
+
+    def accept(dialog):
+        dialog.setTextValue("직접 쓴 글")
+        return QInputDialog.Accepted
+
+    _FakeDialog.plan = accept
+    assert f._dialog_phrase_text((150, 140)) == "직접 쓴 글"
+    assert _FakeDialog.seen[0] == (ui_text.text("shot.phrase.ask.title"), ui_text.text("shot.phrase.ask.label"),
+                                   f.overlays[0])
+    _FakeDialog.plan = lambda dialog: QInputDialog.Rejected
+    assert f._dialog_phrase_text((150, 140)) is None
+
+
+def test_default_dialog_is_rejected_when_the_frame_is_cancelled(frame_for, qapp, monkeypatch):
+    monkeypatch.setattr(screenshot_frame, "QInputDialog", _FakeDialog)
+    f = frame_for([A], (A, FRAME), style=PENCIL)
+    f.show()
+    _FakeDialog.seen = []
+
+    def switch_app(dialog):
+        dialog.setTextValue("글")
+        qapp.applicationStateChanged.emit(Qt.ApplicationInactive)
+        return dialog.result()
+
+    _FakeDialog.plan = switch_app
+    assert f._dialog_phrase_text((150, 140)) is None
+    assert "reject" in _FakeDialog.seen and frame_for.cancelled == ["app_inactive"]
+
+
+@pytest.mark.skipif(sys.platform == "win32",
+                    reason="Windows의 화면 없는(offscreen) CI에서 진짜 팝업 창을 띄우면 그 자리에서 죽은 적이 있음(QMessageBox) — 띄우지 않음")
+def test_real_popup_shows_the_menu_and_closes_with_the_frame(frame_for, qapp):
+    f = frame_for([A], (A, FRAME), style=PENCIL)
+    f.show_phrase_menu = f._popup_phrase_menu
+    f.show()
+    right_click(f.overlays[0], (150, 140))
+    menu = f.phrase_menu
+    assert menu is not None and wait_until(menu.isVisible)
+    QTest.qWait(30)
+    assert frame_for.cancelled == []                          # 메뉴가 떠서 포커스가 옮겨도 취소가 아님
+    qapp.applicationStateChanged.emit(Qt.ApplicationInactive)
+    assert f.phrase_menu is None and not menu.isVisible()

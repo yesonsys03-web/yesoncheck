@@ -328,11 +328,14 @@ TEXTS = {
     "shot.tool.arrow": {"ko": "화살표 (6)", "en": "Arrow (6)"},
     "shot.tool.eraser": {"ko": "지우개 (7, E)", "en": "Eraser (7, E)"},
     "shot.width": {"ko": "굵기 {width}", "en": "Width {width}"},
-    "shot.undo": {"ko": "되돌리기 (Ctrl+Z · Mac ⌘Z · 오른쪽 클릭)", "en": "Undo (Ctrl+Z · ⌘Z on Mac · right-click)"},
+    "shot.undo": {"ko": "되돌리기 (Ctrl+Z · Mac ⌘Z)", "en": "Undo (Ctrl+Z · ⌘Z on Mac)"},
     "shot.delete": {"ko": "고른 표시 지우기 (Delete)", "en": "Delete the selected mark (Delete)"},
     "shot.reset": {"ko": "영상에 맞춤 (R)", "en": "Fit to the video (R)"},
     "shot.copy": {"ko": "복사 (Enter)", "en": "Copy (Enter)"},
     "shot.cancel": {"ko": "취소 (Esc)", "en": "Cancel (Esc)"},
+    "shot.phrase.custom": {"ko": "직접 입력…", "en": "Type your own…"},      # 문구 메뉴 맨 아래 (문구 12개는 screenshot_marks.PHRASES)
+    "shot.phrase.ask.title": {"ko": "문구 입력", "en": "Enter text"},
+    "shot.phrase.ask.label": {"ko": "넣을 글자:", "en": "Text:"},
     # 이름 있는 PNG 파일을 만들지 못해 그림만 클립보드에 올렸을 때의 오류 창 (player_screenshot)
     "shot.file.failed": {
         "ko": "이름 있는 파일을 만들지 못해 그림만 복사했습니다 — 붙여 넣으면 이름 없이 올라갑니다",
