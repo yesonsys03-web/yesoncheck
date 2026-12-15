@@ -9,8 +9,8 @@ from typing import Dict, Iterable, List, NamedTuple, Optional, Sequence, Tuple
 
 from yesoncheck.screenshot_rules import Rect
 
-TOOLS = ("move", "pencil", "rect", "ellipse", "line", "arrow")
-DRAW_TOOLS = TOOLS[1:]
+TOOLS = ("move", "pencil", "rect", "ellipse", "line", "arrow", "eraser")
+DRAW_TOOLS = ("pencil", "rect", "ellipse", "line", "arrow")     # 표시를 만드는 도구 (옮기기·지우개는 아님)
 COLORS = ("#ff3333", "#ffcc00", "#33cc66", "#33aaff", "#ffffff")   # 주석 모드의 색과 같은 값
 WIDTHS = (2, 4, 8)
 MIN_SHAPE = 3       # 도형의 가로·세로 중 큰 쪽이 이보다 작으면 버림 (논리 px)
@@ -22,6 +22,7 @@ MIN_EDIT = 4        # 펜슬 크기 바꾸기 — 둘레 상자의 가장 작은
 ELLIPSE_STEPS = 72  # 타원 둘레를 이만큼의 다각형으로 보고 잡기를 셈
 BOX_HANDLES = ("tl", "tr", "bl", "br")
 END_HANDLES = ("start", "end")
+ERASE_REACH = 8     # 지우개 — 끈 선분과 표시의 선이 이만큼 + 굵기의 반 안이면 그 표시를 통째로 지움 (논리 px)
 
 Point = Tuple[float, float]
 
@@ -64,8 +65,8 @@ def extend_stroke(points: List[Point], point: Point) -> bool:
 def finish(style: Style, points: Sequence[Point]) -> Optional[Mark]:
     """끝난 획·도형을 표시로. 펜슬은 점 하나여도 표시, 그 밖은 첫·끝 점만 담고 너무 작으면 None."""
     check_style(style)
-    if style.tool == "move":
-        raise ValueError("move 도구는 표시를 만들지 않음 (부른 쪽의 오류)")
+    if style.tool not in DRAW_TOOLS:
+        raise ValueError(f"{style.tool} 도구는 표시를 만들지 않음 (부른 쪽의 오류)")
     if not points:
         raise ValueError("점이 없음")
     if style.tool == "pencil":
@@ -182,6 +183,32 @@ def _segments(mark: Mark) -> List[Tuple[Point, Point]]:
         a, b = arrow_head(first, last, mark.width)
         return [(first, last), (a, last), (last, b)]
     raise ValueError(f"모르는 표시 도구: {mark.tool!r}")
+
+
+def _segments_cross(a: Point, b: Point, c: Point, d: Point) -> bool:
+    """선분 ab와 cd가 (끝을 포함해) 만나는지."""
+    def side(p: Point, q: Point, r: Point) -> float:
+        return (q[0] - p[0]) * (r[1] - p[1]) - (q[1] - p[1]) * (r[0] - p[0])
+    d1, d2, d3, d4 = side(c, d, a), side(c, d, b), side(a, b, c), side(a, b, d)
+    return ((d1 > 0) != (d2 > 0) and d1 != 0 and d2 != 0) and ((d3 > 0) != (d4 > 0) and d3 != 0 and d4 != 0)
+
+
+def _segment_segment_distance(a: Point, b: Point, c: Point, d: Point) -> float:
+    if _segments_cross(a, b, c, d):
+        return 0.0
+    return min(_segment_distance(a, c, d), _segment_distance(b, c, d),
+               _segment_distance(c, a, b), _segment_distance(d, a, b))
+
+
+def marks_touched(marks: Sequence[Mark], a: Point, b: Point) -> Tuple[int, ...]:
+    """지우개 — 선분 ab(a == b면 점)와 표시의 선(hit_mark와 같은 선 — 사각형·타원은 둘레만)의 거리가 ERASE_REACH + 굵기의 반 이하인
+    표시의 번호, 오름차순. 선분과 선분의 거리로 봐서 빠르게 그어도 건너뛰지 않음."""
+    touched = []
+    for index, mark in enumerate(marks):
+        reach = ERASE_REACH + mark.width / 2
+        if any(_segment_segment_distance(a, b, c, d) <= reach for c, d in _segments(mark)):
+            touched.append(index)
+    return tuple(touched)
 
 
 def hit_mark(marks: Sequence[Mark], point: Point) -> Optional[int]:

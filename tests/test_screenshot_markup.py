@@ -647,3 +647,62 @@ def test_delete_selected_does_nothing_while_drawing_or_editing():
     layer.select(0)
     layer.press((10, 10))                               # 그리기 — 고른 것도 풀림
     assert layer.delete_selected() is None and layer.marks == [BOX]
+
+
+# 지우개 (Task 10 C) ---------------------------------------------------------------------------
+
+FAR = sm.Mark("line", "#ff3333", 2, ((100, 250), (200, 250)))
+
+
+def test_eraser_drag_removes_touched_marks_and_undoes_in_one_step():
+    layer = layer_with(BOX, LINE, FAR, tool="eraser")
+    assert not layer.erasing
+    d0 = layer.begin_erase((200, 50))                    # 아무것도 안 닿음
+    assert layer.erasing and d0 is None and layer.marks == [BOX, LINE, FAR]
+    d1 = layer.erase_to((200, 150))                       # 사각형 위 변과 선을 가로지름
+    assert layer.marks == [FAR]
+    assert covers(d1, BOX) and covers(d1, LINE)
+    layer.erase_to((150, 260))                            # 먼 선
+    assert layer.marks == []
+    layer.end_erase()
+    assert not layer.erasing and layer.can_undo
+    layer.undo()
+    assert layer.marks == [BOX, LINE, FAR]                # 한 단계 — 모두 제 번호로
+    layer.undo()
+    assert layer.marks == [BOX, LINE]
+
+
+def test_eraser_that_erases_nothing_leaves_no_undo_step():
+    layer = layer_with(BOX, tool="eraser")
+    layer.begin_erase((10, 10)); layer.erase_to((20, 20)); layer.end_erase()
+    layer.undo()
+    assert layer.marks == []
+
+
+def test_cancel_erase_brings_marks_back_and_covers_them():
+    layer = layer_with(BOX, LINE, tool="eraser")
+    layer.begin_erase((150, 90)); layer.erase_to((150, 110))
+    assert layer.marks == []
+    c = layer.cancel_erase()
+    assert layer.marks == [BOX, LINE] and not layer.erasing and covers(c, BOX) and covers(c, LINE)
+    assert layer.cancel_erase() is None
+    layer.undo()
+    assert layer.marks == [BOX]                           # 지우개 끌기는 기록을 남기지 않았음
+
+
+def test_eraser_contract():
+    layer = layer_with(BOX)
+    with pytest.raises(ValueError):
+        layer.begin_erase((0, 0))                         # 지우개 도구가 아님
+    layer.select(0)
+    layer.set_tool("eraser")
+    assert layer.selected is None                         # 지우개로 바꾸면 고른 것이 풀림
+    layer.begin_erase((10, 10))
+    with pytest.raises(ValueError):
+        layer.begin_erase((10, 10))
+    layer.erase_to((200, 110))
+    assert layer.undo() is not None and layer.marks == [BOX] and not layer.erasing   # 끄는 중의 되돌리기 = 끌기만 버림
+    layer.begin_erase((200, 100))
+    assert layer.marks == []
+    layer.set_color("#ffcc00")                            # 값이 바뀌면 끌기를 버림
+    assert layer.marks == [BOX] and not layer.erasing

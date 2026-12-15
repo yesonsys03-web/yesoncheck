@@ -13,7 +13,7 @@ from PyQt5.QtCore import QPointF, QRectF, Qt
 from PyQt5.QtGui import QColor, QIcon, QPainter, QPainterPath, QPen, QPixmap, QPolygonF
 
 KINDS = ("first", "prev", "play", "pause", "next", "last", "loop", "volume", "wipe", "annotate", "ocr", "close", "screenshot",
-         "move", "rect", "ellipse", "line", "arrow", "undo", "check", "frame", "trash")
+         "move", "rect", "ellipse", "line", "arrow", "undo", "check", "frame", "trash", "eraser")
 ICON_DPR = 2.0  # 아이콘은 Retina에서도 또렷하게 2배로 그려 둠 (보이는 크기는 size)
 
 
@@ -162,6 +162,15 @@ def _draw(painter, kind, colour, s):
                                        QPointF(13 * u, 16.5 * u), QPointF(5 * u, 16.5 * u)]))
         painter.drawLine(QPointF(7.5 * u, 9.5 * u), QPointF(7.5 * u, 14 * u))
         painter.drawLine(QPointF(10.5 * u, 9.5 * u), QPointF(10.5 * u, 14 * u))
+    elif kind == "eraser":  # 지우개 — 비스듬한 덩어리(아래 왼쪽 반은 채움, 위 오른쪽 반은 테두리) + 아래의 바닥 줄
+        u = s / 18.0
+        a, b, c, d = QPointF(2.5 * u, 11.5 * u), QPointF(9.5 * u, 4.5 * u), QPointF(15.5 * u, 10.5 * u), QPointF(8.5 * u, 17.5 * u)
+        m1, m2 = QPointF(6 * u, 8 * u), QPointF(12 * u, 14 * u)
+        painter.drawPolygon(QPolygonF([a, m1, m2, d]))
+        painter.setBrush(Qt.NoBrush)
+        painter.setPen(QPen(colour, 1.5 * u, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+        painter.drawPolygon(QPolygonF([a, b, c, d]))
+        painter.drawLine(QPointF(10 * u, 17 * u), QPointF(16.5 * u, 17 * u))
     elif kind == "close":  # ✕ — 도구 패널의 닫기
         painter.setBrush(Qt.NoBrush)
         painter.setPen(QPen(colour, s * 0.11, Qt.SolidLine, Qt.RoundCap))

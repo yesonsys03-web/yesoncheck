@@ -28,7 +28,7 @@ def test_each_kind_draws_in_the_given_colour_on_transparent(qapp, kind):
 def test_kinds_are_the_transport_and_tool_pictures():
     assert transport_icons.KINDS == ("first", "prev", "play", "pause", "next", "last", "loop", "volume",
                                      "wipe", "annotate", "ocr", "close", "screenshot",
-                                     "move", "rect", "ellipse", "line", "arrow", "undo", "check", "frame", "trash")
+                                     "move", "rect", "ellipse", "line", "arrow", "undo", "check", "frame", "trash", "eraser")
 
 
 def test_wipe_picture_is_split_into_a_filled_and_an_open_half(qapp):
@@ -113,3 +113,9 @@ def test_icon_wraps_the_pixmap(qapp):
 def test_unknown_kind_raises(qapp):
     with pytest.raises(ValueError):
         transport_icons.pixmap("rewind", QColor("#ffffff"), 18)
+
+
+def test_trash_and_eraser_pictures_differ_from_each_other_and_undo(qapp):
+    drawn = {k: pixels(transport_icons.pixmap(k, QColor("#ffffff"), 18))[..., 3] > 0 for k in ("trash", "eraser", "undo", "close")}
+    for one, other in (("trash", "eraser"), ("trash", "undo"), ("eraser", "undo"), ("trash", "close"), ("eraser", "close")):
+        assert (drawn[one] ^ drawn[other]).sum() >= min(drawn[one].sum(), drawn[other].sum()) / 3, (one, other)

@@ -126,6 +126,7 @@ class MarkLayer:
         self._points: List[sm.Point] = []
         self._selected: Optional[int] = None
         self._edit: Optional[dict] = None       # 끄는 중: index·handle·start·original·current
+        self._erase: Optional[dict] = None      # 지우개 끌기 중: before(끌기 전 표시 묶음)·last(앞 자리)·removed(지운 표시)
         self._history: List[Tuple[sm.Mark, ...]] = []
 
     @property
@@ -137,6 +138,11 @@ class MarkLayer:
     def can_undo(self) -> bool:
         """되돌릴 단계가 있는지 (표시가 있는지와 다름 — 지운 것도 되돌릴 수 있음)."""
         return bool(self._history)
+
+    @property
+    def erasing(self) -> bool:
+        """지우개 끌기 중인지."""
+        return self._erase is not None
 
     @property
     def editing(self) -> bool:
@@ -165,9 +171,9 @@ class MarkLayer:
         sm.check_style(style)
         if style == self.style:
             return None
-        dirty = sm.union_rect(self.discard(), self.cancel_edit())
+        dirty = sm.union_rect(sm.union_rect(self.discard(), self.cancel_edit()), self.cancel_erase())
         self.style = style
-        if style.tool == "pencil":      # 펜슬 도구는 늘 그리기 — 고른 것을 풂
+        if style.tool in ("pencil", "eraser"):      # 펜슬은 늘 그리기, 지우개는 고르지 않음 — 고른 것을 풂
             dirty = sm.union_rect(dirty, self.select(None))
         return dirty
 
@@ -187,8 +193,8 @@ class MarkLayer:
 
     def begin_edit(self, index: int, handle: Optional[str], point: sm.Point) -> Optional[sr.Rect]:
         """그 표시를 고르고 편집 끌기를 시작 (handle=None = 옮기기). 그리는 중이면 ValueError."""
-        if self.drawing:
-            raise ValueError("그리는 중에 편집을 시작함 (부른 쪽의 오류)")
+        if self.drawing or self._erase is not None:
+            raise ValueError("그리는 중·지우는 중에 편집을 시작함 (부른 쪽의 오류)")
         if self._edit is not None:
             raise ValueError("편집 중에 편집을 또 시작함 (부른 쪽의 오류)")
         dirty = self.select(index)
@@ -223,12 +229,62 @@ class MarkLayer:
         """고른 표시를 지우고 고른 것을 풂 (되돌리기 한 단계 — 되돌리면 같은 번호로). 지울 사각형(손잡이 포함),
         고른 것이 없거나 그리는 중·편집 중이면 None."""
         index = self._selected
-        if index is None or self.drawing or self._edit is not None:
+        if index is None or self.drawing or self._edit is not None or self._erase is not None:
             return None
         self._history.append(tuple(self.marks))
         mark = self.marks.pop(index)
         self._selected = None
         return sm.mark_rect(mark)
+
+    # 지우개 — 끌기 한 번(begin~end)이 되돌리기 한 단계
+
+    def begin_erase(self, point: sm.Point) -> Optional[sr.Rect]:
+        """지우개 끌기를 시작하고 누른 자리에 닿은 표시를 곧바로 지움. 지운 자리의 사각형(없으면 None).
+        지우개 도구가 아니거나 그리는·편집·지우는 중이면 ValueError."""
+        if self.style.tool != "eraser":
+            raise ValueError(f"지우개 도구가 아님: {self.style.tool!r} (부른 쪽의 오류)")
+        if self.drawing or self._edit is not None or self._erase is not None:
+            raise ValueError("그리는·편집·지우는 중에 지우개를 시작함 (부른 쪽의 오류)")
+        self._selected = None
+        self._erase = {"before": tuple(self.marks), "last": point, "removed": []}
+        return self._erase_between(point, point)
+
+    def erase_to(self, point: sm.Point) -> Optional[sr.Rect]:
+        """앞 자리 → point의 선분에 닿은 표시를 지움. 지운 자리의 사각형(없으면 None), 지우는 중이 아니면 None."""
+        erase = self._erase
+        if erase is None:
+            return None
+        last, erase["last"] = erase["last"], point
+        return self._erase_between(last, point)
+
+    def _erase_between(self, a: sm.Point, b: sm.Point) -> Optional[sr.Rect]:
+        dirty = None
+        for index in reversed(sm.marks_touched(self.marks, a, b)):
+            mark = self.marks.pop(index)
+            self._erase["removed"].append(mark)
+            dirty = sm.union_rect(dirty, sm.mark_rect(mark))
+        return dirty
+
+    def end_erase(self) -> None:
+        """지우개 끌기를 끝냄 — 하나라도 지웠으면 끌기 전 묶음을 되돌리기 기록에 한 단계."""
+        erase = self._erase
+        if erase is None:
+            return
+        self._erase = None
+        if erase["removed"]:
+            self._history.append(erase["before"])
+
+    def cancel_erase(self) -> Optional[sr.Rect]:
+        """지우개 끌기만 버림 — 그 끌기에서 지운 표시를 제 번호로 되살림(기록 없음). 다시 그릴 사각형(없으면 None)."""
+        erase = self._erase
+        if erase is None:
+            return None
+        self._erase = None
+        self.marks = list(erase["before"])
+        dirty = None
+        for mark in erase["removed"]:
+            dirty = sm.union_rect(dirty, sm.mark_rect(mark))
+        return dirty
 
     def end_edit(self) -> Optional[sr.Rect]:
         """끌기를 끝냄 — 모양이 원본과 다르면 되돌리기 기록에 한 단계. 편집 중이 아니거나 그대로면 None."""
@@ -256,8 +312,8 @@ class MarkLayer:
         """그리기를 시작 — 고른 것을 풂(손잡이를 지울 사각형은 부른 쪽이 select(None)으로 먼저 받음). 편집 중이면 ValueError."""
         if self.style.tool not in sm.DRAW_TOOLS:
             raise ValueError(f"그리기 도구가 아님: {self.style.tool!r} (부른 쪽의 오류)")
-        if self._edit is not None:
-            raise ValueError("편집 중에 그리기를 시작함 (부른 쪽의 오류)")
+        if self._edit is not None or self._erase is not None:
+            raise ValueError("편집·지우는 중에 그리기를 시작함 (부른 쪽의 오류)")
         self._selected = None
         self._points = [point] if self.style.tool == "pencil" else [point, point]
         self.drawing = True
@@ -310,6 +366,8 @@ class MarkLayer:
         고른 것을 풂. 바뀐 표시의 옛·새 자리(와 손잡이)를 모두 덮는 사각형, 되돌릴 것이 없으면 None."""
         if self._edit is not None:
             return self.cancel_edit()
+        if self._erase is not None:
+            return self.cancel_erase()
         if not self._history:
             return None
         before = self._history.pop()

@@ -326,6 +326,7 @@ TEXTS = {
     "shot.tool.ellipse": {"ko": "타원 (4)", "en": "Ellipse (4)"},
     "shot.tool.line": {"ko": "선 (5)", "en": "Line (5)"},
     "shot.tool.arrow": {"ko": "화살표 (6)", "en": "Arrow (6)"},
+    "shot.tool.eraser": {"ko": "지우개 (7, E)", "en": "Eraser (7, E)"},
     "shot.width": {"ko": "굵기 {width}", "en": "Width {width}"},
     "shot.undo": {"ko": "되돌리기 (Ctrl+Z · Mac ⌘Z · 오른쪽 클릭)", "en": "Undo (Ctrl+Z · ⌘Z on Mac · right-click)"},
     "shot.delete": {"ko": "고른 표시 지우기 (Delete)", "en": "Delete the selected mark (Delete)"},

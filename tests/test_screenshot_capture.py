@@ -1030,3 +1030,21 @@ def test_deleted_mark_is_not_in_the_picture(player, shots):
     image = QApplication.clipboard().image()
     assert rgb(image, 100, 40) == BLUE
     assert near(rgb(image, 100, 110), RED)
+
+
+def test_eraser_is_not_remembered_as_the_next_tool(player, shots):
+    frame = open_frame(player)
+    x, y = frame.rect[:2]
+    draw_line(frame, (x + 40, y + 75), (x + 160, y + 75), tool="arrow")
+    press_key(active_overlay(frame), Qt.Key_Escape)                 # 화살표를 기억
+    assert wait_until(lambda: player._screenshot_frame is None)
+    player.start_screenshot()
+    frame = player._screenshot_frame
+    assert frame.style.tool == "arrow"
+    frame.set_tool("eraser")
+    frame.set_color("#33cc66")
+    frame.set_width(2)
+    press_key(active_overlay(frame), Qt.Key_Escape)
+    assert wait_until(lambda: player._screenshot_frame is None)
+    player.start_screenshot()
+    assert tuple(player._screenshot_frame.style) == ("arrow", "#33cc66", 2)

@@ -10,8 +10,8 @@ from yesoncheck import screenshot_marks as sm
 
 
 def test_values():
-    assert sm.TOOLS == ("move", "pencil", "rect", "ellipse", "line", "arrow")
-    assert sm.DRAW_TOOLS == sm.TOOLS[1:]
+    assert sm.TOOLS == ("move", "pencil", "rect", "ellipse", "line", "arrow", "eraser")
+    assert sm.DRAW_TOOLS == ("pencil", "rect", "ellipse", "line", "arrow")
     assert sm.COLORS == ("#ff3333", "#ffcc00", "#33cc66", "#33aaff", "#ffffff")
     assert sm.WIDTHS == (2, 4, 8)
     assert sm.MIN_SHAPE == 3 and sm.PENCIL_STEP == 1
@@ -209,3 +209,39 @@ def test_resize_small_pencil_does_not_grow_a_short_axis():
     thin = M("pencil", "#ff3333", 4, ((100, 100), (102, 150)))
     assert sm.resize_mark(thin, "br", (101, 150)).points == ((100, 100), (102, 150))     # 가로 2 그대로
     assert sm.resize_mark(thin, "br", (110, 200)).points == ((100, 100), (110, 200))     # 늘리기는 됨
+
+
+# 지우개 (Task 10 C) ---------------------------------------------------------------------------
+
+def test_eraser_values_and_keys():
+    assert sm.ERASE_REACH == 8
+    assert sm.KEY_TOOLS["7"] == "eraser" and len(sm.KEY_TOOLS) == 7
+    assert sm.check_style(sm.Style("eraser", "#ff3333", 4)).tool == "eraser"
+    with pytest.raises(ValueError, match="eraser"):
+        sm.finish(sm.Style("eraser", "#ff3333", 4), [(0, 0), (9, 9)])
+
+
+def test_marks_touched_by_a_point():
+    assert sm.marks_touched([RECT], (200, 110), (200, 110)) == (0,)     # 10 <= 8 + 2
+    assert sm.marks_touched([RECT], (200, 111), (200, 111)) == ()       # 11 > 10
+    assert sm.marks_touched([RECT], (200, 150), (200, 150)) == ()       # 안쪽 빈 곳
+    assert sm.marks_touched([], (0, 0), (0, 0)) == ()
+
+
+def test_marks_touched_inside_a_rect_only_when_crossing_an_edge():
+    assert sm.marks_touched([RECT], (150, 130), (250, 170)) == ()       # 안에서만 움직임
+    assert sm.marks_touched([RECT], (150, 150), (150, 250)) == (0,)     # 아래 변을 가로지름
+
+
+def test_marks_touched_by_a_fast_long_segment_does_not_skip_a_thin_line():
+    thin = M("line", "#ff3333", 2, ((500, 0), (500, 400)))
+    assert sm.marks_touched([thin], (0, 200), (1000, 210)) == (0,)      # 두 끝은 선에서 멂 — 가로지름
+    assert sm.marks_touched([thin], (0, 200), (480, 200)) == ()         # 20 > 8 + 1
+    assert sm.marks_touched([thin], (0, 200), (491, 200)) == (0,)       # 9 <= 9 (경계)
+
+
+def test_marks_touched_returns_every_touched_index_ascending():
+    a = M("line", "#ff3333", 2, ((0, 100), (100, 100)))
+    b = M("line", "#ff3333", 2, ((0, 300), (100, 300)))
+    c = M("line", "#ff3333", 2, ((300, 0), (300, 50)))
+    assert sm.marks_touched([a, b, c], (50, 0), (50, 400)) == (0, 1)

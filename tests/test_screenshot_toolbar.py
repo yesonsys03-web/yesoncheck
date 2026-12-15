@@ -18,7 +18,8 @@ from yesoncheck import screenshot_toolbar as markup
 from yesoncheck import ui_text
 
 TOOL_TIPS = {"move": "shot.tool.move", "pencil": "shot.tool.pencil", "rect": "shot.tool.rect",
-             "ellipse": "shot.tool.ellipse", "line": "shot.tool.line", "arrow": "shot.tool.arrow"}
+             "ellipse": "shot.tool.ellipse", "line": "shot.tool.line", "arrow": "shot.tool.arrow",
+             "eraser": "shot.tool.eraser"}
 COLOR_TIPS = ("annot.color.red", "annot.color.yellow", "annot.color.green", "annot.color.sky", "annot.color.white")
 
 
@@ -523,3 +524,22 @@ def test_delete_button_tooltip_in_both_languages(frame_for):
 def test_toolbar_has_no_mark_count_setter():
     assert not hasattr(markup.MarkToolbar, "set_mark_count")
     assert hasattr(markup.MarkToolbar, "set_can_undo") and hasattr(markup.MarkToolbar, "set_has_selection")
+
+
+def test_seventh_tool_button_is_the_eraser(frame_for):
+    for language, text in (("ko", "지우개 (7, E)"), ("en", "Eraser (7, E)")):
+        ui_text.set_language(language)
+        f = shown(frame_for, [A], (A, FRAME))
+        bar = bar_of(f)
+        tools = sorted((b for b in bar.findChildren(QToolButton) if b.objectName().startswith("shotTool_")),
+                       key=lambda b: b.x())
+        assert [b.objectName() for b in tools][-1] == "shotTool_eraser" and len(tools) == 7
+        assert button(f, "shotTool_eraser").toolTip() == text
+        QTest.mouseClick(button(f, "shotTool_eraser"), Qt.LeftButton)
+        assert f.style.tool == "eraser"
+        f.close(immediate=True)
+    assert screenshot_toolbar_icons()["eraser"] == "eraser"
+
+
+def screenshot_toolbar_icons():
+    return markup.TOOL_ICONS

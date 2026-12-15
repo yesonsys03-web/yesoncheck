@@ -1349,3 +1349,85 @@ def test_delete_repaints_the_mark_and_its_handles(frame_for):
             assert r.contains(QPoint(x, y)), (r, x, y)
     finally:
         del overlay.update
+
+
+# 지우개 도구 (Task 10 C)
+
+ERASER = sm.Style("eraser", "#ff3333", 4)
+
+
+@pytest.mark.parametrize("k,text", [(Qt.Key_7, "7"), (Qt.Key_E, "e"), (0, "ㄷ")])
+def test_eraser_keys_choose_the_eraser(frame_for, k, text):
+    f = frame_for([A], (A, FRAME))
+    f.show()
+    key(f.overlays[0], k, text)
+    assert f.style.tool == "eraser"
+
+
+def frame_with_two_marks(frame_for):
+    f = frame_with_rect(frame_for)
+    drag(f.overlays[0], (250, 130), (290, 190))
+    assert len(f.marks) == 2
+    second = f.marks[1]
+    f.set_tool("eraser")
+    return f, second
+
+
+def test_eraser_drag_removes_two_marks_and_undoes_in_one_step(frame_for):
+    f, second = frame_with_two_marks(frame_for)
+    started, counts, undos = [], [], []
+    f.markStarted.connect(lambda: started.append(1))
+    f.marksChanged.connect(counts.append)
+    f.undoChanged.connect(undos.append)
+    o = f.overlays[0]
+    press(o, (180, 110)); move(o, (180, 130))             # 첫 사각형의 위 변
+    assert f.marks == (second,)
+    move(o, (270, 125)); release(o, (270, 125))            # 둘째의 위 변
+    assert f.marks == () and started == [] and counts == [1, 0] and f.rect == FRAME
+    assert f.undo() is True and f.marks == (DRAWN, second) and counts == [1, 0, 2]
+
+
+def test_eraser_does_not_select_or_move(frame_for):
+    f = frame_with_rect(frame_for)
+    f.set_tool("eraser")
+    o = f.overlays[0]
+    press(o, (160, 150)); move(o, (200, 160)); release(o, (200, 160))   # 안쪽 빈 곳 — 안 닿음
+    assert f.marks == (DRAWN,) and f.selected_mark is None and f.rect == FRAME
+
+
+@pytest.mark.parametrize("how", ["esc", "right", "undo"])
+def test_eraser_drag_dropped_mid_way_restores(frame_for, how):
+    f, second = frame_with_two_marks(frame_for)
+    counts = []
+    f.marksChanged.connect(counts.append)
+    o = f.overlays[0]
+    press(o, (180, 110)); move(o, (180, 130))
+    assert f.marks == (second,)
+    if how == "esc":
+        key(o, Qt.Key_Escape, "\x1b")
+    elif how == "right":
+        mouse(o, QEvent.MouseButtonPress, (180, 130), Qt.RightButton, Qt.LeftButton | Qt.RightButton)
+        mouse(o, QEvent.MouseButtonRelease, (180, 130), Qt.RightButton, Qt.LeftButton)
+    else:
+        assert f.undo() is True
+    assert f.marks == (DRAWN, second) and frame_for.cancelled == [] and counts == [1, 2]
+    move(o, (270, 125)); release(o, (270, 125))
+    assert f.marks == (DRAWN, second)
+
+
+def test_press_while_erasing_ends_the_erase_drag(frame_for):
+    f, second = frame_with_two_marks(frame_for)
+    o = f.overlays[0]
+    press(o, (180, 110)); move(o, (180, 130))
+    press(o, (270, 110)); move(o, (270, 130)); release(o, (270, 130))   # 놓음을 놓친 누름
+    assert f.marks == () and frame_for.cancelled == []
+    assert f.undo() is True and f.marks == (second,)
+    assert f.undo() is True and f.marks == (DRAWN, second)
+
+
+def test_eraser_double_click_is_a_press_not_a_copy(frame_for):
+    f = frame_with_rect(frame_for)
+    f.set_tool("eraser")
+    mouse(f.overlays[0], QEvent.MouseButtonDblClick, (180, 120))
+    release(f.overlays[0], (180, 120))
+    assert frame_for.copied == [] and f.marks == ()

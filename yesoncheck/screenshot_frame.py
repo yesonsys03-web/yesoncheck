@@ -57,8 +57,10 @@ RESET_KEYS = (Qt.Key_R,)
 RESET_TEXTS = ("ㄱ",)
 PENCIL_KEYS = (Qt.Key_D,)
 PENCIL_TEXTS = ("ㅇ",)
+ERASER_KEYS = (Qt.Key_E,)
+ERASER_TEXTS = ("ㄷ",)
 DELETE_KEYS = (Qt.Key_Delete, Qt.Key_Backspace)
-TOOL_KEYS = {Qt.Key_1 + i: tool for i, tool in enumerate(sm.TOOLS)}     # 1~6 — sm.KEY_TOOLS와 같은 차례
+TOOL_KEYS = {Qt.Key_1 + i: tool for i, tool in enumerate(sm.TOOLS)}     # 1~7 — sm.KEY_TOOLS와 같은 차례
 
 
 def _hide_overlay(overlay: QWidget) -> None:
@@ -387,7 +389,7 @@ class ScreenshotFrame(QObject):
         무언가 되돌렸으면 True (표시 수가 그대로인 모양 되돌리기도). 표시 수가 바뀌었을 때만 marksChanged."""
         if self._finished:
             return False
-        if self._layer.drawing or self._layer.editing:
+        if self._layer.drawing or self._layer.editing or self._layer.erasing:
             self._discard_stroke()
             return True
         count = len(self._layer.marks)
@@ -433,9 +435,12 @@ class ScreenshotFrame(QObject):
         self._cancel("button")
 
     def _discard_stroke(self) -> None:
-        """그리던 획과 편집 끌기를 버림 (끝난 표시는 그대로)."""
+        """그리던 획·편집 끌기·지우개 끌기를 버림 (끝난 표시는 그대로 — 지우개 끌기에서 지운 것은 되살림)."""
+        count = len(self._layer.marks)
         self._repaint_marks(self._layer.discard())
         self._repaint_marks(self._layer.cancel_edit())
+        self._repaint_marks(self._layer.cancel_erase())
+        self._marks_counted(count)
 
     def _marks_counted(self, before: int) -> bool:
         """표시 수가 before에서 바뀌었으면 marksChanged를 내고 True."""
@@ -449,7 +454,7 @@ class ScreenshotFrame(QObject):
         """오른쪽 놓음 — 그리던 획·편집 끌기 → (틀 끌기는 버리고) 마지막 단계 → 되돌릴 것이 없으면 취소 (표시가 0이어도 지운 것이 있으면 되돌림)."""
         if self._finished:
             return
-        if self._layer.drawing or self._layer.editing:
+        if self._layer.drawing or self._layer.editing or self._layer.erasing:
             self._discard_stroke()
             return
         self._drag = None
@@ -470,9 +475,16 @@ class ScreenshotFrame(QObject):
         self._last = point
         spec = self.screens[index]
         hit = sr.hit_test(self._rect, point) if spec == self._spec else None
-        if hit == "move" and self._layer.style.tool != "pencil" and self._begin_mark_edit(point):
+        tool = self._layer.style.tool
+        if hit == "move" and tool not in ("pencil", "eraser") and self._begin_mark_edit(point):
             return
         self._repaint_marks(self._layer.select(None))
+        if hit == "move" and tool == "eraser":
+            self._drag = None
+            count = len(self._layer.marks)
+            self._repaint_marks(self._layer.begin_erase(point))
+            self._marks_counted(count)
+            return
         if hit == "move" and self._layer.style.tool != "move":
             self._drag = None
             self._layer.press(point)
@@ -488,7 +500,7 @@ class ScreenshotFrame(QObject):
         self._drag = {"kind": kind, "spec": spec, "start": point, "rect": self._rect, "last": point, "moved": False}
 
     def _in_progress(self) -> bool:
-        return self._layer.drawing or self._layer.editing or self._drag is not None
+        return self._layer.drawing or self._layer.editing or self._layer.erasing or self._drag is not None
 
     def _finish_missed_release(self) -> None:
         """놓음을 놓친 채 새 왼쪽 누름이 옴(펜 드라이버가 놓음을 잃음 등) — 진행 중인 것을 마지막 자리에서 놓은 것으로 침
@@ -521,6 +533,11 @@ class ScreenshotFrame(QObject):
         if self._layer.editing:
             self._repaint_marks(self._layer.edit_to(point))
             return
+        if self._layer.erasing:
+            count = len(self._layer.marks)
+            self._repaint_marks(self._layer.erase_to(point))
+            self._marks_counted(count)
+            return
         if self._layer.drawing:
             self._repaint_marks(self._layer.move(point))
             return
@@ -552,6 +569,13 @@ class ScreenshotFrame(QObject):
         if self._layer.editing:
             self._repaint_marks(self._layer.edit_to(point))
             self._repaint_marks(self._layer.end_edit())
+            return
+        if self._layer.erasing:
+            count = len(self._layer.marks)
+            self._repaint_marks(self._layer.erase_to(point))
+            self._layer.end_erase()
+            self._repaint_marks(None)       # 되돌릴 것이 생겼으면 알림
+            self._marks_counted(count)
             return
         if self._layer.drawing:
             count = len(self._layer.marks)
@@ -593,7 +617,7 @@ class ScreenshotFrame(QObject):
         if k in COPY_KEYS or text in COPY_TEXTS:
             self._copy()
         elif k == Qt.Key_Escape:
-            if self._layer.drawing or self._layer.editing:
+            if self._layer.drawing or self._layer.editing or self._layer.erasing:
                 self._discard_stroke()
             else:
                 self._cancel("esc")
@@ -601,6 +625,8 @@ class ScreenshotFrame(QObject):
             self.set_tool(TOOL_KEYS[k] if k in TOOL_KEYS else sm.KEY_TOOLS[text])
         elif k in PENCIL_KEYS or text in PENCIL_TEXTS:
             self.set_tool("pencil")
+        elif k in ERASER_KEYS or text in ERASER_TEXTS:
+            self.set_tool("eraser")
         elif k in RESET_KEYS or text in RESET_TEXTS:
             self.request_reset()
 

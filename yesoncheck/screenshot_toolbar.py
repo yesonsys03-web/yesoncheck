@@ -16,7 +16,8 @@ BAR_ICON_COLOR = "#f0f0f0"              # 아이콘·글자 — 밝은 고정색
 BAR_ICON_SIZE = 18
 DISABLED_OPACITY = 0.35                 # 꺼진 단추 그림의 불투명도
 GROUP_GAP = 5                           # 도구·색·굵기·동작 묶음 사이
-TOOL_ICONS = {"move": "move", "pencil": "annotate", "rect": "rect", "ellipse": "ellipse", "line": "line", "arrow": "arrow"}
+TOOL_ICONS = {"move": "move", "pencil": "annotate", "rect": "rect", "ellipse": "ellipse", "line": "line", "arrow": "arrow",
+              "eraser": "eraser"}
 COLOR_TIPS = ("annot.color.red", "annot.color.yellow", "annot.color.green", "annot.color.sky", "annot.color.white")
 BAR_STYLE = f"""
 QWidget#shotToolbar {{ background-color: rgba({BAR_BACKGROUND.red()}, {BAR_BACKGROUND.green()}, {BAR_BACKGROUND.blue()}, {BAR_BACKGROUND.alpha()}); }}
