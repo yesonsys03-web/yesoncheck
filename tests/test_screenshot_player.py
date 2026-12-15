@@ -11,7 +11,8 @@ from PyQt5.QtTest import QTest
 from PyQt5.QtWidgets import QApplication
 
 from tests.test_main_menus import key_event, open_menu, press
-from tests.test_screenshot_capture import active_overlay, fake_grab, open_video, press_key, resize_to, wait_until
+from tests.test_screenshot_capture import (active_overlay, fake_grab, open_video, platform_sys, press_key, resize_to,
+                                          wait_until)
 from tests.test_work_paths_ui import make_config, new_player  # noqa: F401 (new_player: 픽스처)
 from yesoncheck import player_screenshot, screenshot_rules as sr
 
@@ -19,6 +20,8 @@ from yesoncheck import player_screenshot, screenshot_rules as sr
 @pytest.fixture
 def player(new_player, dialogs, tmp_path, qapp, monkeypatch):  # noqa: F811
     monkeypatch.setattr(player_screenshot, "CAPTURE_DELAY_MS", 20)
+    # 화면 찍기 길(대역 grab)을 보는 시험 — Mac 창 안은 앱 그림 길이라 플랫폼을 Windows로 고정; Mac 길은 test_screenshot_permission·test_screenshot_inwindow
+    monkeypatch.setattr(player_screenshot, "sys", platform_sys("win32"))
     p = new_player(make_config(str(tmp_path), {}))
     p.resize(1000, 700)
     p.show()

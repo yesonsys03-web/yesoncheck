@@ -9,6 +9,7 @@ import math
 import os
 import pathlib
 import re
+import sys
 import time
 from types import SimpleNamespace
 
@@ -24,6 +25,16 @@ from yesoncheck import player_screenshot, video_widget
 from yesoncheck import screenshot_markup as markup_mod
 from yesoncheck import screenshot_marks as sm
 from yesoncheck import screenshot_rules as sr
+
+
+class platform_sys:
+    """player_screenshot의 `sys` 대역 — platform만 바꾸고 나머지(stderr 등)는 그때의 진짜 sys로 (capsys가 바꾼 stderr도 보임)."""
+
+    def __init__(self, platform):
+        self.platform = platform
+
+    def __getattr__(self, name):
+        return getattr(sys, name)
 
 
 def wait_until(condition, timeout=3.0):
@@ -87,6 +98,8 @@ def fake_grab(order, player, fail=None):
 @pytest.fixture
 def player(new_player, dialogs, tmp_path, qapp, monkeypatch):  # noqa: F811
     monkeypatch.setattr(player_screenshot, "CAPTURE_DELAY_MS", 20)
+    # 화면 찍기 길(대역 grab)을 보는 시험 — Mac 창 안은 앱 그림 길이라 플랫폼을 Windows로 고정; Mac 길은 test_screenshot_permission·test_screenshot_inwindow
+    monkeypatch.setattr(player_screenshot, "sys", platform_sys("win32"))
     p = new_player(make_config(str(tmp_path), {}))
     p.resize(1000, 700)
     p.show()
@@ -186,7 +199,7 @@ def test_copied_note_and_log_line(player, capsys, monkeypatch):
     assert label.geometry().right() == vw.width() - 10 - 1 and label.y() == 10
     assert label.testAttribute(Qt.WA_TransparentForMouseEvents)
     out = capsys.readouterr().out
-    assert (f"[스크린샷] 복사함: 100×80px — 화면 {spec.name!r} 배율 {spec.dpr}, "
+    assert (f"[스크린샷] 복사함: 100×80px (화면 찍기) — 화면 {spec.name!r} 배율 {spec.dpr}, "
             f"영역 ({rect[0]}, {rect[1]}) 100×80") in out
     assert wait_until(lambda: not label.isVisible())
 

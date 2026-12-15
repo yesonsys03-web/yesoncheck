@@ -7,11 +7,14 @@ from types import SimpleNamespace
 
 import pytest
 from PyQt5.QtCore import Qt
+from PyQt5.QtGui import QImage
 from PyQt5.QtTest import QTest
+from PyQt5.QtWidgets import QApplication
 
 from tests.test_screenshot_capture import (  # noqa: F401 (픽스처)
-    active_overlay, fake_grab, make_config, new_player, player, press_key, wait_until)
-from yesoncheck import mac_screen_access, player_screenshot
+    active_overlay, fake_grab, make_config, new_player, platform_sys, player, press_key, wait_until)
+from yesoncheck import mac_screen_access, player_screenshot, screenshot_inwindow
+from yesoncheck.gl_bindings import GLBindingError
 
 
 @pytest.fixture
@@ -22,7 +25,7 @@ def calls():
 
 @pytest.fixture
 def mac(monkeypatch):
-    monkeypatch.setattr(player_screenshot, "sys", SimpleNamespace(platform="darwin"))
+    monkeypatch.setattr(player_screenshot, "sys", platform_sys("darwin"))
 
 
 @pytest.fixture
@@ -40,6 +43,22 @@ def access(monkeypatch, calls):
 
     monkeypatch.setattr(mac_screen_access, "preflight", preflight)
     monkeypatch.setattr(mac_screen_access, "request", request)
+    return rec
+
+
+@pytest.fixture
+def render(player, calls):
+    """앱 그림 기록기 — 진짜 window_picture를 부르며 calls에 'render'를 적음; fail에 예외를 넣으면 그것을 올림."""
+    rec = SimpleNamespace(fail=None)
+    real = screenshot_inwindow.window_picture
+
+    def picture(window, viewport, rect):
+        calls.append("render")
+        if rec.fail is not None:
+            raise rec.fail
+        return real(window, viewport, rect)
+
+    player._screenshot_render = picture
     return rec
 
 
@@ -104,20 +123,63 @@ def test_second_block_in_same_window_does_not_ask_again(player, mac, access, cal
     assert len(dialogs.boxes) == 2 and access.requests == 1
 
 
-def test_inside_window_copies_without_asking(player, mac, access, calls, dialogs):
-    open_frame_at(player, inside_rect(player), calls)
+def copied(player):
+    return wait_until(lambda: player._screenshot_frame is None and player._screenshot_pending is None)
+
+
+def test_inside_window_is_drawn_by_the_app_without_asking(player, mac, access, calls, render, dialogs, capsys):
+    """Mac 창 안은 앱이 그림 — macOS 화면 찍기(grab)도 권한 확인(preflight)도 없음 (사용자 12-16 '팝업창 뜨지 않는게 좋아')."""
+    rect = inside_rect(player)
+    open_frame_at(player, rect, calls)
     press_enter(player)
-    assert wait_until(lambda: "grab" in calls and player._screenshot_frame is None)
-    assert calls[0] == "grab"           # 찍기 전에 권한을 묻지 않음 (찍은 뒤의 기록 줄이 preflight를 한 번 더 부름)
-    assert access.requests == 0 and dialogs.boxes == []
+    assert copied(player)
+    assert calls == ["render"]
+    assert access.requests == 0 and dialogs.boxes == [] and dialogs.messages == []
+    image = QApplication.clipboard().image()
+    assert (image.width(), image.height()) == (rect[2], rect[3])
+    out = capsys.readouterr().out
+    assert "(앱 그림)" in out and "화면 기록 권한(Mac)" not in out
 
 
-def test_outside_window_with_permission_copies(player, mac, access, calls, dialogs):
+def test_outside_window_with_permission_copies(player, mac, access, calls, dialogs, capsys):
     access.preflight_value = True
     open_frame_at(player, outside_rect(player), calls)
     press_enter(player)
     assert wait_until(lambda: "grab" in calls and player._screenshot_frame is None)
     assert access.requests == 0 and dialogs.boxes == []
+    out = capsys.readouterr().out
+    assert "(화면 찍기)" in out and "화면 기록 권한(Mac): 있음" in out
+
+
+def test_in_window_render_failure_shows_error_and_never_grabs(player, mac, access, calls, render, dialogs):
+    """앱 그림이 실패하면 오류 창 — 화면 찍기로 넘어가지 않음(물음이 다시 생기므로), 클립보드 그대로."""
+    QApplication.clipboard().setImage(QImage(3, 3, QImage.Format_RGB32))
+    render.fail = GLBindingError("대역 GL 오류 0x0502")
+    open_frame_at(player, inside_rect(player), calls)
+    press_enter(player)
+    assert copied(player)
+    assert wait_until(lambda: len(dialogs.criticals) == 1)
+    assert "GLBindingError" in dialogs.criticals[0] and "대역 GL 오류 0x0502" in dialogs.criticals[0]
+    assert calls == ["render"] and "grab" not in calls
+    image = QApplication.clipboard().image()
+    assert (image.width(), image.height()) == (3, 3)
+
+
+def test_in_window_decision_is_taken_at_copy_time(player, mac, access, calls, render, dialogs):
+    """창 안인지는 Enter를 누른 때 한 번 — 찍기 타이머 전에 창이 옮겨져도 다시 가르지 않음(권한도 묻지 않음)."""
+    open_frame_at(player, inside_rect(player), calls)
+    press_enter(player)
+    player.move(500, 400)
+    assert copied(player)
+    assert calls == ["render"]
+
+
+def test_windows_in_window_still_grabs(player, monkeypatch, access, calls, render, dialogs):
+    monkeypatch.setattr(player_screenshot, "sys", platform_sys("win32"))
+    open_frame_at(player, inside_rect(player), calls)
+    press_enter(player)
+    assert wait_until(lambda: "grab" in calls and player._screenshot_frame is None)
+    assert "render" not in calls
 
 
 def test_unknown_permission_logs_and_copies(player, mac, access, calls, dialogs, capsys):
@@ -130,7 +192,7 @@ def test_unknown_permission_logs_and_copies(player, mac, access, calls, dialogs,
 
 
 def test_windows_never_checks(player, monkeypatch, access, calls, dialogs):
-    monkeypatch.setattr(player_screenshot, "sys", SimpleNamespace(platform="win32"))
+    monkeypatch.setattr(player_screenshot, "sys", platform_sys("win32"))
     open_frame_at(player, outside_rect(player), calls)
     press_enter(player)
     assert wait_until(lambda: "grab" in calls and player._screenshot_frame is None)

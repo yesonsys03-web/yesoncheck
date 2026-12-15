@@ -1,13 +1,16 @@
 # -*- coding: utf-8 -*-
 """스크린샷 복사를 플레이어에 잇는 믹스인 (PlayerScreenshotMixin) — 틀 열기(늘 기본 자리)·도구 기억·틀을 숨긴 뒤 찍기·클립보드·복사됨 글·기록.
 
-잇기만 한다: 사각형 규칙은 screenshot_rules, 화면 위의 틀은 screenshot_frame(신호만 냄), Mac 화면 기록 권한은 mac_screen_access의 몫.
+잇기만 한다: 사각형 규칙은 screenshot_rules, 화면 위의 틀은 screenshot_frame(신호만 냄), Mac 창 안의 그림은 screenshot_inwindow,
+Mac 화면 기록 권한은 mac_screen_access의 몫.
 VideoPlayerBase의 부모 클래스로 붙고(PlayerHoverThumbsMixin 바로 뒤), 상태는 VideoPlayerBase.__init__이 부르는 _init_screenshot이 만든다.
 이름은 모두 `screenshot`을 품어 다른 믹스인과 겹치지 않는다. player_base를 모듈 수준에서 import하지 말 것 (순환).
 
 차례: start_screenshot → 틀(ScreenshotFrame) → copyRequested면 도구·색·굵기를 기억하고 틀 창을 숨긴 뒤 CAPTURE_DELAY_MS 뒤 찍음(틀이 찍히지 않게 —
 같은 이벤트 차례에 찍으면 아직 화면에 남아 있음) → 그림을 장치 픽셀 그대로(배율 1) 클립보드에 → 영상 영역에 복사됨 글(video_widget.SCREENSHOT_NOTE_MS)
-+ 기록 줄. cancelled면 도구·색·굵기를 기억하고 틀을 닫고 기록 줄. 틀을 열고 옮기는 동안 재생은 건드리지 않는다(재생 중에도 그대로 돎) —
++ 기록 줄. 찍는 법은 Enter를 누른 때 한 번 가름: Mac이고 영역이 이 창 안(배율도 같음)이면 앱이 그림(screenshot_inwindow —
+macOS 화면 찍기를 부르지 않아 macOS 물음이 없음, 사용자 12-16), 아니면 화면 찍기(grab_region — Mac 창 밖은 권한이 없으면 막음).
+앱 그림이 실패하면 화면 찍기로 넘어가지 않고 오류 창. cancelled면 도구·색·굵기를 기억하고 틀을 닫고 기록 줄. 틀을 열고 옮기는 동안 재생은 건드리지 않는다(재생 중에도 그대로 돎) —
 그리기 도구로 표시를 시작할 때만(markStarted) 재생을 멈춤(주석 펜슬과 같은 규칙).
 
 표시: 복사를 청한 순간의 표시(_screenshot_marks)를 찍은 그림에 그려 넣음(screenshot_markup.draw_marks_on_image) — 표시가 없으면
@@ -34,7 +37,7 @@ from PyQt5.QtWidgets import QApplication
 
 from yesoncheck import error_window, mac_screen_access, screenshot_files, ui_text
 from yesoncheck import screenshot_marks as sm
-from yesoncheck import screenshot_markup
+from yesoncheck import screenshot_inwindow, screenshot_markup
 from yesoncheck import screenshot_rules as sr
 from yesoncheck.screenshot_frame import ScreenshotFrame
 
@@ -114,6 +117,8 @@ class PlayerScreenshotMixin:
         self._screenshot_style: sm.Style = sm.DEFAULT_STYLE   # 표시 도구·색·굵기 — 다음 틀이 이것으로 열림
         self._screenshot_marks: Tuple[sm.Mark, ...] = ()       # 복사를 청한 순간의 표시 — 찍은 그림에 그려 넣음, 닫으면 비움
         self._screenshot_grab = grab_region   # 인스턴스 속성 — 시험이 바꿈
+        self._screenshot_render = screenshot_inwindow.window_picture   # Mac 창 안 — 인스턴스 속성, 시험이 바꿈
+        self._screenshot_pending_in_window = False   # 기다리는 찍기가 앱 그림인지 (Enter를 누른 때 가름)
         self._screenshot_timer = QTimer(self)
         self._screenshot_timer.setSingleShot(True)
         self._screenshot_timer.timeout.connect(self._screenshot_capture)
@@ -208,7 +213,8 @@ class PlayerScreenshotMixin:
                 return
             self._screenshot_remember_style(frame)
             self.videoWidget.hide_screenshot_note()      # 앞 복사의 글이 이번 그림에 들어가지 않게
-            if self._screenshot_permission_blocks(rect):
+            in_window = self._screenshot_in_window(spec, rect)   # 한 번만 — 찍기 타이머 전에 창이 옮겨져도 다시 가르지 않음
+            if self._screenshot_permission_blocks(in_window):
                 self._screenshot_close()      # 틀의 슬롯 안 — 미루는 close (close가 blocked를 지우므로 그 뒤에 적음)
                 self._screenshot_blocked = (spec, rect)
                 print(f"{LOG_PREFIX} 화면 기록 권한이 없어 복사하지 않음 — 영역 ({rect[0]}, {rect[1]}) {rect[2]}×{rect[3]}", flush=True)
@@ -217,6 +223,7 @@ class PlayerScreenshotMixin:
             self._screenshot_marks = tuple(frame.marks)
             frame.hide_overlays()
             self._screenshot_pending = (spec, rect)
+            self._screenshot_pending_in_window = in_window
             self._screenshot_timer.start(CAPTURE_DELAY_MS)
         except Exception:
             error_window.report_from_handler(LOG_PREFIX, "스크린샷 복사를 시작하다가 오류가 났습니다")
@@ -232,9 +239,13 @@ class PlayerScreenshotMixin:
             self._screenshot_frame = None
             self._screenshot_pending = None
 
-    def _screenshot_permission_blocks(self, rect: sr.Rect) -> bool:
-        """(임시 규칙) Mac에서 영역이 이 앱 창 밖으로 나가고 화면 기록 권한이 없으면 True. 권한을 모르면(None) 기록 뒤 False."""
-        if sys.platform != "darwin" or sr.contains(self.frameGeometry().getRect(), rect):
+    def _screenshot_in_window(self, spec: sr.ScreenSpec, rect: sr.Rect) -> bool:
+        """Mac이고 영역이 이 창 안(제목 막대 빼고 — geometry)이며 그 화면의 배율이 창의 배율과 같은가 — 그러면 앱이 그림."""
+        return sys.platform == "darwin" and sr.in_window(self.geometry().getRect(), self.devicePixelRatioF(), spec, rect)
+
+    def _screenshot_permission_blocks(self, in_window: bool) -> bool:
+        """Mac에서 화면 찍기(창 안이 아님)인데 화면 기록 권한이 없으면 True. 권한을 모르면(None) 기록 뒤 False."""
+        if sys.platform != "darwin" or in_window:
             return False
         access = mac_screen_access.preflight()
         if access is None:
@@ -268,15 +279,23 @@ class PlayerScreenshotMixin:
         if pending is None:
             return
         spec, rect = pending
+        in_window = self._screenshot_pending_in_window
         try:
             self._screenshot_remove_old_once()
             try:
-                pixmap = self._screenshot_grab(spec, rect)
-                if pixmap.isNull() or pixmap.width() <= 0 or pixmap.height() <= 0:
-                    raise ScreenshotError(f"찍은 그림이 비어 있습니다 — {_where(spec, rect)}")
-                image = pixmap.toImage()
-                if image.isNull():
-                    raise ScreenshotError(f"찍은 그림을 이미지로 바꾸지 못했습니다 — {_where(spec, rect)}")
+                if in_window:
+                    method = "앱 그림"
+                    image = self._screenshot_render(self, self.videoWidget.viewport(), rect)
+                    if image.isNull() or image.width() <= 0 or image.height() <= 0:
+                        raise ScreenshotError(f"앱이 그린 그림이 비어 있습니다 — {_where(spec, rect)}")
+                else:
+                    method = "화면 찍기"
+                    pixmap = self._screenshot_grab(spec, rect)
+                    if pixmap.isNull() or pixmap.width() <= 0 or pixmap.height() <= 0:
+                        raise ScreenshotError(f"찍은 그림이 비어 있습니다 — {_where(spec, rect)}")
+                    image = pixmap.toImage()
+                    if image.isNull():
+                        raise ScreenshotError(f"찍은 그림을 이미지로 바꾸지 못했습니다 — {_where(spec, rect)}")
                 if _fully_transparent(image):
                     raise ScreenshotError(f"찍은 그림이 비어 있습니다(전부 투명) — {_where(spec, rect)}")
                 image.setDevicePixelRatio(1.0)
@@ -289,11 +308,11 @@ class PlayerScreenshotMixin:
                 error_window.show_unexpected(LOG_PREFIX, f"스크린샷을 찍지 못했습니다 — {_where(spec, rect)}")
                 return
             try:      # 클립보드에 넣은 뒤의 일 — 실패해도 그림은 클립보드에 있음
-                print(f"{LOG_PREFIX} 복사함: {w}×{h}px — 화면 {spec.name!r} 배율 {spec.dpr}, "
+                print(f"{LOG_PREFIX} 복사함: {w}×{h}px ({method}) — 화면 {spec.name!r} 배율 {spec.dpr}, "
                       f"영역 ({rect[0]}, {rect[1]}) {rect[2]}×{rect[3]} — 파일 {file_name or '없음(그림만)'}"
                       f"{f' · 표시 {drawn}개' if drawn else ''}", flush=True)
                 self.videoWidget.show_screenshot_note(ui_text.text("shot.copied", size=sr.size_text((w, h))))
-                if sys.platform == "darwin":
+                if sys.platform == "darwin" and not in_window:      # 앱 그림은 권한과 상관없음 — 묻지도 적지도 않음
                     access = mac_screen_access.preflight()
                     shown = {True: "있음", False: "없음"}.get(access, "알 수 없음")
                     print(f"{LOG_PREFIX} 화면 기록 권한(Mac): {shown}", flush=True)
@@ -336,6 +355,7 @@ class PlayerScreenshotMixin:
         frame = self._screenshot_frame
         self._screenshot_frame = None
         self._screenshot_pending = None
+        self._screenshot_pending_in_window = False
         self._screenshot_blocked = None
         self._screenshot_marks = ()
         self._screenshot_timer.stop()
