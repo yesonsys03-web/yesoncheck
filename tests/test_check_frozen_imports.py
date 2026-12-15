@@ -544,7 +544,8 @@ def test_pencil_module_is_in_source_imports():
 
 
 def test_screenshot_modules_are_in_source_imports():
-    names = ("screenshot_rules", "screenshot_files", "screenshot_frame", "mac_screen_access", "player_screenshot")
+    names = ("screenshot_rules", "screenshot_files", "screenshot_frame", "mac_screen_access", "player_screenshot",
+             "screenshot_marks", "screenshot_markup", "screenshot_toolbar")
     imports = cfi.source_imports()
     for name in names:
         assert f"yesoncheck.{name}" in imports, name

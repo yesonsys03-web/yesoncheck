@@ -780,3 +780,213 @@ def test_wipe_with_b_still_names_after_a(player, shots, tmp_path):
     take(player)
     name = os.path.basename(QApplication.clipboard().mimeData().urls()[0].toLocalFile())
     assert name.startswith("A_SHOT_f") and "B_OTHER" not in name
+
+
+# --- 틀 안 표시 (찍은 그림에 그려 넣기·재생 멈춤·도구 기억) ---
+
+BLUE = (30, 120, 200)
+RED = (255, 51, 51)
+
+
+def rgb(image, x, y):
+    return image.pixelColor(x, y).getRgb()[:3]
+
+
+def near(colour, expected, tolerance=8):
+    return all(abs(a - b) <= tolerance for a, b in zip(colour, expected))
+
+
+def all_pixels_are(image, colour):
+    return all(rgb(image, x, y) == colour for y in range(image.height()) for x in range(image.width()))
+
+
+def open_frame(player, size=(200, 150)):
+    """찍기 대역을 걸고 틀을 열어 size로 줄임 (옮기기 도구) — 틀을 돌려줌."""
+    player._screenshot_grab = fake_grab([], player)
+    player.start_screenshot()
+    frame = player._screenshot_frame
+    resize_to(frame, *size)
+    return frame
+
+
+def draw_line(frame, start, end, tool="pencil"):
+    """그 도구로 틀이 있는 화면 창에 전역 start → end를 끎 (도구 줄 위가 아닌 틀 안쪽 좌표를 쓸 것)."""
+    frame.set_tool(tool)
+    drag(active_overlay(frame), frame.spec, start, end)
+
+
+def test_marks_are_drawn_into_the_copied_picture(player, shots):
+    frame = open_frame(player)
+    x, y = frame.rect[:2]
+    draw_line(frame, (x + 40, y + 75), (x + 160, y + 75))
+    assert len(frame.marks) == 1
+    copy_and_wait(player)
+    image = QApplication.clipboard().image()
+    assert (image.width(), image.height()) == (200, 150)
+    assert near(rgb(image, 100, 75), RED)
+    assert near(rgb(image, 60, 75), RED)
+    assert rgb(image, 100, 10) == BLUE and rgb(image, 20, 75) == BLUE and rgb(image, 100, 140) == BLUE
+
+
+def test_marks_land_at_the_same_place_on_a_scale_2_screen(player, shots, two_screens):
+    player._screenshot_grab = fake_grab([], player)
+    player.start_screenshot()
+    frame = player._screenshot_frame
+    b = two_screens.b
+    bx = b.geometry[0]
+    drag(frame.overlays[1], b, (bx + 100, 50), (bx + 201, 131))
+    assert frame.spec == b and frame.rect == (bx + 100, 50, 101, 81)
+    draw_line(frame, (bx + 120, 90), (bx + 180, 90))
+    copy_and_wait(player)
+    image = QApplication.clipboard().image()
+    assert (image.width(), image.height()) == (202, 162)
+    column = (150 - 100) * 2     # 그림 좌표 = (전역 − 영역 원점) × 2
+    rows = [yy for yy in range(image.height()) if near(rgb(image, column, yy), RED, 40)]
+    assert rows, "그림에 표시가 없음"
+    centre = sum(rows) / len(rows) + 0.5
+    assert abs(centre - (90 - 50) * 2) <= 1
+    assert len(rows) in (7, 8, 9)      # 굵기 4 × 배율 2
+    assert rgb(image, column, 20) == BLUE
+
+
+def test_written_png_file_has_the_marks_too(player, shots):
+    frame = open_frame(player)
+    x, y = frame.rect[:2]
+    draw_line(frame, (x + 40, y + 75), (x + 160, y + 75))
+    copy_and_wait(player)
+    path = QApplication.clipboard().mimeData().urls()[0].toLocalFile()
+    saved = QImage(path)
+    assert not saved.isNull()
+    assert near(rgb(saved, 100, 75), RED)
+    assert rgb(saved, 100, 10) == BLUE
+
+
+def test_no_marks_means_the_picture_is_untouched_and_no_draw_call(player, shots, monkeypatch):
+    def forbidden(*args, **kwargs):
+        raise AssertionError("표시가 없는데 draw_marks_on_image를 부름")
+
+    monkeypatch.setattr(player_screenshot.screenshot_markup, "draw_marks_on_image", forbidden)
+    open_frame(player, (40, 30))
+    copy_and_wait(player)
+    image = QApplication.clipboard().image()
+    assert (image.width(), image.height()) == (40, 30)
+    assert all_pixels_are(image, BLUE)
+    assert player.videoWidget.screenshot_note_label.text() == "스크린샷 복사됨 (40×30)"
+
+
+def test_marks_outside_the_frame_are_not_in_the_picture_or_the_log(player, shots, capsys):
+    frame = open_frame(player)
+    x, y = frame.rect[:2]
+    draw_line(frame, (x + 40, y + 75), (x + 160, y + 75))
+    frame.set_tool("move")
+    resize_to(frame, 200, 40)      # 표시(y + 75)는 틀 밖 — 화면 제자리에 남음
+    assert len(frame.marks) == 1
+    copy_and_wait(player)
+    image = QApplication.clipboard().image()
+    assert (image.width(), image.height()) == (200, 40)
+    assert all_pixels_are(image, BLUE)
+    out = capsys.readouterr().out
+    assert "[스크린샷] 복사함: 200×40px" in out and "표시" not in out
+
+
+def test_log_line_counts_drawn_marks_after_the_file_name(player, shots, tmp_path, capsys):
+    open_video(player, tmp_path)
+    frame = open_frame(player)
+    x, y = frame.rect[:2]
+    draw_line(frame, (x + 40, y + 50), (x + 160, y + 50))
+    draw_line(frame, (x + 40, y + 100), (x + 160, y + 100), tool="line")
+    copy_and_wait(player)
+    name = os.path.basename(QApplication.clipboard().mimeData().urls()[0].toLocalFile())
+    out = capsys.readouterr().out
+    assert f"— 파일 {name} · 표시 2개\n" in out
+
+
+def test_draw_failure_is_a_grab_failure_and_clipboard_is_untouched(player, shots, dialogs, monkeypatch):
+    def boom(image, marks, rect):
+        raise RuntimeError("대역 그려 넣기 실패")
+
+    monkeypatch.setattr(player_screenshot.screenshot_markup, "draw_marks_on_image", boom)
+    QApplication.clipboard().setImage(QImage(7, 5, QImage.Format_RGB32))
+    frame = open_frame(player)
+    x, y = frame.rect[:2]
+    draw_line(frame, (x + 40, y + 75), (x + 160, y + 75))
+    copy_and_wait(player)
+    assert len(dialogs.criticals) == 1
+    text = dialogs.criticals[0]
+    assert "스크린샷을 찍지 못했습니다" in text and "대역 그려 넣기 실패" in text and "Traceback" in text
+    image = QApplication.clipboard().image()
+    assert (image.width(), image.height()) == (7, 5)
+    assert not player.videoWidget.screenshot_note_label.isVisible()
+    assert not os.path.exists(shots) or os.listdir(shots) == []
+
+
+def test_starting_a_mark_pauses_playback_but_moving_the_frame_does_not(player, shots, tmp_path):
+    open_video(player, tmp_path)
+    QApplication.processEvents()
+    paused = []
+    original = player.pause_video
+
+    def counting_pause(*args, **kwargs):
+        paused.append(args)
+        return original(*args, **kwargs)
+
+    player.pause_video = counting_pause
+    player.timer.start(600000)      # 재생 대역 (test_playback_untouched와 같음)
+    try:
+        frame = open_frame(player)
+        x, y = frame.rect[:2]
+        drag(active_overlay(frame), frame.spec, (x + 100, y + 75), (x + 90, y + 70))   # 옮기기 도구: 틀 옮기기
+        assert frame.rect[:2] == (x - 10, y - 5)
+        assert player.timer.isActive() and paused == []
+        x, y = frame.rect[:2]
+        frame.set_tool("pencil")
+        mouse(active_overlay(frame), QEvent.MouseButtonPress,
+              (x + 100 - frame.spec.geometry[0], y + 75 - frame.spec.geometry[1]))
+        assert not player.timer.isActive() and len(paused) == 1
+    finally:
+        player.timer.stop()
+
+
+def test_tool_colour_and_width_are_remembered_for_the_next_frame(player, shots):
+    frame = open_frame(player)
+    x, y = frame.rect[:2]
+    draw_line(frame, (x + 40, y + 75), (x + 160, y + 75), tool="arrow")
+    frame.set_color("#ffcc00")
+    frame.set_width(8)
+    press_key(active_overlay(frame), Qt.Key_Escape)
+    assert wait_until(lambda: player._screenshot_frame is None)
+    player.start_screenshot()
+    frame = player._screenshot_frame
+    assert tuple(frame.style) == ("arrow", "#ffcc00", 8)
+    assert frame.marks == ()
+    copy_and_wait(player)
+    player.start_screenshot()
+    assert tuple(player._screenshot_frame.style) == ("arrow", "#ffcc00", 8)    # 복사해도 기억
+
+
+def test_marks_are_not_remembered_and_not_saved_anywhere(player, shots):
+    before = player.annotation_store.total_count()
+    frame = open_frame(player)
+    x, y = frame.rect[:2]
+    draw_line(frame, (x + 40, y + 75), (x + 160, y + 75))
+    copy_and_wait(player)
+    assert player.annotation_store.total_count() == before
+    assert [n for n in os.listdir(shots) if n.endswith(".png")] == os.listdir(shots)   # 쓴 것은 PNG뿐
+    player.start_screenshot()
+    assert player._screenshot_frame.marks == ()
+
+
+def test_marks_are_cleared_when_the_frame_closes(player, shots):
+    frame = open_frame(player)
+    x, y = frame.rect[:2]
+    draw_line(frame, (x + 40, y + 75), (x + 160, y + 75))
+    press_key(active_overlay(frame), Qt.Key_Return)
+    assert len(player._screenshot_marks) == 1      # 복사를 청한 순간의 표시
+    assert wait_until(lambda: player._screenshot_frame is None and player._screenshot_pending is None)
+    assert player._screenshot_marks == ()
+    frame = open_frame(player)
+    x, y = frame.rect[:2]
+    draw_line(frame, (x + 40, y + 75), (x + 160, y + 75))
+    press_key(active_overlay(frame), Qt.Key_Escape)
+    assert wait_until(lambda: player._screenshot_frame is None)
+    assert player._screenshot_marks == ()

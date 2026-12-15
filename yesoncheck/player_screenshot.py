@@ -7,7 +7,12 @@ VideoPlayerBase의 부모 클래스로 붙고(PlayerHoverThumbsMixin 바로 뒤)
 
 차례: start_screenshot → 틀(ScreenshotFrame) → copyRequested면 사각형을 기억하고 틀 창을 숨긴 뒤 CAPTURE_DELAY_MS 뒤 찍음(틀이 찍히지 않게 —
 같은 이벤트 차례에 찍으면 아직 화면에 남아 있음) → 그림을 장치 픽셀 그대로(배율 1) 클립보드에 → 영상 영역에 복사됨 글(video_widget.SCREENSHOT_NOTE_MS)
-+ 기록 줄. cancelled면 기억하고 틀을 닫고 기록 줄. 재생은 건드리지 않는다(재생 중에도 그대로 돎).
++ 기록 줄. cancelled면 기억하고 틀을 닫고 기록 줄. 틀을 열고 옮기는 동안 재생은 건드리지 않는다(재생 중에도 그대로 돎) —
+그리기 도구로 표시를 시작할 때만(markStarted) 재생을 멈춤(주석 펜슬과 같은 규칙).
+
+표시: 복사를 청한 순간의 표시(_screenshot_marks)를 찍은 그림에 그려 넣음(screenshot_markup.draw_marks_on_image) — 표시가 없으면
+그 함수를 부르지도 않아 그림은 찍은 그대로. 표시는 어디에도 저장하지 않고 틀을 닫으면 잊음. 도구·색·굵기(_screenshot_style)만
+창이 떠 있는 동안 기억(복사·취소 어느 쪽이든).
 
 틀은 주인(여기)이 닫는다: 틀의 신호 슬롯(_screenshot_cancelled·_screenshot_copy_requested는 틀 창의 이벤트 처리기 안에서 동기로 불림)과
 찍기 타이머에서는 미루는 close()(틀이 deleteLater로 스스로 지워짐) — sip.delete·모달 창 금지. close(immediate=True)는 창을 닫는 길에서만
@@ -19,7 +24,7 @@ import os
 import sys
 import traceback
 from datetime import datetime
-from typing import List
+from typing import List, Tuple
 
 import numpy as np
 
@@ -28,6 +33,8 @@ from PyQt5.QtGui import QGuiApplication, QImage, QPixmap
 from PyQt5.QtWidgets import QApplication
 
 from yesoncheck import error_window, mac_screen_access, screenshot_files, ui_text
+from yesoncheck import screenshot_marks as sm
+from yesoncheck import screenshot_markup
 from yesoncheck import screenshot_rules as sr
 from yesoncheck.screenshot_frame import ScreenshotFrame
 
@@ -105,6 +112,8 @@ class PlayerScreenshotMixin:
         self._screenshot_frame = None     # 열린 틀 (없으면 None)
         self._screenshot_memory = None    # (화면 이름, 화면 geometry, 사각형) — 사용자가 맞춘 사각형, 다음에 열 때 그 자리
         self._screenshot_pending = None   # (spec, rect) — 틀을 숨기고 찍기를 기다리는 동안
+        self._screenshot_style: sm.Style = sm.DEFAULT_STYLE   # 표시 도구·색·굵기 — 다음 틀이 이것으로 열림
+        self._screenshot_marks: Tuple[sm.Mark, ...] = ()       # 복사를 청한 순간의 표시 — 찍은 그림에 그려 넣음, 닫으면 비움
         self._screenshot_grab = grab_region   # 인스턴스 속성 — 시험이 바꿈
         self._screenshot_timer = QTimer(self)
         self._screenshot_timer.setSingleShot(True)
@@ -132,9 +141,11 @@ class PlayerScreenshotMixin:
             restored = start is not None
             if not restored:
                 start = sr.default_rect(self._screenshot_video_area(), screens)
-            frame = ScreenshotFrame(screens, start, default=self._screenshot_default, parent=self, adjusted=restored)
+            frame = ScreenshotFrame(screens, start, default=self._screenshot_default, parent=self, adjusted=restored,
+                                    style=self._screenshot_style)
             frame.copyRequested.connect(self._screenshot_copy_requested)
             frame.cancelled.connect(self._screenshot_cancelled)
+            frame.markStarted.connect(self._screenshot_mark_started)
             self._screenshot_frame = frame
             frame.show()
         except Exception:
@@ -155,11 +166,21 @@ class PlayerScreenshotMixin:
         return sr.default_rect(self._screenshot_video_area(), screen_specs())
 
     def _screenshot_remember(self, frame) -> None:
-        """사용자가 맞춘 사각형만 기억 — R로 처음 자리로 되돌렸으면(맞추지 않음) 잊음."""
+        """사용자가 맞춘 사각형만 기억 — R로 처음 자리로 되돌렸으면(맞추지 않음) 잊음. 도구·색·굵기는 늘 기억(표시는 아님)."""
         if frame.user_adjusted:
             self._screenshot_memory = (frame.spec.name, frame.spec.geometry, frame.rect)
         else:
             self._screenshot_memory = None
+        self._screenshot_style = frame.style
+
+    def _screenshot_mark_started(self) -> None:
+        """틀의 markStarted — 재생 중이면 멈춤(주석 펜슬의 on_pencil_started와 같은 규칙). 틀 창의 이벤트 처리기 안에서 불림 —
+        예외는 report_from_handler(모달 없음)."""
+        try:
+            if self.timer.isActive():
+                self.pause_video()
+        except Exception:
+            error_window.report_from_handler(LOG_PREFIX, "표시를 시작할 때 재생을 멈추다가 오류가 났습니다")
 
     def _screenshot_cancelled(self, reason: str) -> None:
         """틀의 cancelled (틀 창의 이벤트 처리기 안에서 불림 — 미루는 close만, 예외는 report_from_handler 뒤 틀 정리)."""
@@ -188,6 +209,7 @@ class PlayerScreenshotMixin:
                 print(f"{LOG_PREFIX} 화면 기록 권한이 없어 복사하지 않음 — 영역 ({rect[0]}, {rect[1]}) {rect[2]}×{rect[3]}", flush=True)
                 self._screenshot_notice_timer.start(0)
                 return
+            self._screenshot_marks = tuple(frame.marks)
             frame.hide_overlays()
             self._screenshot_pending = (spec, rect)
             self._screenshot_timer.start(CAPTURE_DELAY_MS)
@@ -254,13 +276,17 @@ class PlayerScreenshotMixin:
                     raise ScreenshotError(f"찍은 그림이 비어 있습니다(전부 투명) — {_where(spec, rect)}")
                 image.setDevicePixelRatio(1.0)
                 w, h = image.width(), image.height()
+                drawn = 0
+                if self._screenshot_marks:     # 표시가 없으면 부르지 않음 — 그림은 찍은 그대로
+                    drawn = screenshot_markup.draw_marks_on_image(image, self._screenshot_marks, rect)
                 file_name = self._screenshot_to_clipboard(image)
             except Exception:
                 error_window.show_unexpected(LOG_PREFIX, f"스크린샷을 찍지 못했습니다 — {_where(spec, rect)}")
                 return
             try:      # 클립보드에 넣은 뒤의 일 — 실패해도 그림은 클립보드에 있음
                 print(f"{LOG_PREFIX} 복사함: {w}×{h}px — 화면 {spec.name!r} 배율 {spec.dpr}, "
-                      f"영역 ({rect[0]}, {rect[1]}) {rect[2]}×{rect[3]} — 파일 {file_name or '없음(그림만)'}", flush=True)
+                      f"영역 ({rect[0]}, {rect[1]}) {rect[2]}×{rect[3]} — 파일 {file_name or '없음(그림만)'}"
+                      f"{f' · 표시 {drawn}개' if drawn else ''}", flush=True)
                 self.videoWidget.show_screenshot_note(ui_text.text("shot.copied", size=sr.size_text((w, h))))
                 if sys.platform == "darwin":
                     access = mac_screen_access.preflight()
@@ -306,6 +332,7 @@ class PlayerScreenshotMixin:
         self._screenshot_frame = None
         self._screenshot_pending = None
         self._screenshot_blocked = None
+        self._screenshot_marks = ()
         self._screenshot_timer.stop()
         self._screenshot_notice_timer.stop()
         if frame is not None:
