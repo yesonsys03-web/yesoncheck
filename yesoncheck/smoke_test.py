@@ -415,17 +415,18 @@ def run(workdir):
         with open(os.path.join(workdir, "smoke_result.json"), "w", encoding="utf-8") as fh:
             json.dump(report, fh, ensure_ascii=False, indent=2)
         print(json.dumps(report, ensure_ascii=False, indent=2))
-        # 창을 지우지 않고 돌아가면 지역 변수 app이 풀릴 때 PyQt가 살아 있는 래퍼를 돌며 창을 지움 — Windows 빌드 앱은
-        # 그 순간 죽었음(종료 코드 0xC0000005). 앱도 같은 까닭으로 launch가 돌아가기 전에 창을 먼저 지움
-        # (app.release_windows_before_app). 이 뒤에는 창의 Qt 메서드를 부르지 말 것
-        if player is not None and not sip.isdeleted(player):
-            sip.delete(player)
         code = 0 if ok else 1
         if still_running:
             # 결과는 위에 씀 — 남은 QThread가 파이썬이 끝나며 파괴되어 죽지 않게 바로 끝냄 (app.finish_released_workers처럼)
             sys.stdout.flush()
             sys.stderr.flush()
             os._exit(code)
+        # 창을 지우지 않고 돌아가면 지역 변수 app이 풀릴 때 PyQt가 살아 있는 래퍼를 돌며 창을 지움 — Windows 빌드 앱은
+        # 그 순간 죽었음(종료 코드 0xC0000005). 앱도 같은 까닭으로 launch가 돌아가기 전에 창을 먼저 지움
+        # (app.release_windows_before_app). 붙잡아 둔 작업이 남아 os._exit하는 길은
+        # 창을 지우지 않음 — 앱의 launch 끝과 같은 순서(작업 기다림·os._exit이 먼저, 창 지우기는 그 뒤). 이 뒤에는 창의 Qt 메서드를 부르지 말 것
+        if player is not None and not sip.isdeleted(player):
+            sip.delete(player)
         return code
 
     if config.get("scenario") == "auto_connect":
