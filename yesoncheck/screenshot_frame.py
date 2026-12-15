@@ -24,8 +24,8 @@
 - 표시(그리기 도구로 틀 안에 그린 것)는 screenshot_markup.MarkLayer가 쥐고 그림 — 여기는 입력을 가르기만. 처음 도구는 옮기기(move)라
   표시를 쓰지 않으면 예전 틀 그대로. 그리기 도구면 틀 안 누름이 표시(손잡이·틀 밖은 그대로), 오른쪽 놓음은 한 단계 뒤로(그리던 획 →
   틀 끌기 → 마지막 표시 → 그것도 없으면 취소). 표시는 전역 좌표로 남고(틀을 옮기거나 R을 눌러도) 그릴 때 틀로 자름.
-- 도구 줄(screenshot_markup.MarkToolbar)은 틀이 있는 화면의 창의 자식 위젯 하나 — 틀이 바뀔 때마다 틀 아래(자리가 없으면 위, 그래도
-  없으면 틀 안)로 다시 놓고 다른 화면으로 가면 그 화면의 창으로 옮김. 안내 글은 그 오른쪽 끝의 라벨. 단추는 포커스를 가져가지 않아
+- 도구 줄(screenshot_toolbar.MarkToolbar)은 틀이 있는 화면의 창의 자식 위젯 하나 — 틀이 바뀔 때마다 틀 아래(자리가 없으면 위, 그래도
+  없으면 틀 안)로 다시 놓고 다른 화면으로 가면 그 화면의 창으로 옮김. 그림 크기 글은 그 오른쪽 끝의 라벨. 단추는 포커스를 가져가지 않아
   키는 늘 틀 창으로 오고, 도구 줄 위의 마우스는 도구 줄이 삼킴. 도구 줄의 신호는 바운드 메서드(_bar_*)로 받아 예외는 _handler_failed로.
 """
 
@@ -41,7 +41,7 @@ from yesoncheck import error_window
 from yesoncheck import screenshot_marks as sm
 from yesoncheck import screenshot_markup as markup
 from yesoncheck import screenshot_rules as sr
-from yesoncheck import ui_text
+from yesoncheck import screenshot_toolbar
 
 DIM = QColor(0, 0, 0, 110)          # 틀 밖을 덮는 어둠
 INSIDE = QColor(0, 0, 0, 1)         # 틀 안 — 눈에 안 보이되 알파가 0이 아님: Windows의 층 창은 알파 0인 픽셀의 마우스를 밑의 창으로 보냄
@@ -182,7 +182,7 @@ class ScreenshotFrame(QObject):
         self._finished = False      # copyRequested·cancelled를 냈음 — 그 뒤 입력 무시
         self._drag: Optional[dict] = None
         self._failed = False        # 처리기 실패를 이미 알렸음 (틀마다 한 번)
-        self._toolbar: Optional[markup.MarkToolbar] = None
+        self._toolbar: Optional[screenshot_toolbar.MarkToolbar] = None
 
     # 읽기 속성 ------------------------------------------------------------
     @property
@@ -215,9 +215,8 @@ class ScreenshotFrame(QObject):
         return tuple(self._layer.marks)
 
     def hint_text(self) -> str:
-        """도구 줄의 안내 글 — 찍을 픽셀 크기(그 화면의 배율로) + 키 안내."""
-        size = sr.size_text(sr.pixel_size(self._rect, self._spec.dpr))
-        return f"{size} · {ui_text.text('shot.hint')}"
+        """도구 줄 오른쪽 끝의 글 — 찍을 그림의 픽셀 크기(그 화면의 배율로). 키 안내는 도구 줄의 단추·툴팁이 대신."""
+        return sr.size_text(sr.pixel_size(self._rect, self._spec.dpr))
 
     # 열고 닫기 ------------------------------------------------------------
     def show(self) -> None:
@@ -384,6 +383,21 @@ class ScreenshotFrame(QObject):
         """Enter와 같음."""
         self._copy()
 
+    def request_reset(self) -> None:
+        """R과 같음 — 처음 자리(default)로, 조정 표시를 지움. 그 화면을 그릴 창이 없으면 취소("screens_changed")."""
+        if self._finished:
+            return
+        spec, rect = self._default()
+        known = [s for s in self.screens if (s.name, tuple(s.geometry)) == (spec.name, tuple(spec.geometry))]
+        if not known:
+            self._cancel("screens_changed")      # 그 화면을 그릴 창이 없음
+            return
+        self._discard_stroke()      # 틀이 다른 자리(다른 화면일 수도)로 가면 그리던 획이 어긋남 — 끝난 표시는 그대로
+        self._spec, self._rect = known[0], rect
+        self._adjusted = False
+        self._drag = None
+        self._frame_changed()
+
     def request_cancel(self) -> None:
         self._cancel("button")
 
@@ -512,16 +526,7 @@ class ScreenshotFrame(QObject):
         elif k in PENCIL_KEYS or text in PENCIL_TEXTS:
             self.set_tool("pencil")
         elif k in RESET_KEYS or text in RESET_TEXTS:
-            spec, rect = self._default()
-            known = [s for s in self.screens if (s.name, tuple(s.geometry)) == (spec.name, tuple(spec.geometry))]
-            if not known:
-                self._cancel("screens_changed")      # 그 화면을 그릴 창이 없음
-                return
-            self._discard_stroke()      # 틀이 다른 자리(다른 화면일 수도)로 가면 그리던 획이 어긋남 — 끝난 표시는 그대로
-            self._spec, self._rect = known[0], rect
-            self._adjusted = False
-            self._drag = None
-            self._frame_changed()
+            self.request_reset()
 
     # 그리기 ----------------------------------------------------------------
     def _repaint(self, rect: Optional[sr.Rect] = None) -> None:
@@ -564,13 +569,14 @@ class ScreenshotFrame(QObject):
 
     # 도구 줄 ---------------------------------------------------------------
     def _make_toolbar(self) -> None:
-        bar = markup.MarkToolbar(self._overlays[self._screen_index(self._spec)])
+        bar = screenshot_toolbar.MarkToolbar(self._overlays[self._screen_index(self._spec)])
         bar.set_style(self._layer.style)
         bar.set_mark_count(len(self._layer.marks))
         bar.toolChosen.connect(self._bar_tool)
         bar.colorChosen.connect(self._bar_color)
         bar.widthChosen.connect(self._bar_width)
         bar.undoRequested.connect(self._bar_undo)
+        bar.resetRequested.connect(self._bar_reset)
         bar.copyRequested.connect(self._bar_copy)
         bar.cancelRequested.connect(self._bar_cancel)
         self.styleChanged.connect(bar.set_style)
@@ -625,6 +631,12 @@ class ScreenshotFrame(QObject):
             self.undo()
         except BaseException:
             self._handler_failed("도구 줄의 되돌리기 단추를 처리하다가 오류가 났습니다")
+
+    def _bar_reset(self) -> None:
+        try:
+            self.request_reset()
+        except BaseException:
+            self._handler_failed("도구 줄의 영상 영역으로 단추를 처리하다가 오류가 났습니다")
 
     def _bar_copy(self) -> None:
         try:

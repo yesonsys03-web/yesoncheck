@@ -5,14 +5,15 @@
 · wipe(세로로 나뉜 사각형 — A|B 와이프) · annotate(연필 — 주석) · ocr(모서리 표시 안의 글자 줄) · close(✕ — 도구 패널 닫기)
 · screenshot(카메라 — 둥근 몸통·렌즈의 테두리 + 위 가운데 셔터 돌기).
 스크린샷 틀의 도구 줄: move(네 방향 화살표 — 옮기기) · rect(사각형 테두리) · ellipse(타원 테두리) · line(양 끝 점이 있는 대각선)
-· arrow(대각선 + 채운 화살촉) · undo(왼쪽으로 꺾여 돌아가는 화살표) · check(✓ — 복사). 펜슬은 annotate, 취소는 close.
+· arrow(대각선 + 채운 화살촉) · undo(왼쪽으로 꺾여 돌아가는 화살표) · check(✓ — 복사)
+· frame(굵은 네 모서리 꺾쇠 + 가운데 점 — 영상 영역으로; OCR의 꺾쇠보다 굵고 가운데가 점 하나). 펜슬은 annotate, 취소는 close.
 """
 
 from PyQt5.QtCore import QPointF, QRectF, Qt
 from PyQt5.QtGui import QColor, QIcon, QPainter, QPainterPath, QPen, QPixmap, QPolygonF
 
 KINDS = ("first", "prev", "play", "pause", "next", "last", "loop", "volume", "wipe", "annotate", "ocr", "close", "screenshot",
-         "move", "rect", "ellipse", "line", "arrow", "undo", "check")
+         "move", "rect", "ellipse", "line", "arrow", "undo", "check", "frame")
 ICON_DPR = 2.0  # 아이콘은 Retina에서도 또렷하게 2배로 그려 둠 (보이는 크기는 size)
 
 
@@ -143,6 +144,14 @@ def _draw(painter, kind, colour, s):
         path.lineTo(QPointF(s * 0.4, s * 0.74))
         path.lineTo(QPointF(s * 0.82, s * 0.28))
         painter.drawPath(path)
+    elif kind == "frame":  # 굵은 네 모서리 꺾쇠(ㄱ자) + 가운데 점 — 영상 영역으로 (OCR은 가는 꺾쇠 + 가운데 글자 줄)
+        u = s / 18.0
+        low, high, arm, thick = 1 * u, 17 * u, 6 * u, 3 * u
+        for x, y in ((low, low), (high - arm, low), (low, high - thick), (high - arm, high - thick)):
+            painter.drawRect(QRectF(x, y, arm, thick))
+        for x, y in ((low, low), (high - thick, low), (low, high - arm), (high - thick, high - arm)):
+            painter.drawRect(QRectF(x, y, thick, arm))
+        painter.drawEllipse(QPointF(9 * u, 9 * u), 2 * u, 2 * u)
     elif kind == "close":  # ✕ — 도구 패널의 닫기
         painter.setBrush(Qt.NoBrush)
         painter.setPen(QPen(colour, s * 0.11, Qt.SolidLine, Qt.RoundCap))

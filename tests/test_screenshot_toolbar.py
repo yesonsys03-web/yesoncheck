@@ -13,7 +13,8 @@ from PyQt5.QtWidgets import QApplication, QLabel, QToolButton, QWidget
 from tests.test_screenshot_frame import (A, B, FRAME, PENCIL, alpha, frame_for, key, mod_key, mouse, wait_until)  # noqa: F401
 from yesoncheck import screenshot_frame
 from yesoncheck import screenshot_marks as sm
-from yesoncheck import screenshot_markup as markup
+from yesoncheck import screenshot_markup
+from yesoncheck import screenshot_toolbar as markup
 from yesoncheck import ui_text
 
 TOOL_TIPS = {"move": "shot.tool.move", "pencil": "shot.tool.pencil", "rect": "shot.tool.rect",
@@ -250,7 +251,8 @@ def test_hint_text_lives_in_the_toolbar_and_no_hint_box_is_painted(frame_for):
     f = shown(frame_for, [A], (A, FRAME))
     bar = bar_of(f)
     label = bar.findChild(QLabel, "shotHint")
-    assert label.text() == f.hint_text()
+    assert label.text() == f.hint_text() == "200×100"          # 그림 크기만 — 키 안내 글은 없음
+    assert "Enter" not in label.text() and "Esc" not in label.text()
     assert label.geometry().right() >= bar.width() - 12      # 오른쪽 끝
     # 틀 창 자신이 그린 것만(자식 위젯 빼고) — 옛 안내 상자 자리(틀 아래 왼쪽)는 어둠뿐
     overlay = f.overlays[0]
@@ -290,10 +292,13 @@ def test_tooltips_come_from_the_text_table_in_both_languages(frame_for):
         assert button(f, "shotUndo").toolTip() == ui_text.text("shot.undo")
         assert button(f, "shotCopy").toolTip() == ui_text.text("shot.copy")
         assert button(f, "shotCancel").toolTip() == ui_text.text("shot.cancel")
+        assert button(f, "shotReset").toolTip() == ui_text.text("shot.reset")
         if language == "en":
             assert button(f, "shotTool_pencil").toolTip() == "Pencil (2, D)"
+            assert button(f, "shotReset").toolTip() == "Back to the video area (R)"
         else:
             assert button(f, "shotTool_pencil").toolTip() == "펜슬 (2, D)"
+            assert button(f, "shotReset").toolTip() == "영상 영역으로 (R)"
         f.close(immediate=True)
 
 
@@ -316,3 +321,49 @@ def test_toolbar_icons_are_light_fixed_colour(frame_for):
     solid = {QColor.fromRgba(image.pixel(x, y)).name() for x in range(image.width()) for y in range(image.height())
              if QColor.fromRgba(image.pixel(x, y)).alpha() == 255}
     assert solid == {markup.BAR_ICON_COLOR}
+
+
+def test_reset_button_goes_back_like_r(frame_for):
+    """shotReset = R 키: 처음 영역(DEFAULT_RECT)으로, 조정 표시는 지워짐, 끝난 표시는 그대로, 그리던 획은 버림."""
+    from tests.test_screenshot_frame import DEFAULT_RECT
+    f = shown(frame_for, [A], (A, FRAME), style=PENCIL)
+    overlay = f.overlays[0]
+    mouse(overlay, QEvent.MouseButtonPress, (150, 150))
+    mouse(overlay, QEvent.MouseMove, (200, 170), Qt.NoButton, Qt.LeftButton)
+    mouse(overlay, QEvent.MouseButtonRelease, (200, 170))
+    finished = f.marks
+    assert len(finished) == 1
+    mouse(overlay, QEvent.MouseButtonPress, (300, 200))          # 손잡이로 크기 조정
+    mouse(overlay, QEvent.MouseMove, (340, 240), Qt.NoButton, Qt.LeftButton)
+    mouse(overlay, QEvent.MouseButtonRelease, (340, 240))
+    assert f.user_adjusted and f.rect != FRAME
+    order = ["shotUndo", "shotReset", "shotCopy"]                 # 되돌리기와 복사 사이
+    bar = bar_of(f)
+    xs = [bar.findChild(QToolButton, n).x() for n in order]
+    assert xs == sorted(xs)
+    QTest.mouseClick(button(f, "shotReset"), Qt.LeftButton)
+    assert f.rect == DEFAULT_RECT and not f.user_adjusted
+    assert f.marks == finished and frame_for.cancelled == []
+    # 그리던 획은 버림 — request_reset을 그리는 중에 부르면 (단추는 마우스를 쥔 동안 누를 수 없음)
+    f.set_tool("pencil")
+    mouse(overlay, QEvent.MouseButtonPress, (20, 20))
+    mouse(overlay, QEvent.MouseMove, (60, 50), Qt.NoButton, Qt.LeftButton)
+    f.request_reset()
+    mouse(overlay, QEvent.MouseButtonRelease, (60, 50))
+    assert f.marks == finished
+
+
+def test_toolbar_is_at_most_600px_wide_in_both_languages(frame_for):
+    for language in ("ko", "en"):
+        ui_text.set_language(language)
+        f = shown(frame_for, [A], (A, FRAME))
+        bar = bar_of(f)
+        assert bar.width() <= 600, (language, bar.width())
+        f.close(immediate=True)
+
+
+def test_toolbar_module_is_its_own_and_markup_has_no_toolbar():
+    from PyQt5.QtWidgets import QWidget as _W
+    assert issubclass(markup.MarkToolbar, _W)
+    assert markup.MarkToolbar.__module__ == "yesoncheck.screenshot_toolbar"
+    assert not hasattr(screenshot_markup, "MarkToolbar")

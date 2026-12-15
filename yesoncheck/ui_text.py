@@ -320,7 +320,6 @@ TEXTS = {
     "annot.pencil.hint": {"ko": "펜슬: 영상 위에 긋습니다 · 마지막 획 되돌리기 Ctrl+Z (Mac ⌘Z) · 옮기거나 크기를 바꾸려면 다른 도구로 바꾼 뒤 선을 누르세요",
                           "en": "Pencil: draw on the video · undo the last stroke with Ctrl+Z (⌘Z on Mac) · to move or resize, switch to another tool and press on a line"},
     # 스크린샷 틀 (screenshot_frame) — 틀 아래 안내 줄의 뒤쪽 (앞쪽은 찍을 픽셀 크기)
-    "shot.hint": {"ko": "Enter 복사 · Esc 취소 · R 영상 영역으로", "en": "Enter copy · Esc cancel · R video area"},
     "shot.tool.move": {"ko": "옮기기 (1)", "en": "Move (1)"},
     "shot.tool.pencil": {"ko": "펜슬 (2, D)", "en": "Pencil (2, D)"},
     "shot.tool.rect": {"ko": "사각형 (3)", "en": "Rectangle (3)"},
@@ -329,6 +328,7 @@ TEXTS = {
     "shot.tool.arrow": {"ko": "화살표 (6)", "en": "Arrow (6)"},
     "shot.width": {"ko": "굵기 {width}", "en": "Width {width}"},
     "shot.undo": {"ko": "되돌리기 (Ctrl+Z · Mac ⌘Z · 오른쪽 클릭)", "en": "Undo (Ctrl+Z · ⌘Z on Mac · right-click)"},
+    "shot.reset": {"ko": "영상 영역으로 (R)", "en": "Back to the video area (R)"},
     "shot.copy": {"ko": "복사 (Enter)", "en": "Copy (Enter)"},
     "shot.cancel": {"ko": "취소 (Esc)", "en": "Cancel (Esc)"},
     # 이름 있는 PNG 파일을 만들지 못해 그림만 클립보드에 올렸을 때의 오류 창 (player_screenshot)

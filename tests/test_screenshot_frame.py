@@ -329,20 +329,20 @@ def test_no_cancel_after_overlays_are_hidden(frame_for, qapp):
 
 
 def test_hint_shows_pixel_size_with_screen_dpr(frame_for):
-    """B(배율 2) 위 (900, 50, 101, 81)이면 안내 글이 "202×162 · Enter 복사 · Esc 취소 · R 영상 영역으로"."""
+    """B(배율 2) 위 (900, 50, 101, 81)이면 안내 글이 그림 크기 "202×162"뿐 — 키 안내는 도구 줄의 단추·툴팁이 대신 (두 언어 같음)."""
     f = frame_for([A, B], (B, (900, 50, 101, 81)))
-    assert f.hint_text() == "202×162 · Enter 복사 · Esc 취소 · R 영상 영역으로"
+    assert f.hint_text() == "202×162"
     ui_text.set_language("en")
-    assert f.hint_text() == "202×162 · Enter copy · Esc cancel · R video area"
+    assert f.hint_text() == "202×162"
 
 
 def test_hint_box_is_drawn_below_frame(frame_for):
     """안내 글은 틀 아래의 도구 줄 안 (2026-12-15 — 틀 창이 그리던 안내 상자를 도구 줄의 라벨로 옮김)."""
     from PyQt5.QtWidgets import QLabel
-    from yesoncheck import screenshot_markup
+    from yesoncheck import screenshot_toolbar
     f = frame_for([A], (A, (100, 100, 200, 100)))
     f.show()
-    (bar,) = f.overlays[0].findChildren(screenshot_markup.MarkToolbar)
+    (bar,) = f.overlays[0].findChildren(screenshot_toolbar.MarkToolbar)
     assert bar.isVisible() and bar.y() >= 100 + 100 + screenshot_frame.HINT_GAP
     assert bar.findChild(QLabel, "shotHint").text() == f.hint_text()
     img = f.overlays[0].grab().toImage()
