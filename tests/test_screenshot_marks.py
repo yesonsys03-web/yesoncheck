@@ -203,3 +203,9 @@ def test_mark_rect_and_union_rect():
     assert sm.union_rect((0, 0, 10, 10), None) == (0, 0, 10, 10)
     assert sm.union_rect(None, (5, 5, 1, 1)) == (5, 5, 1, 1)
     assert sm.union_rect((0, 0, 10, 10), (20, 5, 10, 20)) == (0, 0, 30, 25)
+
+
+def test_resize_small_pencil_does_not_grow_a_short_axis():
+    thin = M("pencil", "#ff3333", 4, ((100, 100), (102, 150)))
+    assert sm.resize_mark(thin, "br", (101, 150)).points == ((100, 100), (102, 150))     # 가로 2 그대로
+    assert sm.resize_mark(thin, "br", (110, 200)).points == ((100, 100), (110, 200))     # 늘리기는 됨

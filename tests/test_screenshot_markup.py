@@ -577,3 +577,38 @@ def test_undo_after_adding_and_editing_marks_goes_step_by_step():
     assert layer.marks == [BOX]
     layer.undo()
     assert layer.marks == []
+
+
+def test_edit_ignores_a_small_wobble_until_it_passes_click_slop():
+    layer = layer_with(BOX)
+    layer.begin_edit(0, None, (200, 100))
+    assert layer.edit_to((202, 101)) is None             # 2px — 허용 거리 안
+    layer.end_edit()
+    assert layer.marks == [BOX] and layer.selected == 0
+    layer.undo()
+    assert layer.marks == []
+
+
+def test_edit_follows_full_offset_after_passing_click_slop():
+    layer = layer_with(BOX)
+    layer.begin_edit(0, None, (200, 100))
+    layer.edit_to((210, 100))
+    assert layer.end_edit() is not None
+    assert layer.marks == [sm.move_mark(BOX, 10, 0)]
+    layer = layer_with(BOX)
+    layer.begin_edit(0, None, (200, 100))
+    layer.edit_to((210, 100))
+    layer.edit_to((201, 100))                            # 한 번 넘었으면 안으로 돌아와도 따라감
+    layer.end_edit()
+    assert layer.marks == [sm.move_mark(BOX, 1, 0)]
+    layer.undo()
+    assert layer.marks == [BOX]
+
+
+def test_handle_edit_also_waits_for_click_slop():
+    layer = layer_with(BOX)
+    layer.begin_edit(0, "br", (300, 200))
+    assert layer.edit_to((303, 197)) is None
+    layer.edit_to((340, 230))
+    layer.end_edit()
+    assert layer.marks == [sm.resize_mark(BOX, "br", (340, 230))]

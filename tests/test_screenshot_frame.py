@@ -1220,3 +1220,54 @@ def test_copy_and_reset_mid_edit_drop_the_drag(frame_for):
     move(g.overlays[0], (220, 160))
     g.request_copy()
     assert g.marks == (DRAWN,) and len(frame_for.copied) == 1
+
+
+# 놓음을 놓친 뒤의 누름 (Task 10 A1) — 마지막 자리에서 놓은 것으로 친 뒤 새 누름
+
+def test_press_while_drawing_finishes_the_stroke_at_the_last_point(frame_for):
+    f = frame_for([A], (A, FRAME), style=PENCIL)
+    f.show()
+    o = f.overlays[0]
+    press(o, (150, 150)); move(o, (180, 160))
+    press(o, (200, 120)); move(o, (240, 130)); release(o, (240, 130))
+    assert len(f.marks) == 2
+    assert f.marks[0].points[0] == (150, 150) and f.marks[0].points[-1] == (180, 160)
+    assert f.marks[1].points[0] == (200, 120) and f.marks[1].points[-1] == (240, 130)
+    assert frame_for.cancelled == [] and f.is_open
+
+
+def test_press_while_editing_ends_the_edit_and_draws_anew(frame_for):
+    f = frame_with_rect(frame_for)
+    o = f.overlays[0]
+    press(o, (180, 120)); move(o, (200, 130))            # 옮기는 중 (20, 10)
+    press(o, (270, 140)); move(o, (290, 170)); release(o, (290, 170))   # 옮긴 표시의 선·손잡이가 아닌 곳
+    assert f.marks[0] == sm.move_mark(DRAWN, 20, 10)
+    assert f.marks[1] == sm.Mark("rect", "#ff3333", 4, ((270, 140), (290, 170)))
+    assert frame_for.cancelled == []
+    assert f.undo() is True and f.marks == (sm.move_mark(DRAWN, 20, 10),)
+    assert f.undo() is True and f.marks == (DRAWN,)
+
+
+def test_press_while_editing_with_move_tool_does_not_overlap_frame_drag(frame_for):
+    f = frame_with_rect(frame_for, sm.DEFAULT_STYLE)
+    o = f.overlays[0]
+    press(o, (180, 120)); move(o, (200, 130))
+    press(o, (280, 110)); move(o, (290, 120)); release(o, (290, 120))
+    assert f.marks == (sm.move_mark(DRAWN, 20, 10),)
+    assert f.rect == (110, 110, 200, 100)
+    move(o, (350, 180))
+    assert f.rect == (110, 110, 200, 100) and f.marks == (sm.move_mark(DRAWN, 20, 10),)
+    assert frame_for.cancelled == []
+
+
+def test_press_while_dragging_the_frame_ends_that_drag(frame_for):
+    f = frame_for([A], (A, FRAME))
+    f.show()
+    o = f.overlays[0]
+    press(o, (150, 150)); move(o, (170, 160))
+    assert f.rect == (120, 110, 200, 100)
+    press(o, (500, 400))                                  # 틀 밖 — 새 영역을 시작
+    move(o, (520, 160))                                   # 첫 끌기가 남아 있으면 틀이 또 옮겨짐
+    release(o, (520, 160))
+    assert f.rect == sr.new_rect((500, 400), (520, 160), A.geometry)
+    assert frame_for.cancelled == []

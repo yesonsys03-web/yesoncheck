@@ -230,7 +230,7 @@ def resize_mark(mark: Mark, handle: str, point: Point) -> Optional[Mark]:
     """손잡이 handle을 point로 끈 모양. None = 너무 작아 받지 않음 (부른 쪽은 화면의 모양을 그대로 둠).
 
     사각형·타원은 맞은편 모서리 고정(뒤집혀도 됨), 선·화살표는 그 끝만, 펜슬은 맞은편 고정·축마다 비례·뒤집지 않음
-    (MIN_EDIT에서 멈춤, 원래 길이 0인 축은 그대로). 그 도구에 없는 손잡이는 ValueError."""
+    (축마다 바닥 = min(원래 길이, MIN_EDIT) — 원래 작던 축은 원래 길이 밑으로만 안 내려감, 원래 길이 0인 축은 그대로). 그 도구에 없는 손잡이는 ValueError."""
     if mark.tool in ("line", "arrow"):
         if handle not in END_HANDLES:
             raise ValueError(f"{mark.tool}에 없는 손잡이: {handle!r}")
@@ -251,8 +251,8 @@ def resize_mark(mark: Mark, handle: str, point: Point) -> Optional[Mark]:
     sx = 1 if handle in ("tr", "br") else -1        # 끄는 모서리가 맞은편의 어느 쪽인지 (오른쪽 +1)
     sy = 1 if handle in ("bl", "br") else -1
     old_w, old_h = box[2] - box[0], box[3] - box[1]
-    new_w = max(float(MIN_EDIT), sx * (point[0] - ox))
-    new_h = max(float(MIN_EDIT), sy * (point[1] - oy))
+    new_w = max(float(min(old_w, MIN_EDIT)), sx * (point[0] - ox))
+    new_h = max(float(min(old_h, MIN_EDIT)), sy * (point[1] - oy))
 
     def scaled(value: float, origin: float, old: float, new: float) -> float:
         return value if old == 0 else origin + (value - origin) * new / old

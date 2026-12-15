@@ -188,14 +188,21 @@ class MarkLayer:
             raise ValueError("편집 중에 편집을 또 시작함 (부른 쪽의 오류)")
         dirty = self.select(index)
         mark = self.marks[index]
-        self._edit = {"index": index, "handle": handle, "start": point, "original": mark, "current": mark}
+        self._edit = {"index": index, "handle": handle, "start": point, "original": mark, "current": mark, "moved": False}
         return sm.union_rect(dirty, sm.mark_rect(mark))
 
     def edit_to(self, point: sm.Point) -> Optional[sr.Rect]:
-        """끌기 시작 때의 원본에서 다시 계산(쌓아 가지 않음). 너무 작아 받지 않거나 바뀐 것이 없으면 None."""
+        """끌기 시작 때의 원본에서 다시 계산(쌓아 가지 않음). 너무 작아 받지 않거나 바뀐 것이 없으면 None.
+
+        누른 자리에서 가로·세로 중 큰 쪽이 sr.CLICK_SLOP을 넘기 전에는 모양을 바꾸지 않음(고르려다 떨린 것) — 한 번 넘으면 그 뒤로는
+        안으로 돌아와도 따라감(허용 거리를 빼지 않은 전체 이동량)."""
         edit = self._edit
         if edit is None:
             return None
+        if not edit["moved"]:
+            if max(abs(point[0] - edit["start"][0]), abs(point[1] - edit["start"][1])) <= sr.CLICK_SLOP:
+                return None
+            edit["moved"] = True
         original = edit["original"]
         if edit["handle"] is None:
             shape = sm.move_mark(original, point[0] - edit["start"][0], point[1] - edit["start"][1])

@@ -184,6 +184,7 @@ class ScreenshotFrame(QObject):
         self._connected = False
         self._finished = False      # copyRequested·cancelled를 냈음 — 그 뒤 입력 무시
         self._drag: Optional[dict] = None
+        self._last: Optional[Tuple[int, int]] = None     # 마지막으로 받은 누름·움직임 자리 (놓음을 놓친 뒤의 누름)
         self._failed = False        # 처리기 실패를 이미 알렸음 (틀마다 한 번)
         self._toolbar: Optional[screenshot_toolbar.MarkToolbar] = None
 
@@ -448,6 +449,8 @@ class ScreenshotFrame(QObject):
             return
         if button != Qt.LeftButton:       # 오른쪽은 놓을 때 취소 (_release) — 누름은 삼키기만, 끌기도 건드리지 않음
             return
+        self._finish_missed_release()
+        self._last = point
         spec = self.screens[index]
         hit = sr.hit_test(self._rect, point) if spec == self._spec else None
         if hit == "move" and self._layer.style.tool != "pencil" and self._begin_mark_edit(point):
@@ -466,6 +469,15 @@ class ScreenshotFrame(QObject):
         else:
             kind = "new"
         self._drag = {"kind": kind, "spec": spec, "start": point, "rect": self._rect, "last": point, "moved": False}
+
+    def _in_progress(self) -> bool:
+        return self._layer.drawing or self._layer.editing or self._drag is not None
+
+    def _finish_missed_release(self) -> None:
+        """놓음을 놓친 채 새 왼쪽 누름이 옴(펜 드라이버가 놓음을 잃음 등) — 진행 중인 것을 마지막 자리에서 놓은 것으로 침
+        (획은 표시가 되고, 편집·틀 끌기는 그 자리에서 끝남)."""
+        if self._last is not None and self._in_progress():
+            self._release(self._last, Qt.LeftButton)
 
     def _begin_mark_edit(self, point: Tuple[int, int]) -> bool:
         """고른 표시의 손잡이 → 크기 바꾸기, 표시의 선 → 고르고 옮기기 끌기를 시작하고 True. 둘 다 아니면 False."""
@@ -487,6 +499,8 @@ class ScreenshotFrame(QObject):
     def _move(self, point: Tuple[int, int]) -> None:
         if self._finished:
             return
+        if self._in_progress():
+            self._last = point
         if self._layer.editing:
             self._repaint_marks(self._layer.edit_to(point))
             return
