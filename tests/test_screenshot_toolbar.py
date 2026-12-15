@@ -1,0 +1,318 @@
+"""스크린샷 틀의 도구 줄(MarkToolbar) — 도구·색·굵기·되돌리기·복사·취소 단추와 안내 글.
+
+도구 줄은 틀이 있는 화면의 틀 창의 자식 위젯. 단추는 포커스를 가져가지 않고(키는 늘 틀 창으로), 도구 줄 위의 누름은 틀로 새지 않음.
+화면은 offscreen — 마우스는 QTest·QApplication.sendEvent로 위젯에 직접.
+"""
+
+from PyQt5 import sip
+from PyQt5.QtCore import QEvent, QPoint, Qt
+from PyQt5.QtGui import QColor, QImage, QRegion
+from PyQt5.QtTest import QTest
+from PyQt5.QtWidgets import QApplication, QLabel, QToolButton, QWidget
+
+from tests.test_screenshot_frame import (A, B, FRAME, PENCIL, alpha, frame_for, key, mod_key, mouse, wait_until)  # noqa: F401
+from yesoncheck import screenshot_frame
+from yesoncheck import screenshot_marks as sm
+from yesoncheck import screenshot_markup as markup
+from yesoncheck import ui_text
+
+TOOL_TIPS = {"move": "shot.tool.move", "pencil": "shot.tool.pencil", "rect": "shot.tool.rect",
+             "ellipse": "shot.tool.ellipse", "line": "shot.tool.line", "arrow": "shot.tool.arrow"}
+COLOR_TIPS = ("annot.color.red", "annot.color.yellow", "annot.color.green", "annot.color.sky", "annot.color.white")
+
+
+def bars(f):
+    """모든 틀 창에 붙은 도구 줄 (하나여야 함)."""
+    return [b for o in f.overlays for b in o.findChildren(markup.MarkToolbar)]
+
+
+def bar_of(f):
+    found = bars(f)
+    assert len(found) == 1, found
+    return found[0]
+
+
+def button(f, name):
+    b = bar_of(f).findChild(QToolButton, name)
+    assert b is not None, name
+    return b
+
+
+def local_frame(f):
+    gx, gy = f.spec.geometry[:2]
+    x, y, w, h = f.rect
+    return (x - gx, y - gy, w, h)
+
+
+def expected_place(f, bar):
+    g = f.spec.geometry
+    return sm.toolbar_place(local_frame(f), (bar.width(), bar.height()), (g[2], g[3]), screenshot_frame.HINT_GAP)
+
+
+def shown(frame_for, specs, start, **kwargs):
+    f = frame_for(specs, start, **kwargs)
+    f.show()
+    return f
+
+
+def overlay_has_focus(f):
+    index = f.screens.index(f.spec)
+    return wait_until(lambda: QApplication.focusWidget() is f.overlays[index])
+
+
+def gap_point(bar):
+    """도구 줄의 빈 곳(단추·라벨이 없는 자리) — 단추 사이의 틈."""
+    for x in range(bar.width()):
+        for y in (bar.height() // 2, 1):
+            w = bar.childAt(x, y)
+            if w is None:
+                return (x, y)
+    raise AssertionError("도구 줄에 빈 곳이 없음")
+
+
+def test_toolbar_is_a_child_of_the_frame_screen_overlay_below_the_frame(frame_for):
+    f = shown(frame_for, [A, B], (A, FRAME))
+    bar = bar_of(f)
+    assert bar.parent() is f.overlays[0] and not bar.isWindow() and bar.isVisible()
+    assert (bar.x(), bar.y()) == expected_place(f, bar)
+    assert bar.y() > FRAME[1] + FRAME[3]                     # 자리가 있으니 틀 아래
+    assert bar.focusPolicy() == Qt.NoFocus
+
+
+def test_toolbar_follows_the_frame_when_it_moves_and_to_another_screen(frame_for):
+    f = shown(frame_for, [A, B], (A, FRAME))
+    bar = bar_of(f)
+    overlay = f.overlays[0]
+    mouse(overlay, QEvent.MouseButtonPress, (150, 150))
+    mouse(overlay, QEvent.MouseMove, (250, 200), Qt.NoButton, Qt.LeftButton)
+    mouse(overlay, QEvent.MouseButtonRelease, (250, 200))
+    assert f.rect == (200, 150, 200, 100)
+    assert (bar.x(), bar.y()) == expected_place(f, bar)
+    # 다른 화면에 새 영역 → 그 화면의 창으로 옮겨 감
+    other = f.overlays[1]
+    mouse(other, QEvent.MouseButtonPress, (100, 100))
+    mouse(other, QEvent.MouseMove, (400, 300), Qt.NoButton, Qt.LeftButton)
+    mouse(other, QEvent.MouseButtonRelease, (400, 300))
+    assert f.spec == B
+    bar = bar_of(f)
+    assert bar.parent() is other and bar.isVisible()
+    assert (bar.x(), bar.y()) == expected_place(f, bar)
+    # 아래에 자리가 없으면 위로
+    key(other, Qt.Key_R, "r")                                  # R — A의 기본 자리로 돌아옴
+    assert bar_of(f).parent() is f.overlays[0]
+
+
+def test_toolbar_goes_above_when_there_is_no_room_below(frame_for):
+    f = shown(frame_for, [A], (A, (100, 500, 200, 90)))
+    bar = bar_of(f)
+    assert (bar.x(), bar.y()) == expected_place(f, bar)
+    assert bar.y() + bar.height() <= 500
+
+
+def test_tool_buttons_choose_tools_and_show_the_current_one(frame_for):
+    f = shown(frame_for, [A], (A, FRAME))
+    QTest.mouseClick(button(f, "shotTool_pencil"), Qt.LeftButton)
+    assert f.style.tool == "pencil"
+    checked = [t for t in sm.TOOLS if button(f, f"shotTool_{t}").isChecked()]
+    assert checked == ["pencil"]
+    key(f.overlays[0], Qt.Key_3, "3")
+    assert f.style.tool == "rect"
+    assert [t for t in sm.TOOLS if button(f, f"shotTool_{t}").isChecked()] == ["rect"]
+    key(f.overlays[0], Qt.Key_D, "d")
+    assert button(f, "shotTool_pencil").isChecked() and not button(f, "shotTool_rect").isChecked()
+
+
+def test_colour_and_width_buttons_change_the_style(frame_for):
+    f = shown(frame_for, [A], (A, FRAME))
+    assert button(f, "shotColor_0").isChecked() and button(f, "shotWidth_4").isChecked()
+    QTest.mouseClick(button(f, "shotColor_3"), Qt.LeftButton)
+    QTest.mouseClick(button(f, "shotWidth_8"), Qt.LeftButton)
+    assert f.style == sm.Style("move", sm.COLORS[3], 8)
+    assert [i for i in range(5) if button(f, f"shotColor_{i}").isChecked()] == [3]
+    assert [w for w in sm.WIDTHS if button(f, f"shotWidth_{w}").isChecked()] == [8]
+    f.set_color(sm.COLORS[4])                                  # 키·코드로 바뀌어도 따라감
+    f.set_width(2)
+    assert button(f, "shotColor_4").isChecked() and button(f, "shotWidth_2").isChecked()
+
+
+def test_set_style_on_the_toolbar_emits_nothing(qapp):
+    parent = QWidget()
+    try:
+        bar = markup.MarkToolbar(parent)
+        got = []
+        bar.toolChosen.connect(got.append)
+        bar.colorChosen.connect(got.append)
+        bar.widthChosen.connect(got.append)
+        bar.set_style(sm.Style("arrow", sm.COLORS[2], 2))
+        assert got == []
+        assert bar.findChild(QToolButton, "shotTool_arrow").isChecked()
+        assert bar.findChild(QToolButton, "shotColor_2").isChecked()
+        assert bar.findChild(QToolButton, "shotWidth_2").isChecked()
+    finally:
+        sip.delete(parent)
+
+
+def test_undo_button_is_disabled_without_marks_and_undoes(frame_for):
+    f = shown(frame_for, [A], (A, FRAME), style=PENCIL)
+    undo = button(f, "shotUndo")
+    assert not undo.isEnabled()
+    overlay = f.overlays[0]
+    mouse(overlay, QEvent.MouseButtonPress, (150, 150))
+    mouse(overlay, QEvent.MouseMove, (200, 170), Qt.NoButton, Qt.LeftButton)
+    mouse(overlay, QEvent.MouseButtonRelease, (200, 170))
+    assert len(f.marks) == 1 and undo.isEnabled()
+    QTest.mouseClick(undo, Qt.LeftButton)
+    assert f.marks == () and not undo.isEnabled()
+
+
+def test_copy_and_cancel_buttons(frame_for):
+    f = shown(frame_for, [A], (A, FRAME))
+    QTest.mouseClick(button(f, "shotCopy"), Qt.LeftButton)
+    assert frame_for.copied == [(A, FRAME)] and frame_for.cancelled == []
+    g = shown(frame_for, [A], (A, FRAME))
+    QTest.mouseClick(button(g, "shotCancel"), Qt.LeftButton)
+    assert frame_for.cancelled == ["button"] and len(frame_for.copied) == 1
+
+
+def test_buttons_do_not_take_focus_and_keys_still_reach_the_frame(frame_for):
+    f = shown(frame_for, [A], (A, FRAME))
+    assert overlay_has_focus(f)
+    bar = bar_of(f)
+    for b in bar.findChildren(QToolButton):
+        assert b.focusPolicy() == Qt.NoFocus, b.objectName()
+    QTest.mouseClick(button(f, "shotTool_rect"), Qt.LeftButton)
+    QTest.mouseClick(button(f, "shotColor_1"), Qt.LeftButton)
+    QTest.mouseClick(button(f, "shotWidth_2"), Qt.LeftButton)
+    assert QApplication.focusWidget() is f.overlays[0]
+    focus = QApplication.focusWidget()
+    key(focus, Qt.Key_1, "1")                                    # 숫자 키도 틀로
+    assert f.style.tool == "move"
+    key(focus, Qt.Key_Escape, "")
+    assert frame_for.cancelled == ["esc"]
+
+
+def test_ctrl_z_and_enter_reach_the_frame_after_clicking_the_toolbar(frame_for):
+    f = shown(frame_for, [A], (A, FRAME), style=PENCIL)
+    assert overlay_has_focus(f)
+    overlay = f.overlays[0]
+    mouse(overlay, QEvent.MouseButtonPress, (150, 150))
+    mouse(overlay, QEvent.MouseMove, (200, 170), Qt.NoButton, Qt.LeftButton)
+    mouse(overlay, QEvent.MouseButtonRelease, (200, 170))
+    QTest.mouseClick(button(f, "shotWidth_8"), Qt.LeftButton)
+    focus = QApplication.focusWidget()
+    assert focus is overlay
+    mod_key(focus, Qt.Key_Z, "z", Qt.ControlModifier)
+    assert f.marks == ()
+    key(focus, Qt.Key_Return, "\r")
+    assert frame_for.copied == [(A, FRAME)]
+
+
+def test_clicks_on_the_toolbar_do_not_draw_or_drag_or_cancel(frame_for):
+    f = shown(frame_for, [A], (A, FRAME), style=PENCIL)
+    bar = bar_of(f)
+    gap = gap_point(bar)
+    far = (gap[0] + 60, gap[1] + 40)
+    mouse(bar, QEvent.MouseButtonPress, gap)
+    mouse(bar, QEvent.MouseMove, far, Qt.NoButton, Qt.LeftButton)
+    mouse(bar, QEvent.MouseButtonRelease, far)
+    mouse(bar, QEvent.MouseButtonDblClick, gap)
+    mouse(bar, QEvent.MouseButtonRelease, gap)
+    mouse(bar, QEvent.MouseButtonPress, gap, Qt.RightButton)
+    mouse(bar, QEvent.MouseButtonRelease, gap, Qt.RightButton)
+    label = bar.findChild(QLabel, "shotHint")                 # 안내 글 위도 같음
+    mouse(label, QEvent.MouseButtonPress, (2, 2))
+    mouse(label, QEvent.MouseMove, (80, 40), Qt.NoButton, Qt.LeftButton)
+    mouse(label, QEvent.MouseButtonRelease, (80, 40))
+    mouse(label, QEvent.MouseButtonPress, (2, 2), Qt.RightButton)
+    mouse(label, QEvent.MouseButtonRelease, (2, 2), Qt.RightButton)
+    # 단추를 오른쪽으로 누르고 놓아도 틀로 가지 않음
+    undo = button(f, "shotCopy")
+    mouse(undo, QEvent.MouseButtonPress, (3, 3), Qt.RightButton)
+    mouse(undo, QEvent.MouseButtonRelease, (3, 3), Qt.RightButton)
+    assert f.marks == () and f.rect == FRAME and not f.user_adjusted
+    assert frame_for.cancelled == [] and frame_for.copied == []
+
+
+def test_toolbar_inside_the_frame_does_not_copy_on_double_click(frame_for):
+    """화면 가득한 틀이면 도구 줄이 틀 안 — 옮기기 도구의 틀 안 더블클릭(복사)도 도구 줄 위에서는 안 일어남."""
+    f = shown(frame_for, [A], (A, (0, 0, 800, 600)))
+    bar = bar_of(f)
+    assert bar.y() + bar.height() <= 600 and bar.y() > 0
+    gap = gap_point(bar)
+    mouse(bar, QEvent.MouseButtonPress, gap)
+    mouse(bar, QEvent.MouseButtonRelease, gap)
+    mouse(bar, QEvent.MouseButtonDblClick, gap)
+    mouse(bar, QEvent.MouseButtonRelease, gap)
+    assert frame_for.copied == [] and f.rect == (0, 0, 800, 600)
+
+
+def test_hint_text_lives_in_the_toolbar_and_no_hint_box_is_painted(frame_for):
+    f = shown(frame_for, [A], (A, FRAME))
+    bar = bar_of(f)
+    label = bar.findChild(QLabel, "shotHint")
+    assert label.text() == f.hint_text()
+    assert label.geometry().right() >= bar.width() - 12      # 오른쪽 끝
+    # 틀 창 자신이 그린 것만(자식 위젯 빼고) — 옛 안내 상자 자리(틀 아래 왼쪽)는 어둠뿐
+    overlay = f.overlays[0]
+    image = QImage(overlay.size(), QImage.Format_ARGB32_Premultiplied)
+    image.fill(Qt.transparent)
+    overlay.render(image, QPoint(), QRegion(), QWidget.RenderFlags(QWidget.DrawWindowBackground))
+    old_box = [alpha(image, x, y) for x in range(100, 300) for y in range(207, 226)]
+    assert set(old_box) == {110}
+    # 틀 크기가 바뀌면 라벨 글도 따라감
+    mouse(overlay, QEvent.MouseButtonPress, (300, 200))          # 오른쪽 아래 손잡이
+    mouse(overlay, QEvent.MouseMove, (340, 240), Qt.NoButton, Qt.LeftButton)
+    mouse(overlay, QEvent.MouseButtonRelease, (340, 240))
+    assert f.rect == (100, 100, 240, 140)
+    assert label.text() == f.hint_text() and label.text().startswith("240×140")
+
+
+def test_toolbar_is_gone_after_hide_overlays(frame_for):
+    f = shown(frame_for, [A, B], (A, FRAME))
+    bar = bar_of(f)
+    assert bar.isVisible()
+    f.hide_overlays()
+    assert not bar.isVisible() and not any(o.isVisible() for o in f.overlays)
+    f.close(immediate=True)
+    assert sip.isdeleted(bar)
+
+
+def test_tooltips_come_from_the_text_table_in_both_languages(frame_for):
+    for language in ("ko", "en"):
+        ui_text.set_language(language)
+        f = shown(frame_for, [A], (A, FRAME))
+        for tool, key_name in TOOL_TIPS.items():
+            assert button(f, f"shotTool_{tool}").toolTip() == ui_text.text(key_name)
+        for i, key_name in enumerate(COLOR_TIPS):
+            assert button(f, f"shotColor_{i}").toolTip() == ui_text.text(key_name)
+        for w in sm.WIDTHS:
+            assert button(f, f"shotWidth_{w}").toolTip() == ui_text.text("shot.width", width=w)
+        assert button(f, "shotUndo").toolTip() == ui_text.text("shot.undo")
+        assert button(f, "shotCopy").toolTip() == ui_text.text("shot.copy")
+        assert button(f, "shotCancel").toolTip() == ui_text.text("shot.cancel")
+        if language == "en":
+            assert button(f, "shotTool_pencil").toolTip() == "Pencil (2, D)"
+        else:
+            assert button(f, "shotTool_pencil").toolTip() == "펜슬 (2, D)"
+        f.close(immediate=True)
+
+
+def test_toolbar_slot_error_is_reported_and_cancels(frame_for):
+    frame_for.expect_errors = True
+    f = shown(frame_for, [A], (A, FRAME))
+
+    def broken(_tool):
+        raise RuntimeError("도구 고르기 실패")
+
+    f.set_tool = broken
+    QTest.mouseClick(button(f, "shotTool_rect"), Qt.LeftButton)
+    assert len(frame_for.errors.reports) == 1
+    assert frame_for.cancelled == ["error"]
+
+
+def test_toolbar_icons_are_light_fixed_colour(frame_for):
+    f = shown(frame_for, [A], (A, FRAME))
+    image = button(f, "shotTool_rect").icon().pixmap(18, 18).toImage()
+    solid = {QColor.fromRgba(image.pixel(x, y)).name() for x in range(image.width()) for y in range(image.height())
+             if QColor.fromRgba(image.pixel(x, y)).alpha() == 255}
+    assert solid == {markup.BAR_ICON_COLOR}

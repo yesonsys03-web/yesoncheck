@@ -337,11 +337,17 @@ def test_hint_shows_pixel_size_with_screen_dpr(frame_for):
 
 
 def test_hint_box_is_drawn_below_frame(frame_for):
+    """안내 글은 틀 아래의 도구 줄 안 (2026-12-15 — 틀 창이 그리던 안내 상자를 도구 줄의 라벨로 옮김)."""
+    from PyQt5.QtWidgets import QLabel
+    from yesoncheck import screenshot_markup
     f = frame_for([A], (A, (100, 100, 200, 100)))
     f.show()
+    (bar,) = f.overlays[0].findChildren(screenshot_markup.MarkToolbar)
+    assert bar.isVisible() and bar.y() >= 100 + 100 + screenshot_frame.HINT_GAP
+    assert bar.findChild(QLabel, "shotHint").text() == f.hint_text()
     img = f.overlays[0].grab().toImage()
-    below = [alpha(img, x, y) for x in range(100, 300) for y in range(206, 230)]
-    assert any(a > 110 for a in below)                        # 어두운 상자(+글자)가 틀 아래에
+    below = [alpha(img, x, y) for x in range(bar.x(), bar.x() + bar.width()) for y in range(bar.y(), bar.y() + bar.height())]
+    assert any(a > 110 for a in below)                        # 어두운 도구 줄(+단추·글자)이 틀 아래에
 
 
 def test_close_is_idempotent_and_disconnects(frame_for, qapp):
@@ -951,18 +957,57 @@ def test_pencil_move_updates_only_a_small_region(frame_for):
     calls = []
     real_update = overlay.update
     overlay.update = lambda *args: (calls.append(args), real_update(*args))
-    press(overlay, (150, 150))
-    calls.clear()
-    move(overlay, (160, 155))
-    assert calls, "펜슬 움직임이 다시 그리기를 청하지 않음"
-    area = overlay.width() * overlay.height()
-    for args in calls:
-        assert len(args) == 1, f"전체 다시 그리기: {args}"
-        r = args[0]
-        assert r.width() * r.height() < area / 10
-        assert r.contains(QPoint(150, 150)) and r.contains(QPoint(160, 155))
-    release(overlay, (160, 155))
-    del overlay.update
+    try:
+        press(overlay, (150, 150))
+        calls.clear()
+        move(overlay, (160, 155))
+        assert calls, "펜슬 움직임이 다시 그리기를 청하지 않음"
+        area = overlay.width() * overlay.height()
+        for args in calls:
+            assert len(args) == 1, f"전체 다시 그리기: {args}"
+            r = args[0]
+            assert r.width() * r.height() < area / 10
+            assert r.contains(QPoint(150, 150)) and r.contains(QPoint(160, 155))
+        release(overlay, (160, 155))
+    finally:
+        del overlay.update
+
+
+def test_pencil_move_on_the_second_screen_updates_local_coordinates(frame_for):
+    """B(원점 800, 0)에서 그어도 다시 그릴 사각형은 그 창의 지역 좌표 — 전역 그대로면 엉뚱한 자리를 다시 그림."""
+    f = frame_for([A, B], (B, (900, 50, 200, 150)), style=PENCIL)
+    f.show()
+    overlay = f.overlays[1]
+    calls = []
+    real_update = overlay.update
+    overlay.update = lambda *args: (calls.append(args), real_update(*args))
+    try:
+        press(overlay, (150, 100))                          # 전역 (950, 100)
+        calls.clear()
+        move(overlay, (170, 110))
+        assert calls, "펜슬 움직임이 다시 그리기를 청하지 않음"
+        for args in calls:
+            assert len(args) == 1, f"전체 다시 그리기: {args}"
+            r = args[0]
+            assert r.contains(QPoint(150, 100)) and r.contains(QPoint(170, 110)), r
+        release(overlay, (170, 110))
+    finally:
+        del overlay.update
+
+
+def test_r_while_drawing_drops_the_stroke_and_keeps_finished_marks(frame_for):
+    f = frame_for([A], (A, FRAME), style=PENCIL)
+    f.show()
+    overlay = f.overlays[0]
+    drag(overlay, (150, 150), (200, 170))
+    finished = f.marks
+    assert len(finished) == 1
+    press(overlay, (120, 120))
+    move(overlay, (180, 160))
+    key(overlay, Qt.Key_R, "r")                               # 틀이 다른 자리로 — 그리던 획은 버림
+    move(overlay, (190, 165))
+    release(overlay, (190, 165))
+    assert f.marks == finished and f.rect == DEFAULT_RECT
 
 
 def test_input_after_copy_ignores_tools_and_undo(frame_for):

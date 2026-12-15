@@ -2,15 +2,33 @@
 
 표시의 좌표·굵기는 전역 논리 픽셀(`screenshot_marks` 참고). 화면은 `origin`(그리는 장치의 전역 왼쪽 위)을 빼서,
 그림은 `scale_for`의 배율로 늘린 뒤 영역의 왼쪽 위를 빼서 같은 `_paint_one`으로 그림 — 화면에서 본 표시 = 그림의 표시.
+
+`MarkToolbar`는 틀 창 안에 뜨는 도구 줄 — 단추를 누르면 신호만 냄(틀이 잇음). 테마를 따르지 않음(임의의 화면 위에 뜸).
 """
 
 from typing import Iterable, List, Optional, Sequence, Tuple
 
-from PyQt5.QtCore import QPointF, QRectF, Qt
-from PyQt5.QtGui import QBrush, QColor, QImage, QPainter, QPainterPath, QPen
+from PyQt5.QtCore import QPointF, QRectF, QSize, Qt, pyqtSignal
+from PyQt5.QtGui import QBrush, QColor, QIcon, QImage, QPainter, QPainterPath, QPen, QPixmap
+from PyQt5.QtWidgets import QButtonGroup, QHBoxLayout, QLabel, QToolButton, QWidget
 
 from yesoncheck import screenshot_marks as sm
 from yesoncheck import screenshot_rules as sr
+from yesoncheck import transport_icons
+from yesoncheck import ui_text
+
+BAR_BACKGROUND = QColor(0, 0, 0, 200)   # 도구 줄 바탕 — 예전 안내 상자와 같은 어두운 반투명
+BAR_ICON_COLOR = "#f0f0f0"              # 아이콘·글자 — 밝은 고정색 (테마 무관)
+BAR_ICON_SIZE = 18
+TOOL_ICONS = {"move": "move", "pencil": "annotate", "rect": "rect", "ellipse": "ellipse", "line": "line", "arrow": "arrow"}
+COLOR_TIPS = ("annot.color.red", "annot.color.yellow", "annot.color.green", "annot.color.sky", "annot.color.white")
+BAR_STYLE = f"""
+QWidget#shotToolbar {{ background-color: rgba({BAR_BACKGROUND.red()}, {BAR_BACKGROUND.green()}, {BAR_BACKGROUND.blue()}, {BAR_BACKGROUND.alpha()}); }}
+QToolButton {{ background: transparent; border: 1px solid transparent; border-radius: 3px; padding: 2px; margin: 0px; }}
+QToolButton:hover {{ background: rgba(255, 255, 255, 40); }}
+QToolButton:checked {{ background: rgba(255, 255, 255, 70); border-color: {BAR_ICON_COLOR}; }}
+QLabel#shotHint {{ color: {BAR_ICON_COLOR}; background: transparent; padding: 0px 4px; }}
+"""
 
 
 def _paint_one(painter: QPainter, mark: sm.Mark) -> None:
@@ -191,3 +209,158 @@ class MarkLayer:
         if live is not None:
             marks.append(live)
         paint_marks(painter, marks, origin, clip)
+
+
+def _swatch_icon(color: str) -> QIcon:
+    """색 단추 — 그 색으로 채운 원 + 밝은 테두리 (흰색도 어두운 바탕에서 보이게)."""
+    pix = QPixmap(round(BAR_ICON_SIZE * transport_icons.ICON_DPR), round(BAR_ICON_SIZE * transport_icons.ICON_DPR))
+    pix.setDevicePixelRatio(transport_icons.ICON_DPR)
+    pix.fill(Qt.transparent)
+    painter = QPainter(pix)
+    try:
+        painter.setRenderHint(QPainter.Antialiasing)
+        painter.setPen(QPen(QColor(BAR_ICON_COLOR), 1.0))
+        painter.setBrush(QColor(color))
+        painter.drawEllipse(QPointF(BAR_ICON_SIZE / 2, BAR_ICON_SIZE / 2), 6.5, 6.5)
+    finally:
+        painter.end()
+    return QIcon(pix)
+
+
+def _width_icon(width: int) -> QIcon:
+    """굵기 단추 — 그 굵기(논리 px)의 가로 막대."""
+    pix = QPixmap(round(BAR_ICON_SIZE * transport_icons.ICON_DPR), round(BAR_ICON_SIZE * transport_icons.ICON_DPR))
+    pix.setDevicePixelRatio(transport_icons.ICON_DPR)
+    pix.fill(Qt.transparent)
+    painter = QPainter(pix)
+    try:
+        painter.setRenderHint(QPainter.Antialiasing)
+        painter.setPen(Qt.NoPen)
+        painter.setBrush(QColor(BAR_ICON_COLOR))
+        painter.drawRoundedRect(QRectF(2, (BAR_ICON_SIZE - width) / 2, BAR_ICON_SIZE - 4, width), width / 2, width / 2)
+    finally:
+        painter.end()
+    return QIcon(pix)
+
+
+class MarkToolbar(QWidget):
+    """틀 창 안의 도구 줄 — 도구 여섯·색 다섯·굵기 셋·되돌리기·복사·취소 + 오른쪽 끝의 안내 글.
+
+    단추는 포커스를 가져가지 않음(키는 늘 틀 창으로). 도구 줄 위의 마우스(빈 곳·라벨·단추의 오른쪽 클릭)는 여기서 삼킴
+    — 부모인 틀 창으로 넘어가 표시·틀 끌기·취소를 일으키지 않게. set_style은 신호를 내지 않음."""
+
+    toolChosen = pyqtSignal(str)
+    colorChosen = pyqtSignal(str)
+    widthChosen = pyqtSignal(int)
+    undoRequested = pyqtSignal()
+    copyRequested = pyqtSignal()
+    cancelRequested = pyqtSignal()
+
+    def __init__(self, parent: QWidget):
+        super().__init__(parent)
+        self.setFocusPolicy(Qt.NoFocus)
+        self.setObjectName("shotToolbar")
+        self.setAttribute(Qt.WA_StyledBackground, True)     # 시트의 바탕을 이 위젯에도 칠함
+        self.setStyleSheet(BAR_STYLE)
+        layout = QHBoxLayout(self)
+        layout.setContentsMargins(4, 3, 4, 3)
+        layout.setSpacing(2)
+        self._tools = QButtonGroup(self)
+        self._colors = QButtonGroup(self)
+        self._widths = QButtonGroup(self)
+        for tool in sm.TOOLS:
+            b = self._button(f"shotTool_{tool}", transport_icons.icon(TOOL_ICONS[tool], QColor(BAR_ICON_COLOR), BAR_ICON_SIZE),
+                             ui_text.text(f"shot.tool.{tool}"), checkable=True)
+            b.setProperty("shotValue", tool)
+            self._tools.addButton(b)
+            layout.addWidget(b)
+        layout.addSpacing(8)
+        for i, color in enumerate(sm.COLORS):
+            b = self._button(f"shotColor_{i}", _swatch_icon(color), ui_text.text(COLOR_TIPS[i]), checkable=True)
+            b.setProperty("shotValue", color)
+            self._colors.addButton(b)
+            layout.addWidget(b)
+        layout.addSpacing(8)
+        for width in sm.WIDTHS:
+            b = self._button(f"shotWidth_{width}", _width_icon(width), ui_text.text("shot.width", width=width), checkable=True)
+            b.setProperty("shotValue", width)
+            self._widths.addButton(b)
+            layout.addWidget(b)
+        layout.addSpacing(8)
+        self._undo = self._button("shotUndo", self._icon("undo"), ui_text.text("shot.undo"))
+        self._undo.setEnabled(False)
+        self._undo.clicked.connect(self.undoRequested)
+        layout.addWidget(self._undo)
+        copy = self._button("shotCopy", self._icon("check"), ui_text.text("shot.copy"))
+        copy.clicked.connect(self.copyRequested)
+        layout.addWidget(copy)
+        cancel = self._button("shotCancel", self._icon("close"), ui_text.text("shot.cancel"))
+        cancel.clicked.connect(self.cancelRequested)
+        layout.addWidget(cancel)
+        layout.addSpacing(6)
+        self._hint = QLabel(self)
+        self._hint.setObjectName("shotHint")
+        self._hint.setFocusPolicy(Qt.NoFocus)
+        layout.addWidget(self._hint)
+        self._tools.buttonClicked.connect(self._tool_clicked)
+        self._colors.buttonClicked.connect(self._color_clicked)
+        self._widths.buttonClicked.connect(self._width_clicked)
+
+    @staticmethod
+    def _icon(kind: str) -> QIcon:
+        return transport_icons.icon(kind, QColor(BAR_ICON_COLOR), BAR_ICON_SIZE)
+
+    def _button(self, name: str, icon: QIcon, tip: str, checkable: bool = False) -> QToolButton:
+        b = QToolButton(self)
+        b.setObjectName(name)
+        b.setIcon(icon)
+        b.setIconSize(QSize(BAR_ICON_SIZE, BAR_ICON_SIZE))
+        b.setToolTip(tip)
+        b.setFocusPolicy(Qt.NoFocus)
+        b.setCheckable(checkable)
+        b.setAutoRaise(True)
+        return b
+
+    # 단추 → 신호
+    def _tool_clicked(self, button) -> None:
+        self.toolChosen.emit(button.property("shotValue"))
+
+    def _color_clicked(self, button) -> None:
+        self.colorChosen.emit(button.property("shotValue"))
+
+    def _width_clicked(self, button) -> None:
+        self.widthChosen.emit(int(button.property("shotValue")))
+
+    # 틀 → 모양
+    def set_style(self, style: sm.Style) -> None:
+        """눌린 도구·고른 색·굵기를 맞춤 — 신호를 내지 않음(buttonClicked는 누를 때만)."""
+        sm.check_style(style)
+        for group, value in ((self._tools, style.tool), (self._colors, style.color), (self._widths, style.width)):
+            for b in group.buttons():
+                if b.property("shotValue") == value:
+                    b.setChecked(True)
+
+    def set_mark_count(self, count: int) -> None:
+        self._undo.setEnabled(count > 0)
+
+    def set_hint(self, text: str) -> None:
+        self._hint.setText(text)
+
+    # 마우스 — 받아서 끝냄 (Qt는 받지 않은 마우스 이벤트를 부모인 틀 창으로 넘김)
+    def mousePressEvent(self, event):
+        event.accept()
+
+    def mouseMoveEvent(self, event):
+        event.accept()
+
+    def mouseReleaseEvent(self, event):
+        event.accept()
+
+    def mouseDoubleClickEvent(self, event):
+        event.accept()
+
+    def contextMenuEvent(self, event):
+        event.accept()
+
+    def wheelEvent(self, event):
+        event.accept()

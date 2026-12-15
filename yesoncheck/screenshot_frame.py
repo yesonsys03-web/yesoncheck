@@ -24,6 +24,9 @@
 - 표시(그리기 도구로 틀 안에 그린 것)는 screenshot_markup.MarkLayer가 쥐고 그림 — 여기는 입력을 가르기만. 처음 도구는 옮기기(move)라
   표시를 쓰지 않으면 예전 틀 그대로. 그리기 도구면 틀 안 누름이 표시(손잡이·틀 밖은 그대로), 오른쪽 놓음은 한 단계 뒤로(그리던 획 →
   틀 끌기 → 마지막 표시 → 그것도 없으면 취소). 표시는 전역 좌표로 남고(틀을 옮기거나 R을 눌러도) 그릴 때 틀로 자름.
+- 도구 줄(screenshot_markup.MarkToolbar)은 틀이 있는 화면의 창의 자식 위젯 하나 — 틀이 바뀔 때마다 틀 아래(자리가 없으면 위, 그래도
+  없으면 틀 안)로 다시 놓고 다른 화면으로 가면 그 화면의 창으로 옮김. 안내 글은 그 오른쪽 끝의 라벨. 단추는 포커스를 가져가지 않아
+  키는 늘 틀 창으로 오고, 도구 줄 위의 마우스는 도구 줄이 삼킴. 도구 줄의 신호는 바운드 메서드(_bar_*)로 받아 예외는 _handler_failed로.
 """
 
 import sys
@@ -31,7 +34,7 @@ from typing import Callable, List, Optional, Sequence, Tuple
 
 from PyQt5 import sip
 from PyQt5.QtCore import QEvent, QObject, QRect, Qt, pyqtSignal
-from PyQt5.QtGui import QColor, QFontMetrics, QGuiApplication, QPainter, QPen
+from PyQt5.QtGui import QColor, QGuiApplication, QPainter, QPen
 from PyQt5.QtWidgets import QWidget
 
 from yesoncheck import error_window
@@ -43,9 +46,7 @@ from yesoncheck import ui_text
 DIM = QColor(0, 0, 0, 110)          # 틀 밖을 덮는 어둠
 INSIDE = QColor(0, 0, 0, 1)         # 틀 안 — 눈에 안 보이되 알파가 0이 아님: Windows의 층 창은 알파 0인 픽셀의 마우스를 밑의 창으로 보냄
 HANDLE_SIZE = 8                     # 그리는 손잡이 한 변
-HINT_GAP = 6                        # 틀과 안내 상자 사이
-HINT_PAD = 4                        # 안내 상자 안쪽 여백
-HINT_BACKGROUND = QColor(0, 0, 0, 200)
+HINT_GAP = 6                        # 틀과 도구 줄(안내 글이 든) 사이
 LOG_PREFIX = "[스크린샷]"
 COPY_KEYS = (Qt.Key_Return, Qt.Key_Enter, Qt.Key_S)
 COPY_TEXTS = ("ㄴ",)
@@ -181,6 +182,7 @@ class ScreenshotFrame(QObject):
         self._finished = False      # copyRequested·cancelled를 냈음 — 그 뒤 입력 무시
         self._drag: Optional[dict] = None
         self._failed = False        # 처리기 실패를 이미 알렸음 (틀마다 한 번)
+        self._toolbar: Optional[markup.MarkToolbar] = None
 
     # 읽기 속성 ------------------------------------------------------------
     @property
@@ -213,7 +215,7 @@ class ScreenshotFrame(QObject):
         return tuple(self._layer.marks)
 
     def hint_text(self) -> str:
-        """틀 아래 안내 줄 — 찍을 픽셀 크기(그 화면의 배율로) + 키 안내."""
+        """도구 줄의 안내 글 — 찍을 픽셀 크기(그 화면의 배율로) + 키 안내."""
         size = sr.size_text(sr.pixel_size(self._rect, self._spec.dpr))
         return f"{size} · {ui_text.text('shot.hint')}"
 
@@ -223,6 +225,7 @@ class ScreenshotFrame(QObject):
             overlay = _FrameOverlay(self, index, self._parent)
             self._overlays.append(overlay)
             overlay.show()
+        self._make_toolbar()
         self.activate()
         app = QGuiApplication.instance()
         app.screenAdded.connect(self._on_screens_changed)
@@ -269,6 +272,7 @@ class ScreenshotFrame(QObject):
             else:
                 overlay.deleteLater()
         self._drag = None
+        self._toolbar = None        # 틀 창의 자식 — 창과 함께 지워짐
         self.deleteLater()
 
     def _disconnect(self) -> None:
@@ -357,7 +361,7 @@ class ScreenshotFrame(QObject):
         self._set_style(self._layer.set_width, width)
 
     def _set_style(self, setter, value) -> None:
-        """모르는 값은 ValueError(모양 그대로). 그리던 획은 버림. 바뀌었으면 styleChanged."""
+        """모르는 값은 ValueError(모양 그대로). 값이 바뀌면 그리던 획은 버리고 styleChanged (같은 값이면 아무것도 안 함 — 획도 그대로)."""
         if self._finished:
             return
         before = self._layer.style
@@ -455,7 +459,7 @@ class ScreenshotFrame(QObject):
         else:
             self._rect = sr.resize_rect(drag["rect"], kind, dx, dy, self._spec.geometry)
         self._adjusted = True
-        self._repaint()
+        self._frame_changed()
 
     def _release(self, point: Tuple[int, int], button) -> None:
         if button == Qt.RightButton:
@@ -513,10 +517,11 @@ class ScreenshotFrame(QObject):
             if not known:
                 self._cancel("screens_changed")      # 그 화면을 그릴 창이 없음
                 return
+            self._discard_stroke()      # 틀이 다른 자리(다른 화면일 수도)로 가면 그리던 획이 어긋남 — 끝난 표시는 그대로
             self._spec, self._rect = known[0], rect
             self._adjusted = False
             self._drag = None
-            self._repaint()
+            self._frame_changed()
 
     # 그리기 ----------------------------------------------------------------
     def _repaint(self, rect: Optional[sr.Rect] = None) -> None:
@@ -556,21 +561,79 @@ class ScreenshotFrame(QObject):
         half = HANDLE_SIZE // 2
         for cx, cy in _handle_points((lx, ly, w, h)):
             painter.fillRect(cx - half, cy - half, HANDLE_SIZE, HANDLE_SIZE, QColor(255, 255, 255))
-        self._paint_hint(painter, (lx, ly, w, h), width, height)
 
-    def _paint_hint(self, painter: QPainter, local: sr.Rect, width: int, height: int) -> None:
-        """안내 줄 — 틀 아래(자리가 없으면 위, 그래도 없으면 틀 안 왼쪽 위)의 어두운 상자."""
-        text = self.hint_text()
-        metrics = QFontMetrics(painter.font())
-        box_w = metrics.horizontalAdvance(text) + 2 * HINT_PAD
-        box_h = metrics.height() + 2 * HINT_PAD
-        lx, ly, w, h = local
-        bx, by = lx, ly + h + HINT_GAP
-        if by + box_h > height:
-            by = ly - HINT_GAP - box_h
-            if by < 0:
-                bx, by = lx + HINT_GAP, ly + HINT_GAP
-        bx = max(0, min(bx, width - box_w))
-        painter.fillRect(bx, by, box_w, box_h, HINT_BACKGROUND)
-        painter.setPen(QColor(255, 255, 255))
-        painter.drawText(QRect(bx, by, box_w, box_h), Qt.AlignCenter, text)
+    # 도구 줄 ---------------------------------------------------------------
+    def _make_toolbar(self) -> None:
+        bar = markup.MarkToolbar(self._overlays[self._screen_index(self._spec)])
+        bar.set_style(self._layer.style)
+        bar.set_mark_count(len(self._layer.marks))
+        bar.toolChosen.connect(self._bar_tool)
+        bar.colorChosen.connect(self._bar_color)
+        bar.widthChosen.connect(self._bar_width)
+        bar.undoRequested.connect(self._bar_undo)
+        bar.copyRequested.connect(self._bar_copy)
+        bar.cancelRequested.connect(self._bar_cancel)
+        self.styleChanged.connect(bar.set_style)
+        self.marksChanged.connect(bar.set_mark_count)
+        self._toolbar = bar
+        self._place_toolbar()
+        bar.show()
+
+    def _place_toolbar(self) -> None:
+        """안내 글을 맞추고 틀이 있는 화면의 창에 sm.toolbar_place 자리로 놓음 (다른 화면이면 그 창으로 옮김)."""
+        bar = self._toolbar
+        if bar is None or sip.isdeleted(bar) or not self._overlays:
+            return
+        overlay = self._overlays[self._screen_index(self._spec)]
+        if sip.isdeleted(overlay):
+            return
+        if bar.parent() is not overlay:
+            bar.setParent(overlay)      # setParent는 숨기므로 다시 보임
+            bar.show()
+        bar.set_hint(self.hint_text())
+        bar.adjustSize()
+        gx, gy, sw, sh = self._spec.geometry
+        x, y, w, h = self._rect
+        bar.move(*sm.toolbar_place((x - gx, y - gy, w, h), (bar.width(), bar.height()), (sw, sh), HINT_GAP))
+
+    def _frame_changed(self) -> None:
+        """틀의 자리·크기·화면이 바뀜 — 도구 줄을 다시 놓고 모든 창을 다시 그림."""
+        self._place_toolbar()
+        self._repaint()
+
+    # 도구 줄의 신호 — 신호 슬롯이라 예외를 내보내지 않음(_handler_failed: 알리고 취소)
+    def _bar_tool(self, tool: str) -> None:
+        try:
+            self.set_tool(tool)
+        except BaseException:
+            self._handler_failed("도구 줄의 도구 단추를 처리하다가 오류가 났습니다")
+
+    def _bar_color(self, color: str) -> None:
+        try:
+            self.set_color(color)
+        except BaseException:
+            self._handler_failed("도구 줄의 색 단추를 처리하다가 오류가 났습니다")
+
+    def _bar_width(self, width: int) -> None:
+        try:
+            self.set_width(width)
+        except BaseException:
+            self._handler_failed("도구 줄의 굵기 단추를 처리하다가 오류가 났습니다")
+
+    def _bar_undo(self) -> None:
+        try:
+            self.undo()
+        except BaseException:
+            self._handler_failed("도구 줄의 되돌리기 단추를 처리하다가 오류가 났습니다")
+
+    def _bar_copy(self) -> None:
+        try:
+            self.request_copy()
+        except BaseException:
+            self._handler_failed("도구 줄의 복사 단추를 처리하다가 오류가 났습니다")
+
+    def _bar_cancel(self) -> None:
+        try:
+            self.request_cancel()
+        except BaseException:
+            self._handler_failed("도구 줄의 취소 단추를 처리하다가 오류가 났습니다")
