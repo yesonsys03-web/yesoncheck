@@ -157,3 +157,183 @@ def test_read_viewport_discards_alpha_without_converting(monkeypatch, qapp):
     log = []
     image = screenshot_inwindow.read_viewport(FakeViewport(log), bind=fake_gl(log))
     assert image.pixel(0, 0) == 0xFF1E140A       # RGB 바이트 그대로, 알파만 불투명 (premultiplied 풀기 없음)
+
+
+# ------------------------------------------------------------------ 창 그림 합치기 (진짜 플레이어, offscreen raster 뷰포트)
+#
+# 뷰포트를 GL처럼 다룰 때 읽기 대역은 vp.grab() — raster라 grab이 안전하고, 겹친 라벨은 뷰포트의 형제라 들어가지 않음.
+# 정답은 player.grab()(Qt 자신의 합성). 뷰포트 배경을 자홍으로 칠해 창 배경과 구별.
+
+import numpy as np
+from PyQt5.QtCore import QEvent, QObject, QPoint, QRect
+from PyQt5.QtGui import QColor
+from PyQt5.QtWidgets import QWidget
+
+from tests.test_screenshot_capture import make_config, new_player, player  # noqa: F401,E402 (픽스처)
+from yesoncheck import screenshot_rules as sr  # noqa: E402
+
+
+def as_array(image):
+    img = image.convertToFormat(QImage.Format_ARGB32)
+    w, h = img.width(), img.height()
+    bits = img.constBits()
+    bits.setsize(img.bytesPerLine() * h)
+    rows = np.frombuffer(bits, np.uint8).reshape(h, img.bytesPerLine())
+    return rows[:, :w * 4].reshape(h, w, 4).astype(int)
+
+
+def max_diff(a, b):
+    x, y = as_array(a), as_array(b)
+    assert x.shape == y.shape
+    return int(np.abs(x - y).max())
+
+
+def grab_read(vp):
+    return vp.grab().toImage()
+
+
+def fail_read(vp):
+    raise AssertionError("raster 뷰포트를 읽으면 안 됨")
+
+
+@pytest.fixture
+def vp(player, qapp):
+    view = player.videoWidget
+    view.setBackgroundBrush(QColor(255, 0, 255))
+    qapp.processEvents()
+    return view.viewport()
+
+
+def settle(qapp):
+    for _ in range(3):
+        qapp.processEvents()
+
+
+def make_state(player, state):
+    view = player.videoWidget
+    if state == "badge":
+        view.enable_annotation_mode(True)
+    elif state == "zoom":
+        view.zoom_label.setText("Zoom: 150%")
+        view.update_zoom_label_position()
+        view.zoom_label.show()
+    elif state == "vmode":
+        player.toggle_controls()
+
+
+@pytest.mark.parametrize("state", ["plain", "badge", "zoom", "vmode"])
+def test_compose_equals_window_grab(player, vp, qapp, state):
+    make_state(player, state)
+    settle(qapp)
+    truth = player.grab().toImage()
+    image = screenshot_inwindow.compose_window(player, vp, read=grab_read)
+    assert image.format() == QImage.Format_ARGB32_Premultiplied
+    assert image.devicePixelRatio() == player.devicePixelRatioF()
+    assert max_diff(image, truth) <= 1
+
+
+def show_overlay_across_viewport_left(player, vp, qapp):
+    """오버레이 틀을 띄워 뷰포트 왼쪽 가장자리(사이드바와의 경계)에 반쯤 걸침 — V 모드는 뷰포트가 창 왼쪽 끝이라 걸칠 곳이 없음."""
+    frame = player.overlayFrame
+    frame.show()
+    frame.raise_()
+    left = vp.mapTo(player, QPoint(0, 0))
+    frame.move(frame.parentWidget().mapFrom(player, QPoint(left.x() - frame.width() // 2, left.y() + 40)))
+    settle(qapp)
+    inside = QRect(vp.mapTo(player, QPoint(0, 0)), vp.size())
+    assert frame.geometry().left() < inside.left() < frame.geometry().right()
+    return frame
+
+
+def test_overlay_straddling_viewport_edge_matches_grab(player, vp, qapp):
+    show_overlay_across_viewport_left(player, vp, qapp)
+    truth = player.grab().toImage()
+    assert max_diff(screenshot_inwindow.compose_window(player, vp, read=grab_read), truth) <= 1
+
+
+def test_widgets_above_lists_visible_overlays_over_viewport(player, vp, qapp):
+    view = player.videoWidget
+    assert screenshot_inwindow.widgets_above(player, vp) == []
+    view.enable_annotation_mode(True)
+    settle(qapp)
+    assert screenshot_inwindow.widgets_above(player, vp) == [view.annotation_mode_label]
+    player.toggle_controls()
+    settle(qapp)
+    assert screenshot_inwindow.widgets_above(player, vp) == [view.annotation_mode_label, player.overlayFrame]
+    player.start_screenshot()
+    settle(qapp)
+    assert player._screenshot_frame is not None
+    above = screenshot_inwindow.widgets_above(player, vp)
+    assert view.zoom_label not in above and not view.zoom_label.isVisible()
+    assert all(not w.isWindow() for w in above)
+    assert above == [view.annotation_mode_label, player.overlayFrame]
+
+
+class PaintCounter(QObject):
+    def __init__(self):
+        super().__init__()
+        self.count = 0
+
+    def eventFilter(self, obj, event):
+        if event.type() == QEvent.Paint:
+            self.count += 1
+        return False
+
+
+def test_compose_never_paints_the_gl_viewport(player, vp, qapp):
+    make_state(player, "badge")
+    settle(qapp)
+    picture = vp.grab().toImage()
+    reads = []
+
+    def read(viewport):
+        reads.append(viewport)
+        return picture
+
+    counter = PaintCounter()
+    vp.installEventFilter(counter)
+    try:
+        screenshot_inwindow.compose_window(player, vp, read=read)
+    finally:
+        vp.removeEventFilter(counter)
+    assert counter.count == 0
+    assert reads == [vp]
+
+
+def test_compose_without_gl_viewport_renders_everything(player, vp, qapp):
+    make_state(player, "badge")
+    settle(qapp)
+    truth = player.grab().toImage()
+    assert max_diff(screenshot_inwindow.compose_window(player, None, read=fail_read), truth) <= 1
+
+
+def across_left_edge(vp):
+    """뷰포트 왼쪽 가장자리를 가로지르는 전역 사각형 — 반은 사이드바."""
+    g = vp.mapToGlobal(QPoint(0, 0))
+    return (g.x() - 40, g.y() + 10, 80, 60)
+
+
+def test_window_picture_crops_rect_across_viewport_edge(player, vp, qapp, monkeypatch):
+    monkeypatch.setattr(screenshot_inwindow, "QOpenGLWidget", QWidget)   # raster 뷰포트를 GL로 다룸 → 읽기 길
+    reads = []
+
+    def read(viewport):
+        reads.append(viewport)
+        return grab_read(viewport)
+
+    rect = across_left_edge(vp)
+    truth = player.grab().toImage()
+    image = screenshot_inwindow.window_picture(player, vp, rect, read=read)
+    assert (image.width(), image.height()) == sr.pixel_size(rect, 1.0)
+    assert image.devicePixelRatio() == player.devicePixelRatioF()
+    local = sr.local_pixel_rect(player.geometry().getRect(), rect, 1.0)
+    assert max_diff(image, truth.copy(QRect(*local))) <= 1
+    assert reads == [vp]
+
+
+def test_window_picture_raster_viewport_skips_readback(player, vp, qapp):
+    rect = across_left_edge(vp)
+    truth = player.grab().toImage()
+    image = screenshot_inwindow.window_picture(player, vp, rect, read=fail_read)
+    local = sr.local_pixel_rect(player.geometry().getRect(), rect, 1.0)
+    assert max_diff(image, truth.copy(QRect(*local))) <= 1
