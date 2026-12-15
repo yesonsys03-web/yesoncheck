@@ -788,7 +788,7 @@ PAGES = (
                  "Drag inside the frame to **move** it, drag a handle on an edge or corner to **resize** it. Dragging on the dimmed area outside the frame "
                  "creates a **new region** there (also on another monitor); the frame moves within one screen only.",
                  "**{Enter}** or **{S}** (the same key on a Korean keyboard layout) copies (with the Move tool a double-click inside the frame copies too), **{Esc}** cancels (while you are drawing a mark it only drops that stroke), "
-                 "a right click steps one back (see 'Marking inside the frame' below), and **{R}** (or the {{shot.reset}} button on the tool bar) puts the frame back at its first position. Switching to another app, or connecting or disconnecting a monitor, also cancels.",
+                 "a right click inside the frame opens the correction phrase menu (see 'Marking inside the frame' below), and **{R}** (or the {{shot.reset}} button on the tool bar) puts the frame back at its first position. Switching to another app, or connecting or disconnecting a monitor, also cancels.",
                  "At first the frame fits the picture shown on screen exactly (the video area if you zoomed in so the picture goes past it, or if there is no video); a position you adjusted and then copied is remembered while the window stays open (it is not saved to disk — a frame you cancel with Esc and the like does not remember its position, so the next one fits the picture again).",
                  "The copied image is exactly what you see, in **device pixels** (twice the size on a 2x screen), and the frame is not in it. "
                  "Paste it in a chat window with **{Ctrl+V}** (⌘+V on Mac).",

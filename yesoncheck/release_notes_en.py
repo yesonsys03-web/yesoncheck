@@ -31,8 +31,9 @@ RELEASES = (
                     "show a frame on the screen; move or resize it and press Enter to copy that region to the clipboard as an image. "
                     "Paste it into a chat with Ctrl+V (⌘V on Mac) and it arrives as a file named after the video and frame (for "
                     "example `EP101_SC001_TK1_f0042.png`).",
-                    "The frame starts fitted to the video picture and can also cover another monitor or regions outside the app. "
-                    "`Esc` cancels, `R` fits it to the video again.",
+                    "The frame starts fitted to the video picture (a position you adjusted and then copied is remembered while the "
+                    "window stays open) and can also cover another monitor or regions outside the app. `Esc` cancels, `R` fits it "
+                    "to the video again.",
                     "The files for pasting are kept for a while in your user folder on this PC, and files older than 7 days are "
                     "deleted automatically.",
                     "**Mac**: to capture a region that reaches outside the app window, turn on YesonCheck in System Settings → "
@@ -57,7 +58,7 @@ RELEASES = (
                     "are remembered while the window stays open.",
                 )),
                 ("Sidebar", (
-                    "The count line below the list now also shows how many rows are selected — for example `12 of 638 items "
+                    "The count line below the list now also shows how many rows are selected — for example `12 of 120 items "
                     "selected`. It counts the selection in the tab you are viewing (Mov, Seq or All).",
                 )),
                 ("Good to know", (

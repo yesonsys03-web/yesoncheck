@@ -105,7 +105,7 @@ def test_newest_release_is_the_ui_redesign():
     # 2.6.0 — 사이드바 고른 개수(#106) · 주석 펜슬(#107) · 스크린샷 복사(#108) · 스크린샷 틀 안 표시(#109) (사용자 지시 2026-12-15 "배포해줘")
     text = release_notes.notes_text("2.6.0")
     assert "펜슬" in text and "스크린샷 복사" in text and "EP101_SC001_TK1_f0042.png" in text and "화면 기록" in text
-    assert "컬러팝업" in text and "지우개" in text and "638개 중 12개 선택" in text and "타블렛 펜으로는 아직 확인하지 못했습니다" in text
+    assert "컬러팝업" in text and "지우개" in text and "120개 중 12개 선택" in text and "타블렛 펜으로는 아직 확인하지 못했습니다" in text
     # 2.5.1 — 공유가 맨 위가 아닌 자리에 붙는 Mac의 하모니로 씬 열기·버전 읽기 실패 때 다른 하모니로(#103) · 켤 때 받은 파일이 없으면
     # 창 없이(#104) (사용자 지시 2026-12-11 "너가 머지하고 배포해줘")
     text = release_notes.notes_text("2.5.1")
@@ -175,5 +175,5 @@ def test_newest_release_is_the_ui_redesign():
     newest = release_notes_en.RELEASES[0]
     english = newest.summary + " ".join(item for _title, items in newest.groups for item in items)
     assert newest.version == "2.6.0" and "pencil" in english and "Copy screenshot" in english and "Screen Recording" in english
-    assert "Type your own…" in english and "eraser" in english and "12 of 638 items selected" in english
+    assert "Type your own…" in english and "eraser" in english and "12 of 120 items selected" in english
     assert "not been checked with a tablet pen" in english
