@@ -819,10 +819,14 @@ PAGES = (
                  "The eraser size follows the width buttons (thinner is smaller), and with the eraser tool a circle of that size follows the pointer inside the frame — the circle shows only on screen and never goes into the copied image. "
                  "To delete a whole mark, select it and use the {{shot.delete}} button. The eraser does not select or move marks, and it is not remembered for the next screenshot (that one opens with the tool you used just before the eraser in that frame).",
                  "**Undo** is the {{shot.undo}} button, one step at a time — a drawn mark is removed, a moved or resized mark goes back to its earlier shape, and a deleted mark comes back in its place (everything one eraser drag erased comes back together — a cut shape comes back as a shape). "
-                 "While you are drawing it drops only that stroke, and while you are dragging a mark or the eraser only that drag (what the eraser deleted comes back). "
-                 "A tablet pen's side button is usually a right click, so a right click **steps one back** — "
-                 "if you are drawing or dragging a mark or the eraser, only that is dropped; otherwise the last step is undone (a frame drag in progress is let go too), and when there is nothing left to undo, nothing happens and the frame stays open (close it with {Esc} or the {{shot.cancel}} button). "
+                 "While you are drawing it drops only that stroke, and while you are dragging a mark or the eraser only that drag (what the eraser deleted comes back). The shortcut is {Ctrl+Z} (⌘+Z on Mac). "
                  "{Esc} drops only the current stroke or mark or eraser drag while there is one, otherwise it closes everything together with the marks.",
+                 "**Correction phrases** — **right-click** inside the frame (a tablet pen's side button) to open the correction phrase menu: `컬러팝업` · `레그수정` · `DX처리` · `효과빠짐` · `톤 빠짐` · `하이라이트 빠짐` · `그림자 빠짐` · `이지인아웃추가` · `카메라팬수정` · `멀티팬` · `바이팩` · `렌더링에러`, and {{shot.phrase.custom}} at the bottom. "
+                 "Pick a phrase and that text goes right next to the spot you right-clicked (pushed back inside if it would run past the frame). {{shot.phrase.custom}} opens a one-line input box and puts in what you type (empty or cancelled puts in nothing). "
+                 "The text color is the color button when the menu opened and the **size is the width button** (2·4·8 → 16·22·32 pixels, bold), with a dark outline so it reads on both light and dark pictures. "
+                 "Placed text is a mark like the others — one undo step, goes into the copied image, stays put when the frame moves — and pressing it with any tool other than the pencil selects it so you can drag it (selected text gets a white box around it that is not in the image; there is no resize handle). "
+                 "Delete it with the {{shot.delete}} button; the eraser deletes text whole when it touches it. "
+                 "A right click is not undo and does not close the frame — if you are drawing or dragging a mark, the eraser or the frame, only that is dropped and no menu opens, and outside the frame (the dark area) nothing happens. The phrase list cannot be edited in the app.",
                  "With a drawing tool or the eraser, a double-click inside the frame does not copy (a pencil draws dots; a rectangle, ellipse, line or arrow is under 3 pixels, so nothing is created). Copy with {S} or the {{shot.copy}} button.",
                  "Marks stick to **that spot on the screen** — move or resize the frame and they stay where they are, and the parts outside the frame are neither shown nor put into the image (they show again when the frame returns). "
                  "Marks show only on the monitor where you drew them; if you make a new region on another monitor, the first monitor's marks are hidden. {R} puts back only the frame and leaves the marks as they are.",
@@ -830,7 +834,7 @@ PAGES = (
                  "The last tool, color and width are remembered while the window stays open, whether you copied or cancelled (not saved to disk) — from the second time on, press {S} and draw straight away. The marks themselves are not remembered, so the next frame opens empty.",
                  "When you copy, the frame disappears and the marks are drawn onto the captured image. With no marks at all the image is exactly as captured.",
              )),
-             ("note", "There is no text tool — write the explanation in the chat. There is no redo of an undone step. The tool bar covers the bottom left of the region, so when the frame fills the screen you cannot draw on that spot."),
+             ("note", "The tool bar has no text tool — put short correction phrases in with a right click and write longer explanations in the chat. Text is one line only. There is no redo of an undone step. The tool bar covers the bottom left of the region, so when the frame fills the screen you cannot draw on that spot."),
              ("h", "Editing · deleting · exporting", "edit"),
              ("fig", "annotation_export", "The bottom of the annotation panel", (
                  "{{annot.delete}} — deletes the one annotation selected in the list. {{annot.clear_frame}} — deletes all the "
