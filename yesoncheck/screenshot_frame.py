@@ -21,6 +21,9 @@
 - 포커스가 틀 창이 아닌 이 앱의 창으로 가면 cancelled("focus_left") — 어두운 틀이 남은 채 S·Esc가 안 먹고 Space가 재생을 토글하지 않게.
 - 오른쪽 클릭은 놓을 때 취소 — 누를 때 숨기면 놓음이 밑의 영상으로 가서 Windows의 우클릭 메뉴가 뜰 수 있음.
 - 창을 숨길 때는 불투명도 0 뒤 hide(_hide_overlay) + 그림자 없음 — 사라지는 애니메이션이 찍기에 섞이지 않게(진짜 화면에서 확인 전).
+- 표시(그리기 도구로 틀 안에 그린 것)는 screenshot_markup.MarkLayer가 쥐고 그림 — 여기는 입력을 가르기만. 처음 도구는 옮기기(move)라
+  표시를 쓰지 않으면 예전 틀 그대로. 그리기 도구면 틀 안 누름이 표시(손잡이·틀 밖은 그대로), 오른쪽 놓음은 한 단계 뒤로(그리던 획 →
+  틀 끌기 → 마지막 표시 → 그것도 없으면 취소). 표시는 전역 좌표로 남고(틀을 옮기거나 R을 눌러도) 그릴 때 틀로 자름.
 """
 
 import sys
@@ -32,6 +35,8 @@ from PyQt5.QtGui import QColor, QFontMetrics, QGuiApplication, QPainter, QPen
 from PyQt5.QtWidgets import QWidget
 
 from yesoncheck import error_window
+from yesoncheck import screenshot_marks as sm
+from yesoncheck import screenshot_markup as markup
 from yesoncheck import screenshot_rules as sr
 from yesoncheck import ui_text
 
@@ -46,6 +51,9 @@ COPY_KEYS = (Qt.Key_Return, Qt.Key_Enter, Qt.Key_S)
 COPY_TEXTS = ("ㄴ",)
 RESET_KEYS = (Qt.Key_R,)
 RESET_TEXTS = ("ㄱ",)
+PENCIL_KEYS = (Qt.Key_D,)
+PENCIL_TEXTS = ("ㅇ",)
+TOOL_KEYS = {Qt.Key_1 + i: tool for i, tool in enumerate(sm.TOOLS)}     # 1~6 — sm.KEY_TOOLS와 같은 차례
 
 
 def _hide_overlay(overlay: QWidget) -> None:
@@ -144,18 +152,24 @@ class _FrameOverlay(QWidget):
 class ScreenshotFrame(QObject):
     """찍을 사각형을 고르는 틀 — 화면마다 창 하나. 고르면 copyRequested(spec, rect), 그만두면 cancelled(사유).
 
-    사유: "esc"(Esc 키)·"right_click"(오른쪽 놓음)·"screens_changed"(화면이 생기거나 빠짐, R이 틀이 모르는 화면을 줌)·
+    사유: "esc"(Esc 키)·"right_click"(오른쪽 놓음 — 표시가 없을 때)·"button"(request_cancel — 도구 줄의 취소)·"screens_changed"(화면이 생기거나 빠짐, R이 틀이 모르는 화면을 줌)·
     "app_inactive"(앱이 비활성)·"focus_left"(포커스가 틀 창이 아닌 이 앱의 창으로)·"error"(처리기 실패 — 알림 뒤)·
     "window_closed"(창 관리자가 틀의 창을 닫음 — 닫기는 받아들이고 알림: 앱 끝내기·로그아웃을 막지 않게).
 
-    adjusted: user_adjusted의 처음 값 — 기억한 자리에서 연 틀은 True(조정 없이 다시 써도 기억이 남음, R만 지움)."""
+    adjusted: user_adjusted의 처음 값 — 기억한 자리에서 연 틀은 True(조정 없이 다시 써도 기억이 남음, R만 지움).
+    style: 처음 도구·색·굵기 (sm.Style). 표시는 copyRequested를 받은 쪽이 frame.marks로 읽음(그리던 획은 그 전에 버림)."""
 
     copyRequested = pyqtSignal(object, object)
     cancelled = pyqtSignal(str)
+    markStarted = pyqtSignal()          # 그리기 도구로 표시를 시작할 때마다
+    styleChanged = pyqtSignal(object)   # sm.Style — 도구·색·굵기가 바뀔 때
+    marksChanged = pyqtSignal(int)      # 끝난 표시의 수가 바뀔 때
 
     def __init__(self, screens: Sequence[sr.ScreenSpec], start: Tuple[sr.ScreenSpec, sr.Rect],
-                 default: Callable[[], Tuple[sr.ScreenSpec, sr.Rect]], parent: QWidget, adjusted: bool = False):
+                 default: Callable[[], Tuple[sr.ScreenSpec, sr.Rect]], parent: QWidget, adjusted: bool = False,
+                 style: sm.Style = sm.DEFAULT_STYLE):
         super().__init__(parent)
+        self._layer = markup.MarkLayer(style)
         self.screens: Tuple[sr.ScreenSpec, ...] = tuple(screens)
         self._spec, self._rect = start
         self._default = default
@@ -188,6 +202,15 @@ class ScreenshotFrame(QObject):
     @property
     def is_open(self) -> bool:
         return self._open
+
+    @property
+    def style(self) -> sm.Style:
+        return self._layer.style
+
+    @property
+    def marks(self) -> Tuple[sm.Mark, ...]:
+        """끝난 표시 (그리는 중인 획은 들지 않음)."""
+        return tuple(self._layer.marks)
 
     def hint_text(self) -> str:
         """틀 아래 안내 줄 — 찍을 픽셀 크기(그 화면의 배율로) + 키 안내."""
@@ -299,6 +322,7 @@ class ScreenshotFrame(QObject):
     def _cancel(self, reason: str) -> None:
         if self._finished:
             return
+        self._discard_stroke()
         self._finished = True
         self._drag = None
         self.cancelled.emit(reason)
@@ -306,6 +330,7 @@ class ScreenshotFrame(QObject):
     def _copy(self) -> None:
         if self._finished:
             return
+        self._discard_stroke()
         self._check_overlay_place()
         self._finished = True
         self._drag = None
@@ -321,6 +346,67 @@ class ScreenshotFrame(QObject):
             print(f"{LOG_PREFIX} 틀 창의 자리가 화면과 다름 — 창 {window} · 화면 {tuple(self._spec.geometry)}: "
                   f"찍히는 영역이 보이는 틀과 어긋날 수 있음", file=sys.stderr, flush=True)
 
+    # 표시 ----------------------------------------------------------------
+    def set_tool(self, tool: str) -> None:
+        self._set_style(self._layer.set_tool, tool)
+
+    def set_color(self, color: str) -> None:
+        self._set_style(self._layer.set_color, color)
+
+    def set_width(self, width: int) -> None:
+        self._set_style(self._layer.set_width, width)
+
+    def _set_style(self, setter, value) -> None:
+        """모르는 값은 ValueError(모양 그대로). 그리던 획은 버림. 바뀌었으면 styleChanged."""
+        if self._finished:
+            return
+        before = self._layer.style
+        self._repaint_marks(setter(value))
+        if self._layer.style != before:
+            self.styleChanged.emit(self._layer.style)
+
+    def undo(self) -> bool:
+        """한 단계 뒤로 — 그리는 중이면 그 획을, 아니면 마지막 표시를 뺌. 뺀 것이 없으면 False."""
+        if self._finished:
+            return False
+        if self._layer.drawing:
+            self._discard_stroke()
+            return True
+        count = len(self._layer.marks)
+        self._repaint_marks(self._layer.undo())
+        return self._marks_counted(count)
+
+    def request_copy(self) -> None:
+        """Enter와 같음."""
+        self._copy()
+
+    def request_cancel(self) -> None:
+        self._cancel("button")
+
+    def _discard_stroke(self) -> None:
+        self._repaint_marks(self._layer.discard())
+
+    def _marks_counted(self, before: int) -> bool:
+        """표시 수가 before에서 바뀌었으면 marksChanged를 내고 True."""
+        count = len(self._layer.marks)
+        if count == before:
+            return False
+        self.marksChanged.emit(count)
+        return True
+
+    def _step_back(self) -> None:
+        """오른쪽 놓음 — 그리던 획 → (틀 끌기는 버리고) 마지막 표시 → 표시가 없으면 취소."""
+        if self._finished:
+            return
+        if self._layer.drawing:
+            self._discard_stroke()
+            return
+        self._drag = None
+        if self._layer.marks:
+            self.undo()
+            return
+        self._cancel("right_click")
+
     # 마우스 ---------------------------------------------------------------
     def _screen_index(self, spec: sr.ScreenSpec) -> int:
         return self.screens.index(spec)
@@ -332,6 +418,12 @@ class ScreenshotFrame(QObject):
             return
         spec = self.screens[index]
         hit = sr.hit_test(self._rect, point) if spec == self._spec else None
+        if hit == "move" and self._layer.style.tool != "move":
+            self._drag = None
+            self._layer.press(point)
+            self.markStarted.emit()
+            self._repaint_marks(sm.dirty_rect((point,), self._layer.style.width))
+            return
         if hit == "move":
             kind = "move"
         elif hit in sr.HANDLES:
@@ -341,8 +433,13 @@ class ScreenshotFrame(QObject):
         self._drag = {"kind": kind, "spec": spec, "start": point, "rect": self._rect, "last": point, "moved": False}
 
     def _move(self, point: Tuple[int, int]) -> None:
+        if self._finished:
+            return
+        if self._layer.drawing:
+            self._repaint_marks(self._layer.move(point))
+            return
         drag = self._drag
-        if self._finished or drag is None or point == drag["last"]:
+        if drag is None or point == drag["last"]:
             return
         drag["last"] = point
         dx, dy = point[0] - drag["start"][0], point[1] - drag["start"][1]
@@ -362,9 +459,16 @@ class ScreenshotFrame(QObject):
 
     def _release(self, point: Tuple[int, int], button) -> None:
         if button == Qt.RightButton:
-            self._cancel("right_click")
+            self._step_back()
             return
-        if button != Qt.LeftButton or self._drag is None:
+        if button != Qt.LeftButton or self._finished:
+            return
+        if self._layer.drawing:
+            count = len(self._layer.marks)
+            self._repaint_marks(self._layer.release(point))
+            self._marks_counted(count)
+            return
+        if self._drag is None:
             return
         try:
             self._move(point)
@@ -372,10 +476,10 @@ class ScreenshotFrame(QObject):
             self._drag = None
 
     def _double_click(self, index: int, point: Tuple[int, int], button) -> None:
-        """틀 안 왼쪽 더블클릭 → 복사. 그 밖은 누름과 같음 (둘째 누름이 이 이벤트로만 오므로)."""
+        """옮기기 도구면 틀 안 왼쪽 더블클릭 → 복사. 그 밖(그리기 도구 포함)은 누름과 같음 (둘째 누름이 이 이벤트로만 오므로)."""
         if self._finished:
             return
-        if (button == Qt.LeftButton and self.screens[index] == self._spec
+        if (button == Qt.LeftButton and self._layer.style.tool == "move" and self.screens[index] == self._spec
                 and sr.hit_test(self._rect, point) == "move"):
             self._copy()
             return
@@ -385,13 +489,24 @@ class ScreenshotFrame(QObject):
     def _key(self, event) -> None:
         if self._finished or event.isAutoRepeat():
             return
-        if event.modifiers() & (Qt.ControlModifier | Qt.AltModifier | Qt.MetaModifier):
-            return      # Ctrl·Alt·Meta와 함께면 아무것도 안 함 (메인 창의 단축키 규칙과 같음) — Shift·키패드는 됨
         k, text = event.key(), event.text()
+        modifiers = event.modifiers()
+        if int(modifiers) == int(Qt.ControlModifier) and k == Qt.Key_Z:
+            self.undo()     # Ctrl+Z (Mac은 ⌘Z — Qt의 ControlModifier)
+            return
+        if modifiers & (Qt.ControlModifier | Qt.AltModifier | Qt.MetaModifier):
+            return      # Ctrl·Alt·Meta와 함께면 아무것도 안 함 (메인 창의 단축키 규칙과 같음) — Shift·키패드는 됨
         if k in COPY_KEYS or text in COPY_TEXTS:
             self._copy()
         elif k == Qt.Key_Escape:
-            self._cancel("esc")
+            if self._layer.drawing:
+                self._discard_stroke()
+            else:
+                self._cancel("esc")
+        elif k in TOOL_KEYS or text in sm.KEY_TOOLS:
+            self.set_tool(TOOL_KEYS[k] if k in TOOL_KEYS else sm.KEY_TOOLS[text])
+        elif k in PENCIL_KEYS or text in PENCIL_TEXTS:
+            self.set_tool("pencil")
         elif k in RESET_KEYS or text in RESET_TEXTS:
             spec, rect = self._default()
             known = [s for s in self.screens if (s.name, tuple(s.geometry)) == (spec.name, tuple(spec.geometry))]
@@ -404,10 +519,25 @@ class ScreenshotFrame(QObject):
             self._repaint()
 
     # 그리기 ----------------------------------------------------------------
-    def _repaint(self) -> None:
+    def _repaint(self, rect: Optional[sr.Rect] = None) -> None:
+        """rect(전역)가 있으면 틀이 있는 화면의 창에서 그 부분만, 없으면 모든 창 전부."""
+        if rect is not None:
+            if not self._overlays:
+                return
+            overlay = self._overlays[self._screen_index(self._spec)]
+            if not sip.isdeleted(overlay):
+                gx, gy = self._spec.geometry[:2]
+                x, y, w, h = rect
+                overlay.update(QRect(x - gx, y - gy, w, h))
+            return
         for overlay in self._overlays:
             if not sip.isdeleted(overlay):
                 overlay.update()
+
+    def _repaint_marks(self, rect: Optional[sr.Rect]) -> None:
+        """MarkLayer가 돌려준 다시 그릴 사각형 — None(바뀐 것 없음)이면 아무것도 안 함."""
+        if rect is not None:
+            self._repaint(rect)
 
     def _paint(self, index: int, painter: QPainter, width: int, height: int) -> None:
         painter.setCompositionMode(QPainter.CompositionMode_Source)
@@ -419,6 +549,7 @@ class ScreenshotFrame(QObject):
         lx, ly = x - gx, y - gy
         painter.fillRect(lx, ly, w, h, INSIDE)
         painter.setCompositionMode(QPainter.CompositionMode_SourceOver)
+        self._layer.paint(painter, (gx, gy), self._rect)
         painter.setPen(QPen(QColor(255, 255, 255), 1))
         painter.setBrush(Qt.NoBrush)
         painter.drawRect(lx, ly, w - 1, h - 1)
