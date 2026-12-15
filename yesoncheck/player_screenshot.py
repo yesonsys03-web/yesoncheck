@@ -33,7 +33,7 @@ from yesoncheck.screenshot_frame import ScreenshotFrame
 
 CAPTURE_DELAY_MS = 150  # 틀 창을 숨긴 뒤 찍기까지 — 창이 화면에서 실제로 사라질 시간
 LOG_PREFIX = "[스크린샷]"
-# Qt의 PNG 품질 90은 압축이 없어(zlib 단계 0) 파일이 원본 크기 — 75는 평평한 그림에서 더 빠르고 수십 분의 1 크기(2560×1440 73~75ms·0.2MB 대 90 88~120ms·11MB)
+# Qt의 PNG 품질 90은 압축이 없어(zlib 단계 0) 파일이 원본 크기 — 75는 평평한 그림에서 더 빠르고 수십 분의 1 크기(2560×1440 73~75ms·0.2MB 대 90 88~120ms·11MB; 잡음 많은 그림은 75도 241ms·6.3MB)
 PNG_QUALITY = 75
 MAX_SAME_NAME = 9      # 같은 이름을 다른 프로그램이 열고 있을 때(Windows) 붙이는 _2 … _9까지
 
@@ -76,8 +76,11 @@ def write_png(image: QImage, folder: str, name: str) -> str:
                     raise
         raise AssertionError("도달하지 않음")
     finally:
-        if os.path.exists(tmp):
-            os.remove(tmp)
+        try:
+            if os.path.exists(tmp):
+                os.remove(tmp)
+        except OSError as exc:      # 지우기 실패가 원래 예외를 가리지 않게 — 기록만
+            print(f"{LOG_PREFIX} 임시 파일을 지우지 못함: {tmp}: {type(exc).__name__}: {exc}", file=sys.stderr, flush=True)
 
 
 def _fully_transparent(image: QImage) -> bool:
@@ -251,10 +254,10 @@ class PlayerScreenshotMixin:
                     raise ScreenshotError(f"찍은 그림이 비어 있습니다(전부 투명) — {_where(spec, rect)}")
                 image.setDevicePixelRatio(1.0)
                 w, h = image.width(), image.height()
+                file_name = self._screenshot_to_clipboard(image)
             except Exception:
                 error_window.show_unexpected(LOG_PREFIX, f"스크린샷을 찍지 못했습니다 — {_where(spec, rect)}")
                 return
-            file_name = self._screenshot_to_clipboard(image)
             try:      # 클립보드에 넣은 뒤의 일 — 실패해도 그림은 클립보드에 있음
                 print(f"{LOG_PREFIX} 복사함: {w}×{h}px — 화면 {spec.name!r} 배율 {spec.dpr}, "
                       f"영역 ({rect[0]}, {rect[1]}) {rect[2]}×{rect[3]} — 파일 {file_name or '없음(그림만)'}", flush=True)
@@ -283,8 +286,8 @@ class PlayerScreenshotMixin:
     def _screenshot_to_clipboard(self, image: QImage):
         """그림 + 이름 있는 PNG 파일의 URL을 클립보드에(붙여 넣으면 영상 이름 파일로 올라감). 파일을 쓰지 못하면 그림만 올리고
         오류 창(트레이스백째) — 그 파일 이름 대신 None을 돌려줌."""
-        name = screenshot_files.file_name(self.filename_a, self.get_current_frame_index() + 1, datetime.now())
         try:
+            name = screenshot_files.file_name(self.filename_a, self.get_current_frame_index() + 1, datetime.now())
             path = write_png(image, screenshot_files.folder(), name)
         except Exception:
             QApplication.clipboard().setImage(image)

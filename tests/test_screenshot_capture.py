@@ -697,3 +697,86 @@ def test_written_png_is_compressed(tmp_path):
     image.fill(0xFF1E78C8)
     path = player_screenshot.write_png(image, str(tmp_path), "flat.png")
     assert os.path.getsize(path) < 800 * 600 * 3 // 10
+
+
+# --- 클립보드에 올리는 일 전체가 '찍기·클립보드' try 안 / 이름 재료 ---
+
+def capture_directly(player):
+    """타이머 슬롯을 직접 부름 — 슬롯 밖으로 예외가 새면 이 호출에서 올라옴."""
+    player._screenshot_grab = fake_grab([], player)
+    player.start_screenshot()
+    resize_to(player._screenshot_frame, 40, 30)
+    frame = player._screenshot_frame
+    player._screenshot_pending = (frame.spec, frame.rect)
+    player._screenshot_capture()
+
+
+def assert_image_only_with_alert(player, dialogs):
+    mime = QApplication.clipboard().mimeData()
+    assert mime.hasImage() and mime.urls() == []
+    assert len(dialogs.criticals) == 1 and "이름 있는 파일을 만들지 못해" in dialogs.criticals[0]
+    assert player.videoWidget.screenshot_note_label.text() == "스크린샷 복사됨 (40×30)"
+
+
+def test_name_error_copies_image_only_and_does_not_escape(player, shots, dialogs, monkeypatch):
+    def boom(*args):
+        raise RuntimeError("이름 실패")
+
+    monkeypatch.setattr(player_screenshot.screenshot_files, "file_name", boom)
+    capture_directly(player)
+    assert_image_only_with_alert(player, dialogs)
+
+
+def test_frame_number_error_copies_image_only_and_does_not_escape(player, shots, dialogs):
+    def boom():
+        raise RuntimeError("프레임 번호 실패")
+
+    player.get_current_frame_index = boom
+    capture_directly(player)
+    assert_image_only_with_alert(player, dialogs)
+
+
+def test_clipboard_failure_is_a_grab_failure_without_note(player, shots, dialogs, monkeypatch):
+    class Boom:
+        def setMimeData(self, mime):
+            raise RuntimeError("클립보드 실패")
+
+        def setImage(self, image):
+            raise RuntimeError("클립보드 실패")
+
+    monkeypatch.setattr(player_screenshot.QApplication, "clipboard", staticmethod(lambda: Boom()))
+    capture_directly(player)
+    assert len(dialogs.criticals) == 1 and "스크린샷을 찍지 못했습니다" in dialogs.criticals[0]
+    assert not player.videoWidget.screenshot_note_label.isVisible()
+
+
+def test_write_png_tmp_cleanup_failure_does_not_hide_original_error(tmp_path, monkeypatch, capsys):
+    def replace(src, dst):
+        raise PermissionError("열려 있음")
+
+    def remove(path):
+        raise OSError("지우기 실패")
+
+    monkeypatch.setattr(player_screenshot.os, "replace", replace)
+    monkeypatch.setattr(player_screenshot.os, "remove", remove)
+    with pytest.raises(PermissionError, match="열려 있음"):
+        player_screenshot.write_png(QImage(4, 3, QImage.Format_RGB32), str(tmp_path), "a.png")
+    assert "[스크린샷] 임시 파일을 지우지 못함" in capsys.readouterr().err
+
+
+def test_sequence_name_uses_base(player, shots):
+    player.filename_a = "/x/shots/BG_010.seq"
+    take(player)
+    assert os.path.basename(QApplication.clipboard().mimeData().urls()[0].toLocalFile()) == "BG_010_f0001.png"
+
+
+def test_wipe_with_b_still_names_after_a(player, shots, tmp_path):
+    open_video(player, tmp_path, "A_SHOT.mp4")
+    b = str(tmp_path / "B_OTHER.mp4")
+    write_test_video(b)
+    player.open_file("B", b)
+    assert player.cap_b is not None
+    player.wipeCheckBox.setChecked(True)
+    take(player)
+    name = os.path.basename(QApplication.clipboard().mimeData().urls()[0].toLocalFile())
+    assert name.startswith("A_SHOT_f") and "B_OTHER" not in name
