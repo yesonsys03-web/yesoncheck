@@ -356,16 +356,20 @@ def test_reset_button_goes_back_like_r(frame_for):
     assert f.marks == finished
 
 
-def test_toolbar_is_at_most_660px_wide_in_both_languages(frame_for):
+BUTTONS_PART_LIMIT = 530      # 라벨을 뺀 몫(아이콘 단추·간격·여백 — 글자가 없어 글꼴과 무관)의 한도. 잰 값은 이 Mac·글꼴 없는 Windows CI
+                              # 모두 521px — 그 위 9px 여유라 단추 하나(이 Mac에서 25px)를 더하면 실패함 (판정 10: 단추가 늘어 도구 줄이
+                              # 틀보다 넓어지는 것을 알아챔). 예전 한도 '660 − 가장 넓은 크기 글'은 글꼴 없는 CI에서 라벨이 144px로 넓어 깨졌음
+
+
+def test_toolbar_buttons_part_stays_narrow_in_both_languages(frame_for):
     widths = []
     for language in ("ko", "en"):
         ui_text.set_language(language)
         f = shown(frame_for, [A], (A, FRAME))
         bar = bar_of(f)
         label = bar.findChild(QLabel, "shotHint")
-        # 라벨(숫자 글 — 글꼴에 따라 폭이 다름)을 뺀 몫이 '660 − 가장 넓은 크기 글을 그 글꼴로 그린 폭'을 넘지 않음
-        widest = label.fontMetrics().horizontalAdvance("0000×0000") + label.width() - label.fontMetrics().horizontalAdvance(label.text())
-        assert bar.width() - label.width() <= 660 - widest, (language, bar.width(), label.width(), widest)
+        assert bar.width() - label.width() <= BUTTONS_PART_LIMIT, (language, bar.width(), label.width())
+        assert label.width() >= label.fontMetrics().horizontalAdvance(label.text())     # 크기 글(숫자)은 그 글꼴에서 잘리지 않음 — 관계로만
         widths.append(bar.width())
         f.close(immediate=True)
     assert widths[0] == widths[1]                              # 글자가 든 것은 숫자 라벨뿐 — 언어와 무관
