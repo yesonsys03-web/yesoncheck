@@ -160,3 +160,14 @@ def contains(outer: Rect, inner: Rect) -> bool:
 
 def size_text(size: Tuple[int, int]) -> str:
     return f"{size[0]}×{size[1]}"
+
+
+def in_window(client: Rect, client_dpr: float, spec: ScreenSpec, rect: Rect) -> bool:
+    """(Mac) 앱이 직접 그릴 영역인가 — 창 안쪽(client: geometry — 제목 막대 뺌, 전역 좌표)에 다 들고 창 배율 = 틀 화면 배율일 때만
+    (배율이 다르면 앱 그림의 픽셀 수가 화면 찍기와 달라짐 — 그런 영역은 화면 찍기)."""
+    return contains(client, rect) and client_dpr == spec.dpr
+
+
+def local_pixel_rect(client: Rect, rect: Rect, dpr: float) -> Rect:
+    """전역 rect를 창 안쪽(client) 기준 장치 픽셀 사각형으로 — 자리·크기 모두 qRound (pixel_size와 같은 규칙)."""
+    return (int((rect[0] - client[0]) * dpr + 0.5), int((rect[1] - client[1]) * dpr + 0.5)) + pixel_size(rect, dpr)

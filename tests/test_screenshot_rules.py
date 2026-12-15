@@ -101,3 +101,17 @@ def test_picture_area_fits_the_visible_picture_rounded_inward():
     assert sr.picture_area((0, 0, 800, 600), (10.0000001, 20.0, 309.9999999, 220.0)) == (10, 20, 300, 200)  # 실수 오차는 정수로
     assert sr.picture_area((0, 0, 800, 600), (790.0, 0.0, 1600.0, 600.0)) == (0, 0, 800, 600)    # 보이는 폭 10 < MIN_SIZE
     assert sr.picture_area((0, 0, 800, 600), (900.0, 0.0, 1700.0, 600.0)) == (0, 0, 800, 600)    # 뷰포트 밖
+
+
+def test_in_window_needs_full_containment_and_same_dpr():
+    """Mac 창 안 그림(screenshot_inwindow)의 판정 — 창 안쪽(geometry)에 다 들고 창 배율 = 틀 화면 배율일 때만."""
+    client, a = (100, 50, 800, 600), sr.ScreenSpec("A", (0, 0, 1920, 1080), 2.0)
+    assert sr.in_window(client, 2.0, a, (100, 50, 800, 600))
+    assert not sr.in_window(client, 2.0, a, (99, 50, 10, 10))        # 1px 밖
+    assert not sr.in_window(client, 2.0, a, (100, 40, 10, 20))       # 제목 막대(창 안쪽 위)로 걸침
+    assert not sr.in_window(client, 1.0, a, (200, 100, 10, 10))      # 창 배율 ≠ 틀 화면 배율
+
+
+def test_local_pixel_rect_rounds_like_qt():
+    assert sr.local_pixel_rect((100, 50, 800, 600), (150, 70, 101, 81), 2.0) == (100, 40, 202, 162)
+    assert sr.local_pixel_rect((100, 50, 800, 600), (101, 51, 3, 3), 1.5) == (2, 2, 5, 5)   # 1.5→2(qRound), 4.5→5
