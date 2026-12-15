@@ -199,6 +199,7 @@ PAGES = (
                  ("I (ㅑ)", "Open a folder"),
                  ("D (ㅇ)", "Turn pencil annotation mode on ↔ off — turning it on switches the tool to the pencil (separate from D in the OCR review window) → [[annotations/pencil|Pencil]]"),
                  ("Ctrl+Z", "Undo the last pencil stroke (only in annotation mode with the pencil tool; ⌘+Z on Mac)"),
+                 ("Esc", "Turn annotation mode off — while a pencil stroke is being drawn, only that stroke is dropped (in a text field, Esc belongs to that field)"),
                  ("P (ㅔ)", "Open the bookmark manager window (if there are no bookmarks at all, only a notice appears)"),
                  ("R (ㄱ)", "Regenerate the thumbnails of the items selected in the list — same as {{side_menu.thumbnails}} in the "
                             "right-click menu on the Mov tab and {{side_menu.seq.thumbnails}} on the Seq tab; on the All tab, both "
@@ -745,7 +746,7 @@ PAGES = (
              ("list", (
                  "Press **{D}** for {{menu.tools.pencil}} — the tool switches to the {{annot.tool.pencil}} tool and annotation mode turns on; "
                  "press it again in that state and annotation mode turns off (you do not need to open the panel with {{transport.annotate}} "
-                 "on the playback bar).",
+                 "on the playback bar). **{Esc}** also turns annotation mode off (while a stroke is being drawn, only that stroke is dropped).",
                  "From pen down to pen up is **one stroke**. Strokes written in a row are grouped into **one annotation**, which appears in "
                  "the list as `Pencil … · n strokes`.",
                  "A new annotation starts when you write on another frame, change the color, line width or frames, reach 200 strokes in one "
