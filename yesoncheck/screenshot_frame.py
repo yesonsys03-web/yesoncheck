@@ -179,6 +179,7 @@ class ScreenshotFrame(QObject):
                  style: sm.Style = sm.DEFAULT_STYLE):
         super().__init__(parent)
         self._layer = markup.MarkLayer(style)
+        self._last_drawing_tool = style.tool if style.tool != "eraser" else sm.DEFAULT_STYLE.tool   # 지우개가 아닌 마지막 도구
         self.screens: Tuple[sr.ScreenSpec, ...] = tuple(screens)
         self._spec, self._rect = start
         self._default = default
@@ -219,6 +220,14 @@ class ScreenshotFrame(QObject):
     @property
     def style(self) -> sm.Style:
         return self._layer.style
+
+    @property
+    def remembered_style(self) -> sm.Style:
+        """다음 틀에 넘길 도구·색·굵기 — 지금 색·굵기 + (도구가 지우개면 이 틀에서 지우개 직전에 쓴 도구, 아니면 지금 도구)."""
+        style = self._layer.style
+        if style.tool == "eraser":
+            return style._replace(tool=self._last_drawing_tool)
+        return style
 
     @property
     def selected_mark(self) -> Optional[int]:
@@ -381,6 +390,8 @@ class ScreenshotFrame(QObject):
             return
         before = self._layer.style
         self._repaint_marks(setter(value))
+        if self._layer.style.tool != "eraser":
+            self._last_drawing_tool = self._layer.style.tool
         if self._layer.style != before:
             self.styleChanged.emit(self._layer.style)
 
@@ -593,6 +604,8 @@ class ScreenshotFrame(QObject):
         """옮기기 도구면 틀 안 왼쪽 더블클릭 → 복사. 그 밖(그리기 도구 포함)은 누름과 같음 (둘째 누름이 이 이벤트로만 오므로)."""
         if self._finished:
             return
+        if button == Qt.LeftButton:
+            self._finish_missed_release()     # 놓음을 잃고 둘째 누름이 더블클릭으로만 온 경우 — 끌기를 끝낸 뒤 복사·누름
         if (button == Qt.LeftButton and self._layer.style.tool == "move" and self.screens[index] == self._spec
                 and sr.hit_test(self._rect, point) == "move"):
             self._copy()
@@ -695,7 +708,7 @@ class ScreenshotFrame(QObject):
         bar.copyRequested.connect(self._bar_copy)
         bar.cancelRequested.connect(self._bar_cancel)
         self.styleChanged.connect(bar.set_style)
-        self.undoChanged.connect(bar.set_can_undo)
+        self.undoChanged.connect(self._bar_can_undo)
         self.selectionChanged.connect(self._bar_selection)
         self._toolbar = bar
         self._place_toolbar()
@@ -753,6 +766,15 @@ class ScreenshotFrame(QObject):
             self.delete_selected()
         except BaseException:
             self._handler_failed("도구 줄의 지우기 단추를 처리하다가 오류가 났습니다")
+
+    def _bar_can_undo(self, can_undo: bool) -> None:
+        """undoChanged → 되돌리기 단추의 켜짐."""
+        try:
+            bar = self._toolbar
+            if bar is not None and not sip.isdeleted(bar):
+                bar.set_can_undo(can_undo)
+        except BaseException:
+            self._handler_failed("도구 줄의 되돌리기 단추를 맞추다가 오류가 났습니다")
 
     def _bar_selection(self, selected) -> None:
         """selectionChanged → 휴지통 단추의 켜짐."""

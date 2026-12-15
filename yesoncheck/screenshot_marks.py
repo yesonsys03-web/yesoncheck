@@ -186,7 +186,8 @@ def _segments(mark: Mark) -> List[Tuple[Point, Point]]:
 
 
 def _segments_cross(a: Point, b: Point, c: Point, d: Point) -> bool:
-    """선분 ab와 cd가 (끝을 포함해) 만나는지."""
+    """선분 ab와 cd가 엄밀히 가로지르는지 — 끝점이 다른 선분 위에 있거나 한 줄 위에 놓인 경우는 교차로 치지 않음
+    (그 경우는 _segment_segment_distance의 끝점 거리가 0으로 메움)."""
     def side(p: Point, q: Point, r: Point) -> float:
         return (q[0] - p[0]) * (r[1] - p[1]) - (q[1] - p[1]) * (r[0] - p[0])
     d1, d2, d3, d4 = side(c, d, a), side(c, d, b), side(a, b, c), side(a, b, d)

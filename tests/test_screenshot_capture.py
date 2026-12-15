@@ -20,6 +20,7 @@ from PyQt5.QtWidgets import QApplication
 from tests.conftest import write_test_video
 from tests.test_work_paths_ui import make_config, new_player  # noqa: F401 (픽스처)
 from yesoncheck import player_screenshot, video_widget
+from yesoncheck import screenshot_marks as sm
 from yesoncheck import screenshot_rules as sr
 
 
@@ -1049,3 +1050,15 @@ def test_eraser_is_not_remembered_as_the_next_tool(player, shots):
     assert wait_until(lambda: player._screenshot_frame is None)
     player.start_screenshot()
     assert tuple(player._screenshot_frame.style) == ("arrow", "#33cc66", 2)
+
+
+def test_tool_used_just_before_the_eraser_is_remembered(player, shots):
+    frame = open_frame(player)
+    assert frame.style.tool == "move"
+    x, y = frame.rect[:2]
+    draw_line(frame, (x + 40, y + 75), (x + 160, y + 75), tool="pencil")
+    frame.set_tool("eraser")
+    assert frame.remembered_style == sm.Style("pencil", frame.style.color, frame.style.width)
+    copy_and_wait(player)
+    player.start_screenshot()
+    assert player._screenshot_frame.style.tool == "pencil"

@@ -6,7 +6,8 @@
 · screenshot(카메라 — 둥근 몸통·렌즈의 테두리 + 위 가운데 셔터 돌기).
 스크린샷 틀의 도구 줄: move(네 방향 화살표 — 옮기기) · rect(사각형 테두리) · ellipse(타원 테두리) · line(양 끝 점이 있는 대각선)
 · arrow(대각선 + 채운 화살촉) · undo(왼쪽으로 꺾여 돌아가는 화살표) · check(✓ — 복사)
-· frame(굵은 네 모서리 꺾쇠 + 가운데 점 — 영상 영역으로; OCR의 꺾쇠보다 굵고 가운데가 점 하나). 펜슬은 annotate, 취소는 close.
+· frame(굵은 네 모서리 꺾쇠 + 가운데 점 — 영상에 맞춤; OCR의 꺾쇠보다 굵고 가운데가 점 하나) · trash(휴지통 — 고른 표시 지우기)
+· eraser(비스듬한 지우개 덩어리 + 바닥 줄). 펜슬은 annotate, 취소는 close.
 """
 
 from PyQt5.QtCore import QPointF, QRectF, Qt

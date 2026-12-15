@@ -1384,7 +1384,8 @@ def test_eraser_drag_removes_two_marks_and_undoes_in_one_step(frame_for):
     assert f.marks == (second,)
     move(o, (270, 125)); release(o, (270, 125))            # 둘째의 위 변
     assert f.marks == () and started == [] and counts == [1, 0] and f.rect == FRAME
-    assert f.undo() is True and f.marks == (DRAWN, second) and counts == [1, 0, 2]
+    assert undos == []                                     # 되돌릴 것은 처음부터 있었음 — 바뀌지 않음
+    assert f.undo() is True and f.marks == (DRAWN, second) and counts == [1, 0, 2] and undos == []
 
 
 def test_eraser_does_not_select_or_move(frame_for):
@@ -1431,3 +1432,27 @@ def test_eraser_double_click_is_a_press_not_a_copy(frame_for):
     mouse(f.overlays[0], QEvent.MouseButtonDblClick, (180, 120))
     release(f.overlays[0], (180, 120))
     assert frame_for.copied == [] and f.marks == ()
+
+
+# Task 11 A — 더블클릭으로 온 놓친 놓음, undoChanged의 가드
+
+def test_double_click_while_editing_finishes_the_edit_before_copying(frame_for):
+    f = frame_with_rect(frame_for, sm.DEFAULT_STYLE)
+    o = f.overlays[0]
+    press(o, (180, 120)); move(o, (200, 130))             # 표시를 옮기는 중 — 놓음을 잃음
+    mouse(o, QEvent.MouseButtonDblClick, (200, 130))       # 둘째 누름이 더블클릭으로만 옴
+    assert frame_for.copied == [(A, FRAME)]
+    assert f.marks == (sm.move_mark(DRAWN, 20, 10),)       # 복사된 표시는 끌기가 끝난 자리
+
+
+def test_undo_changed_slot_failure_is_reported_and_cancels(frame_for):
+    frame_for.expect_errors = True
+    f = frame_for([A], (A, FRAME), style=RECT_TOOL)
+    f.show()
+    bar = [b for b in f.overlays[0].children() if b.objectName() == "shotToolbar"][0]
+
+    def boom(_value):
+        raise RuntimeError("일부러")
+    bar.set_can_undo = boom
+    drag(f.overlays[0], (130, 120), (230, 180))
+    assert frame_for.errors.reports and frame_for.cancelled == ["error"]

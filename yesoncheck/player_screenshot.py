@@ -179,15 +179,12 @@ class PlayerScreenshotMixin:
 
     def _screenshot_remember(self, frame) -> None:
         """사용자가 맞춘 사각형만 기억 — R로 처음 자리로 되돌렸으면(맞추지 않음) 잊음. 도구·색·굵기는 늘 기억(표시는 아님) —
-        단 지우개 도구는 기억하지 않음(다음 틀은 그 앞의 도구로 열리고 색·굵기만 새 값)."""
+        단 지우개 도구는 기억하지 않음(틀의 remembered_style — 그 틀에서 지우개 직전에 쓴 도구, 색·굵기는 새 값)."""
         if frame.user_adjusted:
             self._screenshot_memory = (frame.spec.name, frame.spec.geometry, frame.rect)
         else:
             self._screenshot_memory = None
-        style = frame.style
-        if style.tool == "eraser":
-            style = style._replace(tool=self._screenshot_style.tool)
-        self._screenshot_style = style
+        self._screenshot_style = frame.remembered_style
 
     def _screenshot_mark_started(self) -> None:
         """틀의 markStarted — 재생 중이면 멈춤(주석 펜슬의 on_pencil_started와 같은 규칙). 틀 창의 이벤트 처리기 안에서 불림 —

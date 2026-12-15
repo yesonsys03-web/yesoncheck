@@ -117,7 +117,8 @@ def draw_marks_on_image(image: QImage, marks: Sequence[sm.Mark], rect: sr.Rect) 
 class MarkLayer:
     """틀이 쥐는 표시 상태 — 끝난 표시, 그리는 중인 획·도형, 고른 표시와 그 편집 끌기, 되돌리기 기록 (위젯 아님).
 
-    되돌리기 기록: 표시가 더해질 때와 편집이 끝나 모양이 바뀐 때 그 직전의 표시 묶음을 한 단계로 쌓음 — undo는 한 단계 앞의 묶음으로."""
+    되돌리기 기록: 표시가 더해질 때·편집이 끝나 모양이 바뀐 때·고른 표시를 지울 때·지우개 끌기가 하나라도 지우고 끝날 때 그 직전의
+    표시 묶음을 한 단계로 쌓음 — undo는 한 단계 앞의 묶음으로."""
 
     def __init__(self, style: sm.Style = sm.DEFAULT_STYLE):
         self.style: sm.Style = sm.check_style(style)
