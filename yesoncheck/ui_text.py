@@ -252,9 +252,9 @@ TEXTS = {
     # 주석 쪽 (도구 패널) — 고정된 글·툴팁
     "annot.mode": {"ko": "주석 모드", "en": "Annotation mode"},
     "annot.mode.tip": {"ko": "활성화 후 도형을 그리거나 텍스트를 입력합니다.\n기존 주석을 클릭하면 자동으로 편집(이동·크기 조절)할 수 있습니다.\n"
-                             "펜슬 도구에서는 클릭이 점을 찍으므로 기존 주석을 고치려면 다른 도구로 바꾼 뒤 클릭합니다.",
+                             "펜슬 도구에서는 클릭이 점을 찍으므로 기존 주석을 고치려면 다른 도구로 바꾼 뒤 클릭합니다.\nEsc로 주석 모드를 끕니다.",
                        "en": "Turn it on, then draw a shape or enter text.\nClick an existing annotation to edit it (move or resize).\n"
-                             "With the pencil tool a click draws a dot — switch to another tool to click an existing annotation."},
+                             "With the pencil tool a click draws a dot — switch to another tool to click an existing annotation.\nEsc turns annotation mode off."},
     "annot.tool": {"ko": "도구:", "en": "Tool:"},
     "annot.tool.pencil": {"ko": "펜슬", "en": "Pencil"},
     "annot.tool.text": {"ko": "텍스트", "en": "Text"},
@@ -319,8 +319,23 @@ TEXTS = {
     "annot.list.pencil": {"ko": "[{range} 펜슬 {stroke}px · {count}획]", "en": "[{range} Pencil {stroke}px · {count} strokes]"},
     "annot.pencil.hint": {"ko": "펜슬: 영상 위에 긋습니다 · 마지막 획 되돌리기 Ctrl+Z (Mac ⌘Z) · 옮기거나 크기를 바꾸려면 다른 도구로 바꾼 뒤 선을 누르세요",
                           "en": "Pencil: draw on the video · undo the last stroke with Ctrl+Z (⌘Z on Mac) · to move or resize, switch to another tool and press on a line"},
-    # 스크린샷 틀 (screenshot_frame) — 틀 아래 안내 줄의 뒤쪽 (앞쪽은 찍을 픽셀 크기)
-    "shot.hint": {"ko": "Enter 복사 · Esc 취소 · R 영상 영역으로", "en": "Enter copy · Esc cancel · R video area"},
+    # 스크린샷 틀의 도구 줄 (screenshot_toolbar) — 단추의 툴팁 (키 안내도 여기 — 안내 줄은 없앰, 도구 줄 끝에는 그림 크기만)
+    "shot.tool.move": {"ko": "옮기기 (1)", "en": "Move (1)"},
+    "shot.tool.pencil": {"ko": "펜슬 (2, D)", "en": "Pencil (2, D)"},
+    "shot.tool.rect": {"ko": "사각형 (3)", "en": "Rectangle (3)"},
+    "shot.tool.ellipse": {"ko": "타원 (4)", "en": "Ellipse (4)"},
+    "shot.tool.line": {"ko": "선 (5)", "en": "Line (5)"},
+    "shot.tool.arrow": {"ko": "화살표 (6)", "en": "Arrow (6)"},
+    "shot.tool.eraser": {"ko": "지우개 (7, E)", "en": "Eraser (7, E)"},
+    "shot.width": {"ko": "굵기 {width}", "en": "Width {width}"},
+    "shot.undo": {"ko": "되돌리기 (Ctrl+Z · Mac ⌘Z)", "en": "Undo (Ctrl+Z · ⌘Z on Mac)"},
+    "shot.delete": {"ko": "고른 표시 지우기 (Delete)", "en": "Delete the selected mark (Delete)"},
+    "shot.reset": {"ko": "영상에 맞춤 (R)", "en": "Fit to the video (R)"},
+    "shot.copy": {"ko": "복사 (Enter)", "en": "Copy (Enter)"},
+    "shot.cancel": {"ko": "취소 (Esc)", "en": "Cancel (Esc)"},
+    "shot.phrase.custom": {"ko": "직접 입력…", "en": "Type your own…"},      # 문구 메뉴 맨 아래 (문구 12개는 screenshot_marks.PHRASES)
+    "shot.phrase.ask.title": {"ko": "문구 입력", "en": "Enter text"},
+    "shot.phrase.ask.label": {"ko": "넣을 글자:", "en": "Text:"},
     # 이름 있는 PNG 파일을 만들지 못해 그림만 클립보드에 올렸을 때의 오류 창 (player_screenshot)
     "shot.file.failed": {
         "ko": "이름 있는 파일을 만들지 못해 그림만 복사했습니다 — 붙여 넣으면 이름 없이 올라갑니다",

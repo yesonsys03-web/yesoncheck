@@ -199,6 +199,7 @@ PAGES = (
                  ("I (ㅑ)", "Open a folder"),
                  ("D (ㅇ)", "Turn pencil annotation mode on ↔ off — turning it on switches the tool to the pencil (separate from D in the OCR review window) → [[annotations/pencil|Pencil]]"),
                  ("Ctrl+Z", "Undo the last pencil stroke (only in annotation mode with the pencil tool; ⌘+Z on Mac)"),
+                 ("Esc", "Turn annotation mode off — while a pencil stroke is being drawn, only that stroke is dropped (in a text field, Esc belongs to that field)"),
                  ("P (ㅔ)", "Open the bookmark manager window (if there are no bookmarks at all, only a notice appears)"),
                  ("R (ㄱ)", "Regenerate the thumbnails of the items selected in the list — same as {{side_menu.thumbnails}} in the "
                             "right-click menu on the Mov tab and {{side_menu.seq.thumbnails}} on the Seq tab; on the All tab, both "
@@ -745,7 +746,7 @@ PAGES = (
              ("list", (
                  "Press **{D}** for {{menu.tools.pencil}} — the tool switches to the {{annot.tool.pencil}} tool and annotation mode turns on; "
                  "press it again in that state and annotation mode turns off (you do not need to open the panel with {{transport.annotate}} "
-                 "on the playback bar).",
+                 "on the playback bar). **{Esc}** also turns annotation mode off (while a stroke is being drawn, only that stroke is dropped).",
                  "From pen down to pen up is **one stroke**. Strokes written in a row are grouped into **one annotation**, which appears in "
                  "the list as `Pencil … · n strokes`.",
                  "A new annotation starts when you write on another frame, change the color, line width or frames, reach 200 strokes in one "
@@ -782,21 +783,64 @@ PAGES = (
                  "**Three ways to start** — press **{S}** (the same key on a Korean keyboard layout), the {{transport.screenshot}} button on the "
                  "playback bar just left of {{transport.wipe}} (always available, whatever annotation mode or video you have — icon only in a narrow window), or {{menu.tools}} → {{menu.tools.screenshot}}. "
                  "It is also in the {{menu.tools}} entry of the menu that opens when you right-click the video.",
-                 "Each time, the screen dims slightly and a **frame** appears that shows only the region to capture brightly. Below the frame you "
-                 "see the size to capture (in pixels) and the key hints.",
+                 "Each time, the screen dims slightly and a **frame** appears that shows only the region to capture brightly. In the tool bar below "
+                 "the frame you see the size to capture (in pixels), and hovering a button shows its key.",
                  "Drag inside the frame to **move** it, drag a handle on an edge or corner to **resize** it. Dragging on the dimmed area outside the frame "
                  "creates a **new region** there (also on another monitor); the frame moves within one screen only.",
-                 "**{Enter}**, **{S}** (the same key on a Korean keyboard layout) or a double-click inside the frame copies, **{Esc}** or a right click cancels, and **{R}** puts the frame back on the "
-                 "video area. Switching to another app, or connecting or disconnecting a monitor, also cancels.",
-                 "At first the frame fits the video area; a position you adjusted is remembered while the window stays open (it is not saved to disk).",
+                 "**{Enter}** or **{S}** (the same key on a Korean keyboard layout) copies (with the Move tool a double-click inside the frame copies too), **{Esc}** cancels (while you are drawing a mark it only drops that stroke), "
+                 "a right click steps one back (see 'Marking inside the frame' below), and **{R}** (or the {{shot.reset}} button on the tool bar) puts the frame back at its first position. Switching to another app, or connecting or disconnecting a monitor, also cancels.",
+                 "At first the frame fits the picture shown on screen exactly (the video area if you zoomed in so the picture goes past it, or if there is no video); a position you adjusted and then copied is remembered while the window stays open (it is not saved to disk — a frame you cancel with Esc and the like does not remember its position, so the next one fits the picture again).",
                  "The copied image is exactly what you see, in **device pixels** (twice the size on a 2x screen), and the frame is not in it. "
                  "Paste it in a chat window with **{Ctrl+V}** (⌘+V on Mac).",
-                 "When it is copied, `Screenshot copied (width×height)` appears at the top right of the video for 1.5 seconds. Playback does not stop.",
+                 "When it is copied, `Screenshot copied (width×height)` appears at the top right of the video for 1.5 seconds. Playback does not stop unless you start a mark.",
                  "The file name and frame number are not added to the image separately — turn on the B text in {{menu.view}} and they are visible, so they are captured too.",
              )),
              ("note", "On Mac, to capture a region that reaches **outside** the app window, turn on YesonCheck in System Settings → Privacy & Security → "
                       "Screen Recording (named 'Screen & System Audio Recording' from macOS 15). Without that permission nothing is copied and a notice tells you where to turn it on. "
                       "Regions inside the app window, such as the video area, are copied without the permission."),
+             ("h", "Marking inside the frame", "screenshot_marks"),
+             ("p", "While the frame is up, use the **tool bar** below it to draw marks such as circles and arrows right away, then copy. "
+                   "The marks go **only into the copied image** and are not saved as annotations on the shot — to keep them on the video so other PCs see them, use annotation mode (pencil)."),
+             ("list", (
+                 "The **tool bar** sits right below the frame (above it if there is no room below, inside the bottom of the frame if neither fits). From the left it has seven tools — "
+                 "{{shot.tool.move}}·{{shot.tool.pencil}}·{{shot.tool.rect}}·{{shot.tool.ellipse}}·{{shot.tool.line}}·{{shot.tool.arrow}}·{{shot.tool.eraser}} — "
+                 "of which exactly one is pressed, then five colors (red, yellow, green, sky blue, white), three widths (2·4·8), "
+                 "the {{shot.undo}}, {{shot.delete}}, {{shot.reset}}, {{shot.copy}} and {{shot.cancel}} buttons, and the size to capture at the far right. The key in parentheses next to a tool name also switches to that tool.",
+                 "The first tool is Move — the frame behaves exactly as before. Pick another tool and **drag inside the frame** to draw. The handles on edges and corners still resize, and dragging outside the frame still makes a new region.",
+                 "The pencil follows your drag as a free curve (a tap makes a dot), a rectangle or ellipse uses the two dragged points as opposite corners, and a line or arrow runs from start to end (the arrowhead grows with the width, and on a short line it is at most half the line's length). "
+                 "A shape dragged less than 3 pixels is not created. The width goes into the image exactly as you saw it (on a 2x screen it is twice as many pixels in the image), and pen pressure is not used.",
+                 "**Moving and resizing** — with any tool other than the pencil and the eraser (Move, rectangle, ellipse, line, arrow), press on the **line** of a drawn mark to select it, and drag to move it as a whole (no new shape is drawn and the frame does not move). "
+                 "A selected mark shows white **handles** — the four corners for a rectangle, ellipse or pencil stroke, the two ends for a line or arrow — and dragging a handle resizes it (a line or arrow moves that end; a pencil stroke grows or shrinks from the opposite corner and never flips). "
+                 "The empty inside of a rectangle or ellipse is not picked up, so you can draw inside it, and pressing anywhere that is not a mark's line releases the selection and draws or moves the frame as before. "
+                 "With the pencil tool, pressing on a mark always starts a new stroke. The handles show only on the frame on screen and never go into the copied image (a moved or resized mark goes in with its new shape).",
+                 "**Changing color and width** — with a mark selected, press a color button and that mark turns that color, and so does the next mark you draw (text too). "
+                 "With a shape or pencil stroke selected, press a width button and that mark takes that width, and so does the next mark you draw — if the selected mark is text, the text stays as it is and only the size of the next text you place changes (resize text with its corner handles). "
+                 "Pressing the button that is already pressed also applies to the selected mark, and each change is one undo step (undo brings the old color or width back). "
+                 "Selecting a mark alone does not change the tool bar's color or width. The copied image gets the new color and width.",
+                 "**Deleting** — delete the selected mark with the {{shot.delete}} button ({Backspace} works too). That button is enabled only while a mark is selected. "
+                 "Drag inside the frame with the {{shot.tool.eraser}} tool and **only the parts the eraser (circle) passes over** are erased; what is left becomes separate marks, piece by piece (same color and width). "
+                 "Pencil strokes and shapes work the same, so the pieces of a cut rectangle, ellipse, line or arrow are pencil line pieces from then on (each piece can be selected and moved). There is nothing to erase in the empty inside of a rectangle or ellipse. "
+                 "The eraser size follows the width buttons (thinner is smaller), and with the eraser tool a circle of that size follows the pointer inside the frame — the circle shows only on screen and never goes into the copied image. "
+                 "To delete a whole mark, select it and use the {{shot.delete}} button. The eraser does not select or move marks, and it is not remembered for the next screenshot (that one opens with the tool you used just before the eraser in that frame).",
+                 "**Undo** is the {{shot.undo}} button, one step at a time — a drawn mark is removed, a moved or resized mark goes back to its earlier shape, a mark whose color or width changed to its old color or width, and a deleted mark comes back in its place (everything one eraser drag erased comes back together — a cut shape comes back as a shape). "
+                 "While you are drawing it drops only that stroke, and while you are dragging a mark or the eraser only that drag (what the eraser deleted comes back). The shortcut is {Ctrl+Z} (⌘+Z on Mac). "
+                 "{Esc} drops only the current stroke or mark or eraser drag while there is one, otherwise it closes everything together with the marks.",
+                 "**Correction phrases** — **right-click** inside the frame (a tablet pen's side button) to open the correction phrase menu: `컬러팝업` · `레그수정` · `DX처리` · `효과빠짐` · `톤 빠짐` · `하이라이트 빠짐` · `그림자 빠짐` · `이지인아웃추가` · `카메라팬수정` · `멀티팬` · `바이팩` · `렌더링에러`, and {{shot.phrase.custom}} at the bottom. "
+                 "Pick a phrase and that text goes right next to the spot you right-clicked (pushed back inside if it would run past the frame). {{shot.phrase.custom}} opens a one-line input box and puts in what you type (empty or cancelled puts in nothing). "
+                 "The text color is the color button when the menu opened (after placing, select it and press a color button) and the **size when placed is the width button** (2·4·8 → 16·22·32 pixels, bold), with a dark outline so it reads on both light and dark pictures. "
+                 "Placed text is a mark like the others — one undo step, goes into the copied image, stays put when the frame moves — and pressing it with any tool other than the pencil selects it so you can drag it (selected text gets a white box around it and white handles on its four corners, neither of which is in the image). "
+                 "**After placing it**, select the text and drag a corner handle to resize it — the opposite corner stays put and the text keeps its shape (width to height) as it grows or shrinks (down to 10 pixels high at the smallest, it does not flip when you drag past the opposite corner, and the dark outline keeps its width at any size), and it is one undo step. "
+                 "The width buttons only set the size of the next text you place and do not change text already placed. "
+                 "Delete it with the {{shot.delete}} button; the eraser deletes text whole when it touches it. "
+                 "A right click is not undo and does not close the frame — if you are drawing or dragging a mark, the eraser or the frame, only that is dropped and no menu opens, and outside the frame (the dark area) nothing happens. The phrase list cannot be edited in the app.",
+                 "With a drawing tool or the eraser, a double-click inside the frame does not copy (a pencil draws dots; a rectangle, ellipse, line or arrow is under 3 pixels, so nothing is created). Copy with {S} or the {{shot.copy}} button.",
+                 "Marks stick to **that spot on the screen** — move or resize the frame and they stay where they are, and the parts outside the frame are neither shown nor put into the image (they show again when the frame returns). "
+                 "Marks show only on the monitor where you drew them; if you make a new region on another monitor, the first monitor's marks are hidden. {R} puts back only the frame and leaves the marks as they are.",
+                 "Starting a mark with a drawing tool **pauses** a video that is playing (if the picture moved, the marks would drift off it). While you use only the Move tool or the eraser, playback is left alone.",
+                 "The last tool, color and width are remembered while the window stays open, whether you copied or cancelled (not saved to disk) — from the second time on, press {S} and draw straight away. The marks themselves are not remembered, so the next frame opens empty.",
+                 "When you copy, the frame disappears and the marks are drawn onto the captured image. With no marks at all the image is exactly as captured.",
+             )),
+             ("note", "The tool bar has no text tool — put short correction phrases in with a right click and write longer explanations in the chat. Text is one line only. There is no redo of an undone step. The tool bar covers the bottom left of the region, so when the frame fills the screen you cannot draw on that spot."),
              ("h", "Editing · deleting · exporting", "edit"),
              ("fig", "annotation_export", "The bottom of the annotation panel", (
                  "{{annot.delete}} — deletes the one annotation selected in the list. {{annot.clear_frame}} — deletes all the "

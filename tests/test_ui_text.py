@@ -258,3 +258,14 @@ def test_message_survives_copy_deepcopy_and_pickle():
         ui_text.set_language("en")
         assert again.shown() == "Updated to 1.9.4"
         ui_text.set_language("ko")
+
+
+def test_screenshot_phrase_texts_in_both_languages():
+    """Task 14 — 문구 메뉴의 직접 입력·입력 창 (문구 12개는 글자 표가 아니라 screenshot_marks.PHRASES)."""
+    assert ui_text.TEXTS["shot.phrase.custom"] == {"ko": "직접 입력…", "en": "Type your own…"}
+    assert ui_text.TEXTS["shot.phrase.ask.title"] == {"ko": "문구 입력", "en": "Enter text"}
+    assert ui_text.TEXTS["shot.phrase.ask.label"] == {"ko": "넣을 글자:", "en": "Text:"}
+
+
+def test_screenshot_undo_tip_no_longer_names_the_right_click():
+    assert ui_text.TEXTS["shot.undo"] == {"ko": "되돌리기 (Ctrl+Z · Mac ⌘Z)", "en": "Undo (Ctrl+Z · ⌘Z on Mac)"}

@@ -716,6 +716,8 @@ class VideoPlayerBase(PlayerHoverThumbsMixin, PlayerScreenshotMixin, PlayerColor
                     return True
             if self.handle_pencil_undo_key(event):  # ⌘Z/Ctrl+Z 펜슬 획 되돌리기 (player_annotations)
                 return True
+            if self.handle_annotation_escape_key(event):  # Esc 주석 모드 끄기 (player_annotations)
+                return True
 
             # 메뉴 항목의 단축키 O·I·L·W (한글 ㅐ·ㅑ·ㅣ·ㅈ)와 사이드바 우클릭 메뉴의 키 C·J·M·R·[·]
             # (player_menus.KEY_SHORTCUTS·ITEM_KEY_SHORTCUTS — Ctrl과 함께면 아님: Ctrl+O는 바로 위에서 이미 받음)

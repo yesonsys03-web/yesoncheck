@@ -5,13 +5,13 @@
 
 import pytest
 from PyQt5 import sip
-from PyQt5.QtCore import QEvent, Qt
+from PyQt5.QtCore import QEvent, QPoint, QRect, Qt
 from PyQt5.QtGui import QKeyEvent
 from PyQt5.QtTest import QTest
 from PyQt5.QtWidgets import QApplication
 
 from tests.test_main_menus import key_event, open_menu, press
-from tests.test_screenshot_capture import active_overlay, fake_grab, press_key, wait_until
+from tests.test_screenshot_capture import active_overlay, fake_grab, open_video, press_key, resize_to, wait_until
 from tests.test_work_paths_ui import make_config, new_player  # noqa: F401 (new_player: 픽스처)
 from yesoncheck import player_screenshot, screenshot_rules as sr
 
@@ -268,3 +268,85 @@ def test_close_order_screenshot_before_pencil_flush(player):
     player._pencil_flush = lambda: order.append("pencil_flush")
     player.close()
     assert order[:2] == ["screenshot_close", "pencil_flush"]
+
+
+# --- 기본 틀 = 보이는 영상 그림 ---
+
+def _viewport_rect(player):
+    vp = player.videoWidget.viewport()
+    return QRect(vp.mapToGlobal(QPoint(0, 0)), vp.size()).getRect()
+
+
+def _picture_edges(player):
+    view = player.videoWidget
+    r = view.viewportTransform().mapRect(view.video_item.sceneBoundingRect())
+    o = view.viewport().mapToGlobal(QPoint(0, 0))
+    return (o.x() + r.left(), o.y() + r.top(), o.x() + r.right(), o.y() + r.bottom())
+
+
+def _open_with_margin(player, tmp_path, qapp):
+    open_video(player, tmp_path)
+    player.videoWidget.fit_to_window()
+    qapp.processEvents()
+    vx, vy, vw, vh = _viewport_rect(player)
+    l, t, r, b = _picture_edges(player)
+    assert (r - l < vw - 4) or (b - t < vh - 4)     # 여백이 실제로 있음(4:3 영상 대 넓은 뷰포트)
+    return (vx, vy, vw, vh), (l, t, r, b)
+
+
+def test_default_frame_fits_the_shown_picture(player, tmp_path, qapp):
+    viewport, (l, t, r, b) = _open_with_margin(player, tmp_path, qapp)
+    player.start_screenshot()
+    frame = player._screenshot_frame
+    x, y, w, h = frame.rect
+    assert x >= viewport[0] and y >= viewport[1] and x + w <= viewport[0] + viewport[2] and y + h <= viewport[1] + viewport[3]
+    assert w < viewport[2] or h < viewport[3]
+    sx, sy, sw, sh = frame.spec.geometry                              # 틀은 화면 안으로도 잘림 — 그림과 화면의 겹침 기준
+    l, t, r, b = max(l, sx), max(t, sy), min(r, sx + sw), min(b, sy + sh)
+    assert l - 1e-3 <= x <= l + 1 and t - 1e-3 <= y <= t + 1          # 그림 가장자리에서 바깥 없음·1px 안쪽 이내
+    assert r - 1 <= x + w <= r + 1e-3 and b - 1 <= y + h <= b + 1e-3
+    assert (frame.spec, frame.rect) == sr.default_rect(player._screenshot_video_area(), player_screenshot.screen_specs())
+
+
+def test_default_frame_is_the_viewport_without_a_video(player):
+    player.start_screenshot()
+    assert player._screenshot_frame.rect == sr.default_rect(_viewport_rect(player), player_screenshot.screen_specs())[1]
+
+
+def test_default_frame_is_the_viewport_when_zoomed_past_it(player, tmp_path, qapp):
+    _open_with_margin(player, tmp_path, qapp)
+    view = player.videoWidget
+    view.scale(3.0, 3.0)
+    qapp.processEvents()
+    l, t, r, b = _picture_edges(player)
+    vx, vy, vw, vh = _viewport_rect(player)
+    assert l < vx and t < vy and r > vx + vw and b > vy + vh
+    player.start_screenshot()
+    assert player._screenshot_frame.rect == sr.default_rect((vx, vy, vw, vh), player_screenshot.screen_specs())[1]
+
+
+def test_r_key_returns_to_the_picture(player, tmp_path, qapp):
+    _open_with_margin(player, tmp_path, qapp)
+    player.start_screenshot()
+    frame = player._screenshot_frame
+    fitted = frame.rect
+    assert fitted != _viewport_rect(player)     # 처음 자리가 뷰포트 전체가 아니라 그림
+    resize_to(frame, 60, 50)
+    assert frame.rect != fitted and frame.user_adjusted
+    frame.request_reset()
+    assert frame.rect == fitted and not frame.user_adjusted
+
+
+def test_default_frame_after_the_video_is_released(player, tmp_path, qapp):
+    open_video(player, tmp_path)
+    player._release_side('A')
+    qapp.processEvents()
+    player.start_screenshot()
+    shown_area = player._screenshot_video_area()
+    assert not player.videoWidget.video_item.pixmap().isNull()      # A를 놓아도 옛 그림이 영상 아이템에 남음 (이 Mac offscreen)
+    vx, vy, vw, vh = _viewport_rect(player)
+    l, t, r, b = _picture_edges(player)
+    l, t, r, b = max(l, vx), max(t, vy), min(r, vx + vw), min(b, vy + vh)   # 그 그림 ∩ 뷰포트 — 제품 식을 쓰지 않고 따로 구함
+    x, y, w, h = shown_area
+    assert l - 1e-3 <= x <= l + 1 and t - 1e-3 <= y <= t + 1
+    assert r - 1 <= x + w <= r + 1e-3 and b - 1 <= y + h <= b + 1e-3

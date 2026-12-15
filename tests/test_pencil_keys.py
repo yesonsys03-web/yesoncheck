@@ -12,7 +12,9 @@ from PyQt5.QtWidgets import QApplication
 
 from tests.conftest import write_test_video
 from tests.test_main_menus import key_event, open_menu, press
-from tests.test_pencil_player import draw_with_mouse
+from PyQt5.QtCore import QEvent
+
+from tests.test_pencil_player import draw_with_mouse, send
 from tests.test_work_paths_ui import make_config, new_player  # noqa: F401 (new_player: fixture)
 from yesoncheck import error_window
 
@@ -304,3 +306,120 @@ def test_drawing_does_not_touch_focus_of_another_window(shown_opened, qapp):
         assert QApplication.focusWidget() is other
     finally:
         other.close()
+
+
+# ---------------------------------------------------------------- Esc — 메인 창에서 주석 모드 끄기
+
+def esc(modifiers=Qt.NoModifier, repeat=False):
+    return key_event(Qt.Key_Escape, "", modifiers, repeat)
+
+
+def badge_visible(player):
+    return player.videoWidget.annotation_mode_label.isVisibleTo(player.videoWidget)
+
+
+def norm_views(player, points):
+    widget = player.videoWidget
+    return [widget.mapFromScene(widget._normalized_point_to_scene(x, y)) for x, y in points]
+
+
+@pytest.mark.parametrize("path", ["window", "list_filter"])
+def test_escape_turns_annotation_mode_off(opened, path):
+    opened.toggle_pencil_annotation()
+    assert opened.annotationModeButton.isChecked() and badge_visible(opened)
+    if path == "window":
+        opened.keyPressEvent(esc())
+    else:
+        assert opened.eventFilter(opened.sidebar, esc()) is True
+    assert not opened.annotationModeButton.isChecked()
+    assert not badge_visible(opened)
+
+
+def test_escape_without_annotation_mode_is_not_taken(opened):
+    assert opened.handle_annotation_escape_key(esc()) is False
+    assert not opened.annotationModeButton.isChecked()
+
+
+def test_escape_while_a_pencil_stroke_is_in_progress_drops_only_the_stroke(opened):
+    opened.toggle_pencil_annotation()
+    draw_with_mouse(opened, [(0.2, 0.2), (0.3, 0.3)])
+    assert stroke_count(opened) == 1
+    widget = opened.videoWidget
+    views = norm_views(opened, [(0.5, 0.5), (0.6, 0.6), (0.7, 0.6)])
+    send(widget, QEvent.MouseButtonPress, views[0], Qt.LeftButton, Qt.LeftButton)
+    send(widget, QEvent.MouseMove, views[1], Qt.NoButton, Qt.LeftButton)
+    assert widget.pencil_stroke_active
+    assert opened.handle_annotation_escape_key(esc()) is True
+    assert not widget.pencil_stroke_active
+    assert opened.annotationModeButton.isChecked()
+    send(widget, QEvent.MouseButtonRelease, views[2], Qt.LeftButton, Qt.NoButton)
+    assert stroke_count(opened) == 1
+
+
+def test_escape_during_a_shape_drag_does_nothing(opened):
+    opened.toggle_pencil_annotation()
+    select_tool(opened, "rect")
+    widget = opened.videoWidget
+    views = norm_views(opened, [(0.2, 0.2), (0.5, 0.5)])
+    send(widget, QEvent.MouseButtonPress, views[0], Qt.LeftButton, Qt.LeftButton)
+    send(widget, QEvent.MouseMove, views[1], Qt.NoButton, Qt.LeftButton)
+    assert opened.handle_annotation_escape_key(esc()) is True
+    assert opened.annotationModeButton.isChecked()
+    send(widget, QEvent.MouseButtonRelease, views[1], Qt.LeftButton, Qt.NoButton)
+    rects = [item for _s, _e, _a, item in opened.annotation_store.all_items_sorted() if item.get("type") == "rect"]
+    assert len(rects) == 1
+
+
+def test_escape_saves_pending_pencil_strokes_like_the_mode_button(opened):
+    opened.toggle_pencil_annotation()
+    draw_with_mouse(opened, [(0.2, 0.2), (0.3, 0.3)])
+    assert opened._pencil_pending
+    opened.keyPressEvent(esc())
+    assert not opened._pencil_pending and not opened.annotationModeButton.isChecked()
+
+
+def test_escape_with_modifiers_or_autorepeat_is_ignored(opened):
+    opened.toggle_pencil_annotation()
+    for modifiers in (Qt.ControlModifier, Qt.AltModifier, Qt.MetaModifier):
+        assert opened.handle_annotation_escape_key(esc(modifiers)) is False
+    assert opened.handle_annotation_escape_key(esc(repeat=True)) is True  # 삼킴
+    assert opened.annotationModeButton.isChecked()
+
+
+def test_escape_in_input_fields_does_not_leave_annotation_mode(shown_opened, qapp):
+    player = shown_opened
+    player.toggle_pencil_annotation()
+    player.show_tool_panel("annotation")
+    qapp.processEvents()
+    for field in (player.transportBar.frameField, player.annotationStrokeWidthSpin):
+        field.setFocus()
+        qapp.processEvents()
+        assert field.hasFocus(), field
+        QTest.keyClick(field, Qt.Key_Escape)
+        qapp.processEvents()
+        assert player.annotationModeButton.isChecked(), field
+
+
+def test_screenshot_frame_escape_does_not_touch_annotation_mode(shown_opened, qapp):
+    """회귀 방지(처음부터 통과할 수 있음): 틀이 떠 있는 동안의 Esc는 틀이 받음."""
+    player = shown_opened
+    player.toggle_pencil_annotation()
+    press(player, Qt.Key_S, "s")
+    assert player._screenshot_frame is not None
+    player._screenshot_frame.close()
+    assert player.annotationModeButton.isChecked()
+    player._screenshot_close(immediate=True)
+
+
+def test_escape_dropping_a_stroke_restarts_the_pending_save_timer(opened):
+    """긋던 획을 Esc로 버려도 앞 획의 밀린 저장은 쉴 때 돎 — 펜을 대며 멈춘 타이머를 다시 걺(획이 버려질 때의 기존 규칙과 같게)."""
+    opened.toggle_pencil_annotation()
+    draw_with_mouse(opened, [(0.2, 0.2), (0.3, 0.3)])
+    assert opened._pencil_pending
+    widget = opened.videoWidget
+    views = norm_views(opened, [(0.5, 0.5), (0.6, 0.6)])
+    send(widget, QEvent.MouseButtonPress, views[0], Qt.LeftButton, Qt.LeftButton)
+    send(widget, QEvent.MouseMove, views[1], Qt.NoButton, Qt.LeftButton)
+    assert not opened._pencil_commit_timer.isActive()        # 펜을 대면 멈춤
+    assert opened.handle_annotation_escape_key(esc()) is True
+    assert opened._pencil_pending and opened._pencil_commit_timer.isActive()

@@ -4,12 +4,17 @@
 종류: first(|◀ 처음) · prev(◀| 한 장 뒤) · play(▶) · pause(❙❙) · next(|▶ 한 장 앞) · last(▶| 끝) · loop(둥근 화살표) · volume(스피커)
 · wipe(세로로 나뉜 사각형 — A|B 와이프) · annotate(연필 — 주석) · ocr(모서리 표시 안의 글자 줄) · close(✕ — 도구 패널 닫기)
 · screenshot(카메라 — 둥근 몸통·렌즈의 테두리 + 위 가운데 셔터 돌기).
+스크린샷 틀의 도구 줄: move(네 방향 화살표 — 옮기기) · rect(사각형 테두리) · ellipse(타원 테두리) · line(양 끝 점이 있는 대각선)
+· arrow(대각선 + 채운 화살촉) · undo(왼쪽으로 꺾여 돌아가는 화살표) · check(✓ — 복사)
+· frame(굵은 네 모서리 꺾쇠 + 가운데 점 — 영상에 맞춤; OCR의 꺾쇠보다 굵고 가운데가 점 하나) · trash(휴지통 — 고른 표시 지우기)
+· eraser(비스듬한 지우개 덩어리 + 바닥 줄). 펜슬은 annotate, 취소는 close.
 """
 
 from PyQt5.QtCore import QPointF, QRectF, Qt
 from PyQt5.QtGui import QColor, QIcon, QPainter, QPainterPath, QPen, QPixmap, QPolygonF
 
-KINDS = ("first", "prev", "play", "pause", "next", "last", "loop", "volume", "wipe", "annotate", "ocr", "close", "screenshot")
+KINDS = ("first", "prev", "play", "pause", "next", "last", "loop", "volume", "wipe", "annotate", "ocr", "close", "screenshot",
+         "move", "rect", "ellipse", "line", "arrow", "undo", "check", "frame", "trash", "eraser")
 ICON_DPR = 2.0  # 아이콘은 Retina에서도 또렷하게 2배로 그려 둠 (보이는 크기는 size)
 
 
@@ -86,6 +91,87 @@ def _draw(painter, kind, colour, s):
         painter.setPen(QPen(colour, 1.4 * u))
         painter.drawRoundedRect(QRectF(1.7 * u, 5.2 * u, 14.6 * u, 10 * u), 2 * u, 2 * u)
         painter.drawEllipse(QPointF(9 * u, 10.2 * u), 3 * u, 3 * u)
+    elif kind == "move":  # 네 방향 화살표 — 가운데 십자 + 끝마다 채운 촉
+        u = s / 18.0
+        painter.drawRect(QRectF(8.2 * u, 4 * u, 1.6 * u, 10 * u))
+        painter.drawRect(QRectF(4 * u, 8.2 * u, 10 * u, 1.6 * u))
+        for tip, a, b in (((9, 1), (6, 4.5), (12, 4.5)), ((9, 17), (6, 13.5), (12, 13.5)),
+                          ((1, 9), (4.5, 6), (4.5, 12)), ((17, 9), (13.5, 6), (13.5, 12))):
+            painter.drawPolygon(QPolygonF([QPointF(tip[0] * u, tip[1] * u), QPointF(a[0] * u, a[1] * u),
+                                           QPointF(b[0] * u, b[1] * u)]))
+    elif kind == "rect":  # 사각형 테두리
+        u = s / 18.0
+        painter.setBrush(Qt.NoBrush)
+        pen = QPen(colour, 1.4 * u)
+        pen.setJoinStyle(Qt.MiterJoin)
+        painter.setPen(pen)
+        painter.drawRect(QRectF(2.5 * u, 4.5 * u, 13 * u, 9 * u))
+    elif kind == "ellipse":  # 타원 테두리 (가로로 긴)
+        u = s / 18.0
+        painter.setBrush(Qt.NoBrush)
+        painter.setPen(QPen(colour, 1.4 * u))
+        painter.drawEllipse(QPointF(9 * u, 9 * u), 6.5 * u, 4.5 * u)
+        painter.setPen(Qt.NoPen)
+        painter.setBrush(colour)
+        painter.drawRect(QRectF(1.8 * u, 8.2 * u, 1.4 * u, 1.6 * u))     # 양 끝(가장 넓은 자리)을 또렷하게
+        painter.drawRect(QRectF(14.8 * u, 8.2 * u, 1.4 * u, 1.6 * u))
+    elif kind == "line":  # 왼쪽 아래 → 오른쪽 위 대각선 + 양 끝의 점
+        u = s / 18.0
+        painter.drawRect(QRectF(2 * u, 13 * u, 3 * u, 3 * u))
+        painter.drawRect(QRectF(13 * u, 2 * u, 3 * u, 3 * u))
+        painter.setBrush(Qt.NoBrush)
+        painter.setPen(QPen(colour, 1.4 * u, Qt.SolidLine, Qt.RoundCap))
+        painter.drawLine(QPointF(3.5 * u, 14.5 * u), QPointF(14.5 * u, 3.5 * u))
+    elif kind == "arrow":  # 왼쪽 아래 → 오른쪽 위 대각선 + 오른쪽 위의 채운 화살촉
+        u = s / 18.0
+        painter.drawPolygon(QPolygonF([QPointF(16 * u, 2 * u), QPointF(15 * u, 9.5 * u), QPointF(8.5 * u, 3 * u)]))
+        painter.setBrush(Qt.NoBrush)
+        painter.setPen(QPen(colour, 1.4 * u, Qt.SolidLine, Qt.RoundCap))
+        painter.drawLine(QPointF(2.5 * u, 15.5 * u), QPointF(12.5 * u, 5.5 * u))
+    elif kind == "undo":  # 오른쪽 위에서 아래로 돌아 왼쪽을 가리키는 화살표 — 위 왼쪽에 채운 촉
+        u = s / 18.0
+        painter.drawPolygon(QPolygonF([QPointF(1.5 * u, 6 * u), QPointF(7 * u, 1.5 * u), QPointF(7 * u, 10.5 * u)]))
+        painter.setBrush(Qt.NoBrush)
+        painter.setPen(QPen(colour, 2 * u, Qt.SolidLine, Qt.FlatCap))
+        path = QPainterPath(QPointF(6 * u, 6 * u))
+        path.lineTo(QPointF(10 * u, 6 * u))
+        path.arcTo(QRectF(6 * u, 6 * u, 10 * u, 10 * u), 90, -180)
+        path.lineTo(QPointF(7 * u, 16 * u))
+        painter.drawPath(path)
+    elif kind == "check":  # ✓ — 복사
+        painter.setBrush(Qt.NoBrush)
+        painter.setPen(QPen(colour, s * 0.12, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+        path = QPainterPath(QPointF(s * 0.18, s * 0.52))
+        path.lineTo(QPointF(s * 0.4, s * 0.74))
+        path.lineTo(QPointF(s * 0.82, s * 0.28))
+        painter.drawPath(path)
+    elif kind == "frame":  # 굵은 네 모서리 꺾쇠(ㄱ자) + 가운데 점 — 영상에 맞춤 (OCR은 가는 꺾쇠 + 가운데 글자 줄)
+        u = s / 18.0
+        low, high, arm, thick = 1 * u, 17 * u, 6 * u, 3 * u
+        for x, y in ((low, low), (high - arm, low), (low, high - thick), (high - arm, high - thick)):
+            painter.drawRect(QRectF(x, y, arm, thick))
+        for x, y in ((low, low), (high - thick, low), (low, high - arm), (high - thick, high - arm)):
+            painter.drawRect(QRectF(x, y, thick, arm))
+        painter.drawEllipse(QPointF(9 * u, 9 * u), 2 * u, 2 * u)
+    elif kind == "trash":  # 휴지통 — 위에 채운 뚜껑과 손잡이, 아래로 좁아지는 통(테두리) + 안의 세로 줄 둘
+        u = s / 18.0
+        painter.drawRect(QRectF(2.5 * u, 3.5 * u, 13 * u, 2 * u))
+        painter.drawRect(QRectF(7 * u, 1.5 * u, 4 * u, 2 * u))
+        painter.setBrush(Qt.NoBrush)
+        painter.setPen(QPen(colour, 1.6 * u, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+        painter.drawPolygon(QPolygonF([QPointF(4 * u, 7 * u), QPointF(14 * u, 7 * u),
+                                       QPointF(13 * u, 16.5 * u), QPointF(5 * u, 16.5 * u)]))
+        painter.drawLine(QPointF(7.5 * u, 9.5 * u), QPointF(7.5 * u, 14 * u))
+        painter.drawLine(QPointF(10.5 * u, 9.5 * u), QPointF(10.5 * u, 14 * u))
+    elif kind == "eraser":  # 지우개 — 비스듬한 덩어리(아래 왼쪽 반은 채움, 위 오른쪽 반은 테두리) + 아래의 바닥 줄
+        u = s / 18.0
+        a, b, c, d = QPointF(2.5 * u, 11.5 * u), QPointF(9.5 * u, 4.5 * u), QPointF(15.5 * u, 10.5 * u), QPointF(8.5 * u, 17.5 * u)
+        m1, m2 = QPointF(6 * u, 8 * u), QPointF(12 * u, 14 * u)
+        painter.drawPolygon(QPolygonF([a, m1, m2, d]))
+        painter.setBrush(Qt.NoBrush)
+        painter.setPen(QPen(colour, 1.5 * u, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+        painter.drawPolygon(QPolygonF([a, b, c, d]))
+        painter.drawLine(QPointF(10 * u, 17 * u), QPointF(16.5 * u, 17 * u))
     elif kind == "close":  # ✕ — 도구 패널의 닫기
         painter.setBrush(Qt.NoBrush)
         painter.setPen(QPen(colour, s * 0.11, Qt.SolidLine, Qt.RoundCap))

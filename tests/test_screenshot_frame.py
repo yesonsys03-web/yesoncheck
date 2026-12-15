@@ -3,17 +3,19 @@
 화면은 offscreen이라 ScreenSpec은 지어낸 것(창 자리만 그 geometry로 놓음). 마우스·키는 QApplication.sendEvent로 창에 직접 보냄.
 """
 
+import sys
 import time
 from types import SimpleNamespace
 
 import pytest
 from PyQt5 import sip
-from PyQt5.QtCore import QEvent, QPoint, Qt
-from PyQt5.QtGui import QCloseEvent, QColor, QKeyEvent, QMouseEvent
+from PyQt5.QtCore import QEvent, QPoint, QRect, Qt
+from PyQt5.QtGui import QCloseEvent, QColor, QKeyEvent, QMouseEvent, QPainter
 from PyQt5.QtTest import QTest
 from PyQt5.QtWidgets import QApplication, QWidget
 
 from yesoncheck import screenshot_frame
+from yesoncheck import screenshot_marks as sm
 from yesoncheck import screenshot_rules as sr
 from yesoncheck import ui_text
 
@@ -52,9 +54,11 @@ def frame_for(qapp, monkeypatch):
     errors = ErrorRecorder()
     monkeypatch.setattr(screenshot_frame, "error_window", errors)
 
-    def make(specs, start):
+    def make(specs, start, **kwargs):
         parent = QWidget()
-        frame = screenshot_frame.ScreenshotFrame(specs, start, lambda: (specs[0], DEFAULT_RECT), parent)
+        frame = screenshot_frame.ScreenshotFrame(specs, start, lambda: (specs[0], DEFAULT_RECT), parent, **kwargs)
+        frame.show_phrase_menu = lambda menu, point: make.menus.append((menu, point))     # 진짜 popup을 띄우지 않음
+        frame.ask_phrase_text = lambda point: (make.asks.append(point), make.answers.pop(0) if make.answers else None)[1]
         frame.copyRequested.connect(lambda spec, rect: make.copied.append((spec, rect)))
         frame.cancelled.connect(make.cancelled.append)
         make.parent_of[id(frame)] = parent
@@ -63,6 +67,9 @@ def frame_for(qapp, monkeypatch):
 
     make.copied = []
     make.cancelled = []
+    make.menus = []         # 문구 메뉴 (menu, 전역 자리) — 띄우지 않고 적어 둠
+    make.asks = []          # 직접 입력을 물은 자리
+    make.answers = []       # 직접 입력의 답 (차례로, 없으면 None)
     make.parent_of = {}
     make.errors = errors
     make.expect_errors = False
@@ -245,20 +252,23 @@ def test_double_click_press_outside_starts_a_drag(frame_for):
     assert f.rect == (500, 400, 100, 80) and frame_for.copied == []
 
 
-def test_escape_and_right_click_cancel(frame_for):
+def test_escape_cancels_but_right_click_does_not(frame_for):
+    """오른쪽 클릭은 틀을 닫지 않음(Ruling 19) — 틀 안이면 문구 메뉴(Task 14). Esc는 닫음."""
     f = frame_for([A], (A, (100, 100, 200, 100)))
     f.show()
     assert key(f.overlays[0], Qt.Key_Escape, "\x1b").isAccepted()
     assert frame_for.cancelled == ["esc"]
     g = frame_for([A], (A, (100, 100, 200, 100)))
     g.show()
-    press(g.overlays[0], (200, 150), Qt.RightButton)
-    assert frame_for.cancelled == ["esc"]                # 누를 때는 삼키기만 (Windows의 우클릭 메뉴는 놓을 때 생김)
+    tool = g.style.tool
+    press(g.overlays[0], (200, 150), Qt.RightButton)     # 누를 때는 삼키기만 (Windows의 우클릭 메뉴는 놓을 때 생김)
     release(g.overlays[0], (200, 150), Qt.RightButton)
-    assert frame_for.cancelled == ["esc", "right_click"]
-    press(g.overlays[0], (200, 150), Qt.RightButton)     # 한 번만
-    release(g.overlays[0], (200, 150), Qt.RightButton)
-    assert frame_for.cancelled == ["esc", "right_click"] and frame_for.copied == []
+    assert frame_for.cancelled == ["esc"] and frame_for.copied == []
+    assert g.rect == (100, 100, 200, 100) and g.style.tool == tool and g.marks == ()
+    assert [p for _m, p in frame_for.menus] == [(200, 150)]
+    assert all(o.isVisible() for o in g.overlays)
+    key(g.overlays[0], Qt.Key_Escape, "\x1b")
+    assert frame_for.cancelled == ["esc", "esc"]
 
 
 @pytest.mark.parametrize("k,text", [(Qt.Key_R, "r"), (0, "ㄱ")])
@@ -328,19 +338,26 @@ def test_no_cancel_after_overlays_are_hidden(frame_for, qapp):
 
 
 def test_hint_shows_pixel_size_with_screen_dpr(frame_for):
-    """B(배율 2) 위 (900, 50, 101, 81)이면 안내 글이 "202×162 · Enter 복사 · Esc 취소 · R 영상 영역으로"."""
+    """B(배율 2) 위 (900, 50, 101, 81)이면 안내 글이 그림 크기 "202×162"뿐 — 키 안내는 도구 줄의 단추·툴팁이 대신 (두 언어 같음)."""
     f = frame_for([A, B], (B, (900, 50, 101, 81)))
-    assert f.hint_text() == "202×162 · Enter 복사 · Esc 취소 · R 영상 영역으로"
+    assert f.hint_text() == "202×162"
     ui_text.set_language("en")
-    assert f.hint_text() == "202×162 · Enter copy · Esc cancel · R video area"
+    assert f.hint_text() == "202×162"
 
 
 def test_hint_box_is_drawn_below_frame(frame_for):
+    """안내 글은 틀 아래의 도구 줄 안 (2026-12-15 — 틀 창이 그리던 안내 상자를 도구 줄의 라벨로 옮김)."""
+    from PyQt5.QtWidgets import QLabel
+    from yesoncheck import screenshot_toolbar
     f = frame_for([A], (A, (100, 100, 200, 100)))
     f.show()
+    (bar,) = f.overlays[0].findChildren(screenshot_toolbar.MarkToolbar)
+    assert bar.isVisible() and bar.y() >= 100 + 100 + screenshot_frame.HINT_GAP
+    assert bar.findChild(QLabel, "shotHint").text() == f.hint_text()
     img = f.overlays[0].grab().toImage()
-    below = [alpha(img, x, y) for x in range(100, 300) for y in range(206, 230)]
-    assert any(a > 110 for a in below)                        # 어두운 상자(+글자)가 틀 아래에
+    # 단추·라벨이 없는 빈 곳 한 점 — 어두운 덮개(110)보다 뚜렷이 진함: 도구 줄의 바탕이 칠해짐 (아이콘만으로는 참이 되지 않게)
+    gx, gy = next((x, bar.height() // 2) for x in range(bar.width()) if bar.childAt(x, bar.height() // 2) is None)
+    assert alpha(img, bar.x() + gx, bar.y() + gy) >= 200
 
 
 def test_close_is_idempotent_and_disconnects(frame_for, qapp):
@@ -577,8 +594,8 @@ def test_close_hides_at_opacity_zero(frame_for):
     assert overlay.windowOpacity() == 0.0 and not overlay.isVisible()
 
 
-def test_right_click_during_left_drag_cancels_and_drops_the_drag(frame_for):
-    """F10 — 왼쪽 끌기 도중의 오른쪽 누름은 끌기를 깨지 않음, 오른쪽 놓음에서 취소 (끌던 것은 버림)."""
+def test_right_click_during_left_drag_drops_the_drag_without_cancelling(frame_for):
+    """F10 — 왼쪽 끌기 도중의 오른쪽 누름은 끌기를 깨지 않음, 오른쪽 놓음에서 끌기를 놓음 (되돌릴 것이 없으면 거기서 끝 — 취소하지 않음)."""
     f = frame_for([A], (A, (100, 100, 200, 100)))
     f.show()
     press(f.overlays[0], (150, 150))
@@ -588,7 +605,8 @@ def test_right_click_during_left_drag_cancels_and_drops_the_drag(frame_for):
     move(f.overlays[0], (180, 170))
     assert f.rect == (130, 120, 200, 100) and frame_for.cancelled == []     # 끌기는 그대로
     release(f.overlays[0], (180, 170), Qt.RightButton)
-    assert frame_for.cancelled == ["right_click"]
+    assert frame_for.cancelled == [] and f.rect == (130, 120, 200, 100) and frame_for.menus == []    # 끌기만 놓음 — 메뉴 없음
+    assert all(o.isVisible() for o in f.overlays)
     move(f.overlays[0], (300, 300))
     release(f.overlays[0], (300, 300))
     assert f.rect == (130, 120, 200, 100) and frame_for.copied == []
@@ -632,3 +650,1614 @@ def test_overlay_in_place_logs_nothing_on_copy(frame_for, capsys):
     key(f.overlays[0], Qt.Key_Return, "\r")
     assert "틀 창의 자리" not in capsys.readouterr().err
     assert len(frame_for.copied) == 1
+
+
+# 틀 안 표시 (도구 줄 없이 — 키·마우스) ----------------------------------------------------------
+
+PENCIL = sm.Style("pencil", "#ff3333", 4)
+FRAME = (100, 100, 200, 100)
+
+
+def mod_key(overlay, k, text, mods):
+    event = QKeyEvent(QEvent.KeyPress, k, mods, text)
+    QApplication.sendEvent(overlay, event)
+    return event
+
+
+def rgb(image, x, y):
+    c = QColor.fromRgba(image.pixel(x, y))
+    return (c.red(), c.green(), c.blue())
+
+
+def is_mark_red(image, x, y):
+    r, g, b = rgb(image, x, y)
+    return alpha(image, x, y) > 200 and r > 200 and g < 100 and b < 100
+
+
+def test_move_tool_is_the_default_and_drag_inside_still_moves(frame_for):
+    f = frame_for([A], (A, FRAME))
+    f.show()
+    assert f.style == sm.DEFAULT_STYLE and f.style.tool == "move"
+    drag(f.overlays[0], (150, 150), (250, 170))
+    assert f.rect == (200, 120, 200, 100) and f.marks == ()
+
+
+def test_pencil_drag_inside_makes_a_mark_and_does_not_move_the_frame(frame_for):
+    f = frame_for([A], (A, FRAME), style=PENCIL)
+    f.show()
+    drag(f.overlays[0], (150, 150), (220, 180))
+    assert f.rect == FRAME and len(f.marks) == 1
+    assert f.marks[0].points[0] == (150, 150)            # 전역 좌표(화면 A는 지역 = 전역)
+    assert f.marks[0].points[-1] == (220, 180) and f.marks[0].color == "#ff3333" and f.marks[0].width == 4
+    assert not f.user_adjusted
+
+
+def test_draw_tool_on_a_handle_still_resizes(frame_for):
+    f = frame_for([A], (A, FRAME), style=PENCIL)
+    f.show()
+    drag(f.overlays[0], (300, 200), (350, 230))
+    assert f.rect == (100, 100, 250, 130) and f.marks == ()
+
+
+def test_draw_tool_outside_still_makes_a_new_region(frame_for):
+    f = frame_for([A], (A, FRAME), style=PENCIL)
+    f.show()
+    drag(f.overlays[0], (500, 400), (600, 480))
+    assert f.rect == (500, 400, 100, 80) and f.marks == ()
+
+
+def test_mark_started_is_emitted_once_per_stroke_and_not_for_move(frame_for):
+    f = frame_for([A], (A, FRAME), style=PENCIL)
+    started = []
+    f.markStarted.connect(lambda: started.append(1))
+    f.show()
+    press(f.overlays[0], (150, 150))
+    for x in range(155, 200, 5):
+        move(f.overlays[0], (x, 160))
+    release(f.overlays[0], (200, 160))
+    assert len(started) == 1
+    drag(f.overlays[0], (150, 170), (200, 180))
+    assert len(started) == 2
+    f.set_tool("move")
+    drag(f.overlays[0], (150, 150), (160, 160))
+    drag(f.overlays[0], (500, 400), (600, 480))
+    assert len(started) == 2
+
+
+def test_marks_use_global_coordinates_on_the_second_screen(frame_for):
+    f = frame_for([A, B], (B, (900, 50, 200, 150)), style=PENCIL)
+    f.show()
+    drag(f.overlays[1], (150, 100), (200, 120))           # 지역 → 전역 (950, 100)~(1000, 120)
+    assert len(f.marks) == 1
+    assert f.marks[0].points[0][0] >= 800 and f.marks[0].points[0] == (950, 100)
+    assert f.rect == (900, 50, 200, 150)
+
+
+def test_marks_stay_when_the_frame_moves_and_are_clipped_when_painted(frame_for):
+    f = frame_for([A], (A, FRAME), style=PENCIL)
+    f.show()
+    drag(f.overlays[0], (150, 150), (220, 180))
+    marks = f.marks
+    assert is_mark_red(f.overlays[0].grab().toImage(), 185, 165)
+    f.set_tool("move")
+    drag(f.overlays[0], (250, 190), (550, 490))           # 틀을 (400, 400)으로
+    assert f.rect == (400, 400, 200, 100) and f.marks == marks
+    img = f.overlays[0].grab().toImage()
+    assert alpha(img, 185, 165) == 110 and rgb(img, 185, 165) == (0, 0, 0)   # 옛 자리(이제 틀 밖)는 어둠뿐
+
+
+def test_marks_are_painted_inside_the_frame_in_their_colour(frame_for):
+    f = frame_for([A], (A, FRAME), style=sm.Style("line", "#33aaff", 8))
+    f.show()
+    drag(f.overlays[0], (130, 150), (270, 150))
+    assert len(f.marks) == 1
+    img = f.overlays[0].grab().toImage()
+    r, g, b = rgb(img, 200, 150)
+    assert alpha(img, 200, 150) > 200 and abs(r - 0x33) < 20 and abs(g - 0xaa) < 20 and b > 230
+    assert alpha(img, 200, 130) == 1                       # 선 밖의 틀 안은 그대로
+
+
+def test_marks_of_another_screen_are_not_painted(frame_for):
+    f = frame_for([A, B], (A, FRAME), style=PENCIL)
+    f.show()
+    drag(f.overlays[0], (150, 150), (220, 180))
+    assert is_mark_red(f.overlays[0].grab().toImage(), 185, 165)
+    drag(f.overlays[1], (100, 50), (300, 200))            # 틀을 화면 B로 (틀 밖 → 새 영역)
+    assert f.spec == B and len(f.marks) == 1
+    img = f.overlays[0].grab().toImage()
+    assert alpha(img, 185, 165) == 110 and rgb(img, 185, 165) == (0, 0, 0)
+
+
+def test_right_release_while_drawing_discards_only_that_stroke(frame_for):
+    f = frame_for([A], (A, FRAME), style=PENCIL)
+    f.show()
+    drag(f.overlays[0], (150, 150), (220, 180))
+    first = f.marks
+    press(f.overlays[0], (150, 120))
+    move(f.overlays[0], (200, 130))
+    mouse(f.overlays[0], QEvent.MouseButtonPress, (200, 130), Qt.RightButton, Qt.LeftButton | Qt.RightButton)
+    mouse(f.overlays[0], QEvent.MouseButtonRelease, (200, 130), Qt.RightButton, Qt.LeftButton)
+    assert f.marks == first and frame_for.cancelled == [] and frame_for.menus == []
+    move(f.overlays[0], (240, 140))
+    release(f.overlays[0], (240, 140))
+    assert f.marks == first and f.rect == FRAME and frame_for.cancelled == []
+
+
+def test_right_click_with_marks_opens_the_menu_and_does_not_undo(frame_for):
+    """Task 14 — 오른쪽 클릭은 더는 되돌리기가 아님: 표시가 그대로, 누를 때마다 문구 메뉴."""
+    f = frame_for([A], (A, FRAME), style=PENCIL)
+    f.show()
+    drag(f.overlays[0], (150, 150), (220, 180))
+    drag(f.overlays[0], (150, 120), (220, 130))
+    assert len(f.marks) == 2
+    marks = f.marks
+    for _ in range(3):
+        press(f.overlays[0], (200, 150), Qt.RightButton)
+        release(f.overlays[0], (200, 150), Qt.RightButton)
+    assert f.marks == marks and frame_for.cancelled == [] and frame_for.copied == []
+    assert len(frame_for.menus) == 3
+    assert all(o.isVisible() for o in f.overlays)
+    key(f.overlays[0], Qt.Key_Escape, "\x1b")
+    assert frame_for.cancelled == ["esc"]
+
+
+def test_right_release_during_a_frame_drag_with_marks_drops_the_drag_and_keeps_the_marks(frame_for):
+    f = frame_for([A], (A, FRAME), style=PENCIL)
+    f.show()
+    drag(f.overlays[0], (150, 150), (220, 180))
+    f.set_tool("move")
+    press(f.overlays[0], (250, 150))
+    move(f.overlays[0], (270, 160))
+    assert f.rect == (120, 110, 200, 100)
+    mouse(f.overlays[0], QEvent.MouseButtonPress, (270, 160), Qt.RightButton, Qt.LeftButton | Qt.RightButton)
+    mouse(f.overlays[0], QEvent.MouseButtonRelease, (270, 160), Qt.RightButton, Qt.LeftButton)
+    assert len(f.marks) == 1 and frame_for.cancelled == [] and frame_for.menus == []   # 끌기만 놓음 — 되돌리지도 메뉴도 없음
+    move(f.overlays[0], (400, 300))                       # 끌기는 버렸음
+    release(f.overlays[0], (400, 300))
+    assert f.rect == (120, 110, 200, 100) and frame_for.cancelled == [] and frame_for.copied == []
+
+
+def test_double_click_inside_with_a_draw_tool_does_not_copy(frame_for):
+    f = frame_for([A], (A, FRAME), style=PENCIL)
+    f.show()
+    mouse(f.overlays[0], QEvent.MouseButtonDblClick, (200, 150))
+    release(f.overlays[0], (200, 150))
+    assert frame_for.copied == []
+    assert len(f.marks) == 1 and f.marks[0].points == ((200, 150),)
+    f.set_tool("move")
+    mouse(f.overlays[0], QEvent.MouseButtonDblClick, (200, 150))
+    assert frame_for.copied == [(A, FRAME)]
+
+
+def test_ctrl_z_undoes_and_other_modifier_keys_are_still_swallowed(frame_for):
+    f = frame_for([A], (A, FRAME), style=PENCIL)
+    f.show()
+    drag(f.overlays[0], (150, 150), (220, 180))
+    drag(f.overlays[0], (150, 120), (220, 130))
+    first = f.marks[0]
+    assert mod_key(f.overlays[0], Qt.Key_Z, "z", Qt.ControlModifier).isAccepted()
+    assert f.marks == (first,)
+    for k, text, mods in ((Qt.Key_S, "s", Qt.ControlModifier), (Qt.Key_Z, "z", Qt.AltModifier),
+                          (Qt.Key_Z, "Z", Qt.ControlModifier | Qt.ShiftModifier), (Qt.Key_Z, "z", Qt.MetaModifier),
+                          (Qt.Key_2, "2", Qt.ControlModifier)):
+        assert mod_key(f.overlays[0], k, text, mods).isAccepted()
+    assert f.marks == (first,) and f.style == PENCIL
+    assert frame_for.copied == [] and frame_for.cancelled == []
+    mod_key(f.overlays[0], Qt.Key_Z, "z", Qt.ControlModifier)
+    assert f.marks == ()
+    mod_key(f.overlays[0], Qt.Key_Z, "z", Qt.ControlModifier)     # 표시가 없으면 아무것도 (취소 아님)
+    assert frame_for.cancelled == []
+
+
+def test_number_keys_and_d_choose_tools_and_emit_style_changed(frame_for):
+    f = frame_for([A], (A, FRAME))
+    changed = []
+    f.styleChanged.connect(changed.append)
+    f.show()
+    for k, text, tool in ((Qt.Key_2, "2", "pencil"), (Qt.Key_3, "3", "rect"), (Qt.Key_4, "4", "ellipse"),
+                          (Qt.Key_5, "5", "line"), (Qt.Key_6, "6", "arrow"), (Qt.Key_1, "1", "move"),
+                          (Qt.Key_D, "d", "pencil"), (Qt.Key_1, "1", "move"), (0, "ㅇ", "pencil")):
+        assert key(f.overlays[0], k, text).isAccepted()
+        assert f.style.tool == tool
+    assert [s.tool for s in changed] == ["pencil", "rect", "ellipse", "line", "arrow", "move", "pencil", "move", "pencil"]
+    assert all(isinstance(s, sm.Style) for s in changed)
+    assert frame_for.copied == [] and frame_for.cancelled == [] and f.rect == FRAME
+
+
+def test_escape_while_drawing_discards_the_stroke_and_then_cancels(frame_for):
+    f = frame_for([A], (A, FRAME), style=PENCIL)
+    f.show()
+    drag(f.overlays[0], (150, 150), (220, 180))
+    first = f.marks
+    press(f.overlays[0], (150, 120))
+    move(f.overlays[0], (200, 130))
+    key(f.overlays[0], Qt.Key_Escape, "\x1b")
+    assert f.rect == FRAME and f.marks == first and frame_for.cancelled == []
+    release(f.overlays[0], (200, 130))
+    assert f.marks == first
+    key(f.overlays[0], Qt.Key_Escape, "\x1b")
+    assert frame_for.cancelled == ["esc"]
+
+
+def test_r_and_resize_keep_the_marks(frame_for):
+    f = frame_for([A], (A, FRAME), style=PENCIL)
+    f.show()
+    drag(f.overlays[0], (150, 150), (220, 180))
+    marks = f.marks
+    drag(f.overlays[0], (300, 200), (350, 230))           # 손잡이 — 그리기 도구여도 크기 조절
+    assert f.rect == (100, 100, 250, 130) and f.marks == marks
+    key(f.overlays[0], Qt.Key_R, "r")
+    assert f.rect == DEFAULT_RECT and f.marks == marks and f.style == PENCIL
+
+
+def test_copy_finishes_an_unfinished_stroke_and_the_receiver_reads_it(frame_for):
+    """복사(Enter)는 긋던 획을 마지막으로 받은 자리에서 끝낸 뒤 — 화면에 보이던 것이 그림에 (Ruling 16)."""
+    f = frame_for([A], (A, FRAME), style=PENCIL)
+    seen = []
+    f.copyRequested.connect(lambda spec, rect: seen.append(f.marks))
+    f.show()
+    drag(f.overlays[0], (150, 150), (220, 180))
+    first = f.marks
+    press(f.overlays[0], (150, 120))
+    move(f.overlays[0], (200, 130))
+    key(f.overlays[0], Qt.Key_Return, "\r")
+    assert frame_for.copied == [(A, FRAME)] and len(f.marks) == 2 and f.marks[0] == first[0]
+    assert f.marks[1].points[0] == (150, 120) and f.marks[1].points[-1] == (200, 130)
+    assert seen == [f.marks]                               # 받는 쪽이 신호 안에서 읽는 것도 끝낸 획까지
+    release(f.overlays[0], (200, 130))
+    assert len(f.marks) == 2
+
+
+def test_request_copy_and_request_cancel(frame_for):
+    f = frame_for([A], (A, FRAME))
+    f.show()
+    f.request_copy()
+    assert frame_for.copied == [(A, FRAME)] and frame_for.cancelled == []
+    g = frame_for([A], (A, FRAME))
+    g.show()
+    g.request_cancel()
+    assert frame_for.cancelled == ["button"]
+    g.request_cancel()
+    f.request_copy()
+    assert frame_for.cancelled == ["button"] and len(frame_for.copied) == 1
+
+
+def test_set_tool_color_width_validate_and_emit(frame_for):
+    f = frame_for([A], (A, FRAME))
+    changed = []
+    f.styleChanged.connect(changed.append)
+    f.show()
+    with pytest.raises(ValueError):
+        f.set_tool("brush")
+    with pytest.raises(ValueError):
+        f.set_color("#000000")
+    with pytest.raises(ValueError):
+        f.set_width(5)
+    assert f.style == sm.DEFAULT_STYLE and changed == []
+    f.set_color("#33cc66")
+    f.set_width(8)
+    f.set_tool("arrow")
+    assert f.style == sm.Style("arrow", "#33cc66", 8)
+    assert changed == [sm.Style("move", "#33cc66", 4), sm.Style("move", "#33cc66", 8), sm.Style("arrow", "#33cc66", 8)]
+    f.set_width(8)                                         # 같은 값은 바뀐 것이 아님
+    assert len(changed) == 3
+    drag(f.overlays[0], (150, 150), (220, 180))
+    assert f.marks[0] == sm.Mark("arrow", "#33cc66", 8, ((150, 150), (220, 180)))
+
+
+def test_marks_changed_reports_the_count(frame_for):
+    f = frame_for([A], (A, FRAME), style=sm.Style("rect", "#ff3333", 4))
+    counts = []
+    f.marksChanged.connect(counts.append)
+    f.show()
+    drag(f.overlays[0], (150, 150), (220, 180))
+    drag(f.overlays[0], (130, 120), (160, 140))
+    assert counts == [1, 2]
+    drag(f.overlays[0], (250, 190), (251, 191))           # 너무 작은 도형 — 버려져 수가 그대로 (표시의 선이 아닌 곳)
+    assert counts == [1, 2] and len(f.marks) == 2
+    assert f.undo() is True
+    assert counts == [1, 2, 1]
+    press(f.overlays[0], (200, 150), Qt.RightButton)           # 오른쪽 클릭은 되돌리지 않음 (Task 14 — 문구 메뉴)
+    release(f.overlays[0], (200, 150), Qt.RightButton)
+    assert counts == [1, 2, 1]
+    assert f.undo() is True and counts == [1, 2, 1, 0]
+    assert f.undo() is False and counts == [1, 2, 1, 0]
+
+
+def test_pencil_move_updates_only_a_small_region(frame_for):
+    f = frame_for([A], (A, FRAME), style=PENCIL)
+    f.show()
+    overlay = f.overlays[0]
+    calls = []
+    real_update = overlay.update
+    overlay.update = lambda *args: (calls.append(args), real_update(*args))
+    try:
+        press(overlay, (150, 150))
+        calls.clear()
+        move(overlay, (160, 155))
+        assert calls, "펜슬 움직임이 다시 그리기를 청하지 않음"
+        area = overlay.width() * overlay.height()
+        for args in calls:
+            assert len(args) == 1, f"전체 다시 그리기: {args}"
+            r = args[0]
+            assert r.width() * r.height() < area / 10
+            assert r.contains(QPoint(150, 150)) and r.contains(QPoint(160, 155))
+        release(overlay, (160, 155))
+    finally:
+        del overlay.update
+
+
+def test_pencil_move_on_the_second_screen_updates_local_coordinates(frame_for):
+    """B(원점 800, 0)에서 그어도 다시 그릴 사각형은 그 창의 지역 좌표 — 전역 그대로면 엉뚱한 자리를 다시 그림."""
+    f = frame_for([A, B], (B, (900, 50, 200, 150)), style=PENCIL)
+    f.show()
+    overlay = f.overlays[1]
+    calls = []
+    real_update = overlay.update
+    overlay.update = lambda *args: (calls.append(args), real_update(*args))
+    try:
+        press(overlay, (150, 100))                          # 전역 (950, 100)
+        calls.clear()
+        move(overlay, (170, 110))
+        assert calls, "펜슬 움직임이 다시 그리기를 청하지 않음"
+        for args in calls:
+            assert len(args) == 1, f"전체 다시 그리기: {args}"
+            r = args[0]
+            assert r.contains(QPoint(150, 100)) and r.contains(QPoint(170, 110)), r
+        release(overlay, (170, 110))
+    finally:
+        del overlay.update
+
+
+def test_r_while_drawing_drops_the_stroke_and_keeps_finished_marks(frame_for):
+    f = frame_for([A], (A, FRAME), style=PENCIL)
+    f.show()
+    overlay = f.overlays[0]
+    drag(overlay, (150, 150), (200, 170))
+    finished = f.marks
+    assert len(finished) == 1
+    press(overlay, (120, 120))
+    move(overlay, (180, 160))
+    key(overlay, Qt.Key_R, "r")                               # 틀이 다른 자리로 — 그리던 획은 버림
+    move(overlay, (190, 165))
+    release(overlay, (190, 165))
+    assert f.marks == finished and f.rect == DEFAULT_RECT
+
+
+def test_input_after_copy_ignores_tools_and_undo(frame_for):
+    f = frame_for([A], (A, FRAME), style=PENCIL)
+    changed, counts = [], []
+    f.styleChanged.connect(changed.append)
+    f.marksChanged.connect(counts.append)
+    f.show()
+    drag(f.overlays[0], (150, 150), (220, 180))
+    marks = f.marks
+    f.request_copy()
+    f.set_tool("rect")
+    f.set_color("#ffffff")
+    f.set_width(2)
+    assert f.undo() is False
+    key(f.overlays[0], Qt.Key_3, "3")
+    mod_key(f.overlays[0], Qt.Key_Z, "z", Qt.ControlModifier)
+    press(f.overlays[0], (200, 150), Qt.RightButton)
+    release(f.overlays[0], (200, 150), Qt.RightButton)
+    drag(f.overlays[0], (150, 120), (220, 130))
+    assert f.style == PENCIL and f.marks == marks and changed == [] and counts == [1]
+    assert len(frame_for.copied) == 1 and frame_for.cancelled == [] and frame_for.menus == []
+
+
+# 그린 표시 고르기·옮기기·크기 바꾸기 -------------------------------------------------------------
+
+RECT_TOOL = sm.Style("rect", "#ff3333", 4)
+DRAWN = sm.Mark("rect", "#ff3333", 4, ((130, 120), (230, 180)))     # 아래 시험들이 그리는 사각형
+
+
+def frame_with_rect(frame_for, style=RECT_TOOL):
+    f = frame_for([A], (A, FRAME), style=RECT_TOOL)
+    f.show()
+    drag(f.overlays[0], (130, 120), (230, 180))
+    assert f.marks == (DRAWN,)
+    if style != RECT_TOOL:
+        f.set_tool(style.tool)
+    return f
+
+
+def test_same_draw_tool_on_a_line_moves_the_mark(frame_for):
+    f = frame_with_rect(frame_for)
+    assert f.selected_mark is None
+    drag(f.overlays[0], (180, 120), (200, 130))                     # 위 변을 눌러 (20, 10)
+    assert f.marks == (sm.move_mark(DRAWN, 20, 10),) and f.rect == FRAME and f.selected_mark == 0
+    assert not f.user_adjusted
+
+
+def test_move_tool_moves_a_mark_on_its_line_and_the_frame_elsewhere(frame_for):
+    f = frame_with_rect(frame_for, sm.DEFAULT_STYLE)
+    drag(f.overlays[0], (130, 150), (110, 160))                     # 왼쪽 변
+    moved = sm.move_mark(DRAWN, -20, 10)
+    assert f.marks == (moved,) and f.rect == FRAME and f.selected_mark == 0
+    drag(f.overlays[0], (280, 110), (290, 120))                     # 선이 아닌 틀 안 → 틀이 옮겨짐
+    assert f.rect == (110, 110, 200, 100) and f.marks == (moved,) and f.selected_mark is None
+
+
+def test_pencil_tool_on_a_line_draws_a_new_stroke(frame_for):
+    f = frame_with_rect(frame_for, PENCIL)
+    drag(f.overlays[0], (180, 120), (200, 150))
+    assert len(f.marks) == 2 and f.marks[0] == DRAWN and f.marks[1].tool == "pencil"
+    assert f.selected_mark is None
+
+
+def test_press_and_release_only_selects(frame_for):
+    f = frame_with_rect(frame_for)
+    press(f.overlays[0], (180, 120))
+    release(f.overlays[0], (180, 120))
+    assert f.selected_mark == 0 and f.marks == (DRAWN,)
+    assert f.undo() is True
+    assert f.marks == () and f.selected_mark is None
+
+
+def test_handles_resize_a_rect_and_move_a_line_end(frame_for):
+    f = frame_with_rect(frame_for)
+    press(f.overlays[0], (180, 120)); release(f.overlays[0], (180, 120))    # 고름
+    drag(f.overlays[0], (230, 180), (260, 190))                     # br 손잡이
+    assert f.marks == (sm.Mark("rect", "#ff3333", 4, ((130, 120), (260, 190))),) and f.rect == FRAME
+    f.set_tool("line")
+    drag(f.overlays[0], (150, 150), (200, 160))
+    line = f.marks[1]
+    assert line.points == ((150, 150), (200, 160))
+    drag(f.overlays[0], (175, 155), (175, 155))                     # 선을 눌러 고름
+    assert f.selected_mark == 1
+    drag(f.overlays[0], (200, 160), (220, 190))                     # end 손잡이
+    assert f.marks[1].points == ((150, 150), (220, 190))
+
+
+def test_inside_of_a_rect_draws_a_new_rect(frame_for):
+    f = frame_with_rect(frame_for)
+    drag(f.overlays[0], (160, 140), (200, 165))
+    assert len(f.marks) == 2 and f.marks[0] == DRAWN
+    assert f.marks[1] == sm.Mark("rect", "#ff3333", 4, ((160, 140), (200, 165)))
+
+
+def test_escape_and_right_release_mid_edit_drop_only_the_drag(frame_for):
+    f = frame_with_rect(frame_for)
+    press(f.overlays[0], (180, 120))
+    move(f.overlays[0], (220, 160))
+    key(f.overlays[0], Qt.Key_Escape, "\x1b")
+    assert f.marks == (DRAWN,) and frame_for.cancelled == [] and f.is_open and f.rect == FRAME
+    move(f.overlays[0], (240, 170))                                 # 끌기는 버렸음
+    release(f.overlays[0], (240, 170))
+    assert f.marks == (DRAWN,)
+    press(f.overlays[0], (180, 120))
+    move(f.overlays[0], (220, 160))
+    mouse(f.overlays[0], QEvent.MouseButtonPress, (220, 160), Qt.RightButton, Qt.LeftButton | Qt.RightButton)
+    mouse(f.overlays[0], QEvent.MouseButtonRelease, (220, 160), Qt.RightButton, Qt.LeftButton)
+    assert f.marks == (DRAWN,) and frame_for.cancelled == [] and f.is_open
+    release(f.overlays[0], (220, 160))
+    assert f.marks == (DRAWN,)
+
+
+def test_undo_after_moving_goes_back_one_step_at_a_time(frame_for):
+    f = frame_with_rect(frame_for)
+    drag(f.overlays[0], (180, 120), (200, 130))
+    mod_key(f.overlays[0], Qt.Key_Z, "z", Qt.ControlModifier)
+    assert f.marks == (DRAWN,)
+    mod_key(f.overlays[0], Qt.Key_Z, "z", Qt.ControlModifier)
+    assert f.marks == ()
+    mod_key(f.overlays[0], Qt.Key_Z, "z", Qt.ControlModifier)
+    assert f.marks == () and frame_for.cancelled == []
+
+
+def right_click(overlay, local):
+    press(overlay, local, Qt.RightButton)
+    release(overlay, local, Qt.RightButton)
+
+
+def test_right_click_after_moving_keeps_the_moved_mark(frame_for):
+    """Task 14 — 옮긴 뒤의 오른쪽 클릭은 되돌리지 않음 (되돌리기는 Ctrl+Z·단추)."""
+    f = frame_with_rect(frame_for)
+    drag(f.overlays[0], (180, 120), (200, 130))
+    moved = f.marks
+    right_click(f.overlays[0], (290, 190))
+    right_click(f.overlays[0], (290, 190))
+    assert f.marks == moved and frame_for.cancelled == [] and len(frame_for.menus) == 2
+    assert f.undo() is True and f.marks == (DRAWN,)
+
+
+def test_undo_mid_edit_drops_the_drag_and_says_true(frame_for):
+    f = frame_with_rect(frame_for)
+    press(f.overlays[0], (180, 120))
+    move(f.overlays[0], (220, 160))
+    assert f.undo() is True
+    assert f.marks == (DRAWN,)
+    release(f.overlays[0], (220, 160))
+    assert f.marks == (DRAWN,)
+
+
+def test_edits_do_not_emit_mark_started_or_marks_changed(frame_for):
+    f = frame_for([A], (A, FRAME), style=RECT_TOOL)
+    started, counts = [], []
+    f.markStarted.connect(lambda: started.append(1))
+    f.marksChanged.connect(counts.append)
+    f.show()
+    drag(f.overlays[0], (130, 120), (230, 180))
+    assert started == [1] and counts == [1]
+    drag(f.overlays[0], (180, 120), (200, 130))                     # 옮기기
+    drag(f.overlays[0], (250, 190), (270, 200))                     # br 손잡이 (옮긴 뒤 (250, 190))
+    assert started == [1] and counts == [1]
+    assert f.undo() is True and counts == [1]                       # 모양 되돌리기 — 수는 그대로
+    assert f.undo() is True and counts == [1]
+    assert f.undo() is True and counts == [1, 0]
+
+
+def test_edit_move_repaints_old_and_new_place(frame_for):
+    f = frame_with_rect(frame_for)
+    overlay = f.overlays[0]
+    calls = []
+    real_update = overlay.update
+    overlay.update = lambda *args: (calls.append(args), real_update(*args))
+    try:
+        press(overlay, (180, 120))
+        calls.clear()
+        move(overlay, (190, 180))                                   # (10, 60)
+        assert calls, "편집 움직임이 다시 그리기를 청하지 않음"
+        for args in calls:
+            assert len(args) == 1, f"전체 다시 그리기: {args}"
+        r = calls[-1][0]
+        for x, y in ((128, 118), (232, 182), (138, 178), (242, 242)):   # 옛 모양의 모서리·새 모양의 모서리
+            assert r.contains(QPoint(x, y)), (r, x, y)
+        release(overlay, (190, 180))
+    finally:
+        del overlay.update
+
+
+def test_move_tool_double_click_on_a_mark_still_copies(frame_for):
+    f = frame_with_rect(frame_for, sm.DEFAULT_STYLE)
+    mouse(f.overlays[0], QEvent.MouseButtonDblClick, (180, 120))
+    assert frame_for.copied == [(A, FRAME)] and f.marks == (DRAWN,)
+
+
+def test_reset_drops_and_copy_finishes_a_drag_mid_edit(frame_for):
+    f = frame_with_rect(frame_for)
+    press(f.overlays[0], (180, 120))
+    move(f.overlays[0], (220, 160))
+    key(f.overlays[0], Qt.Key_R, "r")
+    assert f.marks == (DRAWN,) and f.rect == DEFAULT_RECT
+    release(f.overlays[0], (220, 160))
+    assert f.marks == (DRAWN,)
+    f.request_reset()
+    g = frame_with_rect(frame_for)
+    press(g.overlays[0], (180, 120))
+    move(g.overlays[0], (220, 160))
+    g.set_color("#ffcc00")
+    yellow = DRAWN._replace(color="#ffcc00")               # 색 바뀜은 끌기를 버리고 고른 표시(끌던 것)에 색 (Task 16)
+    assert g.marks == (yellow,)
+    press(g.overlays[0], (180, 120))
+    move(g.overlays[0], (220, 160))
+    g.request_copy()                                       # 복사는 끌기를 끝낸 뒤 (Ruling 16) — R·색 바뀜은 버림
+    assert g.marks == (sm.move_mark(yellow, 40, 40),) and len(frame_for.copied) == 1
+
+
+# 놓음을 놓친 뒤의 누름 (Task 10 A1) — 마지막 자리에서 놓은 것으로 친 뒤 새 누름
+
+def test_press_while_drawing_finishes_the_stroke_at_the_last_point(frame_for):
+    f = frame_for([A], (A, FRAME), style=PENCIL)
+    f.show()
+    o = f.overlays[0]
+    press(o, (150, 150)); move(o, (180, 160))
+    press(o, (200, 120)); move(o, (240, 130)); release(o, (240, 130))
+    assert len(f.marks) == 2
+    assert f.marks[0].points[0] == (150, 150) and f.marks[0].points[-1] == (180, 160)
+    assert f.marks[1].points[0] == (200, 120) and f.marks[1].points[-1] == (240, 130)
+    assert frame_for.cancelled == [] and f.is_open
+
+
+def test_press_while_editing_ends_the_edit_and_draws_anew(frame_for):
+    f = frame_with_rect(frame_for)
+    o = f.overlays[0]
+    press(o, (180, 120)); move(o, (200, 130))            # 옮기는 중 (20, 10)
+    press(o, (270, 140)); move(o, (290, 170)); release(o, (290, 170))   # 옮긴 표시의 선·손잡이가 아닌 곳
+    assert f.marks[0] == sm.move_mark(DRAWN, 20, 10)
+    assert f.marks[1] == sm.Mark("rect", "#ff3333", 4, ((270, 140), (290, 170)))
+    assert frame_for.cancelled == []
+    assert f.undo() is True and f.marks == (sm.move_mark(DRAWN, 20, 10),)
+    assert f.undo() is True and f.marks == (DRAWN,)
+
+
+def test_press_while_editing_with_move_tool_does_not_overlap_frame_drag(frame_for):
+    f = frame_with_rect(frame_for, sm.DEFAULT_STYLE)
+    o = f.overlays[0]
+    press(o, (180, 120)); move(o, (200, 130))
+    press(o, (280, 110)); move(o, (290, 120)); release(o, (290, 120))
+    assert f.marks == (sm.move_mark(DRAWN, 20, 10),)
+    assert f.rect == (110, 110, 200, 100)
+    move(o, (350, 180))
+    assert f.rect == (110, 110, 200, 100) and f.marks == (sm.move_mark(DRAWN, 20, 10),)
+    assert frame_for.cancelled == []
+
+
+def test_press_while_dragging_the_frame_ends_that_drag(frame_for):
+    f = frame_for([A], (A, FRAME))
+    f.show()
+    o = f.overlays[0]
+    press(o, (150, 150)); move(o, (170, 160))
+    assert f.rect == (120, 110, 200, 100)
+    press(o, (500, 400))                                  # 틀 밖 — 새 영역을 시작
+    move(o, (520, 160))                                   # 첫 끌기가 남아 있으면 틀이 또 옮겨짐
+    release(o, (520, 160))
+    assert f.rect == sr.new_rect((500, 400), (520, 160), A.geometry)
+    assert frame_for.cancelled == []
+
+
+# 고른 표시 지우기 (Task 10 B) — Delete·Backspace·delete_selected
+
+def select_drawn(f):
+    press(f.overlays[0], (180, 120)); release(f.overlays[0], (180, 120))
+    assert f.selected_mark == 0
+
+
+@pytest.mark.parametrize("k", [Qt.Key_Delete, Qt.Key_Backspace])
+def test_delete_keys_remove_the_selected_mark(frame_for, k):
+    f = frame_with_rect(frame_for)
+    key(f.overlays[0], k, "")                            # 고른 것 없음 — 아무 일 없음
+    assert f.marks == (DRAWN,) and frame_for.cancelled == []
+    select_drawn(f)
+    key(f.overlays[0], k, "")
+    assert f.marks == () and f.selected_mark is None and frame_for.cancelled == []
+
+
+def test_delete_key_ignored_with_modifiers_autorepeat_and_mid_drag(frame_for):
+    f = frame_with_rect(frame_for)
+    select_drawn(f)
+    mod_key(f.overlays[0], Qt.Key_Delete, "", Qt.ControlModifier)
+    key(f.overlays[0], Qt.Key_Delete, "", autorepeat=True)
+    assert f.marks == (DRAWN,)
+    press(f.overlays[0], (180, 120)); move(f.overlays[0], (220, 160))
+    assert f.delete_selected() is False
+    key(f.overlays[0], Qt.Key_Delete, "")
+    release(f.overlays[0], (220, 160))
+    assert len(f.marks) == 1
+
+
+def test_right_click_after_deleting_the_only_mark_does_not_bring_it_back(frame_for):
+    f = frame_with_rect(frame_for)
+    select_drawn(f)
+    assert f.delete_selected() is True and f.marks == ()
+    right_click(f.overlays[0], (290, 190))
+    assert f.marks == () and frame_for.cancelled == [] and len(frame_for.menus) == 1
+    assert f.undo() is True and f.marks == (DRAWN,)
+
+
+def test_undo_and_selection_signals_only_on_change(frame_for):
+    f = frame_for([A], (A, FRAME), style=RECT_TOOL)
+    undos, sels, counts = [], [], []
+    f.undoChanged.connect(undos.append)
+    f.selectionChanged.connect(sels.append)
+    f.marksChanged.connect(counts.append)
+    f.show()
+    drag(f.overlays[0], (130, 120), (230, 180))
+    drag(f.overlays[0], (250, 140), (290, 180))
+    assert undos == [True] and sels == [] and counts == [1, 2]
+    select_drawn(f)
+    select_drawn(f)                                      # 같은 표시 — 다시 내지 않음
+    assert sels == [0]
+    f.delete_selected()
+    assert sels == [0, None] and counts == [1, 2, 1] and undos == [True]
+    f.undo(); f.undo(); f.undo()
+    assert undos == [True, False] and counts == [1, 2, 1, 2, 1, 0]
+
+
+def test_delete_repaints_the_mark_and_its_handles(frame_for):
+    f = frame_with_rect(frame_for)
+    select_drawn(f)
+    overlay = f.overlays[0]
+    calls = []
+    real_update = overlay.update
+    overlay.update = lambda *args: (calls.append(args), real_update(*args))
+    try:
+        f.delete_selected()
+        assert calls and all(len(a) == 1 for a in calls)
+        r = calls[-1][0]
+        for x, y in ((124, 114), (236, 186)):            # 손잡이 바깥 모서리까지
+            assert r.contains(QPoint(x, y)), (r, x, y)
+    finally:
+        del overlay.update
+
+
+# 지우개 도구 (Task 10 C)
+
+ERASER = sm.Style("eraser", "#ff3333", 4)
+
+
+@pytest.mark.parametrize("k,text", [(Qt.Key_7, "7"), (Qt.Key_E, "e"), (0, "ㄷ")])
+def test_eraser_keys_choose_the_eraser(frame_for, k, text):
+    f = frame_for([A], (A, FRAME))
+    f.show()
+    key(f.overlays[0], k, text)
+    assert f.style.tool == "eraser"
+
+
+def frame_with_two_marks(frame_for):
+    f = frame_with_rect(frame_for)
+    drag(f.overlays[0], (250, 130), (290, 190))
+    assert len(f.marks) == 2
+    second = f.marks[1]
+    f.set_tool("eraser")
+    return f, second
+
+
+LINE_TOOL = sm.Style("line", "#ff3333", 2)
+LONG = sm.Mark("line", "#ff3333", 2, ((110, 150), (290, 150)))
+
+
+def frame_with_line(frame_for):
+    f = frame_for([A], (A, FRAME), style=LINE_TOOL)
+    f.show()
+    drag(f.overlays[0], (110, 150), (290, 150))
+    assert f.marks == (LONG,)
+    f.set_tool("eraser")
+    return f
+
+
+def test_eraser_drag_cuts_a_line_and_undo_brings_the_line_back(frame_for):
+    f = frame_with_line(frame_for)
+    started, counts, undos = [], [], []
+    f.markStarted.connect(lambda: started.append(1))
+    f.marksChanged.connect(counts.append)
+    f.undoChanged.connect(undos.append)
+    o = f.overlays[0]
+    press(o, (200, 130)); move(o, (200, 170)); release(o, (200, 170))
+    assert len(f.marks) == 2 and all(m.tool == "pencil" for m in f.marks)
+    assert started == [] and counts == [2] and undos == [] and f.rect == FRAME
+    assert f.undo() is True and f.marks == (LONG,) and f.marks[0].tool == "line" and counts == [2, 1]
+
+
+def test_eraser_does_not_select_or_move(frame_for):
+    f = frame_with_rect(frame_for)
+    f.set_tool("eraser")
+    o = f.overlays[0]
+    press(o, (160, 150)); move(o, (200, 160)); release(o, (200, 160))   # 안쪽 빈 곳 — 안 닿음
+    assert f.marks == (DRAWN,) and f.selected_mark is None and f.rect == FRAME
+
+
+@pytest.mark.parametrize("how", ["esc", "right", "undo"])
+def test_eraser_drag_dropped_mid_way_restores(frame_for, how):
+    f = frame_with_line(frame_for)
+    counts = []
+    f.marksChanged.connect(counts.append)
+    o = f.overlays[0]
+    press(o, (200, 130)); move(o, (200, 170))
+    assert len(f.marks) == 2
+    if how == "esc":
+        key(o, Qt.Key_Escape, "\x1b")
+    elif how == "right":
+        mouse(o, QEvent.MouseButtonPress, (200, 170), Qt.RightButton, Qt.LeftButton | Qt.RightButton)
+        mouse(o, QEvent.MouseButtonRelease, (200, 170), Qt.RightButton, Qt.LeftButton)
+    else:
+        assert f.undo() is True
+    assert f.marks == (LONG,) and frame_for.cancelled == [] and counts == [2, 1]
+    move(o, (150, 170)); release(o, (150, 170))
+    assert f.marks == (LONG,)
+    assert f.undo() is True and f.marks == ()                # 버린 끌기는 기록을 남기지 않음
+
+
+def test_press_while_erasing_ends_the_erase_drag(frame_for):
+    f = frame_with_line(frame_for)
+    o = f.overlays[0]
+    press(o, (200, 130)); move(o, (200, 170))
+    press(o, (150, 130)); move(o, (150, 170)); release(o, (150, 170))   # 놓음을 놓친 누름
+    assert len(f.marks) == 3 and frame_for.cancelled == []
+    assert f.undo() is True and len(f.marks) == 2
+    assert f.undo() is True and f.marks == (LONG,)
+
+
+def test_eraser_double_click_is_a_press_not_a_copy(frame_for):
+    f = frame_with_rect(frame_for)
+    f.set_tool("eraser")
+    mouse(f.overlays[0], QEvent.MouseButtonDblClick, (180, 120))
+    release(f.overlays[0], (180, 120))
+    assert frame_for.copied == [] and f.marks != (DRAWN,) and f.marks[0].tool == "pencil"
+
+
+def test_cut_rectangle_piece_is_a_pencil_mark_that_can_be_moved(frame_for):
+    f = frame_with_rect(frame_for)
+    f.set_tool("eraser")
+    o = f.overlays[0]
+    press(o, (180, 105)); move(o, (180, 135)); release(o, (180, 135))   # 위 변의 가운데
+    assert len(f.marks) == 1 and f.marks[0].tool == "pencil"
+    piece = f.marks[0]
+    f.set_tool("move")
+    drag(o, (130, 150), (140, 160))                                    # 왼쪽 변을 끌어 옮김
+    assert f.marks == (sm.move_mark(piece, 10, 10),) and f.rect == FRAME
+
+
+# 지우개 동그라미 (Task 11 B)
+
+def update_spy(overlay):
+    calls = []
+    real = overlay.update
+    overlay.update = lambda *args: (calls.append(args), real(*args))
+    return calls
+
+
+def test_eraser_ring_follows_the_pointer_without_pressing(frame_for):
+    f = frame_with_line(frame_for)
+    o = f.overlays[0]
+    assert f.eraser_ring is None
+    calls = update_spy(o)
+    try:
+        move(o, (180, 120), Qt.NoButton)
+        assert f.eraser_ring == (180, 120) and f.marks == (LONG,)
+        calls.clear()
+        move(o, (230, 170), Qt.NoButton)
+        assert f.eraser_ring == (230, 170)
+        r = sm.ERASE_RADIUS[f.style.width]
+        assert calls and all(len(a) == 1 for a in calls)
+        union = calls[0][0]
+        for a in calls[1:]:
+            union = union.united(a[0])
+        for x, y in ((180 - r - 1, 120), (180 + r + 1, 120), (230 - r - 1, 170), (230 + r + 1, 170)):
+            assert union.contains(QPoint(x, y)), (union, x, y)
+    finally:
+        del o.update
+    image = o.grab().toImage()
+    ring = [QColor.fromRgba(image.pixel(230 + dx, 170)) for dx in (r - 1, r, r + 1)]
+    assert any(c.red() > 150 and c.green() > 150 and c.blue() > 150 and c.alpha() > 150 for c in ring)
+
+
+def test_no_eraser_ring_for_other_tools_or_outside_or_after_hiding(frame_for):
+    f = frame_with_line(frame_for)
+    o = f.overlays[0]
+    move(o, (500, 400), Qt.NoButton)                       # 틀 밖
+    assert f.eraser_ring is None
+    move(o, (180, 120), Qt.NoButton)
+    QApplication.sendEvent(o, QEvent(QEvent.Leave))         # 포인터가 틀 창을 떠남
+    assert f.eraser_ring is None
+    move(o, (180, 120), Qt.NoButton)
+    f.set_tool("rect")
+    assert f.eraser_ring is None
+    f.set_tool("eraser")
+    move(o, (180, 120), Qt.NoButton)
+    f.hide_overlays()
+    assert f.eraser_ring is None
+
+
+def test_eraser_ring_goes_away_when_the_pointer_enters_the_toolbar(frame_for):
+    f = frame_with_line(frame_for)
+    o = f.overlays[0]
+    move(o, (180, 120), Qt.NoButton)
+    bar = [b for b in o.children() if b.objectName() == "shotToolbar"][0]
+    QApplication.sendEvent(bar, QEvent(QEvent.Enter))
+    assert f.eraser_ring is None
+
+
+def test_hover_with_other_tools_changes_nothing_and_repaints_nothing(frame_for):
+    """추적이 꺼진 창에는 Qt가 단추 없는 움직임을 건네지 않으므로 처리기를 직접 불러 제품 코드에 닿게 함(펜·타블렛의 단추 없는 움직임)."""
+    for style in (sm.DEFAULT_STYLE, PENCIL, RECT_TOOL):
+        f = frame_for([A], (A, FRAME), style=style)
+        f.show()
+        o = f.overlays[0]
+        assert not o.hasMouseTracking()
+        calls = update_spy(o)
+        try:
+            for p in ((150, 150), (200, 160), (500, 400)):
+                o.mouseMoveEvent(QMouseEvent(QEvent.MouseMove, QPoint(*p), Qt.NoButton, Qt.NoButton, Qt.NoModifier))
+            assert calls == [] and f.rect == FRAME and f.marks == () and f.eraser_ring is None
+        finally:
+            del o.update
+        f.close(immediate=True)
+
+
+def test_last_point_for_a_missed_release_is_not_moved_by_hover(frame_for):
+    """마우스 추적(지우개 도구)이 켜져도 '놓음을 놓친 누름'의 마지막 자리는 끌기 중의 마지막 자리 — 떠도는 움직임(_hover)은 바꾸지 않음."""
+    f = frame_with_two_lines(frame_for)
+    o = f.overlays[0]
+    press(o, (150, 120)); move(o, (150, 140))             # 위 선을 지우는 끌기 — 마지막 자리 (150, 140)
+    cut = f.marks
+    move(o, (200, 180), Qt.NoButton)                       # 아래 선 위로 떠돎 — 마지막 자리가 바뀌면 다음 누름이 아래 선까지 지움
+    assert f._last == (150, 140)
+    press(o, (200, 155)); release(o, (200, 155))
+    assert f.marks == cut
+
+
+# Task 11 A — 더블클릭으로 온 놓친 놓음, undoChanged의 가드
+
+def test_double_click_while_editing_finishes_the_edit_before_copying(frame_for):
+    f = frame_with_rect(frame_for, sm.DEFAULT_STYLE)
+    o = f.overlays[0]
+    press(o, (180, 120)); move(o, (200, 130))             # 표시를 옮기는 중 — 놓음을 잃음
+    mouse(o, QEvent.MouseButtonDblClick, (200, 130))       # 둘째 누름이 더블클릭으로만 옴
+    assert frame_for.copied == [(A, FRAME)]
+    assert f.marks == (sm.move_mark(DRAWN, 20, 10),)       # 복사된 표시는 끌기가 끝난 자리
+
+
+def test_undo_changed_slot_failure_is_reported_and_cancels(frame_for):
+    frame_for.expect_errors = True
+    f = frame_for([A], (A, FRAME), style=RECT_TOOL)
+    f.show()
+    bar = [b for b in f.overlays[0].children() if b.objectName() == "shotToolbar"][0]
+
+    def boom(_value):
+        raise RuntimeError("일부러")
+    bar.set_can_undo = boom
+    drag(f.overlays[0], (130, 120), (230, 180))
+    assert frame_for.errors.reports and frame_for.cancelled == ["error"]
+
+
+# Task 11 고침 — 지우개 도구의 떠도는 움직임(Ruling 15), 낡은 동그라미, 마우스 추적
+
+TWO_LINES = (sm.Mark("line", "#ff3333", 2, ((110, 130), (290, 130))), sm.Mark("line", "#ff3333", 2, ((110, 180), (290, 180))))
+
+
+def frame_with_two_lines(frame_for):
+    f = frame_for([A], (A, FRAME), style=LINE_TOOL)
+    f.show()
+    for m in TWO_LINES:
+        drag(f.overlays[0], m.points[0], m.points[1])
+    assert f.marks == TWO_LINES
+    f.set_tool("eraser")
+    return f
+
+
+def test_hover_without_left_button_does_not_continue_an_erase_drag(frame_for):
+    f = frame_with_two_lines(frame_for)
+    o = f.overlays[0]
+    press(o, (150, 120)); move(o, (150, 140))             # 위 선을 지우는 끌기 — 놓음을 잃음
+    cut = f.marks
+    assert len(cut) == 3 and cut[-1] == TWO_LINES[1]
+    move(o, (250, 180), Qt.NoButton)                       # 누르지 않고 아래 선 위로 떠돎
+    assert f.marks == cut and f.eraser_ring == (250, 180)
+    press(o, (200, 155)); release(o, (200, 155))           # 다음 누름(두 선에서 멂) — 앞 끌기는 (150, 140)에서 끝남
+    assert f.marks == cut                                  # 떠돈 자리(250, 180)에서 끝났다면 아래 선이 잘렸을 것
+    assert f.undo() is True and f.marks == TWO_LINES       # 앞 끌기가 한 단계
+
+
+def test_hover_without_left_button_does_not_continue_a_frame_drag_with_the_eraser(frame_for):
+    f = frame_for([A], (A, FRAME), style=sm.Style("eraser", "#ff3333", 4))
+    f.show()
+    o = f.overlays[0]
+    press(o, (300, 200)); move(o, (320, 210))              # 틀의 br 손잡이를 끄는 중 — 놓음을 잃음
+    assert f.rect == (100, 100, 220, 110)
+    move(o, (400, 300), Qt.NoButton)
+    assert f.rect == (100, 100, 220, 110)
+    press(o, (500, 450)); release(o, (500, 450))           # 다음 누름 — 앞 끌기는 (320, 210)에서 끝남
+    assert f.rect == (100, 100, 220, 110)
+
+
+def test_without_tracking_moves_continue_a_drag_whatever_the_buttons(frame_for):
+    """다른 도구(추적 꺼짐) — 끌기 중의 움직임은 buttons()를 보지 않음('끌기 상태는 누름~놓음으로만').
+    추적이 꺼진 창에는 Qt(notify)가 단추 없는 움직임을 아예 건네지 않으므로 처리기를 직접 부름(펜·타블렛이 단추 상태 없이 보내는 경우)."""
+    f = frame_for([A], (A, FRAME))
+    f.show()
+    o = f.overlays[0]
+    assert not o.hasMouseTracking()
+    press(o, (150, 150))
+    o.mouseMoveEvent(QMouseEvent(QEvent.MouseMove, QPoint(170, 160), Qt.NoButton, Qt.NoButton, Qt.NoModifier))
+    assert f.rect == (120, 110, 200, 100)
+    release(o, (170, 160))
+
+
+def test_ring_outside_the_changed_frame_is_dropped(frame_for):
+    f = frame_with_line(frame_for)
+    o = f.overlays[0]
+    move(o, (280, 190), Qt.NoButton)
+    assert f.eraser_ring == (280, 190)
+    key(o, Qt.Key_R, "r")                                  # 틀이 DEFAULT_RECT로 — 그 자리는 틀 밖
+    assert f.eraser_ring is None
+    f2 = frame_for([A], (A, (0, 0, 300, 200)), style=sm.Style("eraser", "#ff3333", 4))
+    f2.show()
+    o2 = f2.overlays[0]
+    move(o2, (50, 50), Qt.NoButton)
+    key(o2, Qt.Key_R, "r")                                 # DEFAULT_RECT (10, 10, 100, 80)도 그 자리를 품음 — 그대로
+    assert f2.rect == DEFAULT_RECT and f2.eraser_ring == (50, 50)
+
+
+def test_mouse_tracking_is_on_only_with_the_eraser(frame_for):
+    f = frame_for([A, B], (A, FRAME))
+    f.show()
+
+    def tracking():
+        return [o.hasMouseTracking() for o in f.overlays]
+    assert tracking() == [False, False]
+    key(f.overlays[0], Qt.Key_7, "7")
+    assert tracking() == [True, True]
+    key(f.overlays[0], Qt.Key_D, "d")
+    assert tracking() == [False, False]
+    key(f.overlays[0], 0, "ㄷ")
+    assert tracking() == [True, True]
+    bar = [b for b in f.overlays[0].children() if b.objectName() == "shotToolbar"][0]
+    from PyQt5.QtWidgets import QToolButton
+    QTest.mouseClick(bar.findChild(QToolButton, "shotTool_rect"), Qt.LeftButton)
+    assert tracking() == [False, False]
+    f.set_tool("eraser")
+    assert tracking() == [True, True]
+    f.set_tool("move")
+    assert tracking() == [False, False]
+    g = frame_for([A], (A, FRAME), style=PENCIL)
+    g.show()
+    assert [o.hasMouseTracking() for o in g.overlays] == [False]
+
+
+# 최종 리뷰 고침 — 복사는 진행 중인 것을 끝낸 뒤(F1, Ruling 16), 모양이 바뀌면 marksChanged(F3)
+
+def test_copy_button_while_moving_a_mark_copies_the_moved_mark(frame_for):
+    f = frame_with_rect(frame_for)
+    o = f.overlays[0]
+    press(o, (180, 120)); move(o, (200, 130))
+    bar = [b for b in o.children() if b.objectName() == "shotToolbar"][0]
+    from PyQt5.QtWidgets import QToolButton
+    QTest.mouseClick(bar.findChild(QToolButton, "shotCopy"), Qt.LeftButton)
+    assert frame_for.copied == [(A, FRAME)] and f.marks == (sm.move_mark(DRAWN, 20, 10),)
+
+
+def test_enter_while_erasing_copies_the_erased_state(frame_for):
+    f = frame_with_line(frame_for)
+    o = f.overlays[0]
+    press(o, (200, 130)); move(o, (200, 170))
+    pieces = f.marks
+    assert len(pieces) == 2
+    key(o, Qt.Key_Return, "\r")
+    assert frame_for.copied == [(A, FRAME)] and f.marks == pieces
+
+
+def test_enter_while_drawing_a_tiny_shape_copies_no_mark(frame_for):
+    f = frame_for([A], (A, FRAME), style=RECT_TOOL)
+    f.show()
+    o = f.overlays[0]
+    press(o, (150, 150)); move(o, (151, 151))
+    key(o, Qt.Key_Return, "\r")
+    assert frame_for.copied == [(A, FRAME)] and f.marks == ()
+
+
+def test_tool_key_mid_erase_restores_and_reports_the_count(frame_for):
+    f = frame_with_line(frame_for)
+    counts = []
+    f.marksChanged.connect(counts.append)
+    o = f.overlays[0]
+    press(o, (200, 130)); move(o, (200, 170))
+    assert counts == [2]
+    key(o, Qt.Key_1, "1")                                  # 도구가 바뀜 — 끌기를 버리고 되살림
+    assert f.marks == (LONG,) and counts == [2, 1]
+
+
+def test_partial_repaint_keeps_marks_outside_the_area(frame_for):
+    """부분 다시 그리기는 닿는 표시만 그림(최종 리뷰 F2) — 다시 그린 자리 밖의 표시는 지워지지 않고 남음."""
+    f = frame_for([A], (A, (0, 0, 800, 600)), style=sm.Style("line", "#33cc66", 4))
+    f.show()
+    o = f.overlays[0]
+    for y in (100, 300, 500):
+        drag(o, (100, y), (300, y))
+    image = o.grab().toImage()                             # 한 번 전부 그린 그림 위에
+    painter = QPainter(image)                              # Qt의 부분 다시 그리기처럼 — 그 사각형으로 자르고 그 사각형만 넘김
+    try:
+        painter.setClipRect(QRect(150, 280, 40, 40))
+        f._paint(0, painter, o.width(), o.height(), (150, 280, 40, 40))
+    finally:
+        painter.end()
+    for x, y in ((200, 100), (170, 300), (200, 300), (200, 500)):   # (170, 300)은 다시 그린 자리 안
+        c = QColor.fromRgba(image.pixel(x, y))
+        assert (c.red(), c.green(), c.blue()) == (0x33, 0xcc, 0x66), (x, y, c.name())
+
+
+# 오른쪽 클릭 = 수정 문구 넣기 (Task 14) --------------------------------------------------------------
+
+from PyQt5.QtWidgets import QInputDialog, QMenu  # noqa: E402
+from PyQt5.QtGui import QWindow  # noqa: E402
+
+from yesoncheck import screenshot_markup as markup  # noqa: E402
+
+
+def menu_texts(menu):
+    return [None if a.isSeparator() else a.text() for a in menu.actions()]
+
+
+def phrase_action(menu, text):
+    found = [a for a in menu.actions() if not a.isSeparator() and a.text() == text]
+    assert len(found) == 1, text
+    return found[0]
+
+
+def expected_text_mark(phrase, at, rect, color="#ff3333", width=4):
+    return sm.Mark("text", color, width, sm.place_text(at, markup.text_box_size(phrase, width), rect), text=phrase)
+
+
+def test_right_click_inside_opens_the_phrase_menu_at_that_place(frame_for):
+    f = frame_for([A, B], (B, (900, 100, 300, 200)), style=PENCIL)
+    f.show()
+    right_click(f.overlays[1], (200, 150))                     # 전역 (1000, 150)
+    assert len(frame_for.menus) == 1
+    menu, point = frame_for.menus[0]
+    assert point == (1000, 150) and f.phrase_menu is menu
+    assert isinstance(menu, QMenu) and menu.parent() is f.overlays[1]
+    assert menu_texts(menu) == list(sm.PHRASES) + [None, ui_text.text("shot.phrase.custom")]
+    assert f.marks == () and frame_for.cancelled == []
+
+
+def test_right_click_outside_the_frame_opens_nothing(frame_for):
+    f = frame_for([A, B], (A, FRAME), style=PENCIL)
+    f.show()
+    right_click(f.overlays[0], (50, 50))
+    right_click(f.overlays[1], (100, 100))
+    assert frame_for.menus == [] and f.phrase_menu is None and frame_for.cancelled == []
+
+
+def test_choosing_a_phrase_places_a_text_mark_next_to_the_click(frame_for):
+    f = frame_for([A], (A, FRAME), style=sm.Style("rect", "#33cc66", 8))
+    counts, undos = [], []
+    f.marksChanged.connect(counts.append)
+    f.undoChanged.connect(undos.append)
+    f.show()
+    right_click(f.overlays[0], (150, 140))
+    menu, _ = frame_for.menus[0]
+    phrase_action(menu, "하이라이트 빠짐").trigger()
+    assert f.marks == (expected_text_mark("하이라이트 빠짐", (150, 140), FRAME, "#33cc66", 8),)
+    assert counts == [1] and undos == [True] and f.phrase_menu is None
+    assert f.undo() is True and f.marks == () and counts == [1, 0]
+
+
+def test_text_near_the_frame_edge_is_pushed_inside(frame_for):
+    f = frame_for([A], (A, FRAME), style=PENCIL)
+    f.show()
+    right_click(f.overlays[0], (295, 198))
+    phrase_action(frame_for.menus[0][0], "이지인아웃추가").trigger()
+    (x0, y0), (x1, y1) = f.marks[0].points
+    assert x1 <= 300 and y1 <= 200 and x0 >= 100 and y0 >= 100
+    assert f.marks[0] == expected_text_mark("이지인아웃추가", (295, 198), FRAME)
+
+
+def test_style_is_the_one_when_the_menu_opened_and_placed_text_keeps_it(frame_for):
+    f = frame_for([A], (A, FRAME), style=PENCIL)
+    f.show()
+    right_click(f.overlays[0], (150, 140))
+    f.set_color("#ffcc00")                                    # 메뉴를 띄운 뒤 바꿈 — 띄운 때의 색
+    f.set_width(2)
+    phrase_action(frame_for.menus[0][0], "멀티팬").trigger()
+    placed = f.marks[0]
+    assert placed == expected_text_mark("멀티팬", (150, 140), FRAME, "#ff3333", 4)
+    f.set_color("#33aaff")
+    f.set_width(8)
+    assert f.marks == (placed,)
+
+
+def test_custom_phrase_asks_after_the_menu_closes_and_places_stripped_text(frame_for):
+    f = frame_for([A], (A, FRAME), style=PENCIL)
+    f.show()
+    frame_for.answers = ["  수정 바람  "]
+    right_click(f.overlays[0], (150, 140))
+    phrase_action(frame_for.menus[0][0], ui_text.text("shot.phrase.custom")).trigger()
+    assert frame_for.asks == [] and f.marks == ()             # 다음 이벤트 차례에
+    assert wait_until(lambda: frame_for.asks == [(150, 140)])
+    assert wait_until(lambda: len(f.marks) == 1)
+    assert f.marks[0] == expected_text_mark("수정 바람", (150, 140), FRAME)
+
+
+@pytest.mark.parametrize("answer", [None, "", "   "])
+def test_custom_phrase_cancelled_or_empty_places_nothing(frame_for, answer):
+    f = frame_for([A], (A, FRAME), style=PENCIL)
+    counts = []
+    f.marksChanged.connect(counts.append)
+    f.show()
+    frame_for.answers = [answer]
+    right_click(f.overlays[0], (150, 140))
+    phrase_action(frame_for.menus[0][0], ui_text.text("shot.phrase.custom")).trigger()
+    assert wait_until(lambda: frame_for.asks == [(150, 140)])
+    QTest.qWait(30)
+    assert f.marks == () and counts == [] and frame_for.cancelled == [] and f.is_open
+
+
+def test_custom_phrase_answered_after_the_frame_was_cancelled_places_nothing(frame_for, qapp):
+    f = frame_for([A], (A, FRAME), style=PENCIL)
+    f.show()
+
+    def ask(point):
+        qapp.applicationStateChanged.emit(Qt.ApplicationInactive)     # 입력 창이 떠 있는 동안 다른 앱으로
+        return "늦은 글"
+
+    f.ask_phrase_text = ask
+    right_click(f.overlays[0], (150, 140))
+    phrase_action(frame_for.menus[0][0], ui_text.text("shot.phrase.custom")).trigger()
+    assert wait_until(lambda: frame_for.cancelled == ["app_inactive"])
+    QTest.qWait(30)
+    assert f.marks == ()
+
+
+def test_focus_going_to_the_menu_or_the_dialog_does_not_cancel(frame_for, qapp):
+    """메뉴·입력 창은 틀 창의 자식 창 — 그 창(과 그 창의 자식 창)의 transientParent를 따라가면 틀 창. 진짜 창을 만들면(winId) 형제
+    위젯까지 네이티브 창이 되어 다른 포커스 신호가 섞이므로 transientParent만 정한 QWindow로 봄 (진짜 popup은 아래 시험)."""
+    f = frame_for([A], (A, FRAME), style=PENCIL)
+    f.show()
+    menu_window = QWindow()
+    menu_window.setTransientParent(f.overlays[0].windowHandle())
+    nested = QWindow()
+    nested.setTransientParent(menu_window)
+    qapp.focusWindowChanged.emit(menu_window)
+    qapp.focusWindowChanged.emit(nested)
+    assert frame_for.cancelled == []
+    stranger = QWindow()
+    qapp.focusWindowChanged.emit(stranger)                    # 그 밖의 이 앱 창은 그대로 취소
+    assert frame_for.cancelled == ["focus_left"]
+
+
+@pytest.mark.parametrize("how", ["app_inactive", "hide", "close"])
+def test_the_menu_is_closed_whenever_the_frame_goes(frame_for, qapp, how):
+    f = frame_for([A], (A, FRAME), style=PENCIL)
+    f.show()
+    right_click(f.overlays[0], (150, 140))
+    menu = frame_for.menus[0][0]
+    if how == "app_inactive":
+        qapp.applicationStateChanged.emit(Qt.ApplicationInactive)
+    elif how == "hide":
+        f.hide_overlays()
+    else:
+        f.close()
+    assert f.phrase_menu is None
+    assert sip.isdeleted(menu) or not menu.isVisible()
+    QTest.qWait(20)
+    assert sip.isdeleted(menu)
+
+
+def test_text_mark_moves_with_a_drag_inside_its_box_and_erases_whole(frame_for):
+    f = frame_for([A], (A, FRAME), style=sm.DEFAULT_STYLE)
+    f.show()
+    right_click(f.overlays[0], (150, 140))
+    phrase_action(frame_for.menus[0][0], "바이팩").trigger()
+    placed = f.marks[0]
+    (x0, y0), (x1, y1) = placed.points
+    middle = (int((x0 + x1) / 2), int((y0 + y1) / 2))
+    drag(f.overlays[0], middle, (middle[0] + 20, middle[1] + 10))
+    assert f.marks == (sm.move_mark(placed, 20, 10),) and f.rect == FRAME and f.selected_mark == 0
+    f.set_tool("eraser")
+    drag(f.overlays[0], (middle[0] + 20, 112), (middle[0] + 20, 188))    # 상자를 세로로 가로지름 (틀 손잡이는 피함)
+    assert f.marks == ()
+
+
+def test_phrase_slot_error_is_reported_and_cancels(frame_for, monkeypatch):
+    frame_for.expect_errors = True
+    f = frame_for([A], (A, FRAME), style=PENCIL)
+    f.show()
+    right_click(f.overlays[0], (150, 140))
+
+    def broken(_text, _width):
+        raise RuntimeError("글자 재기 실패")
+
+    monkeypatch.setattr(screenshot_frame.markup, "text_box_size", broken)
+    phrase_action(frame_for.menus[0][0], "컬러팝업").trigger()
+    assert len(frame_for.errors.reports) == 1 and frame_for.cancelled == ["error"]
+    assert f.marks == ()
+
+
+class _FakeDialog(QInputDialog):
+    """기본 입력 창 시험용 — exec_를 띄우지 않고 정해 둔 일을 함."""
+    plan = None
+    seen = []
+
+    def exec_(self):
+        _FakeDialog.seen.append((self.windowTitle(), self.labelText(), self.parent()))
+        return _FakeDialog.plan(self)
+
+    def reject(self):
+        _FakeDialog.seen.append("reject")
+        super().reject()
+
+
+def test_default_dialog_returns_the_text_or_none(frame_for, monkeypatch):
+    monkeypatch.setattr(screenshot_frame, "QInputDialog", _FakeDialog)
+    f = frame_for([A], (A, FRAME), style=PENCIL)
+    f.show()
+    _FakeDialog.seen = []
+
+    def accept(dialog):
+        dialog.setTextValue("직접 쓴 글")
+        return QInputDialog.Accepted
+
+    _FakeDialog.plan = accept
+    assert f._dialog_phrase_text((150, 140)) == "직접 쓴 글"
+    assert _FakeDialog.seen[0] == (ui_text.text("shot.phrase.ask.title"), ui_text.text("shot.phrase.ask.label"),
+                                   f.overlays[0])
+    _FakeDialog.plan = lambda dialog: QInputDialog.Rejected
+    assert f._dialog_phrase_text((150, 140)) is None
+
+
+def test_default_dialog_is_rejected_when_the_frame_is_cancelled(frame_for, qapp, monkeypatch):
+    monkeypatch.setattr(screenshot_frame, "QInputDialog", _FakeDialog)
+    f = frame_for([A], (A, FRAME), style=PENCIL)
+    f.show()
+    _FakeDialog.seen = []
+
+    def switch_app(dialog):
+        dialog.setTextValue("글")
+        qapp.applicationStateChanged.emit(Qt.ApplicationInactive)
+        return dialog.result()
+
+    _FakeDialog.plan = switch_app
+    assert f._dialog_phrase_text((150, 140)) is None
+    assert "reject" in _FakeDialog.seen and frame_for.cancelled == ["app_inactive"]
+
+
+@pytest.mark.skipif(sys.platform == "win32",
+                    reason="Windows의 화면 없는(offscreen) CI에서 진짜 팝업 창을 띄우면 그 자리에서 죽은 적이 있음(QMessageBox) — 띄우지 않음")
+def test_real_popup_shows_the_menu_and_closes_with_the_frame(frame_for, qapp):
+    f = frame_for([A], (A, FRAME), style=PENCIL)
+    f.show_phrase_menu = f._popup_phrase_menu
+    f.show()
+    right_click(f.overlays[0], (150, 140))
+    menu = f.phrase_menu
+    assert menu is not None and wait_until(menu.isVisible)
+    QTest.qWait(30)
+    assert frame_for.cancelled == []                          # 메뉴가 떠서 포커스가 옮겨도 취소가 아님
+    qapp.applicationStateChanged.emit(Qt.ApplicationInactive)
+    assert f.phrase_menu is None and not menu.isVisible()
+
+
+def test_real_menu_signal_order_hide_first_then_trigger_still_places_text(frame_for):
+    """진짜 QMenu는 aboutToHide가 먼저, triggered가 나중 — 메뉴가 숨어도 띄운 때의 자리·색·굵기를 잃지 않음 (문구와 직접 입력 둘 다)."""
+    f = frame_for([A], (A, FRAME), style=PENCIL)
+    f.show()
+    right_click(f.overlays[0], (150, 140))
+    menu = frame_for.menus[0][0]
+    menu.aboutToHide.emit()
+    phrase_action(menu, "그림자 빠짐").trigger()
+    assert f.marks == (expected_text_mark("그림자 빠짐", (150, 140), FRAME),)
+    frame_for.answers = ["직접 쓴 수정"]
+    right_click(f.overlays[0], (160, 170))
+    menu = frame_for.menus[1][0]
+    menu.aboutToHide.emit()
+    phrase_action(menu, ui_text.text("shot.phrase.custom")).trigger()
+    assert wait_until(lambda: len(f.marks) == 2)
+    assert frame_for.asks == [(160, 170)]
+    assert f.marks[1] == expected_text_mark("직접 쓴 수정", (160, 170), FRAME)
+    assert frame_for.cancelled == []
+
+
+# 넣은 글자의 크기 바꾸기 — 모서리 손잡이 (Task 15) ----------------------------------------------------------
+
+def placed_text(frame_for, style, phrase="바이팩", at=(150, 140)):
+    """그 도구로 틀을 띄워 at에 문구를 넣고 상자 한가운데를 눌렀다 떼어 고름 — (틀, 넣은 표시, 오른쪽 아래 손잡이의 정수 자리)."""
+    f = frame_for([A], (A, FRAME), style=style)
+    f.show()
+    right_click(f.overlays[0], at)
+    phrase_action(frame_for.menus[-1][0], phrase).trigger()
+    placed = f.marks[0]
+    (x0, y0), (x1, y1) = placed.points
+    middle = (int((x0 + x1) / 2), int((y0 + y1) / 2))
+    press(f.overlays[0], middle)
+    release(f.overlays[0], middle)
+    assert f.selected_mark == 0 and f.marks == (placed,)
+    return f, placed, (int(round(x1)), int(round(y1)))
+
+
+@pytest.mark.parametrize("style", [sm.DEFAULT_STYLE, RECT_TOOL], ids=["move", "rect"])
+def test_dragging_a_selected_text_corner_resizes_it_and_ctrl_z_brings_the_size_back(frame_for, style):
+    f, placed, corner = placed_text(frame_for, style)
+    target = (corner[0] + 40, corner[1] + 30)
+    drag(f.overlays[0], corner, target)
+    grown = sm.resize_mark(placed, "br", target)
+    assert f.marks == (grown,) and f.selected_mark == 0 and f.rect == FRAME and not f.user_adjusted
+    (gx0, gy0), (gx1, gy1) = grown.points
+    (x0, y0), (x1, y1) = placed.points
+    assert (gx0, gy0) == (x0, y0) and gy1 - gy0 > (y1 - y0) * 1.5 and gx1 - gx0 > (x1 - x0) * 1.5     # 왼쪽 위 고정·커짐
+    assert frame_for.cancelled == []
+    mod_key(f.overlays[0], Qt.Key_Z, "z", Qt.ControlModifier)
+    assert f.marks == (placed,)                                       # 되돌리기 한 단계 = 원래 크기
+    mod_key(f.overlays[0], Qt.Key_Z, "z", Qt.ControlModifier)
+    assert f.marks == ()                                              # 그 앞 단계 = 글자를 넣기 전
+
+
+def test_escape_while_resizing_a_text_keeps_its_size(frame_for):
+    f, placed, corner = placed_text(frame_for, sm.DEFAULT_STYLE)
+    press(f.overlays[0], corner)
+    move(f.overlays[0], (corner[0] + 40, corner[1] + 30))
+    assert f._layer.editing and f._layer._shown(0) == sm.resize_mark(placed, "br", (corner[0] + 40, corner[1] + 30))   # 화면에는 끄는 중의 큰 상자
+    key(f.overlays[0], Qt.Key_Escape, "\x1b")
+    assert f.marks == (placed,) and f.is_open and frame_for.cancelled == [] and f.selected_mark == 0
+    move(f.overlays[0], (corner[0] + 60, corner[1] + 40))             # 끌기는 버렸음
+    release(f.overlays[0], (corner[0] + 60, corner[1] + 40))
+    assert f.marks == (placed,)
+
+
+def test_a_wobble_within_click_slop_on_a_text_corner_changes_nothing(frame_for):
+    f, placed, corner = placed_text(frame_for, sm.DEFAULT_STYLE)
+    press(f.overlays[0], corner)
+    move(f.overlays[0], (corner[0] + sr.CLICK_SLOP, corner[1] - sr.CLICK_SLOP))
+    release(f.overlays[0], (corner[0] + sr.CLICK_SLOP, corner[1] - sr.CLICK_SLOP))
+    assert f.marks == (placed,) and f.selected_mark == 0
+    assert f.undo() is True and f.marks == ()                         # 되돌릴 것은 글자 넣기 한 단계뿐
+
+
+def test_pencil_on_a_text_corner_draws_a_new_stroke(frame_for):
+    f, placed, corner = placed_text(frame_for, sm.DEFAULT_STYLE)
+    f.set_tool("pencil")
+    drag(f.overlays[0], corner, (corner[0] + 40, corner[1] + 30))
+    assert len(f.marks) == 2 and f.marks[0] == placed and f.marks[1].tool == "pencil"
+    assert f.selected_mark is None
+
+
+# 고른 표시의 색 바꾸기 — 도구 줄의 색 단추 (Task 16, Ruling 24) ----------------------------------------------
+
+def color_button(f, color):
+    """틀이 있는 화면 창의 도구 줄에서 그 색의 단추(진짜 QToolButton)."""
+    from PyQt5.QtWidgets import QToolButton
+    from yesoncheck import screenshot_toolbar
+    (bar,) = f.overlays[0].findChildren(screenshot_toolbar.MarkToolbar)
+    return bar.findChild(QToolButton, f"shotColor_{sm.COLORS.index(color)}")
+
+
+def test_color_button_recolors_the_selected_text_and_ctrl_z_brings_the_old_color_back(frame_for):
+    f, placed, _ = placed_text(frame_for, sm.DEFAULT_STYLE)                 # 빨간 글자를 넣고 고름
+    styles = []
+    f.styleChanged.connect(styles.append)
+    color_button(f, "#33aaff").click()                                      # buttonClicked → colorChosen 길까지
+    blue = placed._replace(color="#33aaff")
+    assert f.marks == (blue,) and f.selected_mark == 0
+    assert f.style == sm.Style("move", "#33aaff", 4) and styles == [f.style]  # 다음 표시의 색도 — 도구 줄도 따라감
+    assert color_button(f, "#33aaff").isChecked() and frame_for.cancelled == []
+    mod_key(f.overlays[0], Qt.Key_Z, "z", Qt.ControlModifier)
+    assert f.marks == (placed,)                                            # 되돌리기 한 단계 = 옛 색
+    mod_key(f.overlays[0], Qt.Key_Z, "z", Qt.ControlModifier)
+    assert f.marks == ()                                                   # 그 앞 단계 = 글자를 넣기 전
+
+
+def test_pressing_the_already_checked_color_button_recolors_the_selected_mark(frame_for):
+    f = frame_for([A], (A, FRAME), style=sm.Style("move", "#33aaff", 4))
+    f.show()
+    right_click(f.overlays[0], (150, 140))
+    phrase_action(frame_for.menus[-1][0], "바이팩").trigger()
+    blue = f.marks[0]
+    assert blue.color == "#33aaff"
+    f.set_color("#ff3333")                                                 # 고른 것이 없을 때 — 다음 표시의 색만
+    assert f.marks == (blue,) and color_button(f, "#ff3333").isChecked()
+    (x0, y0), (x1, y1) = blue.points
+    middle = (int((x0 + x1) / 2), int((y0 + y1) / 2))
+    press(f.overlays[0], middle)
+    release(f.overlays[0], middle)
+    assert f.selected_mark == 0
+    styles = []
+    f.styleChanged.connect(styles.append)
+    color_button(f, "#ff3333").click()                                     # 이미 눌려 있는 단추를 다시 누름
+    assert f.marks == (blue._replace(color="#ff3333"),) and f.selected_mark == 0
+    assert styles == [] and color_button(f, "#ff3333").isChecked()         # 모양은 그대로 — styleChanged 없음
+    mod_key(f.overlays[0], Qt.Key_Z, "z", Qt.ControlModifier)
+    assert f.marks == (blue,)
+
+
+def test_color_button_recolors_a_selected_shape_and_repaints_only_around_it(frame_for):
+    f = frame_with_rect(frame_for, sm.DEFAULT_STYLE)
+    press(f.overlays[0], (180, 120))                                       # 윗변을 눌러 고름
+    release(f.overlays[0], (180, 120))
+    assert f.selected_mark == 0
+    overlay = f.overlays[0]
+    calls = []
+    real_update = overlay.update
+    overlay.update = lambda *args: (calls.append(args), real_update(*args))
+    try:
+        color_button(f, "#ffcc00").click()
+    finally:
+        del overlay.update
+    assert f.marks == (DRAWN._replace(color="#ffcc00"),) and f.style.color == "#ffcc00"
+    assert calls and all(len(args) == 1 for args in calls), calls          # 부분 다시 그리기
+    assert any(all(args[0].contains(QPoint(x, y)) for x, y in ((128, 118), (232, 182))) for args in calls)
+    mod_key(f.overlays[0], Qt.Key_Z, "z", Qt.ControlModifier)
+    assert f.marks == (DRAWN,)
+
+
+def test_recoloring_emits_undo_changed_before_style_changed(frame_for):
+    f = frame_for([A], (A, FRAME))
+    f.show()
+    f._layer.marks.append(DRAWN)                       # 되돌리기 기록이 없는 표시 하나 — 색 바꾸기가 첫 단계가 되게
+    f._repaint()
+    press(f.overlays[0], (180, 120))
+    release(f.overlays[0], (180, 120))
+    assert f.selected_mark == 0 and not f._layer.can_undo
+    order = []
+    f.undoChanged.connect(lambda can: order.append(("undo", can)))
+    f.styleChanged.connect(lambda style: order.append(("style", style)))
+    f.marksChanged.connect(lambda count: order.append(("count", count)))
+    color_button(f, "#33cc66").click()
+    assert order == [("undo", True), ("style", sm.Style("move", "#33cc66", 4))]   # 표시 수는 그대로 — marksChanged 없음
+    assert f.marks == (DRAWN._replace(color="#33cc66"),)
+
+
+def test_width_button_does_not_recolor_or_resize_the_selected_mark(frame_for):
+    f, placed, _ = placed_text(frame_for, sm.DEFAULT_STYLE)
+    f.set_width(8)
+    f.set_tool("rect")
+    assert f.marks == (placed,) and f.selected_mark == 0
+    assert f.undo() is True and f.marks == ()                              # 되돌릴 것은 글자 넣기 한 단계뿐
+
+
+# 고른 도형·펜슬의 굵기 바꾸기 — 도구 줄의 굵기 단추 (Task 17) ---------------------------------------------
+
+def width_button(f, width):
+    """틀이 있는 화면 창의 도구 줄에서 그 굵기의 단추(진짜 QToolButton)."""
+    from PyQt5.QtWidgets import QToolButton
+    from yesoncheck import screenshot_toolbar
+    (bar,) = f.overlays[0].findChildren(screenshot_toolbar.MarkToolbar)
+    return bar.findChild(QToolButton, f"shotWidth_{width}")
+
+
+def update_calls(overlay):
+    """overlay.update 호출을 적는 목록과 되돌리는 함수."""
+    calls = []
+    real_update = overlay.update
+    overlay.update = lambda *args: (calls.append(args), real_update(*args))
+    return calls, lambda: delattr(overlay, "update")
+
+
+def test_width_button_rewidths_the_selected_shape_and_ctrl_z_brings_the_old_width_back(frame_for):
+    f = frame_with_rect(frame_for, sm.DEFAULT_STYLE)                      # 굵기 4 사각형, 옮기기 도구
+    press(f.overlays[0], (180, 120))
+    release(f.overlays[0], (180, 120))
+    assert f.selected_mark == 0
+    styles = []
+    f.styleChanged.connect(styles.append)
+    calls, restore = update_calls(f.overlays[0])
+    try:
+        width_button(f, 8).click()                                         # buttonClicked → widthChosen 길까지
+    finally:
+        restore()
+    thick = DRAWN._replace(width=8)
+    assert f.marks == (thick,) and f.selected_mark == 0
+    assert f.style == sm.Style("move", "#ff3333", 8) and styles == [f.style] and width_button(f, 8).isChecked()
+    assert calls and all(len(args) == 1 for args in calls), calls          # 부분 다시 그리기 — 굵어진 둘레까지
+    x, y, w, h = sm.mark_rect(thick)
+    assert any(args[0].contains(QRect(x, y, w, h)) for args in calls), (calls, (x, y, w, h))
+    mod_key(f.overlays[0], Qt.Key_Z, "z", Qt.ControlModifier)
+    assert f.marks == (DRAWN,)                                             # 되돌리기 한 단계 = 옛 굵기
+
+
+def test_pressing_the_already_checked_width_button_rewidths_the_selected_shape(frame_for):
+    f = frame_for([A], (A, FRAME), style=sm.Style("rect", "#ff3333", 8))
+    f.show()
+    drag(f.overlays[0], (130, 120), (230, 180))
+    thick = DRAWN._replace(width=8)
+    assert f.marks == (thick,)
+    f.set_width(4)                                                         # 고른 것이 없을 때 — 다음 표시의 굵기만
+    f.set_tool("move")
+    assert f.marks == (thick,) and width_button(f, 4).isChecked()
+    press(f.overlays[0], (180, 120))
+    release(f.overlays[0], (180, 120))
+    assert f.selected_mark == 0
+    styles = []
+    f.styleChanged.connect(styles.append)
+    calls, restore = update_calls(f.overlays[0])
+    try:
+        width_button(f, 4).click()                                         # 이미 눌려 있는 단추를 다시 누름
+    finally:
+        restore()
+    assert f.marks == (DRAWN,) and f.selected_mark == 0
+    assert styles == [] and width_button(f, 4).isChecked()                 # 모양은 그대로 — styleChanged 없음
+    x, y, w, h = sm.mark_rect(thick)
+    assert any(args[0].contains(QRect(x, y, w, h)) for args in calls)     # 가늘어져도 옛 둘레까지 지움
+    mod_key(f.overlays[0], Qt.Key_Z, "z", Qt.ControlModifier)
+    assert f.marks == (thick,)
+
+
+def test_rewidthing_emits_undo_changed_before_style_changed(frame_for):
+    f = frame_for([A], (A, FRAME))
+    f.show()
+    f._layer.marks.append(DRAWN)                       # 되돌리기 기록이 없는 표시 하나 — 굵기 바꾸기가 첫 단계가 되게
+    f._repaint()
+    press(f.overlays[0], (180, 120))
+    release(f.overlays[0], (180, 120))
+    assert f.selected_mark == 0 and not f._layer.can_undo
+    order = []
+    f.undoChanged.connect(lambda can: order.append(("undo", can)))
+    f.styleChanged.connect(lambda style: order.append(("style", style)))
+    f.marksChanged.connect(lambda count: order.append(("count", count)))
+    width_button(f, 2).click()
+    assert order == [("undo", True), ("style", sm.Style("move", "#ff3333", 2))]   # 표시 수는 그대로 — marksChanged 없음
+    assert f.marks == (DRAWN._replace(width=2),)
+
+
+def test_width_button_on_a_selected_text_changes_only_the_next_text_size(frame_for):
+    f, placed, _ = placed_text(frame_for, sm.DEFAULT_STYLE)
+    order = []
+    f.undoChanged.connect(lambda can: order.append(("undo", can)))
+    f.styleChanged.connect(lambda style: order.append(("style", style)))
+    calls, restore = update_calls(f.overlays[0])
+    try:
+        width_button(f, 8).click()
+        width_button(f, 8).click()                                         # 다시 눌러도
+    finally:
+        restore()
+    assert f.marks == (placed,) and f.selected_mark == 0                   # 글자는 그대로 (크기는 모서리 손잡이로)
+    assert order == [("style", sm.Style("move", "#ff3333", 8))] and calls == []   # 다시 그리기·되돌리기 단계 없음
+    assert f.undo() is True and f.marks == ()                              # 되돌릴 것은 글자 넣기 한 단계뿐
