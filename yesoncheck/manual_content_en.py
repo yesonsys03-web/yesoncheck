@@ -802,25 +802,29 @@ PAGES = (
              ("p", "While the frame is up, use the **tool bar** below it to draw marks such as circles and arrows right away, then copy. "
                    "The marks go **only into the copied image** and are not saved as annotations on the shot — to keep them on the video so other PCs see them, use annotation mode (pencil)."),
              ("list", (
-                 "The **tool bar** sits right below the frame (above it if there is no room below, inside the bottom of the frame if neither fits). From the left it has six tools — "
-                 "{{shot.tool.move}}·{{shot.tool.pencil}}·{{shot.tool.rect}}·{{shot.tool.ellipse}}·{{shot.tool.line}}·{{shot.tool.arrow}} — "
+                 "The **tool bar** sits right below the frame (above it if there is no room below, inside the bottom of the frame if neither fits). From the left it has seven tools — "
+                 "{{shot.tool.move}}·{{shot.tool.pencil}}·{{shot.tool.rect}}·{{shot.tool.ellipse}}·{{shot.tool.line}}·{{shot.tool.arrow}}·{{shot.tool.eraser}} — "
                  "of which exactly one is pressed, then five colors (red, yellow, green, sky blue, white), three widths (2·4·8), "
-                 "the {{shot.undo}}, {{shot.reset}}, {{shot.copy}} and {{shot.cancel}} buttons, and the size to capture at the far right. The key in parentheses next to a tool name also switches to that tool.",
+                 "the {{shot.undo}}, {{shot.delete}}, {{shot.reset}}, {{shot.copy}} and {{shot.cancel}} buttons, and the size to capture at the far right. The key in parentheses next to a tool name also switches to that tool.",
                  "The first tool is Move — the frame behaves exactly as before. Pick another tool and **drag inside the frame** to draw. The handles on edges and corners still resize, and dragging outside the frame still makes a new region.",
                  "The pencil follows your drag as a free curve (a tap makes a dot), a rectangle or ellipse uses the two dragged points as opposite corners, and a line or arrow runs from start to end (the arrowhead grows with the width; at thin widths it stays the same size, and on a short line it is at most half the line's length). "
                  "A shape dragged less than 3 pixels is not created. The width goes into the image exactly as you saw it (on a 2x screen it is twice as many pixels in the image), and pen pressure is not used.",
-                 "**Moving and resizing** — with any tool other than the pencil (Move, rectangle, ellipse, line, arrow), press on the **line** of a drawn mark to select it, and drag to move it as a whole (no new shape is drawn and the frame does not move). "
+                 "**Moving and resizing** — with any tool other than the pencil and the eraser (Move, rectangle, ellipse, line, arrow), press on the **line** of a drawn mark to select it, and drag to move it as a whole (no new shape is drawn and the frame does not move). "
                  "A selected mark shows white **handles** — the four corners for a rectangle, ellipse or pencil stroke, the two ends for a line or arrow — and dragging a handle resizes it (a line or arrow moves that end; a pencil stroke grows or shrinks from the opposite corner and never flips). "
                  "The empty inside of a rectangle or ellipse is not picked up, so you can draw inside it, and pressing anywhere that is not a mark's line releases the selection and draws or moves the frame as before. "
                  "With the pencil tool, pressing on a mark always starts a new stroke. The handles show only on the frame on screen and never go into the copied image (a moved or resized mark goes in with its new shape).",
-                 "**Undo** is the {{shot.undo}} button, one step at a time — a drawn mark is removed, and a moved or resized mark goes back to its earlier shape. While you are drawing it drops only that stroke, and while you are dragging a mark only that drag. "
+                 "**Deleting** — delete the selected mark with the {{shot.delete}} button ({Backspace} works too). That button is enabled only while a mark is selected. "
+                 "Drag inside the frame with the {{shot.tool.eraser}} tool to delete every mark (pencil stroke or shape) whose line it touches, **as a whole** — it never erases only part of a line, and the empty inside of a rectangle or ellipse is not touched. "
+                 "The eraser does not select or move marks, and it is not remembered for the next screenshot (that one opens with the tool you used before).",
+                 "**Undo** is the {{shot.undo}} button, one step at a time — a drawn mark is removed, a moved or resized mark goes back to its earlier shape, and a deleted mark comes back in its place (everything one eraser drag deleted comes back together). "
+                 "While you are drawing it drops only that stroke, and while you are dragging a mark or the eraser only that drag (what the eraser deleted comes back). "
                  "A tablet pen's side button is usually a right click, so a right click **steps one back** — "
-                 "if you are drawing or dragging a mark, only that stroke or drag is dropped (the mark goes back to its shape before the drag); otherwise the last step is undone (a frame drag in progress is let go too), and the frame closes only when there is no mark at all. "
-                 "{Esc} drops only the current stroke or mark drag while there is one, otherwise it closes everything together with the marks.",
-                 "With a drawing tool, a double-click inside the frame does not copy (a pencil draws dots; a rectangle, ellipse, line or arrow is under 3 pixels, so nothing is created). Copy with {S} or the {{shot.copy}} button.",
+                 "if you are drawing or dragging a mark or the eraser, only that is dropped; otherwise the last step is undone (a frame drag in progress is let go too), and the frame closes only when there is nothing left to undo. "
+                 "{Esc} drops only the current stroke or mark or eraser drag while there is one, otherwise it closes everything together with the marks.",
+                 "With a drawing tool or the eraser, a double-click inside the frame does not copy (a pencil draws dots; a rectangle, ellipse, line or arrow is under 3 pixels, so nothing is created). Copy with {S} or the {{shot.copy}} button.",
                  "Marks stick to **that spot on the screen** — move or resize the frame and they stay where they are, and the parts outside the frame are neither shown nor put into the image (they show again when the frame returns). "
                  "Marks show only on the monitor where you drew them; if you make a new region on another monitor, the first monitor's marks are hidden. {R} puts back only the frame and leaves the marks as they are.",
-                 "Starting a mark with a drawing tool **pauses** a video that is playing (if the picture moved, the marks would drift off it). While you use only the Move tool, playback is left alone.",
+                 "Starting a mark with a drawing tool **pauses** a video that is playing (if the picture moved, the marks would drift off it). While you use only the Move tool or the eraser, playback is left alone.",
                  "The last tool, color and width are remembered while the window stays open, whether you copied or cancelled (not saved to disk) — from the second time on, press {S} and draw straight away. The marks themselves are not remembered, so the next frame opens empty.",
                  "When you copy, the frame disappears and the marks are drawn onto the captured image. With no marks at all the image is exactly as captured.",
              )),
