@@ -71,7 +71,10 @@ def paint_marks(painter: QPainter, marks: Iterable[sm.Mark], origin: Tuple[float
 
 
 def draw_marks_on_image(image: QImage, marks: Sequence[sm.Mark], rect: sr.Rect) -> int:
-    """`rect` 영역을 찍은 그림(배율 1.0)에 표시를 그려 넣음. 돌려주는 값 = 영역과 겹쳐 그린 표시 수."""
+    """`rect` 영역을 찍은 그림(배율 1.0)에 표시를 그려 넣음. 돌려주는 값 = 영역과 겹쳐 그린 표시 수.
+
+    그 수는 표시의 경계 사각형(굵기·화살촉 포함 — `sm.bounds`)이 영역과 겹치는지로 세는 근사다.
+    """
     if image.devicePixelRatio() != 1.0:
         raise ValueError(f"그림의 배율이 1.0이 아님: {image.devicePixelRatio()}")
     inside = [m for m in marks if sm.touches(m, rect)]
@@ -98,7 +101,8 @@ class MarkLayer:
         self.drawing: bool = False
         self._points: List[sm.Point] = []
 
-    # 모양 고르기 — 그리는 중이면 그 획은 버림. 돌려주는 값 = 버린 획을 지울 사각형(없으면 None)
+    # 모양 고르기 — 값이 바뀌고 그리는 중이면 그 획은 버림(같은 값이면 아무것도 안 함).
+    # 돌려주는 값 = 버린 획을 지울 사각형(없으면 None)
 
     def set_tool(self, tool: str) -> Optional[sr.Rect]:
         return self._set_style(self.style._replace(tool=tool))
@@ -111,6 +115,8 @@ class MarkLayer:
 
     def _set_style(self, style: sm.Style) -> Optional[sr.Rect]:
         sm.check_style(style)
+        if style == self.style:
+            return None
         dirty = self.discard()
         self.style = style
         return dirty
@@ -142,10 +148,13 @@ class MarkLayer:
             return None
         if self.style.tool == "pencil":
             sm.extend_stroke(self._points, point)
+            dirty = sm.dirty_rect(self._points, self.style.width)
         else:
+            old_end = self._points[-1]
             self._points[-1] = point
+            # 화면에 있던 옛 모양(시작~옛 끝)도 함께 — 뗀 자리가 다르거나 버리는 경우 잔상이 남지 않게
+            dirty = sm.dirty_rect((self._points[0], old_end, point), self.style.width)
         points = self._points
-        dirty = sm.dirty_rect(points, self.style.width)
         mark = sm.finish(self.style, points)
         self._points = []
         self.drawing = False

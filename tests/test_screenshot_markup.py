@@ -89,16 +89,30 @@ def test_only_outside_marks_leave_the_image_untouched(qapp):
     assert image_bytes(image) == before
 
 
-def test_mark_crossing_the_edge_is_clipped_to_the_image(qapp):
-    image = solid(200, 100)
+@pytest.mark.parametrize("scale", [1.0, 2.0, 1.5])
+def test_mark_crossing_the_edge_is_clipped_to_the_image(qapp, scale):
+    image = solid(int(200 * scale), int(100 * scale))
     # 영역(100, 50, 200, 100) 밖 왼쪽에서 시작해 안쪽 x=50까지 뻗은 가로 선
     mark = sm.Mark("line", "#ff3333", 4, ((-500, 100), (150, 100)))
     assert markup.draw_marks_on_image(image, [mark], (100, 50, 200, 100)) == 1
     mask = painted(image, RED)
-    xs = np.flatnonzero(mask[50])
+    xs = np.flatnonzero(mask[int(50 * scale)])
     assert xs.min() == 0                            # 왼쪽 가장자리까지 그려짐
-    assert xs.max() <= 52                           # 끝점(50) 너머로는 굵기의 반까지만
-    assert not mask[:, 60:].any()
+    assert xs.max() <= 52 * scale + 1               # 끝점(50) 너머로는 굵기의 반까지만
+    assert not mask[:, int(60 * scale):].any()
+
+
+def test_non_uniform_scale_puts_marks_at_the_computed_place(qapp):
+    rect = (0, 0, 201, 101)
+    image = solid(302, 152)                         # 가로 1.5025, 세로 1.5050
+    sx, sy = 302 / 201, 152 / 101
+    marks = [sm.Mark("line", "#ff3333", 2, ((100, 10), (100, 90))),
+             sm.Mark("line", "#33aaff", 2, ((10, 50), (190, 50)))]
+    assert markup.draw_marks_on_image(image, marks, rect) == 2
+    xs = np.flatnonzero(painted(image, RED)[int(30 * sy)])
+    assert abs(xs.mean() + 0.5 - 100 * sx) <= 1.0
+    ys = np.flatnonzero(painted(image, hex_rgb("#33aaff"))[:, int(30 * sx)])
+    assert abs(ys.mean() + 0.5 - 50 * sy) <= 1.0
 
 
 def test_image_with_device_pixel_ratio_is_refused(qapp):
@@ -109,8 +123,10 @@ def test_image_with_device_pixel_ratio_is_refused(qapp):
         markup.draw_marks_on_image(image, [mark], (100, 50, 200, 100))
 
 
-def test_screen_and_picture_agree(qapp):
-    """화면에 그린 것(paint_marks, origin = 화면 왼쪽 위, clip = 틀)과 그림에 그려 넣은 것의 무게 중심이 1px 안 — 배율 1."""
+@pytest.mark.parametrize("scale", [1.0, 2.0, 1.5])
+def test_screen_and_picture_agree(qapp, scale):
+    """화면(논리 1배)에 그린 것(paint_marks, origin = 화면 왼쪽 위, clip = 틀)과 그 배율의 그림에 그려 넣은 것의
+    무게 중심이 1px 안 — 그림 좌표 ÷ 배율로 견줌."""
     origin = (40, 20)                               # 화면의 전역 왼쪽 위
     rect = (100, 50, 200, 100)                      # 틀 (전역)
     marks = [
@@ -129,13 +145,14 @@ def test_screen_and_picture_agree(qapp):
     lx, ly = rect[0] - origin[0], rect[1] - origin[1]
     screen_part = screen.copy(lx, ly, rect[2], rect[3])
 
-    picture = solid(rect[2], rect[3])
+    picture = solid(int(rect[2] * scale), int(rect[3] * scale))
     assert markup.draw_marks_on_image(picture, marks, rect) == len(marks)
 
     for mark in marks:
         color = hex_rgb(mark.color)
         sx, sy = centroid(painted(screen_part, color))
         px, py = centroid(painted(picture, color))
+        px, py = (px + 0.5) / scale - 0.5, (py + 0.5) / scale - 0.5   # 픽셀 가운데로 견줌
         assert abs(sx - px) <= 1.0 and abs(sy - py) <= 1.0, mark.tool
     # 틀 밖(화면)에는 그리지 않음
     outside = painted(screen, hex_rgb("#ffffff"))
@@ -167,16 +184,18 @@ def test_every_tool_paints_in_its_colour(qapp, tool):
     assert tuple(colours[counts.argmax()]) == color
 
 
-def test_pencil_single_point_is_a_filled_dot_of_the_width(qapp):
-    image = solid(100, 100)
+@pytest.mark.parametrize("scale", [1.0, 2.0, 1.5])
+def test_pencil_single_point_is_a_filled_dot_of_the_width(qapp, scale):
+    image = solid(int(100 * scale), int(100 * scale))
     mark = sm.Mark("pencil", "#ff3333", 8, ((50, 50),))
     assert markup.draw_marks_on_image(image, [mark], (0, 0, 100, 100)) == 1
     mask = painted(image, RED)
-    assert 6 <= np.flatnonzero(mask[50]).size <= 10
-    assert 6 <= np.flatnonzero(mask[:, 50]).size <= 10
-    assert mask[50, 50]                             # 가운데까지 채움
+    c = int(50 * scale)
+    assert abs(np.flatnonzero(mask[c]).size - 8 * scale) <= 2
+    assert abs(np.flatnonzero(mask[:, c]).size - 8 * scale) <= 2
+    assert mask[c, c]                               # 가운데까지 채움
     cx, cy = centroid(mask)
-    assert abs(cx - 50) <= 1 and abs(cy - 50) <= 1
+    assert abs(cx + 0.5 - 50 * scale) <= 1 and abs(cy + 0.5 - 50 * scale) <= 1
 
 
 def test_pencil_repeated_single_point_is_a_dot_too(qapp):
@@ -211,6 +230,21 @@ def test_paint_marks_restores_the_painter(qapp):
         assert not painter.hasClipping()
         assert painter.renderHints() == hints
         assert painter.pen() == pen
+    finally:
+        painter.end()
+
+
+def test_paint_marks_restores_the_painter_when_drawing_fails(qapp):
+    image = solid(200, 100)
+    painter = QPainter(image)
+    try:
+        painter.translate(3, 4)
+        before = QTransform(painter.transform())
+        bad = sm.Mark("text", "#ff3333", 4, ((10, 10), (50, 50)))   # 모르는 도구 — 직접 만듦
+        with pytest.raises(ValueError):
+            markup.paint_marks(painter, [TOOL_MARKS["rect"], bad], (0, 0), (0, 0, 120, 80))
+        assert painter.transform() == before
+        assert not painter.hasClipping()
     finally:
         painter.end()
 
@@ -253,6 +287,35 @@ def test_layer_shape_move_covers_old_and_new_shape():
     r = layer.release((60, 50))
     assert r is not None and r[0] + r[2] >= 60 and r[1] + r[3] >= 50
     assert layer.marks == [sm.Mark("rect", "#ff3333", 4, ((10, 10), (60, 50)))]
+
+
+def test_layer_release_covers_the_last_moved_shape_when_dropping_it():
+    layer = markup.MarkLayer(sm.Style("rect", "#ff3333", 4))
+    layer.press((10, 10))
+    layer.move((200, 150))
+    x, y, w, h = layer.release((12, 11))            # 너무 작아 버림 — 화면의 큰 옛 모양은 지워야 함
+    assert layer.marks == []
+    assert x <= 10 and y <= 10 and x + w >= 200 and y + h >= 150
+
+
+def test_layer_release_elsewhere_covers_old_and_new_end():
+    layer = markup.MarkLayer(sm.Style("ellipse", "#ff3333", 4))
+    layer.press((10, 10))
+    layer.move((200, 150))
+    x, y, w, h = layer.release((60, 40))
+    assert layer.marks == [sm.Mark("ellipse", "#ff3333", 4, ((10, 10), (60, 40)))]
+    assert x <= 10 and y <= 10 and x + w >= 200 and y + h >= 150
+
+
+def test_setting_the_same_style_value_keeps_the_stroke():
+    layer = markup.MarkLayer(sm.Style("pencil", "#ff3333", 4))
+    layer.press((10, 10)); layer.move((40, 40))
+    assert layer.set_tool("pencil") is None
+    assert layer.set_color("#ff3333") is None
+    assert layer.set_width(4) is None
+    assert layer.drawing
+    layer.release((50, 50))
+    assert len(layer.marks) == 1 and layer.marks[0].points[0] == (10, 10)
 
 
 def test_layer_drops_tiny_shapes_and_keeps_dots():
