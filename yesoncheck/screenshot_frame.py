@@ -112,6 +112,9 @@ class _FrameOverlay(QWidget):
     def mouseMoveEvent(self, event):
         try:
             event.accept()
+            if self.hasMouseTracking() and not (event.buttons() & Qt.LeftButton):
+                self._frame._hover(self._global(event))   # 지우개 도구의 떠도는 움직임 — 동그라미만 (끌기를 잇지 않음)
+                return
             self._frame._move(self._global(event))
         except BaseException:
             self._frame._handler_failed("틀의 마우스 움직임을 처리하다가 오류가 났습니다")
@@ -584,6 +587,13 @@ class ScreenshotFrame(QObject):
         if center is not None:
             self._repaint_ring(center, width)
 
+    def _hover(self, point: Tuple[int, int]) -> None:
+        """마우스 추적(지우개 도구)으로 온 왼쪽 단추 없는 움직임 — 동그라미만 옮김. 진행 중인 끌기·_last는 건드리지 않음
+        (놓음을 놓친 뒤 떠도는 움직임이 지우거나 틀을 옮기지 않게 — 그 끌기는 다음 왼쪽 누름이 끝냄, Ruling 15)."""
+        if self._finished:
+            return
+        self._set_ring(self._ring_at(point))
+
     def _pointer_left(self) -> None:
         """틀 창이 포인터가 떠남(Leave)을 받음 — 동그라미를 거둠."""
         self._set_ring(None)
@@ -788,8 +798,10 @@ class ScreenshotFrame(QObject):
         bar.move(*sm.toolbar_place((x - gx, y - gy, w, h), (bar.width(), bar.height()), (sw, sh), HINT_GAP))
 
     def _frame_changed(self) -> None:
-        """틀의 자리·크기·화면이 바뀜 — 도구 줄을 다시 놓고 모든 창을 다시 그림."""
+        """틀의 자리·크기·화면이 바뀜 — 도구 줄을 다시 놓고, 새 틀 밖이 된 지우개 동그라미는 거두고, 모든 창을 다시 그림."""
         self._place_toolbar()
+        if self._ring is not None and self._ring_at(self._ring) is None:
+            self._ring = None
         self._repaint()
 
     # 도구 줄의 신호 — 신호 슬롯이라 예외를 내보내지 않음(_handler_failed: 알리고 취소)

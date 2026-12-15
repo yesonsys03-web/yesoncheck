@@ -1569,3 +1569,97 @@ def test_undo_changed_slot_failure_is_reported_and_cancels(frame_for):
     bar.set_can_undo = boom
     drag(f.overlays[0], (130, 120), (230, 180))
     assert frame_for.errors.reports and frame_for.cancelled == ["error"]
+
+
+# Task 11 고침 — 지우개 도구의 떠도는 움직임(Ruling 15), 낡은 동그라미, 마우스 추적
+
+TWO_LINES = (sm.Mark("line", "#ff3333", 2, ((110, 130), (290, 130))), sm.Mark("line", "#ff3333", 2, ((110, 180), (290, 180))))
+
+
+def frame_with_two_lines(frame_for):
+    f = frame_for([A], (A, FRAME), style=LINE_TOOL)
+    f.show()
+    for m in TWO_LINES:
+        drag(f.overlays[0], m.points[0], m.points[1])
+    assert f.marks == TWO_LINES
+    f.set_tool("eraser")
+    return f
+
+
+def test_hover_without_left_button_does_not_continue_an_erase_drag(frame_for):
+    f = frame_with_two_lines(frame_for)
+    o = f.overlays[0]
+    press(o, (150, 120)); move(o, (150, 140))             # 위 선을 지우는 끌기 — 놓음을 잃음
+    cut = f.marks
+    assert len(cut) == 3 and cut[-1] == TWO_LINES[1]
+    move(o, (250, 180), Qt.NoButton)                       # 누르지 않고 아래 선 위로 떠돎
+    assert f.marks == cut and f.eraser_ring == (250, 180)
+    press(o, (200, 155)); release(o, (200, 155))           # 다음 누름(두 선에서 멂) — 앞 끌기는 (150, 140)에서 끝남
+    assert f.marks == cut                                  # 떠돈 자리(250, 180)에서 끝났다면 아래 선이 잘렸을 것
+    assert f.undo() is True and f.marks == TWO_LINES       # 앞 끌기가 한 단계
+
+
+def test_hover_without_left_button_does_not_continue_a_frame_drag_with_the_eraser(frame_for):
+    f = frame_for([A], (A, FRAME), style=sm.Style("eraser", "#ff3333", 4))
+    f.show()
+    o = f.overlays[0]
+    press(o, (300, 200)); move(o, (320, 210))              # 틀의 br 손잡이를 끄는 중 — 놓음을 잃음
+    assert f.rect == (100, 100, 220, 110)
+    move(o, (400, 300), Qt.NoButton)
+    assert f.rect == (100, 100, 220, 110)
+    press(o, (500, 450)); release(o, (500, 450))           # 다음 누름 — 앞 끌기는 (320, 210)에서 끝남
+    assert f.rect == (100, 100, 220, 110)
+
+
+def test_without_tracking_moves_continue_a_drag_whatever_the_buttons(frame_for):
+    """다른 도구(추적 꺼짐) — 끌기 중의 움직임은 buttons()를 보지 않음('끌기 상태는 누름~놓음으로만').
+    추적이 꺼진 창에는 Qt(notify)가 단추 없는 움직임을 아예 건네지 않으므로 처리기를 직접 부름(펜·타블렛이 단추 상태 없이 보내는 경우)."""
+    f = frame_for([A], (A, FRAME))
+    f.show()
+    o = f.overlays[0]
+    assert not o.hasMouseTracking()
+    press(o, (150, 150))
+    o.mouseMoveEvent(QMouseEvent(QEvent.MouseMove, QPoint(170, 160), Qt.NoButton, Qt.NoButton, Qt.NoModifier))
+    assert f.rect == (120, 110, 200, 100)
+    release(o, (170, 160))
+
+
+def test_ring_outside_the_changed_frame_is_dropped(frame_for):
+    f = frame_with_line(frame_for)
+    o = f.overlays[0]
+    move(o, (280, 190), Qt.NoButton)
+    assert f.eraser_ring == (280, 190)
+    key(o, Qt.Key_R, "r")                                  # 틀이 DEFAULT_RECT로 — 그 자리는 틀 밖
+    assert f.eraser_ring is None
+    f2 = frame_for([A], (A, (0, 0, 300, 200)), style=sm.Style("eraser", "#ff3333", 4))
+    f2.show()
+    o2 = f2.overlays[0]
+    move(o2, (50, 50), Qt.NoButton)
+    key(o2, Qt.Key_R, "r")                                 # DEFAULT_RECT (10, 10, 100, 80)도 그 자리를 품음 — 그대로
+    assert f2.rect == DEFAULT_RECT and f2.eraser_ring == (50, 50)
+
+
+def test_mouse_tracking_is_on_only_with_the_eraser(frame_for):
+    f = frame_for([A, B], (A, FRAME))
+    f.show()
+
+    def tracking():
+        return [o.hasMouseTracking() for o in f.overlays]
+    assert tracking() == [False, False]
+    key(f.overlays[0], Qt.Key_7, "7")
+    assert tracking() == [True, True]
+    key(f.overlays[0], Qt.Key_D, "d")
+    assert tracking() == [False, False]
+    key(f.overlays[0], 0, "ㄷ")
+    assert tracking() == [True, True]
+    bar = [b for b in f.overlays[0].children() if b.objectName() == "shotToolbar"][0]
+    from PyQt5.QtWidgets import QToolButton
+    QTest.mouseClick(bar.findChild(QToolButton, "shotTool_rect"), Qt.LeftButton)
+    assert tracking() == [False, False]
+    f.set_tool("eraser")
+    assert tracking() == [True, True]
+    f.set_tool("move")
+    assert tracking() == [False, False]
+    g = frame_for([A], (A, FRAME), style=PENCIL)
+    g.show()
+    assert [o.hasMouseTracking() for o in g.overlays] == [False]
