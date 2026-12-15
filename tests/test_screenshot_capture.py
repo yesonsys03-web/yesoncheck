@@ -293,27 +293,19 @@ def test_playback_untouched(player, tmp_path):
         player.timer.stop()
 
 
-def test_adjusted_rect_is_remembered_and_r_forgets(player):
+def test_next_frame_after_copy_starts_at_default(player):
+    """사용자 12-16 — 틀을 옮기고 복사한 뒤에도 다음 S는 기본 자리(보이는 영상 그림)."""
     order = []
     player._screenshot_grab = fake_grab(order, player)
     player.start_screenshot()
     frame = player._screenshot_frame
-    default_rect = frame.rect
+    default_name, default_rect = frame.spec.name, frame.rect
     resize_to(frame, 120, 90)
-    spec, rect = frame.spec, frame.rect
+    assert frame.rect != default_rect
     copy_and_wait(player)
-    assert player._screenshot_memory == (spec.name, spec.geometry, rect)
-
     player.start_screenshot()
     frame = player._screenshot_frame
-    assert frame.rect == rect and frame.user_adjusted      # 기억에서 연 틀 — 조정 없이 다시 써도 기억이 남음 (R만 지움)
-    press_key(active_overlay(frame), Qt.Key_R)
-    assert frame.rect == default_rect
-    copy_and_wait(player)
-    assert player._screenshot_memory is None
-
-    player.start_screenshot()
-    assert player._screenshot_frame.rect == default_rect
+    assert (frame.spec.name, frame.rect) == (default_name, default_rect)
 
 
 def test_cancel_after_adjusting_does_not_remember(player, capsys):
@@ -325,19 +317,10 @@ def test_cancel_after_adjusting_does_not_remember(player, capsys):
     assert frame.rect != default_rect
     press_key(active_overlay(frame), Qt.Key_Escape)
     assert player._screenshot_frame is None
-    assert player._screenshot_memory is None
     assert "[스크린샷] 취소 (esc)" in capsys.readouterr().out
     player.start_screenshot()
     frame = player._screenshot_frame
     assert (frame.spec.name, frame.rect) == (default_name, default_rect)
-    assert not frame.user_adjusted
-
-
-def test_cancel_without_adjusting_forgets(player):
-    player._screenshot_memory = ("없는 화면", (0, 0, 10, 10), (0, 0, 16, 16))
-    player.start_screenshot()
-    press_key(active_overlay(player._screenshot_frame), Qt.Key_Escape)
-    assert player._screenshot_memory is None
 
 
 def test_window_closed_cancel_closes_frame(player, capsys):
@@ -379,41 +362,6 @@ def test_close_immediate_stops_pending_capture(player):
 
 # 최종 리뷰 고침 (F1·F6·F7·F11·F17) --------------------------------------------------------------------------
 
-def test_remembered_rect_survives_reuse_without_adjusting(player):
-    """F1 — 조정 → Enter → S → (조정 없이) Enter → S: 세 번째 틀도 기억한 자리."""
-    order = []
-    player._screenshot_grab = fake_grab(order, player)
-    player.start_screenshot()
-    resize_to(player._screenshot_frame, 120, 90)
-    rect = player._screenshot_frame.rect
-    copy_and_wait(player)
-    player.start_screenshot()
-    assert player._screenshot_frame.rect == rect
-    copy_and_wait(player)
-    player.start_screenshot()
-    assert player._screenshot_frame.rect == rect
-
-
-def test_escape_on_restored_frame_forgets_memory(player):
-    """복사로 기억한 자리에서 연 틀을 (옮기지 않고) Esc로 닫으면 기억이 지워짐 — 다음 틀은 기본 자리."""
-    order = []
-    player._screenshot_grab = fake_grab(order, player)
-    player.start_screenshot()
-    default_rect = player._screenshot_frame.rect
-    resize_to(player._screenshot_frame, 120, 90)
-    rect = player._screenshot_frame.rect
-    copy_and_wait(player)
-    assert player._screenshot_memory is not None
-    player.start_screenshot()
-    assert player._screenshot_frame.rect == rect
-    press_key(active_overlay(player._screenshot_frame), Qt.Key_Escape)
-    assert player._screenshot_frame is None
-    assert player._screenshot_memory is None
-    player.start_screenshot()
-    assert player._screenshot_frame.rect == default_rect
-    assert not player._screenshot_frame.user_adjusted
-
-
 def test_every_real_cancel_route_forgets_the_moved_rect(player):
     """Esc·도구 줄의 취소 단추·앱 비활성 — 어느 길로 취소해도 같은 결과 (오른쪽 클릭은 취소가 아님 — 아래 시험)."""
     def esc(frame):
@@ -432,13 +380,12 @@ def test_every_real_cancel_route_forgets_the_moved_rect(player):
         resize_to(frame, 110, 70)
         route(frame)
         assert player._screenshot_frame is None, route.__name__
-        assert player._screenshot_memory is None, route.__name__
         player.start_screenshot()
         assert player._screenshot_frame.rect == default_rect, route.__name__
         press_key(active_overlay(player._screenshot_frame), Qt.Key_Escape)
 
 
-def test_right_click_leaves_the_frame_open_and_the_memory_alone(player, capsys):
+def test_right_click_leaves_the_frame_open(player, capsys):
     """Ruling 19 — 오른쪽 클릭은 취소가 아님: 틀이 그대로 떠 있고 기록에 취소 줄이 없음. 틀 안이면 문구 메뉴(Task 14 — 띄우지 않는 대역)."""
     player.start_screenshot()
     frame = player._screenshot_frame
@@ -455,11 +402,11 @@ def test_right_click_leaves_the_frame_open_and_the_memory_alone(player, capsys):
     assert menus == [(rect[0] + 5, rect[1] + 5)] and frame.marks == ()
     assert "right_click" not in capsys.readouterr().out
     press_key(active_overlay(frame), Qt.Key_Escape)
-    assert player._screenshot_frame is None and player._screenshot_memory is None
+    assert player._screenshot_frame is None
 
 
 def test_cancel_still_remembers_tool_color_and_width(player):
-    """취소해도 도구·색·굵기는 기억 — 자리만 잊음."""
+    """취소해도 도구·색·굵기는 기억 — 자리는 기억하지 않음."""
     player.start_screenshot()
     frame = player._screenshot_frame
     frame.set_tool("rect")
@@ -467,7 +414,6 @@ def test_cancel_still_remembers_tool_color_and_width(player):
     frame.set_width(8)
     resize_to(frame, 110, 70)
     press_key(active_overlay(frame), Qt.Key_Escape)
-    assert player._screenshot_memory is None
     player.start_screenshot()
     assert tuple(player._screenshot_frame.style) == ("rect", "#33cc66", 8)
 
@@ -540,7 +486,7 @@ def test_cancel_slot_error_cleans_up_the_frame(player, handler_reports, monkeypa
     def boom(_frame):
         raise RuntimeError("시험용 실패")
 
-    monkeypatch.setattr(player, "_screenshot_remember", boom)
+    monkeypatch.setattr(player, "_screenshot_remember_style", boom)
     press_key(active_overlay(frame), Qt.Key_Escape)
     assert player._screenshot_frame is None and player._screenshot_pending is None
     assert all(not o.isVisible() for o in overlays)

@@ -65,14 +65,6 @@ def test_screen_of_and_default_rect():
     assert spec.name == "A" and rect == (0, 0, 100, 100)
 
 
-def test_restore_returns_none_for_missing_or_changed_screen():
-    screens = [sr.ScreenSpec("A", SCREEN, 1.0)]
-    assert sr.restore_rect(("A", SCREEN, (10, 10, 50, 50)), screens) == (screens[0], (10, 10, 50, 50))
-    assert sr.restore_rect(("B", RIGHT, (900, 0, 50, 50)), screens) is None
-    assert sr.restore_rect(("A", (0, 0, 1024, 768), (10, 10, 50, 50)), screens) is None
-    assert sr.restore_rect(None, screens) is None
-
-
 def test_pixel_size_and_text():
     assert sr.pixel_size((0, 0, 991, 689), 2.0) == (1982, 1378)
     assert sr.pixel_size((0, 0, 101, 81), 1.25) == (126, 101)

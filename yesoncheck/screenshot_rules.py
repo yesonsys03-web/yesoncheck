@@ -141,18 +141,6 @@ def picture_area(viewport: Rect, picture: Optional[Tuple[float, float, float, fl
     return (left, top, right - left, bottom - top)
 
 
-def restore_rect(memory: Optional[Tuple[str, Rect, Rect]],
-                 screens: Sequence[ScreenSpec]) -> Optional[Tuple[ScreenSpec, Rect]]:
-    """기억한 (화면 이름, 화면 geometry, 사각형)을 되살림 — 이름과 geometry가 둘 다 같은 화면이 없으면 None."""
-    if memory is None:
-        return None
-    name, geometry, rect = memory
-    for spec in screens:
-        if spec.name == name and tuple(spec.geometry) == tuple(geometry):
-            return spec, clamp_rect(rect, spec.geometry)
-    return None
-
-
 def pixel_size(rect: Rect, dpr: float) -> Tuple[int, int]:
     return (int(rect[2] * dpr + 0.5), int(rect[3] * dpr + 0.5))   # Qt의 qRound와 같게 (파이썬 round는 .5에서 짝수로)
 

@@ -138,15 +138,6 @@ def test_windows_never_checks(player, monkeypatch, access, calls, dialogs):
     assert "preflight" not in calls and access.requests == 0 and dialogs.boxes == []
 
 
-def test_block_keeps_remembered_rect(player, mac, access, calls, dialogs):
-    rect = outside_rect(player)
-    frame, _ = open_frame_at(player, rect, calls)
-    name, geometry = frame.spec.name, frame.spec.geometry
-    press_enter(player)
-    assert player._screenshot_memory == (name, geometry, rect)
-    assert wait_until(lambda: len(dialogs.boxes) == 1)
-
-
 def test_block_logs_line(player, mac, access, calls, dialogs, capsys):
     rect = outside_rect(player)
     open_frame_at(player, rect, calls)

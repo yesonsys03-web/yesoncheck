@@ -160,17 +160,6 @@ def test_transport_button_follows_language(player):
     assert button.text() == "스크린샷"
 
 
-def test_remembered_rect_on_missing_screen_falls_back_to_video_area(player, monkeypatch):
-    screen = player_screenshot.screen_specs()[0]
-    ax, ay, aw, ah = screen.geometry
-    gone = (ax + aw, 0, 1000, 700)  # 지금은 없는 화면 B에서 맞춘 사각형
-    player._screenshot_memory = ("B", gone, (ax + aw + 100, 100, 300, 200))
-    monkeypatch.setattr(player_screenshot, "screen_specs", lambda: [screen])
-    player.start_screenshot()
-    frame = player._screenshot_frame
-    assert (frame.spec, frame.rect) == sr.default_rect(player._screenshot_video_area(), [screen])
-
-
 def test_close_with_frame_open_closes_overlays(player):
     player.start_screenshot()
     overlays = list(player._screenshot_frame.overlays)
@@ -332,9 +321,9 @@ def test_r_key_returns_to_the_picture(player, tmp_path, qapp):
     fitted = frame.rect
     assert fitted != _viewport_rect(player)     # 처음 자리가 뷰포트 전체가 아니라 그림
     resize_to(frame, 60, 50)
-    assert frame.rect != fitted and frame.user_adjusted
+    assert frame.rect != fitted
     frame.request_reset()
-    assert frame.rect == fitted and not frame.user_adjusted
+    assert frame.rect == fitted
 
 
 def test_default_frame_after_the_video_is_released(player, tmp_path, qapp):
