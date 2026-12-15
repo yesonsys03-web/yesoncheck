@@ -1261,3 +1261,47 @@ def test_resized_phrase_text_goes_into_the_copied_picture_at_its_new_size(player
         assert not glyphs_draw_here(), "글리프를 그리는 환경인데 그림에 잉크가 없음"
     name = os.path.basename(QApplication.clipboard().mimeData().urls()[0].toLocalFile())
     assert f"— 파일 {name} · 표시 1개\n" in capsys.readouterr().out
+
+
+# --- 고른 표시의 색 바꾸기 (Task 16) ---
+
+def click_color(frame, color):
+    """틀이 있는 화면 창의 도구 줄에서 그 색의 단추를 진짜로 누름 (buttonClicked → colorChosen 길)."""
+    from PyQt5.QtWidgets import QToolButton
+    from yesoncheck import screenshot_toolbar
+    (bar,) = active_overlay(frame).findChildren(screenshot_toolbar.MarkToolbar)
+    bar.findChild(QToolButton, f"shotColor_{sm.COLORS.index(color)}").click()
+
+
+def test_recolored_marks_go_into_the_copied_picture_in_their_new_color(player, shots):
+    yellow, green = (255, 204, 0), (51, 204, 102)
+    frame = open_frame(player)
+    x, y = frame.rect[:2]
+    place_phrase(frame, (x + 20, y + 30), "렌더링에러")                       # 빨간 글자
+    draw_line(frame, (x + 20, y + 90), (x + 180, y + 140), tool="rect")       # 빨간 사각형
+    frame.set_tool("move")
+    text, box = frame.marks
+    assert text.color == box.color == "#ff3333"
+    overlay = active_overlay(frame)
+    drag(overlay, frame.spec, (x + 100, y + 90), (x + 100, y + 90))           # 사각형의 윗변을 눌러 고름
+    assert frame.selected_mark == 1
+    click_color(frame, "#ffcc00")
+    (bx0, by0), (bx1, by1) = text.points
+    middle = (int((bx0 + bx1) / 2), int((by0 + by1) / 2))
+    drag(overlay, frame.spec, middle, middle)                                 # 글자를 고름
+    assert frame.selected_mark == 0
+    click_color(frame, "#33cc66")
+    assert frame.marks == (text._replace(color="#33cc66"), box._replace(color="#ffcc00"))
+    copy_and_wait(player)
+    image = QApplication.clipboard().image()
+    assert (image.width(), image.height()) == (200, 150)
+    assert near(rgb(image, 100, 90), yellow) and near(rgb(image, 20, 115), yellow)   # 사각형의 윗변·왼변이 새 색
+    edge = [rgb(image, px, 90) for px in range(30, 170)] + [rgb(image, 20, py) for py in range(100, 130)]
+    assert not any(near(c, RED, 40) for c in edge)
+    inside = [(px, py) for py in range(int(by0 - y), int(by1 - y)) for px in range(int(bx0 - x), int(bx1 - x))]
+    ink = [p for p in inside if rgb(image, *p) != BLUE]
+    if ink:                                         # 글리프를 그리는 환경 — 글자의 잉크가 새 색
+        assert any(near(rgb(image, *p), green, 40) for p in ink)
+        assert not any(near(rgb(image, *p), RED, 40) for p in ink)
+    else:
+        assert not glyphs_draw_here(), "글리프를 그리는 환경인데 상자 안에 잉크가 없음"

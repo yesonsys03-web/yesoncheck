@@ -1228,11 +1228,12 @@ def test_reset_drops_and_copy_finishes_a_drag_mid_edit(frame_for):
     press(g.overlays[0], (180, 120))
     move(g.overlays[0], (220, 160))
     g.set_color("#ffcc00")
-    assert g.marks == (DRAWN,)
+    yellow = DRAWN._replace(color="#ffcc00")               # 색 바뀜은 끌기를 버리고 고른 표시(끌던 것)에 색 (Task 16)
+    assert g.marks == (yellow,)
     press(g.overlays[0], (180, 120))
     move(g.overlays[0], (220, 160))
     g.request_copy()                                       # 복사는 끌기를 끝낸 뒤 (Ruling 16) — R·색 바뀜은 버림
-    assert g.marks == (sm.move_mark(DRAWN, 40, 40),) and len(frame_for.copied) == 1
+    assert g.marks == (sm.move_mark(yellow, 40, 40),) and len(frame_for.copied) == 1
 
 
 # 놓음을 놓친 뒤의 누름 (Task 10 A1) — 마지막 자리에서 놓은 것으로 친 뒤 새 누름
@@ -2067,3 +2068,96 @@ def test_pencil_on_a_text_corner_draws_a_new_stroke(frame_for):
     drag(f.overlays[0], corner, (corner[0] + 40, corner[1] + 30))
     assert len(f.marks) == 2 and f.marks[0] == placed and f.marks[1].tool == "pencil"
     assert f.selected_mark is None
+
+
+# 고른 표시의 색 바꾸기 — 도구 줄의 색 단추 (Task 16, Ruling 24) ----------------------------------------------
+
+def color_button(f, color):
+    """틀이 있는 화면 창의 도구 줄에서 그 색의 단추(진짜 QToolButton)."""
+    from PyQt5.QtWidgets import QToolButton
+    from yesoncheck import screenshot_toolbar
+    (bar,) = f.overlays[0].findChildren(screenshot_toolbar.MarkToolbar)
+    return bar.findChild(QToolButton, f"shotColor_{sm.COLORS.index(color)}")
+
+
+def test_color_button_recolors_the_selected_text_and_ctrl_z_brings_the_old_color_back(frame_for):
+    f, placed, _ = placed_text(frame_for, sm.DEFAULT_STYLE)                 # 빨간 글자를 넣고 고름
+    styles = []
+    f.styleChanged.connect(styles.append)
+    color_button(f, "#33aaff").click()                                      # buttonClicked → colorChosen 길까지
+    blue = placed._replace(color="#33aaff")
+    assert f.marks == (blue,) and f.selected_mark == 0
+    assert f.style == sm.Style("move", "#33aaff", 4) and styles == [f.style]  # 다음 표시의 색도 — 도구 줄도 따라감
+    assert color_button(f, "#33aaff").isChecked() and frame_for.cancelled == []
+    mod_key(f.overlays[0], Qt.Key_Z, "z", Qt.ControlModifier)
+    assert f.marks == (placed,)                                            # 되돌리기 한 단계 = 옛 색
+    mod_key(f.overlays[0], Qt.Key_Z, "z", Qt.ControlModifier)
+    assert f.marks == ()                                                   # 그 앞 단계 = 글자를 넣기 전
+
+
+def test_pressing_the_already_checked_color_button_recolors_the_selected_mark(frame_for):
+    f = frame_for([A], (A, FRAME), style=sm.Style("move", "#33aaff", 4))
+    f.show()
+    right_click(f.overlays[0], (150, 140))
+    phrase_action(frame_for.menus[-1][0], "바이팩").trigger()
+    blue = f.marks[0]
+    assert blue.color == "#33aaff"
+    f.set_color("#ff3333")                                                 # 고른 것이 없을 때 — 다음 표시의 색만
+    assert f.marks == (blue,) and color_button(f, "#ff3333").isChecked()
+    (x0, y0), (x1, y1) = blue.points
+    middle = (int((x0 + x1) / 2), int((y0 + y1) / 2))
+    press(f.overlays[0], middle)
+    release(f.overlays[0], middle)
+    assert f.selected_mark == 0
+    styles = []
+    f.styleChanged.connect(styles.append)
+    color_button(f, "#ff3333").click()                                     # 이미 눌려 있는 단추를 다시 누름
+    assert f.marks == (blue._replace(color="#ff3333"),) and f.selected_mark == 0
+    assert styles == [] and color_button(f, "#ff3333").isChecked()         # 모양은 그대로 — styleChanged 없음
+    mod_key(f.overlays[0], Qt.Key_Z, "z", Qt.ControlModifier)
+    assert f.marks == (blue,)
+
+
+def test_color_button_recolors_a_selected_shape_and_repaints_only_around_it(frame_for):
+    f = frame_with_rect(frame_for, sm.DEFAULT_STYLE)
+    press(f.overlays[0], (180, 120))                                       # 윗변을 눌러 고름
+    release(f.overlays[0], (180, 120))
+    assert f.selected_mark == 0
+    overlay = f.overlays[0]
+    calls = []
+    real_update = overlay.update
+    overlay.update = lambda *args: (calls.append(args), real_update(*args))
+    try:
+        color_button(f, "#ffcc00").click()
+    finally:
+        del overlay.update
+    assert f.marks == (DRAWN._replace(color="#ffcc00"),) and f.style.color == "#ffcc00"
+    assert calls and all(len(args) == 1 for args in calls), calls          # 부분 다시 그리기
+    assert any(all(args[0].contains(QPoint(x, y)) for x, y in ((128, 118), (232, 182))) for args in calls)
+    mod_key(f.overlays[0], Qt.Key_Z, "z", Qt.ControlModifier)
+    assert f.marks == (DRAWN,)
+
+
+def test_recoloring_emits_undo_changed_before_style_changed(frame_for):
+    f = frame_for([A], (A, FRAME))
+    f.show()
+    f._layer.marks.append(DRAWN)                       # 되돌리기 기록이 없는 표시 하나 — 색 바꾸기가 첫 단계가 되게
+    f._repaint()
+    press(f.overlays[0], (180, 120))
+    release(f.overlays[0], (180, 120))
+    assert f.selected_mark == 0 and not f._layer.can_undo
+    order = []
+    f.undoChanged.connect(lambda can: order.append(("undo", can)))
+    f.styleChanged.connect(lambda style: order.append(("style", style)))
+    f.marksChanged.connect(lambda count: order.append(("count", count)))
+    color_button(f, "#33cc66").click()
+    assert order == [("undo", True), ("style", sm.Style("move", "#33cc66", 4))]   # 표시 수는 그대로 — marksChanged 없음
+    assert f.marks == (DRAWN._replace(color="#33cc66"),)
+
+
+def test_width_button_does_not_recolor_or_resize_the_selected_mark(frame_for):
+    f, placed, _ = placed_text(frame_for, sm.DEFAULT_STYLE)
+    f.set_width(8)
+    f.set_tool("rect")
+    assert f.marks == (placed,) and f.selected_mark == 0
+    assert f.undo() is True and f.marks == ()                              # 되돌릴 것은 글자 넣기 한 단계뿐

@@ -560,8 +560,12 @@ def test_style_change_mid_edit_drops_the_drag():
     layer = layer_with(BOX)
     layer.begin_edit(0, None, (200, 100))
     layer.edit_to((250, 150))
-    d = layer.set_color("#ffcc00")
+    d = layer.set_width(8)
     assert covers(d, sm.move_mark(BOX, 50, 50)) and not layer.editing and layer.marks == [BOX]
+    layer.begin_edit(0, None, (200, 100))
+    layer.edit_to((250, 150))
+    d = layer.set_color("#ffcc00")                     # 색도 끌기를 버림 — 그 뒤 고른 표시가 남아 있으면 그 표시에 색 (Task 16)
+    assert covers(d, sm.move_mark(BOX, 50, 50)) and not layer.editing and layer.marks == [BOX._replace(color="#ffcc00")]
 
 
 def test_undo_after_adding_and_editing_marks_goes_step_by_step():
@@ -1081,3 +1085,117 @@ def test_layer_resizes_a_text_by_its_handle_in_one_undo_step():
     assert layer.marks == [grown] and layer.selected == 0
     assert layer.undo() is not None and layer.marks == [mark]  # 원래 상자로
     assert layer.undo() is not None and layer.marks == [] and not layer.can_undo
+
+
+# 고른 표시의 색 바꾸기 — 색 단추 (Task 16, Ruling 24) ------------------------------------------------------
+
+RECOLOR_MARKS = {
+    "text": sm.Mark("text", "#ff3333", 4, ((100, 100), (160, 122)), text="컬러팝업"),
+    "rect": BOX,
+    "ellipse": sm.Mark("ellipse", "#ff3333", 4, ((100, 100), (220, 180))),
+    "line": LINE,
+    "arrow": sm.Mark("arrow", "#ff3333", 8, ((100, 100), (220, 160))),
+    "pencil": sm.Mark("pencil", "#ff3333", 4, ((100, 100), (140, 130), (180, 110))),
+}
+
+
+def layer_holding(mark, color="#ff3333"):
+    """그 표시 하나만 든 층 — 되돌리기 기록 없음(색 바꾸기의 단계만 보려고), 옮기기 도구·굵기 4·그 색."""
+    layer = markup.MarkLayer(sm.Style("move", color, 4))
+    layer.marks = [mark]
+    return layer
+
+
+@pytest.mark.parametrize("kind", list(RECOLOR_MARKS))
+def test_set_color_recolors_the_selected_mark_and_the_next_style(kind):
+    mark = RECOLOR_MARKS[kind]
+    layer = layer_holding(mark)
+    layer.select(0)
+    d = layer.set_color("#33aaff")
+    recolored = mark._replace(color="#33aaff")
+    assert layer.marks == [recolored] and layer.selected == 0
+    assert layer.style == sm.Style("move", "#33aaff", 4)          # 다음에 그릴 표시의 색도
+    assert covers(d, recolored)                                   # 그 표시(손잡이까지)를 다시 그림
+    assert layer.can_undo
+    u = layer.undo()
+    assert layer.marks == [mark] and covers(u, mark)              # 되돌리면 옛 색 (표시 수 그대로)
+    assert not layer.can_undo                                     # 한 단계뿐
+
+
+def test_each_recolor_is_its_own_undo_step():
+    layer = layer_holding(BOX)
+    layer.select(0)
+    layer.set_color("#33aaff")
+    layer.select(0)
+    layer.set_color("#ffcc00")
+    assert layer.marks == [BOX._replace(color="#ffcc00")]
+    layer.undo()
+    assert layer.marks == [BOX._replace(color="#33aaff")]
+    layer.undo()
+    assert layer.marks == [BOX] and not layer.can_undo
+
+
+def test_set_color_to_the_selected_marks_own_color_leaves_no_undo_step():
+    layer = layer_holding(BOX, color="#33aaff")
+    layer.select(0)
+    assert layer.set_color("#ff3333") is None                     # 표시는 이미 그 색 — 모양(색)만 바뀜
+    assert layer.marks == [BOX] and layer.style.color == "#ff3333" and not layer.can_undo
+
+
+def test_set_color_already_in_the_style_still_recolors_the_selected_mark():
+    blue = BOX._replace(color="#33aaff")
+    layer = layer_holding(blue, color="#ff3333")                  # 도구 줄은 빨강, 고른 표시는 파랑
+    layer.select(0)
+    d = layer.set_color("#ff3333")                                # 이미 눌려 있는 색 단추를 다시 누름
+    assert layer.marks == [BOX] and layer.style.color == "#ff3333"
+    assert covers(d, BOX) and layer.can_undo
+    layer.undo()
+    assert layer.marks == [blue]
+
+
+def test_set_color_without_a_selection_changes_no_mark():
+    layer = layer_holding(BOX)
+    assert layer.set_color("#33aaff") is None
+    assert layer.marks == [BOX] and layer.style.color == "#33aaff" and not layer.can_undo
+
+
+def test_width_and_tool_do_not_change_the_selected_mark():
+    layer = layer_holding(BOX)
+    layer.select(0)
+    layer.set_width(8)
+    layer.set_tool("ellipse")
+    assert layer.marks == [BOX] and layer.selected == 0 and not layer.can_undo
+
+
+def test_unknown_color_with_a_selection_changes_nothing():
+    layer = layer_holding(BOX)
+    layer.select(0)
+    with pytest.raises(ValueError):
+        layer.set_color("#000000")
+    assert layer.marks == [BOX] and layer.style.color == "#ff3333" and not layer.can_undo
+
+
+def test_same_style_color_mid_edit_drops_the_drag_and_recolors_the_selected_mark():
+    blue = BOX._replace(color="#33aaff")
+    layer = layer_holding(blue, color="#ff3333")
+    layer.begin_edit(0, None, (200, 100))
+    layer.edit_to((250, 150))
+    d = layer.set_color("#ff3333")                                # 모양은 그대로인데 고른 표시는 바뀜 — 끌기를 버린 뒤 색
+    assert not layer.editing and layer.marks == [BOX]
+    assert covers(d, sm.move_mark(blue, 50, 50)) and covers(d, BOX)
+    layer.undo()
+    assert layer.marks == [blue]
+
+
+def test_recolored_mark_paints_in_its_new_color(qapp):
+    layer = layer_holding(BOX)
+    layer.select(0)
+    layer.set_color("#33aaff")
+    layer.select(None)
+    image = solid(400, 300, "#000000")
+    painter = QPainter(image)
+    try:
+        layer.paint(painter, (0, 0), None)
+    finally:
+        painter.end()
+    assert painted(image, hex_rgb("#33aaff"))[100].any() and not painted(image, RED).any()

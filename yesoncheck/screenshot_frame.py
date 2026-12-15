@@ -32,6 +32,8 @@
   펜슬이 아닌 도구에서 틀 안을 누를 때: 고른 표시의 손잡이 → 크기 바꾸기 끌기, 표시의 선 → 고르고 옮기기 끌기, 그 밖 → 고른 것을 풀고
   예전 갈래(그리기·틀 옮기기). 펜슬 도구는 늘 그리기. 편집·지우개 끌기는 그리던 획과 같은 자리에서 버려짐(Esc·오른쪽 놓음·되돌리기·R·
   취소·도구/색/굵기 바뀜), 복사와 놓음을 놓친 누름은 마지막으로 받은 자리에서 끝냄(Ruling 11·16), 끝난 편집은 되돌리기 한 단계.
+  표시를 고른 채 색 단추(set_color)를 누르면 그 표시의 색도 바뀜(Task 16 — 되돌리기 한 단계, 이미 눌린 색 단추를 다시 눌러도; 굵기·도구
+  단추는 고른 표시를 바꾸지 않음).
 - 도구 줄(screenshot_toolbar.MarkToolbar)은 틀이 있는 화면의 창의 자식 위젯 하나 — 틀이 바뀔 때마다 틀 아래(자리가 없으면 위, 그래도
   없으면 틀 안)로 다시 놓고 다른 화면으로 가면 그 화면의 창으로 옮김. 그림 크기 글은 그 오른쪽 끝의 라벨. 단추는 포커스를 가져가지 않아
   키는 늘 틀 창으로 오고, 도구 줄 위의 마우스는 도구 줄이 삼킴. 도구 줄의 신호는 바운드 메서드(_bar_*)로 받아 예외는 _handler_failed로.
@@ -433,13 +435,16 @@ class ScreenshotFrame(QObject):
         self._set_style(self._layer.set_tool, tool)
 
     def set_color(self, color: str) -> None:
+        """다음에 그릴 표시의 색 — 표시를 고른 채면 그 표시의 색도(되돌리기 한 단계, Task 16). 모양이 같아도 고른 표시가 바뀌면 다시 그리고
+        undoChanged(바뀔 때만), styleChanged는 모양이 바뀐 때만 — 차례는 _set_style 그대로."""
         self._set_style(self._layer.set_color, color)
 
     def set_width(self, width: int) -> None:
         self._set_style(self._layer.set_width, width)
 
     def _set_style(self, setter, value) -> None:
-        """모르는 값은 ValueError(모양 그대로). 값이 바뀌면 그리던 획은 버리고 styleChanged (같은 값이면 아무것도 안 함 — 획도 그대로)."""
+        """모르는 값은 ValueError(모양 그대로). 값이 바뀌면 그리던 획은 버리고 styleChanged (같은 값이면 아무것도 안 함 — 획도 그대로;
+        단 색은 고른 표시가 다른 색이면 그 표시를 바꿈 — set_color)."""
         if self._finished:
             return
         before = self._layer.style
