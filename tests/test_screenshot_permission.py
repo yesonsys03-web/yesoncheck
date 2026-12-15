@@ -44,11 +44,10 @@ def access(monkeypatch, calls):
 
 
 def open_frame_at(player, rect, calls):
-    """rect(전역)로 틀을 열고(사용자가 맞춘 것으로) 찍기 대역을 끼움 — 찍기는 calls에 'grab'을 적음."""
+    """rect(전역)로 틀을 열고 찍기 대역을 끼움 — 찍기는 calls에 'grab'을 적음."""
     player.start_screenshot()
     frame = player._screenshot_frame
     frame._rect = rect
-    frame._adjusted = True
     order = []
     inner = fake_grab(order, player)
 
@@ -136,6 +135,19 @@ def test_windows_never_checks(player, monkeypatch, access, calls, dialogs):
     press_enter(player)
     assert wait_until(lambda: "grab" in calls and player._screenshot_frame is None)
     assert "preflight" not in calls and access.requests == 0 and dialogs.boxes == []
+
+
+def test_next_frame_after_a_blocked_copy_starts_at_default(player, mac, access, calls, dialogs):
+    """권한으로 막힌 복사(창 밖 영역) 뒤에도 다음 S는 기본 자리 (2026-12-16 — 자리 기억 없음)."""
+    player.start_screenshot()
+    default = (player._screenshot_frame.spec.name, player._screenshot_frame.rect)
+    player._screenshot_close(immediate=True)
+    open_frame_at(player, outside_rect(player), calls)
+    press_enter(player)
+    assert wait_until(lambda: len(dialogs.boxes) == 1)
+    assert "grab" not in calls
+    player.start_screenshot()
+    assert (player._screenshot_frame.spec.name, player._screenshot_frame.rect) == default
 
 
 def test_block_logs_line(player, mac, access, calls, dialogs, capsys):

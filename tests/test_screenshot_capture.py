@@ -308,8 +308,8 @@ def test_next_frame_after_copy_starts_at_default(player):
     assert (frame.spec.name, frame.rect) == (default_name, default_rect)
 
 
-def test_cancel_after_adjusting_does_not_remember(player, capsys):
-    """Ruling 18 — 취소(Esc)로 끝난 틀은 옮긴 자리를 기억하지 않음: 다음 S는 기본 자리."""
+def test_cancel_after_adjusting_opens_next_frame_at_default(player, capsys):
+    """취소(Esc)로 끝난 틀도 옮긴 자리를 기억하지 않음: 다음 S는 기본 자리 (복사도 같음 — 위 시험)."""
     player.start_screenshot()
     frame = player._screenshot_frame
     default_rect, default_name = frame.rect, frame.spec.name
@@ -362,7 +362,7 @@ def test_close_immediate_stops_pending_capture(player):
 
 # 최종 리뷰 고침 (F1·F6·F7·F11·F17) --------------------------------------------------------------------------
 
-def test_every_real_cancel_route_forgets_the_moved_rect(player):
+def test_every_real_cancel_route_opens_next_frame_at_default(player):
     """Esc·도구 줄의 취소 단추·앱 비활성 — 어느 길로 취소해도 같은 결과 (오른쪽 클릭은 취소가 아님 — 아래 시험)."""
     def esc(frame):
         press_key(active_overlay(frame), Qt.Key_Escape)

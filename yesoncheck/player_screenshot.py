@@ -1,13 +1,13 @@
 # -*- coding: utf-8 -*-
-"""스크린샷 복사를 플레이어에 잇는 믹스인 (PlayerScreenshotMixin) — 틀 열기·고른 사각형 기억·틀을 숨긴 뒤 찍기·클립보드·복사됨 글·기록.
+"""스크린샷 복사를 플레이어에 잇는 믹스인 (PlayerScreenshotMixin) — 틀 열기(늘 기본 자리)·도구 기억·틀을 숨긴 뒤 찍기·클립보드·복사됨 글·기록.
 
 잇기만 한다: 사각형 규칙은 screenshot_rules, 화면 위의 틀은 screenshot_frame(신호만 냄), Mac 화면 기록 권한은 mac_screen_access의 몫.
 VideoPlayerBase의 부모 클래스로 붙고(PlayerHoverThumbsMixin 바로 뒤), 상태는 VideoPlayerBase.__init__이 부르는 _init_screenshot이 만든다.
 이름은 모두 `screenshot`을 품어 다른 믹스인과 겹치지 않는다. player_base를 모듈 수준에서 import하지 말 것 (순환).
 
-차례: start_screenshot → 틀(ScreenshotFrame) → copyRequested면 사각형을 기억하고 틀 창을 숨긴 뒤 CAPTURE_DELAY_MS 뒤 찍음(틀이 찍히지 않게 —
+차례: start_screenshot → 틀(ScreenshotFrame) → copyRequested면 도구·색·굵기를 기억하고 틀 창을 숨긴 뒤 CAPTURE_DELAY_MS 뒤 찍음(틀이 찍히지 않게 —
 같은 이벤트 차례에 찍으면 아직 화면에 남아 있음) → 그림을 장치 픽셀 그대로(배율 1) 클립보드에 → 영상 영역에 복사됨 글(video_widget.SCREENSHOT_NOTE_MS)
-+ 기록 줄. cancelled면 기억하고 틀을 닫고 기록 줄. 틀을 열고 옮기는 동안 재생은 건드리지 않는다(재생 중에도 그대로 돎) —
++ 기록 줄. cancelled면 도구·색·굵기를 기억하고 틀을 닫고 기록 줄. 틀을 열고 옮기는 동안 재생은 건드리지 않는다(재생 중에도 그대로 돎) —
 그리기 도구로 표시를 시작할 때만(markStarted) 재생을 멈춤(주석 펜슬과 같은 규칙).
 
 표시: 복사를 청한 순간의 표시(_screenshot_marks)를 찍은 그림에 그려 넣음(screenshot_markup.draw_marks_on_image) — 표시가 없으면
