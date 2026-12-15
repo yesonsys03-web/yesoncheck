@@ -295,10 +295,10 @@ def test_tooltips_come_from_the_text_table_in_both_languages(frame_for):
         assert button(f, "shotReset").toolTip() == ui_text.text("shot.reset")
         if language == "en":
             assert button(f, "shotTool_pencil").toolTip() == "Pencil (2, D)"
-            assert button(f, "shotReset").toolTip() == "Back to the video area (R)"
+            assert button(f, "shotReset").toolTip() == "Fit to the video (R)"
         else:
             assert button(f, "shotTool_pencil").toolTip() == "펜슬 (2, D)"
-            assert button(f, "shotReset").toolTip() == "영상 영역으로 (R)"
+            assert button(f, "shotReset").toolTip() == "영상에 맞춤 (R)"
         f.close(immediate=True)
 
 
@@ -447,3 +447,21 @@ def test_pencil_on_the_toolbar_inside_a_full_screen_frame_draws_nothing(frame_fo
     mouse(undo, QEvent.MouseButtonPress, (5, 5))
     mouse(undo, QEvent.MouseButtonRelease, (5, 5))
     assert f.marks == () and f.rect == (0, 0, 800, 600) and frame_for.cancelled == []
+
+
+def test_a_press_on_the_toolbar_never_reaches_the_frame(frame_for):
+    """도구 줄 위의 누름은 틀 창으로 새지 않음 — 새면 틀이 누름을 이어받아 뒤이은 움직임·놓음이 획·끌기가 됨."""
+    for style, point_in in ((PENCIL, (200, 100)), (None, (150, 80))):
+        kwargs = {} if style is None else {"style": style}
+        f = shown(frame_for, [A], (A, FRAME), **kwargs)
+        bar = bar_of(f)
+        overlay = f.overlays[f.screens.index(f.spec)]
+        for target, point in ((bar, gap_point(bar)), (button(f, "shotUndo"), (3, 3))):
+            assert not button(f, "shotUndo").isEnabled()
+            mouse(target, QEvent.MouseButtonPress, point)
+            far = (point_in[0] + 30, point_in[1] + 20)
+            mouse(overlay, QEvent.MouseMove, far, Qt.NoButton, Qt.LeftButton)
+            mouse(overlay, QEvent.MouseButtonRelease, far)
+            assert f.marks == ()
+            assert f.rect == FRAME and not f.user_adjusted
+        f.close()

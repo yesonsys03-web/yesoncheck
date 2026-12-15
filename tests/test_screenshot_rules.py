@@ -98,3 +98,14 @@ def test_module_imports_no_qt():
 def test_pixel_size_rounds_half_up_like_qt():
     """F17 (c) — Qt의 qRound처럼 .5는 올림 (파이썬 round는 짝수로: 2.5 → 2)."""
     assert sr.pixel_size((0, 0, 2, 6), 1.25) == (3, 8)
+
+
+def test_picture_area_fits_the_visible_picture_rounded_inward():
+    viewport = (100, 50, 1322, 994)
+    assert sr.picture_area(viewport, (100.0, 175.2, 1422.0, 918.8)) == (100, 176, 1322, 742)   # 위아래 여백 빠짐
+    assert sr.picture_area(viewport, None) == viewport                                           # 그림 없음
+    assert sr.picture_area(viewport, (-300.0, -200.0, 2000.0, 1500.0)) == viewport               # 확대 — 그림이 뷰포트를 덮음
+    assert sr.picture_area((0, 0, 800, 600), (-200.5, 100.25, 400.75, 700.0)) == (0, 101, 400, 499)  # 옮겨 본 그림 — 겹침만
+    assert sr.picture_area((0, 0, 800, 600), (10.0000001, 20.0, 309.9999999, 220.0)) == (10, 20, 300, 200)  # 실수 오차는 정수로
+    assert sr.picture_area((0, 0, 800, 600), (790.0, 0.0, 1600.0, 600.0)) == (0, 0, 800, 600)    # 보이는 폭 10 < MIN_SIZE
+    assert sr.picture_area((0, 0, 800, 600), (900.0, 0.0, 1700.0, 600.0)) == (0, 0, 800, 600)    # 뷰포트 밖

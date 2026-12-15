@@ -328,7 +328,7 @@ TEXTS = {
     "shot.tool.arrow": {"ko": "화살표 (6)", "en": "Arrow (6)"},
     "shot.width": {"ko": "굵기 {width}", "en": "Width {width}"},
     "shot.undo": {"ko": "되돌리기 (Ctrl+Z · Mac ⌘Z · 오른쪽 클릭)", "en": "Undo (Ctrl+Z · ⌘Z on Mac · right-click)"},
-    "shot.reset": {"ko": "영상 영역으로 (R)", "en": "Back to the video area (R)"},
+    "shot.reset": {"ko": "영상에 맞춤 (R)", "en": "Fit to the video (R)"},
     "shot.copy": {"ko": "복사 (Enter)", "en": "Copy (Enter)"},
     "shot.cancel": {"ko": "취소 (Esc)", "en": "Cancel (Esc)"},
     # 이름 있는 PNG 파일을 만들지 못해 그림만 클립보드에 올렸을 때의 오류 창 (player_screenshot)

@@ -4,6 +4,7 @@
 화면 위의 틀(screenshot_frame)과 플레이어 믹스인(player_screenshot)이 이 규칙을 부름 — 여기는 계산만.
 """
 
+import math
 from typing import NamedTuple, Optional, Sequence, Tuple
 
 Rect = Tuple[int, int, int, int]
@@ -120,6 +121,24 @@ def default_rect(viewport: Rect, screens: Sequence[ScreenSpec]) -> Tuple[ScreenS
     right, bottom = min(vx + vw, sx + sw), min(vy + vh, sy + sh)
     overlap = (left, top, right - left, bottom - top) if right > left and bottom > top else viewport
     return spec, clamp_rect(overlap, spec.geometry)
+
+
+EDGE_EPS = 1e-3    # 가장자리 실수 오차 — 정수로 맞출 때 이만큼은 같은 줄로 봄
+
+
+def picture_area(viewport: Rect, picture: Optional[Tuple[float, float, float, float]]) -> Rect:
+    """처음 자리 — 보이는 영상 그림(가장자리 left·top·right·bottom, viewport와 같은 전역 좌표)과 뷰포트의 겹침을
+    안쪽 정수 픽셀로 맞춤(어두운 여백이 한 줄도 안 들어가게). 그림이 없거나 겹침이 MIN_SIZE보다 작으면 뷰포트."""
+    if picture is None:
+        return viewport
+    vx, vy, vw, vh = viewport
+    left = math.ceil(max(picture[0], vx) - EDGE_EPS)
+    top = math.ceil(max(picture[1], vy) - EDGE_EPS)
+    right = math.floor(min(picture[2], vx + vw) + EDGE_EPS)
+    bottom = math.floor(min(picture[3], vy + vh) + EDGE_EPS)
+    if right - left < MIN_SIZE or bottom - top < MIN_SIZE:
+        return viewport
+    return (left, top, right - left, bottom - top)
 
 
 def restore_rect(memory: Optional[Tuple[str, Rect, Rect]],

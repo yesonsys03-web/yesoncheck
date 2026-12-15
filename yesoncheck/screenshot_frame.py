@@ -636,7 +636,7 @@ class ScreenshotFrame(QObject):
         try:
             self.request_reset()
         except BaseException:
-            self._handler_failed("도구 줄의 영상 영역으로 단추를 처리하다가 오류가 났습니다")
+            self._handler_failed("도구 줄의 영상에 맞춤 단추를 처리하다가 오류가 났습니다")
 
     def _bar_copy(self) -> None:
         try:

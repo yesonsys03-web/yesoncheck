@@ -156,13 +156,25 @@ class PlayerScreenshotMixin:
                 self._screenshot_pending = None
             raise
 
+    def _screenshot_picture_edges(self):
+        """화면에 보이는 영상 그림의 가장자리 (left, top, right, bottom) — 뷰포트와 같은 전역 좌표(실수). 그림이 없으면 None."""
+        view = self.videoWidget
+        item = view.video_item
+        if item.pixmap().isNull():
+            return None
+        rect = view.viewportTransform().mapRect(item.sceneBoundingRect())   # 정수로 반올림하는 mapFromScene은 쓰지 않음
+        origin = view.viewport().mapToGlobal(QPoint(0, 0))
+        left, top = origin.x() + rect.left(), origin.y() + rect.top()
+        return (left, top, left + rect.width(), top + rect.height())
+
     def _screenshot_video_area(self) -> sr.Rect:
-        """영상 영역(영상 위젯의 뷰포트)의 전역 사각형."""
+        """틀의 처음 자리 — 보이는 영상 그림(없거나 뷰포트를 덮으면 영상 위젯의 뷰포트)의 전역 사각형."""
         vp = self.videoWidget.viewport()
-        return QRect(vp.mapToGlobal(QPoint(0, 0)), vp.size()).getRect()
+        viewport = QRect(vp.mapToGlobal(QPoint(0, 0)), vp.size()).getRect()
+        return sr.picture_area(viewport, self._screenshot_picture_edges())
 
     def _screenshot_default(self):
-        """틀의 R 키 — 그때의 화면들과 영상 영역으로 처음 자리."""
+        """틀의 R 키 — 그때의 화면들과 보이는 영상 그림으로 처음 자리."""
         return sr.default_rect(self._screenshot_video_area(), screen_specs())
 
     def _screenshot_remember(self, frame) -> None:
