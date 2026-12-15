@@ -379,6 +379,7 @@ class VideoPlayerBase(PlayerHoverThumbsMixin, PlayerColorMixin, PlayerFastSeekMi
         self.videoWidget.set_overlay_provider(self._overlay_text_for_native)  # B 키 글자 — 네이티브 프레임은 굽지 않고 위젯의 아이템으로
         self.videoWidget.set_overlay_b_provider(self._overlay_b_text)  # 와이프 중 B 키 글자(오른쪽 아래 — A 글자처럼 와이프 선에 잘리지 않음)
         self.videoWidget.set_annotation_provider(self._annotations_for_native)  # 주석도 — 네이티브 프레임은 위젯의 주석 층으로
+        self.videoWidget.set_pencil_provider(self._pencil_items_for_display)  # 펜슬 — RGB 프레임에서도 늘 위젯의 층이 그림 (굽지 않음)
         self.videoWidget.streamPaintFailed.connect(self._on_stream_paint_failed)  # (Mac) 네이티브 그리기 첫 실패 → 이 창만 ffmpeg
         self._color_widget_ready()  # (Mac) QuickTime 색 — 아이템의 색 실패 받기·GL이 아닌 창 기록·메뉴 맞춤 (PlayerColorMixin)
         self.videoWidget.roiSelectionFinished.connect(self.on_roi_selected)
@@ -711,7 +712,9 @@ class VideoPlayerBase(PlayerHoverThumbsMixin, PlayerColorMixin, PlayerFastSeekMi
                         QTimer.singleShot(100, self.force_focus)
                     event.accept()
                     return True
-            
+            if self.handle_pencil_undo_key(event):  # ⌘Z/Ctrl+Z 펜슬 획 되돌리기 (player_annotations)
+                return True
+
             # 메뉴 항목의 단축키 O·I·L·W (한글 ㅐ·ㅑ·ㅣ·ㅈ)와 사이드바 우클릭 메뉴의 키 C·J·M·R·[·]
             # (player_menus.KEY_SHORTCUTS·ITEM_KEY_SHORTCUTS — Ctrl과 함께면 아님: Ctrl+O는 바로 위에서 이미 받음)
             if self.run_key_shortcut(event):
@@ -1441,6 +1444,7 @@ class VideoPlayerBase(PlayerHoverThumbsMixin, PlayerColorMixin, PlayerFastSeekMi
             self._harmony_close()  # 하모니 씬 찾기: 타이머·찾기 스레드 멈춤 (기다리지 않음 — SidebarHarmonyMixin)
             self._h264_cache_bar_stop()  # (Mac) 메모리 구간 줄의 타이머 (PlayerH264CacheMixin)
             self._sidebar_ab_detach()  # 사이드바 A·B 단추: 필터를 떼고 신호를 끊음 (닫힌 창이 나중에 지워질 때 파이썬이 불리지 않게)
+            self._pencil_flush()  # 밀린 펜슬 획을 이 영상의 주석 파일에 (닫기 전에)
             if getattr(self, '_app_state_connected', False):
                 QApplication.instance().applicationStateChanged.disconnect(self._on_application_state_changed)
                 self._app_state_connected = False

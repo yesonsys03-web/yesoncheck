@@ -39,8 +39,9 @@ from PyQt5.QtWidgets import (
     QOpenGLWidget,
 )
 
-from yesoncheck import gl_bindings, paths, ui_text, windows_display
-from yesoncheck.annotation_overlay import AnnotationOverlay
+from yesoncheck import error_window, gl_bindings, paths, ui_text, windows_display
+from yesoncheck.annotation_burn import burned_stroke_extent
+from yesoncheck.annotation_overlay import PENCIL_DOT_HALF, PENCIL_THIN_DOT_HALF, AnnotationOverlay
 from yesoncheck.frame_handles import native_surface_of, whole_surface_handle
 from yesoncheck.gl_video_item import LOG_PREFIX, VIDEO_ITEM_ENV, VideoFrameItem, use_stream_item, video_item_mode
 from yesoncheck.overlay_text_layout import (
@@ -52,6 +53,7 @@ from yesoncheck.overlay_text_layout import (
     overlay_reserve_text,
     widest_digit,
 )
+from yesoncheck.pencil_strokes import PENCIL_TYPE
 from yesoncheck.raster_video_item import AreaScaledPixmapItem
 
 VIEWPORT_ENV = "YESONCHECK_VIEWPORT"
@@ -70,6 +72,10 @@ OVERLAY_FONT_REF_PX = 100  # 글꼴 크기를 정할 때 대문자 높이를 재
 # B 키 아이템의 글꼴 — 숫자 폭이 모두 같은 글꼴(사용자 보고 2026-11-09: Mac 시스템 글꼴 SF는 숫자 폭이 달라 '1' 29.3px 대 '0' 39.9px(60px Bold) —
 # 재생 중 프레임 번호가 바뀔 때마다 뒤의 '/전체'가 좌우로 움직여 떨려 보였음). Helvetica Neue는 모든 Mac에, 없으면 Arial(둘 다 숫자 폭이 같음)
 OVERLAY_FONT_FAMILIES = ["Helvetica Neue", "Arial"]
+# 펜슬 미리보기 한 아이템의 마디 수 — 다 차면 다음 아이템(루트의 자식)으로. raster 뷰포트(MinimalViewportUpdate)는 바뀐 아이템의 경계 상자 전체를
+# (그 아래 영상 픽스맵까지) 다시 그리므로, 획 전체가 아니라 마지막 마디 묶음만 바뀌게 (GL 뷰포트는 늘 전체를 그려 이득도 손해도 없음)
+PENCIL_PREVIEW_CHUNK = 24
+PENCIL_PREVIEW_Z = 14  # 다른 주석 미리보기와 같은 자리 — 주석 층(13.5) 위, 편집 핸들(16) 아래
 
 
 def viewport_mode(platform_name, env, windows_renderer=windows_display.DEFAULT_RENDERER):
@@ -148,6 +154,8 @@ class CustomVideoWidget(QGraphicsView):
     annotationMovePressed = pyqtSignal(float, float)
     annotationMoveDragged = pyqtSignal(float, float)
     annotationMoveReleased = pyqtSignal(float, float)
+    annotationPencilStarted = pyqtSignal()
+    annotationPencilFinished = pyqtSignal(list)  # 정규 좌표 (x, y) 목록 — 1px 거르기만 거친 들어온 점(펴기는 플레이어)
     # 스트림 아이템(VideoFrameItem)이 그리기에 실패해 알릴 때(걸쇠 사이마다 첫 실패 — Qt 루프에서) — 값: 그리던 그림에 네이티브(IOSurface) 면이 있었는가.
     # 플레이어가 받아 Mac의 네이티브 면 실패면 이 창만 ffmpeg로 바꿈 (스펙 2026-11-04 §5.8). 기록·오류 창은 아이템이 이미 냄
     streamPaintFailed = pyqtSignal(bool)
@@ -205,6 +213,9 @@ class CustomVideoWidget(QGraphicsView):
         self._overlay_provider = None  # B 키 글자 공급자 () -> str | None — 플레이어가 등록(set_overlay_provider), updateFrame의 네이티브 분기가 부름
         self._overlay_b_provider = None  # 와이프 중 B 키 글자 공급자 () -> str | None — set_overlay_b_provider
         self._annotation_provider = None  # 주석 공급자 () -> list[dict] — 보이는 프레임의 주석, 플레이어가 등록(set_annotation_provider)
+        self._pencil_provider = None  # 펜슬 공급자 () -> Sequence[dict] — 보이는 프레임의 펜슬 주석(RGB 프레임에도 층이 그림), set_pencil_provider
+        self._layer_mode = None  # 마지막으로 보인 프레임의 층 종류 None | "rgb" | "native" — refresh_annotation_layer가 씀
+        self._layer_size = None  # 그 프레임 A의 (너비, 높이)
 
         self.wipe_position_x = 0.5
         self.wipe_position_y = 0.5
@@ -330,6 +341,12 @@ class CustomVideoWidget(QGraphicsView):
         self.annotation_edit_target = None
         self.annotation_edit_handle_items = []
         self.annotation_edit_interaction = False
+        self._pencil_points = None  # 긋는 중인 획의 정규 좌표 점 목록 — None이면 긋는 중이 아님
+        self._pencil_last_view = None  # 마지막으로 받은 점의 뷰 좌표 (1px 거르기)
+        self._pencil_prev_scene = None  # 마지막으로 받은 점의 장면 좌표 — 다음 마디의 제어점
+        self._pencil_chunk_item = None  # 지금 늘리는 미리보기 아이템(마지막 마디 묶음)
+        self._pencil_chunk_path = None
+        self._pencil_chunk_segments = 0
 
     def apply_theme_background(self, theme):
         """영상 주변 여백을 테마 배경색으로 — GL 뷰포트에서만 (raster는 스타일시트가 칠하므로 그대로 둠)."""
@@ -609,6 +626,7 @@ class CustomVideoWidget(QGraphicsView):
             self.set_overlay_text(None, 0, 0)  # 비운 화면에 앞 네이티브 프레임의 B 키 글자가 남지 않게
             self.set_overlay_b_text(None, 0, 0)  # 와이프 중 B 글자도
             self.annotation_overlay.clear()  # 주석 층도
+            self._layer_mode = None
             return
 
         if native_surface_of(frame_a) is not None or native_surface_of(frame_b) is not None:
@@ -649,7 +667,9 @@ class CustomVideoWidget(QGraphicsView):
         self._pixmap_backing = None  # RGB 그림을 건 뒤에 놓음 — 픽스맵 길이 앞 네이티브 프레임의 표면을 더 쥐지 않게(스트림 길에선 늘 None)
         self.set_overlay_text(None, width, height)  # RGB 프레임의 B 키 글자는 프레임에 구움 — 앞 네이티브 프레임의 아이템이 남지 않게(숨어 있으면 할 일 없음)
         self.set_overlay_b_text(None, width, height)  # 와이프 중 B 글자도 RGB 길은 합성한 그림 위에 구움(위 _burn_wipe_labels)
-        self.annotation_overlay.clear()  # 주석도 프레임에 구움(prepare_frame_for_display) — 앞 네이티브 프레임의 주석 층을 비움(비어 있으면 할 일 없음)
+        # 도형 주석은 프레임에 구움(prepare_frame_for_display) — 층은 펜슬만(펜슬은 늘 벡터 층이 그림); 펜슬이 없으면 지금처럼 비움
+        self._show_pencils(width, height)
+        self._layer_mode, self._layer_size = "rgb", (width, height)
         self._after_frame_shown()
 
     def _burn_wipe_labels(self, result, width, height):
@@ -788,13 +808,45 @@ class CustomVideoWidget(QGraphicsView):
     def _refresh_native_annotations(self, frame_a):
         """네이티브 분기의 주석 층 갱신 — B 키 아이템(_refresh_native_overlay)과 같은 약속: updateFrame 한 곳에서라 prepare_frame_for_display를
         거치지 않는 길(_minimal_preview_seek 등)과 편집 뒤 다시 그리기(_redraw_frame_with_annotations)도 보이는 프레임의 주석. A가 네이티브일 때만 채움 —
-        A가 RGB(B만 네이티브)면 주석은 prepare_frame_for_display가 A에 이미 구웠으므로 층을 비움(두 번 그리지 않게). 기하는 A의 크기(frame_a.shape —
+        A가 RGB(B만 네이티브)면 도형 주석은 prepare_frame_for_display가 A에 이미 구웠으므로 층에는 펜슬만(_show_pencils — 두 번 그리지 않게). 기하는 A의 크기(frame_a.shape —
         픽셀은 읽지 않음)."""
         height, width = frame_a.shape[:2]
-        if self._annotation_provider is None or native_surface_of(frame_a) is None:
+        self._layer_size = (width, height)
+        if native_surface_of(frame_a) is None:  # A가 RGB(B만 네이티브) — 도형은 A에 구웠고 펜슬만 층이
+            self._layer_mode = "rgb"
+            self._show_pencils(width, height)
+            return
+        self._layer_mode = "native"
+        if self._annotation_provider is None:
             self.annotation_overlay.clear()
             return
         self.annotation_overlay.set_annotations(self._annotation_provider(), width, height)
+
+    def set_pencil_provider(self, provider):
+        """펜슬 공급자 등록 — provider() -> Sequence[dict](보이는 프레임의 펜슬 주석, 없으면 빈 것). RGB 프레임마다 불러 층에 펜슬만 그림."""
+        if not callable(provider):
+            raise TypeError(f"펜슬 공급자는 호출할 수 있어야 합니다: {provider!r}")
+        self._pencil_provider = provider
+
+    def _show_pencils(self, width, height):
+        """RGB 프레임의 층 — 펜슬이 없으면 clear()(펜슬 없는 영상의 비용은 예전 + 공급자 한 번), 있으면 펜슬만."""
+        items = self._pencil_provider() if self._pencil_provider is not None else ()
+        if not items:
+            self.annotation_overlay.clear()
+            return
+        self.annotation_overlay.set_pencils_only(items, width, height)
+
+    def refresh_annotation_layer(self):
+        """마지막으로 보인 프레임의 종류·크기로 층만 다시 그림(영상 아이템·픽셀은 건드리지 않음) — 펜슬 획을 더한 뒤 플레이어가 부름."""
+        if self._layer_mode is None:
+            return
+        width, height = self._layer_size
+        if self._layer_mode == "rgb":
+            self._show_pencils(width, height)
+        elif self._annotation_provider is None:
+            self.annotation_overlay.clear()
+        else:
+            self.annotation_overlay.set_annotations(self._annotation_provider(), width, height)
 
     def set_overlay_text(self, text, width, height):
         """B 키 오버레이 아이템(흰 상자 + 검정 글자 — 네이티브 프레임용, 굽지 않음)을 width×height 프레임의 text로. None이면 둘 다 숨김
@@ -952,6 +1004,7 @@ class CustomVideoWidget(QGraphicsView):
         if color:
             self.annotation_color = color
         self.annotation_start_view_pos = None
+        self._pencil_discard()  # 긋던 획은 신호 없이 버림 (도구를 바꾸거나 모드를 끔)
         self._clear_annotation_preview()
         self.set_annotation_edit_target(None)
         self.annotation_edit_interaction = False
@@ -1154,6 +1207,9 @@ class CustomVideoWidget(QGraphicsView):
 
     def mousePressEvent(self, event):
         if self.annotation_mode_enabled and event.button() == Qt.LeftButton:
+            if self.annotation_tool == PENCIL_TYPE:  # 기존 주석을 찾지 않음(annotationMovePressed 없음)
+                self._guard_pencil(self._pencil_press, event)
+                return
             if not self.video_item.pixmap() or self.video_item.pixmap().isNull():
                 return
             norm = self._view_pos_to_normalized(event.pos())
@@ -1188,7 +1244,19 @@ class CustomVideoWidget(QGraphicsView):
         else:
             super().mousePressEvent(event)
 
+    def mouseDoubleClickEvent(self, event):
+        # 빠른 톡-긋기의 둘째 누름은 더블클릭으로 옴 — QGraphicsView의 것은 mousePressEvent를 부르지 않으므로 펜슬은 누름과 같은 길로
+        # (그렇지 않으면 그 획의 끌기가 말없이 사라짐). 다른 도구·주석 모드 밖은 지금 그대로
+        if self.annotation_mode_enabled and self.annotation_tool == PENCIL_TYPE and event.button() == Qt.LeftButton:
+            self._guard_pencil(self._pencil_press, event)
+            return
+        super().mouseDoubleClickEvent(event)
+
     def mouseMoveEvent(self, event):
+        if self._pencil_points is not None:  # 긋는 중이면 buttons()와 상관없이 (펜 입력이 버튼 상태를 빠뜨려도)
+            self._guard_pencil(self._pencil_move, event)
+            return
+
         if (
             self.annotation_mode_enabled
             and self.annotation_edit_interaction
@@ -1230,6 +1298,10 @@ class CustomVideoWidget(QGraphicsView):
 
     def mouseReleaseEvent(self, event):
         if self.annotation_mode_enabled and event.button() == Qt.LeftButton:
+            if self.annotation_tool == PENCIL_TYPE:
+                if self._pencil_points is not None:
+                    self._guard_pencil(self._pencil_release, event)
+                return
             if self.annotation_edit_interaction:
                 norm = self._view_pos_to_normalized(event.pos())
                 if norm:
@@ -1307,6 +1379,122 @@ class CustomVideoWidget(QGraphicsView):
             if not self.is_fit_to_window:
                 self.setDragMode(QGraphicsView.ScrollHandDrag)
         super().mouseReleaseEvent(event)
+
+    # ---------------------------------------------------------------- 펜슬 (자유 곡선 획)
+    # 긋는 동안은 미리보기만 늘림 — 굽기·저장소·층·기록·신호 없음(펜 이벤트는 120~240Hz). 펜을 떼면 점을 annotationPencilFinished로 내고
+    # 플레이어가 획으로 저장한 뒤 refresh_annotation_layer로 층을 고침.
+
+    @property
+    def pencil_stroke_active(self):
+        """펜슬 획을 긋는 중인지 (누름 ~ 놓음)."""
+        return self._pencil_points is not None
+
+    def _guard_pencil(self, handler, event):
+        """마우스 가상 함수 안의 펜슬 처리 — 예외를 밖으로 내지 않음(PyQt5 qFatal): 획을 버리고 알림."""
+        try:
+            handler(event.localPos())
+        except BaseException:
+            self._pencil_discard()  # 속성 지우기뿐 — 실패하지 않음
+            error_window.report_from_handler("[펜슬]", "펜슬 획을 처리하다 오류가 났습니다")
+            try:
+                self._clear_annotation_preview()
+            except BaseException:
+                error_window.report_from_handler("[펜슬]", "펜슬 미리보기를 지우다 오류가 났습니다")
+
+    def _pencil_press(self, view_pos):
+        if self._pencil_points is not None:
+            self._pencil_end()  # 놓음 없이 다시 누름 — 앞 획을 먼저 끝냄
+        norm = self._view_pos_to_normalized(view_pos)
+        if norm is None:  # 영상 없음
+            return
+        self._pencil_points = [norm]
+        self._pencil_last_view = view_pos
+        scene_pos = self._normalized_point_to_scene(*norm)
+        self._pencil_prev_scene = scene_pos
+        pen = QPen(QColor(self.annotation_color))
+        extent = burned_stroke_extent(self.annotation_stroke_width)
+        pen.setWidthF(float(extent))  # 장면 단위 = 프레임 픽셀 — 층·굽기와 같은 굵기
+        pen.setCosmetic(False)
+        pen.setCapStyle(Qt.RoundCap)
+        pen.setJoinStyle(Qt.RoundJoin)
+        half = PENCIL_THIN_DOT_HALF if extent == 1 else PENCIL_DOT_HALF  # 길이 0인 선은 Qt가 그리지 않음 — 짧은 가로 선분
+        path = QPainterPath(QPointF(scene_pos.x() - half, scene_pos.y()))
+        path.lineTo(scene_pos.x() + half, scene_pos.y())
+        self._clear_annotation_preview()
+        item = QGraphicsPathItem(path)
+        item.setPen(pen)
+        item.setBrush(QBrush(Qt.NoBrush))
+        item.setZValue(PENCIL_PREVIEW_Z)
+        self.scene.addItem(item)
+        self.annotation_preview_item = item
+        self._pencil_chunk_item = item
+        self._pencil_chunk_path = path
+        self._pencil_chunk_segments = 0
+        self.annotationPencilStarted.emit()
+
+    def _pencil_move(self, view_pos):
+        last = self._pencil_last_view
+        if (view_pos.x() - last.x()) ** 2 + (view_pos.y() - last.y()) ** 2 < 1.0:  # 화면에서 1px보다 가까운 점은 버림
+            return
+        norm = self._view_pos_to_normalized(view_pos)
+        if norm is None:
+            return
+        self._pencil_points.append(norm)
+        self._pencil_last_view = view_pos
+        self._pencil_extend(self._normalized_point_to_scene(*norm))
+
+    def _pencil_extend(self, scene_pos):
+        """마지막 묶음 아이템의 경로만 바꿈: 보이는 경로 = 굳은 곡선(_pencil_chunk_path — 중점 2차 곡선, 마지막 중점까지) + 꼬리(마지막 중점 →
+        지금 점의 lineTo). 꼬리는 굳은 경로에 넣지 않아 쌓이지 않음 — 다음 점이 오면 굳은 곡선이 quadTo(앞 점, 새 중점)만큼 자라고 새 꼬리.
+        펜 끝까지 닿게 (Ruling 13). 점 둘이면 첫 점 → 둘째 점 직선(굳은 곡선은 첫 점뿐)."""
+        prev = self._pencil_prev_scene
+        if len(self._pencil_points) == 2:
+            settled = QPainterPath(prev)  # 점 하나의 짧은 선분을 버리고 첫 점에서
+        else:
+            if self._pencil_chunk_segments >= PENCIL_PREVIEW_CHUNK:  # 묶음이 다 참 — 꼬리를 떼어 굳힌 뒤 그 끝에서 새 자식 아이템
+                self._pencil_chunk_item.setPath(self._pencil_chunk_path)
+                settled = QPainterPath(self._pencil_chunk_path.currentPosition())
+                item = QGraphicsPathItem(self.annotation_preview_item)
+                item.setPen(self.annotation_preview_item.pen())
+                item.setBrush(QBrush(Qt.NoBrush))
+                self._pencil_chunk_item = item
+                self._pencil_chunk_segments = 0
+            else:
+                settled = self._pencil_chunk_path
+            settled.quadTo(prev, QPointF((prev.x() + scene_pos.x()) / 2, (prev.y() + scene_pos.y()) / 2))
+            self._pencil_chunk_segments += 1
+        self._pencil_chunk_path = settled
+        shown = QPainterPath(settled)
+        shown.lineTo(scene_pos)
+        self._pencil_chunk_item.setPath(shown)
+        self._pencil_prev_scene = scene_pos
+
+    def _pencil_release(self, view_pos):
+        self._pencil_move(view_pos)  # 마지막 점(1px 거르기 그대로)
+        self._pencil_end()
+
+    def _pencil_end(self):
+        """획을 끝냄: 긋는 중을 풀고 신호를 낸 뒤 미리보기를 지움 — 받는 쪽(플레이어)이 층을 먼저 고쳐 깜빡임 없음."""
+        points = self._pencil_points
+        self._pencil_discard()
+        self.annotationPencilFinished.emit(points)
+        self._clear_annotation_preview()
+
+    def discard_pencil_stroke(self):
+        """긋던 획을 신호 없이 버리고 미리보기를 지움 (영상이 바뀔 때 — 옛 프레임 번호의 획이 새 영상에 들어가지 않게). 긋는 중이 아니면 아무것도 안 함."""
+        if self._pencil_points is None:
+            return
+        self._pencil_discard()
+        self._clear_annotation_preview()
+
+    def _pencil_discard(self):
+        """긋던 획의 상태를 버림(신호 없음). 미리보기 아이템은 부른 쪽이 지움."""
+        self._pencil_points = None
+        self._pencil_last_view = None
+        self._pencil_prev_scene = None
+        self._pencil_chunk_item = None
+        self._pencil_chunk_path = None
+        self._pencil_chunk_segments = 0
 
     def show_zoom_label(self):
         self.update_zoom_label()

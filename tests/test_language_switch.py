@@ -851,10 +851,10 @@ def test_annotation_choices_keep_their_values(shown):
     before = [(combo.currentData(), combo.currentIndex(), [combo.itemData(i) for i in range(combo.count())])
               for combo in annotation_combos(shown)]
     korean = [[combo.itemText(i) for i in range(combo.count())] for combo in annotation_combos(shown)]
-    assert korean == [["텍스트", "사각형", "타원", "선", "화살표"], ["빨강", "노랑", "초록", "하늘", "흰색"]]
+    assert korean == [["펜슬", "텍스트", "사각형", "타원", "선", "화살표"], ["빨강", "노랑", "초록", "하늘", "흰색"]]
     shown.set_ui_language("en")
     assert [[combo.itemText(i) for i in range(combo.count())] for combo in annotation_combos(shown)] == [
-        ["Text", "Rectangle", "Ellipse", "Line", "Arrow"], ["Red", "Yellow", "Green", "Sky blue", "White"]]
+        ["Pencil", "Text", "Rectangle", "Ellipse", "Line", "Arrow"], ["Red", "Yellow", "Green", "Sky blue", "White"]]
     assert [(combo.currentData(), combo.currentIndex(), [combo.itemData(i) for i in range(combo.count())])
             for combo in annotation_combos(shown)] == before and changes == []
     shown.set_ui_language("ko")

@@ -769,7 +769,8 @@ ANNOTATION_FRAME = 10  # 주석을 더하면 그 주석의 시작 프레임으�
 
 
 def annotation_player(st):
-    """도구 패널의 주석 쪽을 열고 주석 셋(타원·글자·화살표)을 그린 창."""
+    """도구 패널의 주석 쪽을 열고 주석 넷(펜슬·타원·글자·화살표)을 그린 창. 펜슬을 먼저 쓴 뒤 도구를 화살표로 바꿔 도형을 그림 —
+    마지막에 그린 화살표가 골라져 노란 점(핸들)이 보임 (펜슬 도구에서는 기존 주석을 고르지 않으므로 이 차례)."""
     player = st.player()
     st.open_job(player, row=0, frame=ANNOTATION_FRAME)
     player.show_tool_panel("annotation")
@@ -777,6 +778,17 @@ def annotation_player(st):
     sc.require(player.annotationModeButton.isChecked(), "주석 모드가 켜지지 않음")
     player.annotationRangeStartSpin.setValue(ANNOTATION_FRAME)
     player.annotationRangeEndSpin.setValue(30)
+    # 펜슬 주석 하나: 지어낸 체크 표시와 짧은 물결 — 이어 쓴 두 획이 한 주석으로 묶임 (색은 기본 빨강, 범위는 위 칸 값)
+    sc.require(player.annotationToolCombo.currentData() == "pencil", "기본 도구가 펜슬이 아님")
+    check = [(0.10 + 0.002 * i, 0.64 + 0.003 * i) for i in range(20)] + [(0.14 + 0.006 * i, 0.70 - 0.0085 * i) for i in range(1, 21)]
+    wave = [(0.30 + 0.004 * i, 0.68 + 0.025 * (1 if (i // 4) % 2 == 0 else -1) * ((i % 4) - 1.5) / 1.5) for i in range(32)]
+    for points in (check, wave):
+        player.on_pencil_started()
+        player.on_pencil_finished(points)
+    player._pencil_flush()
+    combo = player.annotationToolCombo
+    combo.setCurrentIndex(combo.findData("arrow"))
+    sc.require(combo.currentData() == "arrow", "도구를 화살표로 바꾸지 못함")
     sun_x = 260 + 520 * (ANNOTATION_FRAME - 1) / manual_media.SHOT_FRAMES  # manual_media.scene_hills의 해
     player.on_annotation_shape_finished({
         "type": "ellipse", "norm_x1": (sun_x - 86) / manual_media.WIDTH, "norm_y1": (170 - 86) / manual_media.HEIGHT,
@@ -792,6 +804,7 @@ def annotation_player(st):
     player.refresh_annotation_ui(redraw=True)
     st.pump()
     sc.require(player.get_current_frame_index() + 1 == ANNOTATION_FRAME, f"프레임이 다름: {player.get_current_frame_index() + 1}")
+    sc.require(player.videoWidget.annotation_edit_target is not None, "화살표가 골라져 있지 않음 (노란 점 없음)")
     return player, sun_x
 
 
