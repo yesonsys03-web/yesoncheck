@@ -473,7 +473,9 @@ class PlayerAnnotationsMixin:
         if not self.annotationModeButton.isChecked():
             return
         frame_idx = self.get_current_frame_index()
-        item, handle = self.annotation_store.find_edit_candidate(frame_idx, norm_x, norm_y)
+        shown_target = self.videoWidget.annotation_edit_target  # 손잡이가 보이는 편집 대상 — 펜슬 메모는 이것만 모서리 손잡이
+        item, handle = self.annotation_store.find_edit_candidate(
+            frame_idx, norm_x, norm_y, edit_target_id=shown_target.get("id") if shown_target else None)
         if not item or not handle:
             self._editing_annotation = None
             self.videoWidget.annotation_edit_interaction = False
@@ -508,7 +510,11 @@ class PlayerAnnotationsMixin:
         self.annotation_store.update_by_id(ann_id, updated)
         self._editing_annotation = updated
         self._set_edit_target(updated)
-        self._redraw_frame_with_annotations()
+        if updated.get("type") == pencil_strokes.PENCIL_TYPE:
+            # 펜슬은 화면에 굽지 않음(층이 그림) — 프레임을 다시 굽거나 그리지 않고 층만 (도형은 아래 그대로)
+            self.videoWidget.refresh_annotation_layer()
+        else:
+            self._redraw_frame_with_annotations()
 
     def on_annotation_move_released(self, norm_x, norm_y):
         if not self._editing_annotation:

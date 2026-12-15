@@ -124,11 +124,12 @@ def test_tool_panel_header_follows_the_theme(player):
 
 @pytest.mark.parametrize("page", ["annotation", "ocr"])
 def test_tool_panel_body_is_the_window_colour_in_both_themes(player, page):
-    """패널의 몸은 창 바탕색 — 어두운 색 조각이 밝은 테마에 남지 않음 (쪽의 오른쪽 아래 구석: 위젯이 없는 자리)."""
+    """패널의 몸은 창 바탕색 — 어두운 색 조각이 밝은 테마에 남지 않음 (쪽의 왼쪽 아래 여백: 쪽이 길어 세로 스크롤바가 생겨도
+    위젯이 없는 자리 — 오른쪽 아래 구석은 스크롤바일 수 있음)."""
     player.show_tool_panel(page)
     settle()
     panel = player.toolPanel
-    corner = panel.mapTo(player, QPoint(panel.width() - 6, panel.height() - 6))
+    corner = panel.mapTo(player, QPoint(4, panel.height() - 6))
     assert painted(player, corner) == opaque(DARK_WINDOW)
     player.set_light_theme()
     settle()

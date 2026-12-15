@@ -27,7 +27,7 @@ def test_each_kind_draws_in_the_given_colour_on_transparent(qapp, kind):
 
 def test_kinds_are_the_transport_and_tool_pictures():
     assert transport_icons.KINDS == ("first", "prev", "play", "pause", "next", "last", "loop", "volume",
-                                     "wipe", "annotate", "ocr", "close")
+                                     "wipe", "annotate", "ocr", "close", "screenshot")
 
 
 def test_wipe_picture_is_split_into_a_filled_and_an_open_half(qapp):
@@ -43,6 +43,26 @@ def test_ocr_picture_has_marks_in_all_four_corners(qapp):
                        (slice(12, 18), slice(0, 6)), (slice(12, 18), slice(12, 18))):
         assert (alpha[rows, cols] == 255).any()
     assert (alpha[7:11, 6:12] == 255).any()  # 가운데의 글자 줄
+
+
+def test_screenshot_picture_is_a_camera(qapp):
+    """스크린샷 = 카메라(2026-12-15 — 처음의 네 모서리 꺾쇠는 18px에서 OCR과 닮아 바꿈): 둥근 몸통의 테두리 + 가운데 렌즈의
+    테두리(안쪽 한가운데는 빔) + 몸통 위 가운데의 셔터 돌기. 좌우 대칭, 네 모서리 끝은 비어 있음."""
+    alpha = pixels(transport_icons.pixmap("screenshot", QColor("#ffffff"), 18))[..., 3].astype(int)
+    assert alpha[9:11, 8:10].max() == 0  # 렌즈 안쪽 한가운데는 빔
+    assert alpha[9:11, 5:7].max() > 128 and alpha[9:11, 11:13].max() > 128  # 렌즈의 테두리 (왼쪽·오른쪽)
+    assert alpha[3:5, 7:11].max() == 255  # 몸통 위 셔터 돌기
+    for rows, cols in ((slice(0, 2), slice(0, 2)), (slice(0, 2), slice(16, 18)),
+                       (slice(16, 18), slice(0, 2)), (slice(16, 18), slice(16, 18))):
+        assert alpha[rows, cols].max() == 0, (rows, cols)  # 모서리 끝은 빔 (꺾쇠가 아님)
+    assert abs(alpha - alpha[:, ::-1]).max() <= 2  # 좌우 대칭
+
+
+def test_screenshot_and_ocr_pictures_differ_enough(qapp):
+    """아이콘만 보이는 18px에서도 스크린샷과 OCR이 헷갈리지 않게 — 칠한 픽셀이 다른 자리가 작은 쪽 칠한 픽셀의 절반 이상."""
+    shot = pixels(transport_icons.pixmap("screenshot", QColor("#ffffff"), 18))[..., 3] > 0
+    ocr = pixels(transport_icons.pixmap("ocr", QColor("#ffffff"), 18))[..., 3] > 0
+    assert (shot ^ ocr).sum() >= min(shot.sum(), ocr.sum()) / 2
 
 
 def test_annotate_picture_is_a_diagonal_pencil(qapp):

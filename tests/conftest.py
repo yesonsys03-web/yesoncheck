@@ -312,6 +312,19 @@ def h264_cache_auto(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _fake_screen_access(monkeypatch):
+    """Mac 화면 기록 권한(mac_screen_access)을 시험마다 대역으로 — preflight()는 True, request()는 부르면 실패. 진짜 CGRequestScreenCaptureAccess는
+    사용자 화면에 시스템 물음을 띄울 수 있어 어떤 시험도 닿으면 안 됨(권한 길을 보는 시험만 _functions를 다시 바꿈)."""
+    from yesoncheck import mac_screen_access
+
+    def _forbidden():
+        raise AssertionError("시험에서 진짜 화면 기록 권한 물음")
+
+    monkeypatch.setattr(mac_screen_access, "_functions", lambda: (lambda: True, _forbidden))
+    yield
+
+
+@pytest.fixture(autouse=True)
 def _korean_ui():
     """글자 표의 언어(프로세스에 하나)를 시험 앞뒤로 한국어로 — 언어를 바꾸는 시험의 값이 다른 시험에 남지 않게."""
     from yesoncheck import ui_language, ui_text

@@ -1,0 +1,100 @@
+"""스크린샷 틀의 순수 규칙 (Qt 없음)."""
+
+import subprocess
+import sys
+
+import pytest
+
+from yesoncheck import screenshot_rules as sr
+
+SCREEN = (0, 0, 800, 600)
+RIGHT = (800, -100, 1000, 700)          # 원점이 0이 아닌 둘째 화면
+
+
+def test_clamp_pushes_inside_and_bounds_size():
+    assert sr.clamp_rect((-10, 590, 100, 50), SCREEN) == (0, 550, 100, 50)
+    assert sr.clamp_rect((10, 10, 5, 2), SCREEN) == (10, 10, 16, 16)
+    assert sr.clamp_rect((0, 0, 900, 700), SCREEN) == (0, 0, 800, 600)
+
+
+def test_move_keeps_size_and_stops_at_edge():
+    assert sr.move_rect((100, 100, 200, 100), 1000, 0, SCREEN) == (600, 100, 200, 100)
+    assert sr.move_rect((900, 0, 100, 100), -2000, 0, RIGHT) == (800, 0, 100, 100)
+
+
+@pytest.mark.parametrize("handle,dx,dy,expected", [
+    ("se", 50, 20, (100, 100, 250, 120)), ("nw", -30, -40, (70, 60, 230, 140)),
+    ("e", -500, 0, (100, 100, 16, 100)), ("w", 500, 0, (284, 100, 16, 100)),
+    ("n", 0, -999, (100, 0, 200, 200)), ("s", 0, 999, (100, 100, 200, 500)),
+])
+def test_resize_moves_only_that_edge(handle, dx, dy, expected):
+    assert sr.resize_rect((100, 100, 200, 100), handle, dx, dy, SCREEN) == expected
+
+
+def test_resize_stops_at_screen_edge():
+    assert sr.resize_rect((1700, 500, 50, 50), "se", 999, 999, RIGHT) == (1700, 500, 100, 100)
+
+
+def test_resize_rejects_unknown_handle():
+    with pytest.raises(ValueError):
+        sr.resize_rect((0, 0, 20, 20), "x", 1, 1, SCREEN)
+
+
+def test_new_rect_normalizes_clips_and_grows_to_min():
+    assert sr.new_rect((300, 300), (100, 200), SCREEN) == (100, 200, 200, 100)
+    assert sr.new_rect((790, 10), (900, -50), SCREEN) == (784, 0, 16, 16)   # 잘린 뒤 MIN까지, 화면 안
+    assert sr.new_rect((100, 100), (104, 101), SCREEN) == (100, 100, 16, 16)
+    assert sr.new_rect((100, 100), (96, 99), SCREEN) == (84, 84, 16, 16)    # 왼쪽 위로 끌면 그쪽으로
+
+
+def test_hit_test_order():
+    r = (100, 100, 200, 100)
+    assert sr.hit_test(r, (100, 100)) == "nw" and sr.hit_test(r, (305, 199)) == "se"
+    assert sr.hit_test(r, (200, 96)) == "n" and sr.hit_test(r, (200, 150)) == "move"
+    assert sr.hit_test(r, (50, 50)) is None
+    assert sr.hit_test((0, 0, 16, 16), (2, 2)) == "nw"   # 작은 틀도 손잡이가 먼저
+    assert sr.hit_test((0, 0, 16, 16), (8, 8)) == "move"  # 가운데는 모든 손잡이에서 8 > HANDLE_HIT
+
+
+def test_screen_of_and_default_rect():
+    screens = [sr.ScreenSpec("A", SCREEN, 1.0), sr.ScreenSpec("B", RIGHT, 2.0)]
+    assert sr.screen_of((900, 0), screens).name == "B" and sr.screen_of((5000, 0), screens) is None
+    spec, rect = sr.default_rect((700, 100, 300, 200), screens)   # 가운데 (850, 200) → B
+    assert spec.name == "B" and rect == (800, 100, 200, 200)
+    spec, rect = sr.default_rect((-500, -500, 100, 100), screens)  # 어느 화면에도 없음 → 첫 화면
+    assert spec.name == "A" and rect == (0, 0, 100, 100)
+
+
+def test_restore_returns_none_for_missing_or_changed_screen():
+    screens = [sr.ScreenSpec("A", SCREEN, 1.0)]
+    assert sr.restore_rect(("A", SCREEN, (10, 10, 50, 50)), screens) == (screens[0], (10, 10, 50, 50))
+    assert sr.restore_rect(("B", RIGHT, (900, 0, 50, 50)), screens) is None
+    assert sr.restore_rect(("A", (0, 0, 1024, 768), (10, 10, 50, 50)), screens) is None
+    assert sr.restore_rect(None, screens) is None
+
+
+def test_pixel_size_and_text():
+    assert sr.pixel_size((0, 0, 991, 689), 2.0) == (1982, 1378)
+    assert sr.pixel_size((0, 0, 101, 81), 1.25) == (126, 101)
+    assert sr.size_text((1982, 1378)) == "1982×1378"
+
+
+def test_grab_origin_mac_global_windows_screen_relative():
+    assert sr.grab_origin((900, -50, 10, 10), RIGHT, "darwin") == (900, -50)
+    assert sr.grab_origin((900, -50, 10, 10), RIGHT, "win32") == (100, 50)
+
+
+def test_contains():
+    assert sr.contains((0, 0, 100, 100), (10, 10, 90, 90)) and not sr.contains((0, 0, 100, 100), (10, 10, 91, 90))
+
+
+def test_module_imports_no_qt():
+    code = "import sys, yesoncheck.screenshot_rules; print(any(m.startswith('PyQt5') for m in sys.modules))"
+    out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=True,
+                         cwd=str(__import__("pathlib").Path(__file__).resolve().parent.parent))
+    assert out.stdout.strip() == "False"
+
+
+def test_pixel_size_rounds_half_up_like_qt():
+    """F17 (c) — Qt의 qRound처럼 .5는 올림 (파이썬 round는 짝수로: 2.5 → 2)."""
+    assert sr.pixel_size((0, 0, 2, 6), 1.25) == (3, 8)

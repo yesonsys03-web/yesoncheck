@@ -43,7 +43,7 @@ PAGES = (
                  "**Tool panel** — {{panel.annotation}} and {{panel.ocr}}. Open and close it with {{transport.annotate}} or "
                  "{{transport.ocr}} on the playback bar, or with {N}.",
                  "**Time slider** — click or drag to move; hover the mouse over it to preview the picture at that position.",
-                 "**Playback bar** — file name, playback buttons, frame number, time, fps, wipe and panel toggles, volume. → [[playback]]",
+                 "**Playback bar** — file name, playback buttons, frame number, time, fps, the screenshot button and the wipe and panel toggles, volume. → [[playback]]",
              )),
              ("h", "Menus", "menus"),
              ("fig", "menus", "The Playback menu opened", ()),
@@ -56,7 +56,7 @@ PAGES = (
                  ("{{menu.playback}}", "Play/pause, step one frame, go to start and end, loop playback, play the selected videos in a "
                                        "row → [[playback]]"),
                  ("{{menu.compare}}", "Enable wipe, X axis and Y axis → [[compare]]"),
-                 ("{{menu.tools}}", "{{menu.tools.pencil}}, Annotation panel, OCR panel, open/close the tool panel, manage show paths → [[annotations]] · "
+                 ("{{menu.tools}}", "{{menu.tools.pencil}}, {{menu.tools.screenshot}}, Annotation panel, OCR panel, open/close the tool panel, manage show paths → [[annotations]] · "
                                     "[[ocr]]"),
                  ("Settings · Help", "Settings, and the user guide and updates → [[settings]] · [[update]]"),
              )),
@@ -178,6 +178,7 @@ PAGES = (
                             "you used last"),
                  ("W (ㅈ)", "Wipe on ↔ off (when B is open)"),
                  ("T (ㅅ)", "Dark theme ↔ light theme"),
+                 ("S (ㄴ)", "Copy a screenshot — a screen region to the clipboard → [[annotations/screenshot|Screenshot copy]]"),
                  ("B (ㅠ)", "Show ↔ hide the file name and frame number text — during a wipe, B's appears too, at the bottom right"),
                  ("Ctrl+O", "Reset the position and size of the overlay controls (⌘+O on Mac)"),
              )),
@@ -251,7 +252,8 @@ PAGES = (
                  "go to that frame.",
                  "**Time · length** — current time / total length.",
                  "**fps** — the frame rate of the video. During playback, the speed actually achieved (`real`) is shown as well.",
-                 "**Toggles** — {{transport.wipe}}, {{transport.wipe.x}}, {{transport.wipe.y}}, {{transport.annotate}}, "
+                 "**Toggles** — {{transport.screenshot}} (click it to copy a screen region to the clipboard → [[annotations/screenshot|Screenshot copy]]), "
+                 "{{transport.wipe}}, {{transport.wipe.x}}, {{transport.wipe.y}}, {{transport.annotate}}, "
                  "{{transport.ocr}}. → [[compare]]",
                  "**Volume** — sound volume. In a narrow window only the icon remains.",
                  "**Time slider** — click to go to that position; drag to scrub through quickly.",
@@ -753,8 +755,13 @@ PAGES = (
                  "nothing); holding it undoes stroke after stroke.",
                  "Display frames: if the Frames (from ~ to) fields of the panel contain the current frame, the annotation is visible in that "
                  "range; otherwise only on the frame you wrote on. The values in the fields are not changed.",
-                 "A pencil annotation cannot be dragged to move or resize like a shape. You can select it in the list and delete it with "
-                 "the {{annot.delete}} button, or change its line width and display frames.",
+                 "**Moving · resizing**: switch to another tool (for example the rectangle), then press **on a line** of the pencil annotation and "
+                 "drag to move it as a whole — empty space without a line is not picked, so you can still draw a new shape inside the area around "
+                 "a pencil annotation. When you pick it or select it in the list, yellow dots appear at the four corners of the box around it; "
+                 "dragging a corner resizes it while the opposite corner stays fixed (it never flips). The line width, color and display frames "
+                 "stay the same. When a moved or resized annotation is saved, this window's strokes are kept — strokes added to it in another "
+                 "window in the meantime are lost. You can also select it in the list and delete it with the {{annot.delete}} button, or change "
+                 "its line width and display frames.",
                  "It is **saved automatically** a moment (about 0.8 seconds) after you stop writing. Nothing is saved while you write; turning "
                  "annotation mode off, changing the video or clicking the {{annot.export}} button saves immediately.",
                  "It is included in the video made with the {{annot.export}} button.",
@@ -765,6 +772,31 @@ PAGES = (
                       "as the word `pencil`, and the data stays in the file. If an older window selects a pencil annotation in the list and changes its "
                       "line width or display frames, strokes added to it in another window after that window read the file can be lost. "
                       "Update every PC that uses the same shared folder."),
+             ("h", "Screenshot copy", "screenshot"),
+             ("p", "Copies a region of the screen to the clipboard as an image, exactly as it looks. Take a shot of the spot to fix and paste it "
+                   "straight into a chat window. You can pick not only the video area of the app but also another monitor or regions outside the app. "
+                   "When pasted it arrives as a file named `video-name_f<frame number>.png` (for example `EP101_SC001_TK1_f0042.png`), so you can tell "
+                   "which scene it is at a glance (with no video open the name is a date). Programs that only accept images get the image. "
+                   "The file is kept briefly in a user folder on this PC, and files older than 7 days are removed automatically."),
+             ("list", (
+                 "**Three ways to start** — press **{S}** (the same key on a Korean keyboard layout), the {{transport.screenshot}} button on the "
+                 "playback bar just left of {{transport.wipe}} (always available, whatever annotation mode or video you have — icon only in a narrow window), or {{menu.tools}} → {{menu.tools.screenshot}}. "
+                 "It is also in the {{menu.tools}} entry of the menu that opens when you right-click the video.",
+                 "Each time, the screen dims slightly and a **frame** appears that shows only the region to capture brightly. Below the frame you "
+                 "see the size to capture (in pixels) and the key hints.",
+                 "Drag inside the frame to **move** it, drag a handle on an edge or corner to **resize** it. Dragging on the dimmed area outside the frame "
+                 "creates a **new region** there (also on another monitor); the frame moves within one screen only.",
+                 "**{Enter}**, **{S}** (the same key on a Korean keyboard layout) or a double-click inside the frame copies, **{Esc}** or a right click cancels, and **{R}** puts the frame back on the "
+                 "video area. Switching to another app, or connecting or disconnecting a monitor, also cancels.",
+                 "At first the frame fits the video area; a position you adjusted is remembered while the window stays open (it is not saved to disk).",
+                 "The copied image is exactly what you see, in **device pixels** (twice the size on a 2x screen), and the frame is not in it. "
+                 "Paste it in a chat window with **{Ctrl+V}** (⌘+V on Mac).",
+                 "When it is copied, `Screenshot copied (width×height)` appears at the top right of the video for 1.5 seconds. Playback does not stop.",
+                 "The file name and frame number are not added to the image separately — turn on the B text in {{menu.view}} and they are visible, so they are captured too.",
+             )),
+             ("note", "On Mac, to capture a region that reaches **outside** the app window, turn on YesonCheck in System Settings → Privacy & Security → "
+                      "Screen Recording (named 'Screen & System Audio Recording' from macOS 15). Without that permission nothing is copied and a notice tells you where to turn it on. "
+                      "Regions inside the app window, such as the video area, are copied without the permission."),
              ("h", "Editing · deleting · exporting", "edit"),
              ("fig", "annotation_export", "The bottom of the annotation panel", (
                  "{{annot.delete}} — deletes the one annotation selected in the list. {{annot.clear_frame}} — deletes all the "

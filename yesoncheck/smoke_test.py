@@ -322,6 +322,7 @@ def wait_released_workers(report, timeout_s):
 def run(workdir):
     import cv2
     import numpy as np
+    from PyQt5 import sip
     from PyQt5.QtCore import Qt
     from PyQt5.QtWidgets import QApplication, QDialog, QInputDialog, QMessageBox
 
@@ -420,6 +421,12 @@ def run(workdir):
             sys.stdout.flush()
             sys.stderr.flush()
             os._exit(code)
+        # 창을 지우지 않고 돌아가면 지역 변수 app이 풀릴 때 PyQt가 살아 있는 래퍼를 돌며 창을 지움 — Windows 빌드 앱은
+        # 그 순간 죽었음(종료 코드 0xC0000005). 앱도 같은 까닭으로 launch가 돌아가기 전에 창을 먼저 지움
+        # (app.release_windows_before_app). 붙잡아 둔 작업이 남아 os._exit하는 길은
+        # 창을 지우지 않음 — 앱의 launch 끝과 같은 순서(작업 기다림·os._exit이 먼저, 창 지우기는 그 뒤). 이 뒤에는 창의 Qt 메서드를 부르지 말 것
+        if player is not None and not sip.isdeleted(player):
+            sip.delete(player)
         return code
 
     if config.get("scenario") == "auto_connect":

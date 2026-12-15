@@ -327,3 +327,22 @@ def test_clear_removes_pencils(qapp):
 def test_pencil_does_not_make_shape_children(qapp):
     layer = new_layer([pencil(["1,1 2,2"])])
     assert not any(isinstance(c, QGraphicsRectItem) for c in layer.childItems())
+
+
+def test_moved_note_rebuilds_its_paths_and_unchanged_note_keeps_items(qapp):
+    """옮긴 메모(획 수는 같고 내용이 모두 바뀜 — 펜슬 메모 옮기기)는 경로를 새로, 다시 그려도 안 바뀐 메모는 같은 아이템 (2026-12-15)."""
+    from yesoncheck.pencil_strokes import move_strokes
+
+    strokes = ["1000,1000 5000,9000", "7000,7000 8000,2000,40", "3000,3000"]
+    other = pencil(["20000,20000 30000,30000"], id="q")
+    layer = new_layer([pencil(strokes, id="p"), other])
+    q_items = [c for c in path_items(layer) if path_points(c)[0] == pytest.approx(grid_to_pixels([(20000, 20000)], W, H)[0])]
+    moved = move_strokes(strokes, 0.1, 0.05)
+    layer.set_annotations([pencil(moved, id="p"), other], W, H)
+    p_root = [c for c in path_items(layer) if c not in q_items]
+    (root,) = p_root
+    items = [root] + [c for c in root.childItems() if isinstance(c, QGraphicsPathItem)]
+    assert len(items) == 3
+    assert path_points(items[0]) == pytest.approx(grid_to_pixels(parse_stroke(moved[0]), W, H))
+    assert path_points(items[1]) == pytest.approx(grid_to_pixels(parse_stroke(moved[1]), W, H))
+    assert [c for c in path_items(layer) if c in q_items] == q_items  # 안 바뀐 메모는 같은 객체

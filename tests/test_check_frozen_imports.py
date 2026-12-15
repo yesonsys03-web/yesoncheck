@@ -541,3 +541,10 @@ def test_main_fails_when_the_warmup_clip_is_missing(monkeypatch, capsys, tmp_pat
 
 def test_pencil_module_is_in_source_imports():
     assert "yesoncheck.pencil_strokes" in cfi.source_imports()
+
+
+def test_screenshot_modules_are_in_source_imports():
+    names = ("screenshot_rules", "screenshot_files", "screenshot_frame", "mac_screen_access", "player_screenshot")
+    imports = cfi.source_imports()
+    for name in names:
+        assert f"yesoncheck.{name}" in imports, name

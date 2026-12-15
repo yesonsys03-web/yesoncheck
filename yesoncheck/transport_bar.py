@@ -1,10 +1,11 @@
 """재생 줄 — 슬라이더 바로 아래, 높이가 고정된 한 줄 (2026-11-16 UI 개편).
 
-    [A: 파일 이름 ……]   [|◀ ◀| ▶ |▶ ▶| ↻]   [ 12 ] / 334 (20F 14f)  00:00:00.458 / 00:00:13.917  24 fps  [A|B 와이프 X Y  주석 OCR]  🔊 ──
+    [A: 파일 이름 ……]   [|◀ ◀| ▶ |▶ ▶| ↻]   [ 12 ] / 334 (20F 14f)  00:00:00.458 / 00:00:13.917  24 fps  [스크린샷  A|B 와이프 X Y  주석 OCR]  🔊 ──
 
 - 가운데 단추 묶음과 프레임 칸의 자리는 막대 너비만 따른다 — 파일 이름·전체 글자·fps 글자가 바뀌어도 그대로
   (오른쪽 구역의 원하는 너비가 글자와 상관없이 고정이라서: 프레임 칸은 숫자 여섯 자리, 라벨은 본보기 글자의 너비).
-- **도구 토글**(`ToolToggleGroup` — 와이프·X·Y·주석·OCR): 켜짐/꺼짐 단추. 무엇에 이을지는 플레이어가 정한다.
+- **도구 토글**(`ToolToggleGroup` — 스크린샷·와이프·X·Y·주석·OCR): 스크린샷은 누르는 단추(켜짐/꺼짐 없음 — 2026-12-15
+  주석 패널에서 옮김), 나머지는 켜짐/꺼짐 단추. 무엇에 이을지는 플레이어가 정한다.
 - 좁아지면 이 차례로: ① 도구 토글의 글자가 빠져 아이콘만(그 몫만큼 줄어드는 동안 파일 이름 몫 `NAME_HINT`와 단추
   자리는 그대로) → ② 파일 이름이 줄어 사라짐 → ③ 오른쪽 구역이 `InfoRowLayout`의 차례(fps → 시간 → 전체의 뒤쪽 →
   접기: fps → 시간 → 볼륨 슬라이더 → 도구 토글)로 준다. 단추 여섯과 프레임 숫자(`n / 전체`)는 최소 너비에서도 다 보인다.
@@ -38,7 +39,7 @@ VOLUME_WIDTH = 90
 FRAME_DIGITS = 6  # 프레임 칸의 너비 — 숫자 여섯 자리
 NAME_HINT = 200  # 막대가 '원하는' 너비에 넣는 파일 이름 몫 (글자에 따라 창의 원하는 크기가 흔들리지 않게 고정)
 TOGGLE_SPACING = 2  # 도구 토글 사이
-TOGGLE_GROUP_GAP = 8  # 와이프 묶음(와이프·X·Y)과 패널 토글(주석·OCR) 사이
+TOGGLE_GROUP_GAP = 8  # 스크린샷 | 와이프 묶음(와이프·X·Y) | 패널 토글(주석·OCR) 사이
 AXIS_WIDTH = 22  # X·Y 단추의 가장 좁은 너비
 ICON_COLORS = {"dark": "#d0d0d0", "light": "#333333"}
 
@@ -222,13 +223,14 @@ class _VolumeSlider(QSlider):
 
 class ToolToggle(QToolButton):
     """재생 줄의 도구 토글(와이프·주석·OCR): 아이콘 + 글자, 켜짐/꺼짐. `set_compact(True)`면 아이콘만(너비 BUTTON_SIZE).
+    `checkable=False`면 같은 모양의 누르는 단추(스크린샷).
 
     `full_width()`는 지금 모양과 상관없이 '글자까지 보일 때' Qt가 바라는 너비 — 묶음이 그 값으로 자리를 정한다."""
 
-    def __init__(self, parent=None):
+    def __init__(self, parent=None, checkable=True):
         super().__init__(parent)
         self.setObjectName("transportToggle")
-        self.setCheckable(True)
+        self.setCheckable(checkable)
         self.setAutoRaise(True)
         self.setFocusPolicy(Qt.NoFocus)
         self.setIconSize(QSize(ICON_SIZE, ICON_SIZE))
@@ -267,7 +269,7 @@ class ToolToggle(QToolButton):
 
 
 class ToolToggleGroup(QWidget):
-    """도구 토글 묶음 — 재생 줄 오른쪽 구역의 한 항목: [와이프 X Y] [주석 OCR]. 자식은 손으로 놓는다(레이아웃 없음).
+    """도구 토글 묶음 — 재생 줄 오른쪽 구역의 한 항목: [스크린샷] [와이프 X Y] [주석 OCR]. 자식은 손으로 놓는다(레이아웃 없음).
 
     너비에 따라 세 모양:
       원하는 너비(sizeHint) 이상 → 글자까지
@@ -280,6 +282,7 @@ class ToolToggleGroup(QWidget):
 
     def __init__(self, parent=None):
         super().__init__(parent)
+        self.screenshotButton = ToolToggle(self, checkable=False)
         self.wipeButton = ToolToggle(self)
         self.wipeXButton = self._axis_button()
         self.wipeYButton = self._axis_button()
@@ -299,24 +302,29 @@ class ToolToggleGroup(QWidget):
         return button
 
     def toggles(self):
-        """글자가 아이콘으로 줄어드는 토글 셋."""
-        return (self.wipeButton, self.annotationButton, self.ocrButton)
+        """글자가 아이콘으로 줄어드는 단추 넷."""
+        return (self.screenshotButton, self.wipeButton, self.annotationButton, self.ocrButton)
 
     def _children(self):
-        return (self.wipeButton, self.wipeXButton, self.wipeYButton, self.annotationButton, self.ocrButton)
+        return (self.screenshotButton, self.wipeButton, self.wipeXButton, self.wipeYButton, self.annotationButton,
+                self.ocrButton)
+
+    _GROUP_ENDS = (0, 3)  # 이 차례의 자식 뒤는 TOGGLE_GROUP_GAP (스크린샷 | 와이프·X·Y | 주석·OCR), 나머지는 TOGGLE_SPACING
 
     def _measure(self):
         if self._widths is None:
             axis = [max(AXIS_WIDTH, QToolButton.sizeHint(button).width()) for button in (self.wipeXButton, self.wipeYButton)]
-            full = [self.wipeButton.full_width(), axis[0], axis[1], self.annotationButton.full_width(),
-                    self.ocrButton.full_width()]
-            compact = [BUTTON_SIZE, axis[0], axis[1], BUTTON_SIZE, BUTTON_SIZE]
+            full = [self.screenshotButton.full_width(), self.wipeButton.full_width(), axis[0], axis[1],
+                    self.annotationButton.full_width(), self.ocrButton.full_width()]
+            compact = [BUTTON_SIZE, BUTTON_SIZE, axis[0], axis[1], BUTTON_SIZE, BUTTON_SIZE]
             self._widths = (full, compact)
         return self._widths
 
-    @staticmethod
-    def _total(widths):
-        return sum(widths) + TOGGLE_SPACING * (len(widths) - 2) + TOGGLE_GROUP_GAP
+    @classmethod
+    def _total(cls, widths):
+        gaps = len(widths) - 1
+        groups = len(cls._GROUP_ENDS)
+        return sum(widths) + TOGGLE_SPACING * (gaps - groups) + TOGGLE_GROUP_GAP * groups
 
     def sizeHint(self):
         return QSize(self._total(self._measure()[0]), BUTTON_SIZE)
@@ -356,7 +364,7 @@ class ToolToggleGroup(QWidget):
         for index, (button, button_width) in enumerate(zip(self._children(), widths)):
             button.setGeometry(x, top, button_width, BUTTON_SIZE)
             button.setVisible(shown)
-            x += button_width + (TOGGLE_GROUP_GAP if index == 2 else TOGGLE_SPACING)
+            x += button_width + (TOGGLE_GROUP_GAP if index in self._GROUP_ENDS else TOGGLE_SPACING)
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
@@ -443,13 +451,13 @@ class TransportRowLayout(QLayout):
 
 class TransportBar(QWidget):
     """재생 줄 위젯 (모듈 설명). 공개 자식: filenameLabel · firstButton · prevButton · playButton · nextButton ·
-    lastButton · loopButton · frameField · totalLabel · timeLabel · fpsLabel · toolGroup(wipeButton · wipeXButton ·
-    wipeYButton · annotationButton · ocrButton) · volumeIcon · volumeSlider."""
+    lastButton · loopButton · frameField · totalLabel · timeLabel · fpsLabel · toolGroup(screenshotButton · wipeButton ·
+    wipeXButton · wipeYButton · annotationButton · ocrButton) · volumeIcon · volumeSlider."""
 
     _BUTTONS = (("firstButton", "first", "transport.first"), ("prevButton", "prev", "transport.prev"),
                 ("playButton", "play", "transport.play"), ("nextButton", "next", "transport.next"),
                 ("lastButton", "last", "transport.last"), ("loopButton", "loop", "transport.loop"))
-    _TOGGLES = (("wipeButton", "wipe", "transport.wipe"), ("annotationButton", "annotate", "transport.annotate"),
+    _TOGGLES = (("screenshotButton", "screenshot", "transport.screenshot"), ("wipeButton", "wipe", "transport.wipe"), ("annotationButton", "annotate", "transport.annotate"),
                 ("ocrButton", "ocr", "transport.ocr"))
     _AXES = (("wipeXButton", "transport.wipe.x"), ("wipeYButton", "transport.wipe.y"))
 
@@ -493,7 +501,7 @@ class TransportBar(QWidget):
                                     hint_text=fps_samples(), shrink_order=2, collapse_order=6)
         self._fps_raw = None  # 재생 코드가 마지막으로 넣은 규약 글 — 언어가 바뀌면 이것으로 다시 그림 (retranslate)
         self.toolGroup = ToolToggleGroup()
-        for name in ("wipeButton", "wipeXButton", "wipeYButton", "annotationButton", "ocrButton"):
+        for name in ("screenshotButton", "wipeButton", "wipeXButton", "wipeYButton", "annotationButton", "ocrButton"):
             setattr(self, name, getattr(self.toolGroup, name))
         self.volumeIcon = QLabel()
         self.volumeIcon.setFixedSize(ICON_SIZE, ICON_SIZE)

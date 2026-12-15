@@ -37,6 +37,9 @@ TEXTS = {
     "playlist.play.tip": {"ko": "목록에서 고른 영상을 차례로 재생합니다 (Enter)",
                           "en": "Plays the videos selected in the list one after another (Enter)"},
     # 재생 줄의 도구 토글
+    "transport.screenshot": {"ko": "스크린샷", "en": "Screenshot"},
+    "transport.screenshot.tip": {"ko": "화면의 영역을 그림으로 클립보드에 복사합니다 — 틀을 맞추고 Enter (S)",
+                                 "en": "Copies a screen region to the clipboard as an image — adjust the frame, then press Enter (S)"},
     "transport.wipe": {"ko": "A|B 와이프", "en": "A|B Wipe"},
     "transport.wipe.tip": {"ko": "A와 B를 와이프로 견줍니다 (W)", "en": "Compare A and B with a wipe (W)"},
     "transport.wipe.x": {"ko": "X", "en": "X"},
@@ -314,8 +317,28 @@ TEXTS = {
     "annot.kind.line": {"ko": "line", "en": "line"},
     "annot.kind.arrow": {"ko": "arrow", "en": "arrow"},
     "annot.list.pencil": {"ko": "[{range} 펜슬 {stroke}px · {count}획]", "en": "[{range} Pencil {stroke}px · {count} strokes]"},
-    "annot.pencil.hint": {"ko": "펜슬: 영상 위에 긋습니다 · 마지막 획 되돌리기 Ctrl+Z (Mac ⌘Z)",
-                          "en": "Pencil: draw on the video · undo the last stroke with Ctrl+Z (⌘Z on Mac)"},
+    "annot.pencil.hint": {"ko": "펜슬: 영상 위에 긋습니다 · 마지막 획 되돌리기 Ctrl+Z (Mac ⌘Z) · 옮기거나 크기를 바꾸려면 다른 도구로 바꾼 뒤 선을 누르세요",
+                          "en": "Pencil: draw on the video · undo the last stroke with Ctrl+Z (⌘Z on Mac) · to move or resize, switch to another tool and press on a line"},
+    # 스크린샷 틀 (screenshot_frame) — 틀 아래 안내 줄의 뒤쪽 (앞쪽은 찍을 픽셀 크기)
+    "shot.hint": {"ko": "Enter 복사 · Esc 취소 · R 영상 영역으로", "en": "Enter copy · Esc cancel · R video area"},
+    # 이름 있는 PNG 파일을 만들지 못해 그림만 클립보드에 올렸을 때의 오류 창 (player_screenshot)
+    "shot.file.failed": {
+        "ko": "이름 있는 파일을 만들지 못해 그림만 복사했습니다 — 붙여 넣으면 이름 없이 올라갑니다",
+        "en": "Could not create the named file, so only the image was copied — it will be pasted without a name",
+    },
+    # 스크린샷을 클립보드에 복사한 뒤 영상 영역 오른쪽 위에 잠깐 (player_screenshot — size는 찍은 그림의 픽셀 크기)
+    "shot.copied": {"ko": "스크린샷 복사됨 ({size})", "en": "Screenshot copied ({size})"},
+    # Mac 화면 기록 권한이 없어 앱 창 밖 영역을 복사하지 않을 때의 안내 (임시 글 — 확정은 0a 확인 뒤)
+    "shot.permission.text": {
+        "ko": "이 영역에는 다른 프로그램의 창이 있을 수 있는데, YesonCheck에 macOS의 '화면 기록' 권한이 없어 그 창이 빠진 그림이 됩니다 — 그래서 복사하지 않았습니다.\n"
+              "시스템 설정 → 개인정보 보호 및 보안 → 화면 기록(macOS 15부터는 '화면 및 시스템 오디오 기록')에서 YesonCheck를 켠 뒤 다시 찍어 주세요.\n"
+              "영상 영역처럼 이 창 안의 영역은 권한 없이 복사됩니다.",
+        "en": "This region may contain other apps' windows, but YesonCheck does not have macOS 'Screen Recording' permission, so those windows would be missing from the image — nothing was copied.\n"
+              "Turn on YesonCheck in System Settings → Privacy & Security → Screen Recording (named 'Screen & System Audio Recording' from macOS 15), then take the screenshot again.\n"
+              "Regions inside this window, such as the video area, are copied without the permission."},
+    "shot.permission.details": {
+        "ko": "영역: {rect} · 화면: {screen} · 화면 기록 권한(CGPreflightScreenCaptureAccess): 없음",
+        "en": "Region: {rect} · Screen: {screen} · Screen Recording permission (CGPreflightScreenCaptureAccess): not granted"},
     "annot.list.text": {"ko": "[{range} 텍스트 {size}px] {preview}", "en": "[{range} text {size}px] {preview}"},
     # OCR 쪽 (도구 패널) — 방식 이름 Titmouse·King·Bento는 두 언어에서 같음(글자 표에 없음)
     "ocr.roi.select": {"ko": "OCR ROI 지정", "en": "Set OCR ROI"},
@@ -555,6 +578,7 @@ TEXTS = {
     "menu.compare.y": {"ko": "Y축 (위아래)", "en": "Y axis (top/bottom)"},
     "menu.compare.ab_buttons": {"ko": "사이드바 A·B 단추", "en": "Sidebar A·B buttons"},
     "menu.tools.pencil": {"ko": "펜슬로 주석 (D)", "en": "Annotate with pencil (D)"},
+    "menu.tools.screenshot": {"ko": "스크린샷 복사 (S)", "en": "Copy screenshot (S)"},
     "menu.tools.annotation": {"ko": "주석 패널", "en": "Annotation panel"},
     "menu.tools.ocr": {"ko": "OCR 패널", "en": "OCR panel"},
     "menu.tools.toggle": {"ko": "도구 패널 열고 닫기 (N)", "en": "Open/close tool panel (N)"},

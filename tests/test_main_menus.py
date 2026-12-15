@@ -86,7 +86,7 @@ def test_file_menu_is_what_the_design_lists(player):
     assert [a.text() for a in player.main_menus["file"].actions() if not a.isSeparator()] == [
         "영상 A 열기… (O)", "영상 B 열기…", "폴더 열기… (I)", "북마크 추가", "북마크 관리… (P)"]
     assert [a.text() for a in player.main_menus["tools"].actions() if not a.isSeparator()] == [
-        "펜슬로 주석 (D)", "주석 패널", "OCR 패널", "도구 패널 열고 닫기 (N)", "작품 경로 관리…"]
+        "펜슬로 주석 (D)", "스크린샷 복사 (S)", "주석 패널", "OCR 패널", "도구 패널 열고 닫기 (N)", "작품 경로 관리…"]
 
 
 def test_items_carry_no_real_shortcuts_only_the_note_in_the_text(player):
@@ -136,6 +136,7 @@ SPIED = {
     "menu.playback.first": ("go_to_first", ()),
     "menu.playback.last": ("go_to_last", ()),
     "menu.playback.playlist": ("play_selected_files", ()),
+    "menu.tools.screenshot": ("start_screenshot", ()),
     "menu.tools.toggle": ("toggle_tool_panel", ()),
     "menu.tools.work_paths": ("manage_work_paths", ()),
 }
@@ -388,6 +389,7 @@ KEY_CASES = (  # (Qt 키, 영문 글자, 한글 자판의 같은 자리 글자, 
     (Qt.Key_L, "l", "ㅣ", "menu.playback.loop"),
     (Qt.Key_W, "w", "ㅈ", "menu.compare.wipe"),
     (Qt.Key_D, "d", "ㅇ", "menu.tools.pencil"),
+    (Qt.Key_S, "s", "ㄴ", "menu.tools.screenshot"),
 )
 
 

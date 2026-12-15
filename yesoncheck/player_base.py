@@ -60,6 +60,7 @@ from yesoncheck.player_language import PlayerLanguageMixin
 from yesoncheck.player_menus import PlayerMenusMixin
 from yesoncheck.player_ocr import PlayerOcrMixin
 from yesoncheck.player_overlay import PlayerOverlayMixin
+from yesoncheck.player_screenshot import PlayerScreenshotMixin
 from yesoncheck.player_tools import PlayerToolsMixin
 from yesoncheck.player_transport import PlayerTransportMixin
 from yesoncheck.sidebar_controls import WidePopupComboBox
@@ -111,7 +112,7 @@ def korean_date(day):
     return f"{day.year}년 {day.month:02d}월 {day.day:02d}일"
 
 
-class VideoPlayerBase(PlayerHoverThumbsMixin, PlayerColorMixin, PlayerFastSeekMixin, PlayerH264CacheMixin, PlayerTransportMixin, PlayerToolsMixin, PlayerMenusMixin, PlayerLanguageMixin, PlayerOcrMixin,
+class VideoPlayerBase(PlayerHoverThumbsMixin, PlayerScreenshotMixin, PlayerColorMixin, PlayerFastSeekMixin, PlayerH264CacheMixin, PlayerTransportMixin, PlayerToolsMixin, PlayerMenusMixin, PlayerLanguageMixin, PlayerOcrMixin,
                       PlayerOverlayMixin, QMainWindow):
     # 창을 닫을 때 실행 중인 공유 설정 불러오기를 기다리는 최대 시간 (그 뒤에는 로그만 남기고 닫음)
     SHARED_CONFIG_CLOSE_WAIT_MS = 5000
@@ -238,6 +239,7 @@ class VideoPlayerBase(PlayerHoverThumbsMixin, PlayerColorMixin, PlayerFastSeekMi
         self.create_overlay_controls()
         self._init_hover_thumbs()  # 슬라이더 호버 썸네일 — 두 슬라이더가 창 안에 들어간 뒤 (필터가 slider.window()에도 걸림)
         self._init_h264_cache_bar()  # (Mac) 메인 슬라이더 위의 얇은 줄 — 4K H.264 메모리에 올라간 구간 (PlayerH264CacheMixin), 그 밖은 None
+        self._init_screenshot()  # 스크린샷 복사의 상태·찍기 타이머 (PlayerScreenshotMixin)
         
         # 오버레이 타이머 초기화
         self.overlay_timer = QTimer(self)
@@ -1444,6 +1446,7 @@ class VideoPlayerBase(PlayerHoverThumbsMixin, PlayerColorMixin, PlayerFastSeekMi
             self._harmony_close()  # 하모니 씬 찾기: 타이머·찾기 스레드 멈춤 (기다리지 않음 — SidebarHarmonyMixin)
             self._h264_cache_bar_stop()  # (Mac) 메모리 구간 줄의 타이머 (PlayerH264CacheMixin)
             self._sidebar_ab_detach()  # 사이드바 A·B 단추: 필터를 떼고 신호를 끊음 (닫힌 창이 나중에 지워질 때 파이썬이 불리지 않게)
+            self._screenshot_close(immediate=True)  # 스크린샷 틀·찍기 기다림: 열려 있으면 틀 창들을 바로 지움 (PlayerScreenshotMixin) — 펜슬 저장의 모달보다 먼저
             self._pencil_flush()  # 밀린 펜슬 획을 이 영상의 주석 파일에 (닫기 전에)
             if getattr(self, '_app_state_connected', False):
                 QApplication.instance().applicationStateChanged.disconnect(self._on_application_state_changed)
