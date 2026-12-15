@@ -5,6 +5,7 @@
 마우스·키는 QApplication.sendEvent로 틀 창에 직접 보냄.
 """
 
+import math
 import os
 import pathlib
 import re
@@ -1227,28 +1228,44 @@ def glyphs_draw_here():
 
 # --- 넣은 글자의 크기 바꾸기 (모서리 손잡이, Task 15) ---
 
+GROW = 1.6          # 넣은 글자를 키우는 배율 (오른쪽 아래 손잡이로)
+
+
+def room_for_grown_text(phrase, width, click, grow=GROW, margin=8):
+    """click(틀 왼쪽 위에서 잰 오른쪽 클릭 자리)에 넣은 phrase 상자를 grow배로 키워도 틀 안에 드는 틀 크기 — 적어도 200×150.
+    상자 크기는 글꼴로 잰 값이라 환경마다 다름(글꼴 없는 Windows CI의 offscreen은 Mac보다 넓게 잼) — 틀을 거기에 맞춤."""
+    w, h = markup_mod.text_box_size(phrase, width)
+    left = click[0] + sm.TEXT_GAP                       # 틀이 넉넉하면 sm.place_text가 상자를 밀지 않음
+    top = max(0.0, click[1] - h / 2)
+    return max(200, math.ceil(left + grow * w) + margin), max(150, math.ceil(top + grow * h) + margin)
+
+
 def test_resized_phrase_text_goes_into_the_copied_picture_at_its_new_size(player, shots, tmp_path, capsys):
     open_video(player, tmp_path)
-    frame = open_frame(player)
+    click = (20, 40)
+    fw, fh = room_for_grown_text("렌더링에러", sm.DEFAULT_STYLE.width, click)
+    frame = open_frame(player, size=(fw, fh))
+    assert frame.style == sm.DEFAULT_STYLE                                      # 잰 굵기 = 넣을 글자의 굵기
     x, y = frame.rect[:2]
-    place_phrase(frame, (x + 20, y + 40), "렌더링에러")
+    place_phrase(frame, (x + click[0], y + click[1]), "렌더링에러")
     placed = frame.marks[0]
     (bx0, by0), (bx1, by1) = placed.points
+    assert bx0 == x + click[0] + sm.TEXT_GAP                                    # 틀 오른쪽에 밀리지 않음
     overlay = active_overlay(frame)
     middle = (int((bx0 + bx1) / 2), int((by0 + by1) / 2))
     drag(overlay, frame.spec, middle, middle)                                   # 고르기만 (옮기기 도구)
     assert frame.selected_mark == 0 and frame.marks == (placed,)
     corner = (int(round(bx1)), int(round(by1)))
-    target = (int(bx0 + 1.6 * (bx1 - bx0)), int(by0 + 1.6 * (by1 - by0)))
+    target = (int(bx0 + GROW * (bx1 - bx0)), int(by0 + GROW * (by1 - by0)))
     drag(overlay, frame.spec, corner, target)                                   # 오른쪽 아래 손잡이
     grown = sm.resize_mark(placed, "br", target)
     assert frame.marks == (grown,) and frame.selected_mark == 0
     (gx0, gy0), (gx1, gy1) = grown.points
-    assert gx1 - x <= 200 and gy1 - y <= 150                                    # 키운 상자도 틀 안
+    assert gx1 - x <= fw and gy1 - y <= fh                                      # 키운 상자도 틀 안
     copy_and_wait(player)
     image = QApplication.clipboard().image()
-    assert (image.width(), image.height()) == (200, 150)
-    ink = [(px, py) for py in range(150) for px in range(200) if rgb(image, px, py) != BLUE]
+    assert (image.width(), image.height()) == (fw, fh)
+    ink = [(px, py) for py in range(fh) for px in range(fw) if rgb(image, px, py) != BLUE]
     if ink:                                         # 글리프를 그리는 환경 — 잉크가 키운 상자를 채움
         xs = [p[0] for p in ink]
         ys = [p[1] for p in ink]
