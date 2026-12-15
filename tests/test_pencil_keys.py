@@ -409,3 +409,17 @@ def test_screenshot_frame_escape_does_not_touch_annotation_mode(shown_opened, qa
     player._screenshot_frame.close()
     assert player.annotationModeButton.isChecked()
     player._screenshot_close(immediate=True)
+
+
+def test_escape_dropping_a_stroke_restarts_the_pending_save_timer(opened):
+    """긋던 획을 Esc로 버려도 앞 획의 밀린 저장은 쉴 때 돎 — 펜을 대며 멈춘 타이머를 다시 걺(획이 버려질 때의 기존 규칙과 같게)."""
+    opened.toggle_pencil_annotation()
+    draw_with_mouse(opened, [(0.2, 0.2), (0.3, 0.3)])
+    assert opened._pencil_pending
+    widget = opened.videoWidget
+    views = norm_views(opened, [(0.5, 0.5), (0.6, 0.6)])
+    send(widget, QEvent.MouseButtonPress, views[0], Qt.LeftButton, Qt.LeftButton)
+    send(widget, QEvent.MouseMove, views[1], Qt.NoButton, Qt.LeftButton)
+    assert not opened._pencil_commit_timer.isActive()        # 펜을 대면 멈춤
+    assert opened.handle_annotation_escape_key(esc()) is True
+    assert opened._pencil_pending and opened._pencil_commit_timer.isActive()

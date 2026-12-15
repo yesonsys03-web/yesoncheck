@@ -1079,6 +1079,8 @@ class PlayerAnnotationsMixin:
             widget = self.videoWidget
             if widget.pencil_stroke_active:
                 widget.discard_pencil_stroke()
+                if self._pencil_pending:
+                    self._pencil_commit_timer.start()  # 펜을 대며 멈춘 타이머 — 앞서 쓴 획은 쉴 때 저장 (획이 버려질 때의 규칙)
             elif widget.annotation_start_view_pos is None and not widget.annotation_edit_interaction:
                 self.annotationModeButton.setChecked(False)
             return True
