@@ -834,7 +834,7 @@ def shot_annotation(st):
     sc.require(len(badges) == 1, f"{badge_text!r} 배지가 하나가 아님: {len(badges)}")
     mark = video_point(player, 0.585, 0.37)  # 화살표의 시작 점(노란 점이 보이는 주석) 옆
     st.save("annotation", image, [
-        seen(1, player.annotationModeButton, player.annotationScreenshotButton),
+        seen(1, player.annotationModeButton),
         seen(2, player.annotationToolCombo, player.annotationColorCombo),
         seen(3, player.annotationFontSizeSpin, player.annotationRangeEndSpin),
         seen(4, player.annotationListWidget),

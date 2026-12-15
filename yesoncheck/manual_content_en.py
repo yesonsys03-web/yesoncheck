@@ -43,7 +43,7 @@ PAGES = (
                  "**Tool panel** — {{panel.annotation}} and {{panel.ocr}}. Open and close it with {{transport.annotate}} or "
                  "{{transport.ocr}} on the playback bar, or with {N}.",
                  "**Time slider** — click or drag to move; hover the mouse over it to preview the picture at that position.",
-                 "**Playback bar** — file name, playback buttons, frame number, time, fps, wipe and panel toggles, volume. → [[playback]]",
+                 "**Playback bar** — file name, playback buttons, frame number, time, fps, the screenshot button and the wipe and panel toggles, volume. → [[playback]]",
              )),
              ("h", "Menus", "menus"),
              ("fig", "menus", "The Playback menu opened", ()),
@@ -252,7 +252,8 @@ PAGES = (
                  "go to that frame.",
                  "**Time · length** — current time / total length.",
                  "**fps** — the frame rate of the video. During playback, the speed actually achieved (`real`) is shown as well.",
-                 "**Toggles** — {{transport.wipe}}, {{transport.wipe.x}}, {{transport.wipe.y}}, {{transport.annotate}}, "
+                 "**Toggles** — {{transport.screenshot}} (click it to copy a screen region to the clipboard → [[annotations/screenshot|Screenshot copy]]), "
+                 "{{transport.wipe}}, {{transport.wipe.x}}, {{transport.wipe.y}}, {{transport.annotate}}, "
                  "{{transport.ocr}}. → [[compare]]",
                  "**Volume** — sound volume. In a narrow window only the icon remains.",
                  "**Time slider** — click to go to that position; drag to scrub through quickly.",
@@ -714,7 +715,7 @@ PAGES = (
          "and can be exported as a video that includes them.",
          (
              ("fig", "annotation", "Annotation mode on, with an ellipse, text, an arrow and pencil strokes drawn", (
-                 "{{annot.mode}} — turns red when it is on. While it is on, you draw on the video. The {{annot.screenshot}} button below it copies a screen region to the clipboard, independently of annotations → [[annotations/screenshot|Screenshot copy]].",
+                 "{{annot.mode}} — turns red when it is on. While it is on, you draw on the video.",
                  "**Tool · Color** — Pencil / Text / Rectangle / Ellipse / Line / Arrow; Red · Yellow · Green · Sky blue · White. At first the "
                  "{{annot.tool.pencil}} tool is selected (the picture shows the tool switched to the arrow after writing with the pencil).",
                  "**Text size · Line width · Frames (from ~ to)** — the frames are the range in which the annotation is visible.",
@@ -778,8 +779,8 @@ PAGES = (
                    "which scene it is at a glance (with no video open the name is a date). Programs that only accept images get the image. "
                    "The file is kept briefly in a user folder on this PC, and files older than 7 days are removed automatically."),
              ("list", (
-                 "**Three ways to start** — press **{S}** (the same key on a Korean keyboard layout), the {{annot.screenshot}} button in the "
-                 "annotation panel (always available, whatever annotation mode or video you have), or {{menu.tools}} → {{menu.tools.screenshot}}. "
+                 "**Three ways to start** — press **{S}** (the same key on a Korean keyboard layout), the {{transport.screenshot}} button on the "
+                 "playback bar just left of {{transport.wipe}} (always available, whatever annotation mode or video you have — icon only in a narrow window), or {{menu.tools}} → {{menu.tools.screenshot}}. "
                  "It is also in the {{menu.tools}} entry of the menu that opens when you right-click the video.",
                  "Each time, the screen dims slightly and a **frame** appears that shows only the region to capture brightly. Below the frame you "
                  "see the size to capture (in pixels) and the key hints.",
