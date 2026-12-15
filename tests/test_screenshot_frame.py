@@ -346,8 +346,9 @@ def test_hint_box_is_drawn_below_frame(frame_for):
     assert bar.isVisible() and bar.y() >= 100 + 100 + screenshot_frame.HINT_GAP
     assert bar.findChild(QLabel, "shotHint").text() == f.hint_text()
     img = f.overlays[0].grab().toImage()
-    below = [alpha(img, x, y) for x in range(bar.x(), bar.x() + bar.width()) for y in range(bar.y(), bar.y() + bar.height())]
-    assert any(a > 110 for a in below)                        # 어두운 도구 줄(+단추·글자)이 틀 아래에
+    # 단추·라벨이 없는 빈 곳 한 점 — 어두운 덮개(110)보다 뚜렷이 진함: 도구 줄의 바탕이 칠해짐 (아이콘만으로는 참이 되지 않게)
+    gx, gy = next((x, bar.height() // 2) for x in range(bar.width()) if bar.childAt(x, bar.height() // 2) is None)
+    assert alpha(img, bar.x() + gx, bar.y() + gy) >= 200
 
 
 def test_close_is_idempotent_and_disconnects(frame_for, qapp):

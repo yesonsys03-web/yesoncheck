@@ -354,12 +354,18 @@ def test_reset_button_goes_back_like_r(frame_for):
 
 
 def test_toolbar_is_at_most_600px_wide_in_both_languages(frame_for):
+    widths = []
     for language in ("ko", "en"):
         ui_text.set_language(language)
         f = shown(frame_for, [A], (A, FRAME))
         bar = bar_of(f)
-        assert bar.width() <= 600, (language, bar.width())
+        label = bar.findChild(QLabel, "shotHint")
+        # 라벨(숫자 글 — 글꼴에 따라 폭이 다름)을 뺀 몫이 '600 − 가장 넓은 크기 글을 그 글꼴로 그린 폭'을 넘지 않음
+        widest = label.fontMetrics().horizontalAdvance("0000×0000") + label.width() - label.fontMetrics().horizontalAdvance(label.text())
+        assert bar.width() - label.width() <= 600 - widest, (language, bar.width(), label.width(), widest)
+        widths.append(bar.width())
         f.close(immediate=True)
+    assert widths[0] == widths[1]                              # 글자가 든 것은 숫자 라벨뿐 — 언어와 무관
 
 
 def test_toolbar_module_is_its_own_and_markup_has_no_toolbar():
@@ -367,3 +373,77 @@ def test_toolbar_module_is_its_own_and_markup_has_no_toolbar():
     assert issubclass(markup.MarkToolbar, _W)
     assert markup.MarkToolbar.__module__ == "yesoncheck.screenshot_toolbar"
     assert not hasattr(screenshot_markup, "MarkToolbar")
+
+
+def brightest(widget, area):
+    """widget.grab()의 area(QRect) 안에서 가장 밝은 픽셀의 밝기(0~255, 알파를 곱함)."""
+    image = widget.grab().toImage().convertToFormat(QImage.Format_ARGB32)
+    best = 0
+    for x in range(area.left(), area.right() + 1):
+        for y in range(area.top(), area.bottom() + 1):
+            c = QColor.fromRgba(image.pixel(x, y))
+            best = max(best, (c.red() + c.green() + c.blue()) // 3 * c.alpha() // 255)
+    return best
+
+
+def test_disabled_undo_button_looks_dim(frame_for):
+    f = shown(frame_for, [A], (A, FRAME), style=PENCIL)
+    bar = bar_of(f)
+    undo = button(f, "shotUndo")
+    off = brightest(bar, undo.geometry())
+    overlay = f.overlays[0]
+    mouse(overlay, QEvent.MouseButtonPress, (150, 150))
+    mouse(overlay, QEvent.MouseMove, (200, 170), Qt.NoButton, Qt.LeftButton)
+    mouse(overlay, QEvent.MouseButtonRelease, (200, 170))
+    assert undo.isEnabled()
+    on = brightest(bar, undo.geometry())
+    assert off * 2 < on, (off, on)
+    copy_now = brightest(bar, button(f, "shotCopy").geometry())
+    assert abs(copy_now - on) <= 16                             # 켜진 다른 단추는 그대로 밝음
+
+
+def test_pencil_on_the_disabled_undo_button_does_nothing(frame_for):
+    """(회귀 방지) 꺼진 단추는 누름을 받지 않아 부모로 넘김 — 도구 줄이 삼켜 틀로 가지 않음."""
+    f = shown(frame_for, [A], (A, FRAME), style=PENCIL)
+    undo = button(f, "shotUndo")
+    assert not undo.isEnabled()
+    mouse(undo, QEvent.MouseButtonPress, (5, 5))
+    mouse(undo, QEvent.MouseMove, (60, 40), Qt.NoButton, Qt.LeftButton)
+    mouse(undo, QEvent.MouseButtonRelease, (60, 40))
+    assert f.marks == () and f.rect == FRAME and frame_for.cancelled == [] and frame_for.copied == []
+
+
+def test_stroke_and_frame_drag_released_over_the_toolbar_end_normally(frame_for):
+    """(회귀 방지) 틀 안에서 시작한 획·틀 끌기를 도구 줄 위에서 놓아도 — 누름을 받은 틀 창이 끝까지 받음."""
+    f = shown(frame_for, [A], (A, FRAME), style=PENCIL)
+    overlay = f.overlays[0]
+    bar = bar_of(f)
+    over_bar = (bar.x() + 10, bar.y() + bar.height() // 2)        # 틀 창의 지역 좌표로 도구 줄 위
+    mouse(overlay, QEvent.MouseButtonPress, (150, 150))
+    mouse(overlay, QEvent.MouseMove, over_bar, Qt.NoButton, Qt.LeftButton)
+    mouse(overlay, QEvent.MouseButtonRelease, over_bar)
+    assert len(f.marks) == 1 and f.marks[0].points[-1] == over_bar
+    f.set_tool("move")
+    mouse(overlay, QEvent.MouseButtonPress, (150, 150))
+    mouse(overlay, QEvent.MouseMove, over_bar, Qt.NoButton, Qt.LeftButton)
+    mouse(overlay, QEvent.MouseButtonRelease, over_bar)
+    dx, dy = over_bar[0] - 150, over_bar[1] - 150
+    assert f.rect[0] == max(0, FRAME[0] + dx) and f.user_adjusted
+    mouse(overlay, QEvent.MouseMove, (5, 5), Qt.NoButton, Qt.NoButton)   # 놓은 뒤 움직임은 끌기가 아님
+    assert f.rect[0] == max(0, FRAME[0] + dx)
+    assert frame_for.cancelled == [] and len(f.marks) == 1
+
+
+def test_pencil_on_the_toolbar_inside_a_full_screen_frame_draws_nothing(frame_for):
+    """(회귀 방지) 화면을 꽉 채운 틀 — 도구 줄이 틀 안. 펜슬로 도구 줄의 빈 곳·단추를 눌러도 표시가 생기지 않음."""
+    f = shown(frame_for, [A], (A, (0, 0, 800, 600)), style=PENCIL)
+    bar = bar_of(f)
+    assert 0 < bar.y() and bar.y() + bar.height() <= 600
+    gap = gap_point(bar)
+    mouse(bar, QEvent.MouseButtonPress, gap)
+    mouse(bar, QEvent.MouseMove, (gap[0] + 40, gap[1] + 30), Qt.NoButton, Qt.LeftButton)
+    mouse(bar, QEvent.MouseButtonRelease, (gap[0] + 40, gap[1] + 30))
+    undo = button(f, "shotUndo")
+    mouse(undo, QEvent.MouseButtonPress, (5, 5))
+    mouse(undo, QEvent.MouseButtonRelease, (5, 5))
+    assert f.marks == () and f.rect == (0, 0, 800, 600) and frame_for.cancelled == []

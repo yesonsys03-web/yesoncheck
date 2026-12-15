@@ -14,6 +14,7 @@ from yesoncheck import ui_text
 BAR_BACKGROUND = QColor(0, 0, 0, 200)   # 도구 줄 바탕 — 예전 안내 상자와 같은 어두운 반투명
 BAR_ICON_COLOR = "#f0f0f0"              # 아이콘·글자 — 밝은 고정색 (테마 무관)
 BAR_ICON_SIZE = 18
+DISABLED_OPACITY = 0.35                 # 꺼진 단추 그림의 불투명도
 GROUP_GAP = 5                           # 도구·색·굵기·동작 묶음 사이
 TOOL_ICONS = {"move": "move", "pencil": "annotate", "rect": "rect", "ellipse": "ellipse", "line": "line", "arrow": "arrow"}
 COLOR_TIPS = ("annot.color.red", "annot.color.yellow", "annot.color.green", "annot.color.sky", "annot.color.white")
@@ -126,7 +127,20 @@ class MarkToolbar(QWidget):
 
     @staticmethod
     def _icon(kind: str) -> QIcon:
-        return transport_icons.icon(kind, QColor(BAR_ICON_COLOR), BAR_ICON_SIZE)
+        """밝은 고정색 그림 + 꺼진 상태의 흐린 그림(Qt가 만드는 비활성 그림은 밝은 색 근처라 켜진 것과 구별이 안 됨)."""
+        icon = transport_icons.icon(kind, QColor(BAR_ICON_COLOR), BAR_ICON_SIZE)
+        solid = transport_icons.pixmap(kind, QColor(BAR_ICON_COLOR), BAR_ICON_SIZE, transport_icons.ICON_DPR)
+        dim = QPixmap(solid.size())
+        dim.setDevicePixelRatio(solid.devicePixelRatio())
+        dim.fill(Qt.transparent)
+        painter = QPainter(dim)
+        try:
+            painter.setOpacity(DISABLED_OPACITY)    # 다 그린 그림을 한꺼번에 흐리게 — 겹친 획이 더 진해지지 않음
+            painter.drawPixmap(0, 0, solid)
+        finally:
+            painter.end()
+        icon.addPixmap(dim, QIcon.Disabled)
+        return icon
 
     def _button(self, name: str, icon: QIcon, tip: str, checkable: bool = False) -> QToolButton:
         b = QToolButton(self)
