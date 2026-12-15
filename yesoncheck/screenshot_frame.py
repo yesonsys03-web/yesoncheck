@@ -9,7 +9,8 @@
 - 창(_FrameOverlay)은 최상위 창이지만 Qt 부모는 넘겨받은 parent(플레이어 창) — 창과 함께 지워진다(부모 없는 파이썬 소유 창이 끝날 때의
   세그폴트를 부른 적이 있음). close(immediate=True)는 sip.delete로 바로 지움(창을 닫는 길은 이벤트 루프가 다시 돌지 않을 수 있음).
 - 지역 좌표 → 전역 = 지역 + 그 화면 geometry의 (x, y) (mapToGlobal에 기대지 않음 — 창 자리를 우리가 정함).
-- 끌기는 누름~놓음 사이만: 움직임 이벤트의 buttons()를 보지 않음(펜·타블렛은 버튼 상태 없이 움직임이 올 수 있음).
+- 끌기는 누름~놓음 사이만: 마우스 추적이 꺼진 창(지우개가 아닌 도구)에서는 움직임 이벤트의 buttons()를 보지 않음(펜·타블렛은 버튼 상태 없이
+  움직임이 올 수 있음). 지우개 도구는 추적을 켜고, 그때 왼쪽 단추 없는 움직임은 동그라미만 옮김(_hover — 끌기를 잇지 않음, Ruling 15).
 - 키는 모두 받아 삼킴(메인 창으로 새지 않게), 자동 반복은 아무것도 안 함. 한글 자판은 key()가 0이거나 다른 값이고 text()가 ㄴ·ㄱ.
 - copyRequested·cancelled를 낸 뒤에는 입력을 무시(닫는 것은 부른 쪽). cancelled는 틀마다 한 번. hide_overlays() 뒤(찍기를 기다리는 동안)의
   화면 바뀜·앱 비활성은 취소가 아님 — 신호를 끊음.
@@ -19,14 +20,14 @@
 - 부모 창(플레이어)의 단축키(QShortcut·메뉴 단축키·니모닉)는 틀 창에서 돌지 않음 — 틀 창이 ShortcutOverride를 받아들여 그 키가
   보통 키 누름으로 틀에 옴(삼켜짐).
 - 포커스가 틀 창이 아닌 이 앱의 창으로 가면 cancelled("focus_left") — 어두운 틀이 남은 채 S·Esc가 안 먹고 Space가 재생을 토글하지 않게.
-- 오른쪽 클릭은 놓을 때 취소 — 누를 때 숨기면 놓음이 밑의 영상으로 가서 Windows의 우클릭 메뉴가 뜰 수 있음.
+- 오른쪽 클릭은 놓을 때 처리(한 단계 뒤로 — 아래) — 누를 때 숨기면 놓음이 밑의 영상으로 가서 Windows의 우클릭 메뉴가 뜰 수 있음.
 - 창을 숨길 때는 불투명도 0 뒤 hide(_hide_overlay) + 그림자 없음 — 사라지는 애니메이션이 찍기에 섞이지 않게(진짜 화면에서 확인 전).
 - 표시(그리기 도구로 틀 안에 그린 것)는 screenshot_markup.MarkLayer가 쥐고 그림 — 여기는 입력을 가르기만. 처음 도구는 옮기기(move)라
-  표시를 쓰지 않으면 예전 틀 그대로. 그리기 도구면 틀 안 누름이 표시(손잡이·틀 밖은 그대로), 오른쪽 놓음은 한 단계 뒤로(그리던 획 →
-  틀 끌기 → 마지막 표시 → 그것도 없으면 취소). 표시는 전역 좌표로 남고(틀을 옮기거나 R을 눌러도) 그릴 때 틀로 자름.
+  표시를 쓰지 않으면 예전 틀 그대로. 그리기 도구면 틀 안 누름이 표시(손잡이·틀 밖은 그대로), 오른쪽 놓음은 한 단계 뒤로(진행 중인 것(그리던
+  획·끄던 편집·지우개 끌기)이 있으면 그것만 버림 → 아니면 (틀 끌기는 놓고) 마지막 단계를 되돌림 → 되돌릴 것이 없으면 취소). 표시는 전역 좌표로 남고(틀을 옮기거나 R을 눌러도) 그릴 때 틀로 자름.
   펜슬이 아닌 도구에서 틀 안을 누를 때: 고른 표시의 손잡이 → 크기 바꾸기 끌기, 표시의 선 → 고르고 옮기기 끌기, 그 밖 → 고른 것을 풀고
-  예전 갈래(그리기·틀 옮기기). 펜슬 도구는 늘 그리기. 편집 끌기는 그리던 획과 같은 자리에서 버려짐(Esc·오른쪽 놓음·되돌리기·R·복사·취소·
-  도구/색/굵기 바뀜), 끝난 편집은 되돌리기 한 단계.
+  예전 갈래(그리기·틀 옮기기). 펜슬 도구는 늘 그리기. 편집·지우개 끌기는 그리던 획과 같은 자리에서 버려짐(Esc·오른쪽 놓음·되돌리기·R·
+  취소·도구/색/굵기 바뀜), 복사와 놓음을 놓친 누름은 마지막으로 받은 자리에서 끝냄(Ruling 11·16), 끝난 편집은 되돌리기 한 단계.
 - 도구 줄(screenshot_toolbar.MarkToolbar)은 틀이 있는 화면의 창의 자식 위젯 하나 — 틀이 바뀔 때마다 틀 아래(자리가 없으면 위, 그래도
   없으면 틀 안)로 다시 놓고 다른 화면으로 가면 그 화면의 창으로 옮김. 그림 크기 글은 그 오른쪽 끝의 라벨. 단추는 포커스를 가져가지 않아
   키는 늘 틀 창으로 오고, 도구 줄 위의 마우스는 도구 줄이 삼킴. 도구 줄의 신호는 바운드 메서드(_bar_*)로 받아 예외는 _handler_failed로.
@@ -158,7 +159,10 @@ class _FrameOverlay(QWidget):
         try:
             painter = QPainter(self)
             try:
-                self._frame._paint(self._index, painter, self.width(), self.height())
+                r = event.rect()
+                gx, gy = self._frame.screens[self._index].geometry[:2]
+                area = (r.x() + gx, r.y() + gy, r.width(), r.height())   # 다시 그릴 사각형(전역) — 닿는 표시만 그림
+                self._frame._paint(self._index, painter, self.width(), self.height(), area)
             finally:
                 painter.end()
         except BaseException:
@@ -168,7 +172,7 @@ class _FrameOverlay(QWidget):
 class ScreenshotFrame(QObject):
     """찍을 사각형을 고르는 틀 — 화면마다 창 하나. 고르면 copyRequested(spec, rect), 그만두면 cancelled(사유).
 
-    사유: "esc"(Esc 키)·"right_click"(오른쪽 놓음 — 표시가 없을 때)·"button"(request_cancel — 도구 줄의 취소)·"screens_changed"(화면이 생기거나 빠짐, R이 틀이 모르는 화면을 줌)·
+    사유: "esc"(Esc 키)·"right_click"(오른쪽 놓음 — 되돌릴 것이 없을 때)·"button"(request_cancel — 도구 줄의 취소)·"screens_changed"(화면이 생기거나 빠짐, R이 틀이 모르는 화면을 줌)·
     "app_inactive"(앱이 비활성)·"focus_left"(포커스가 틀 창이 아닌 이 앱의 창으로)·"error"(처리기 실패 — 알림 뒤)·
     "window_closed"(창 관리자가 틀의 창을 닫음 — 닫기는 받아들이고 알림: 앱 끝내기·로그아웃을 막지 않게).
 
@@ -373,9 +377,11 @@ class ScreenshotFrame(QObject):
         self.cancelled.emit(reason)
 
     def _copy(self) -> None:
+        """복사(Enter·S·ㄴ·복사 단추·request_copy·더블클릭) — 진행 중인 것(그리던 획·끄던 편집·지우개 끌기·틀 끌기)을 마지막으로 받은
+        자리에서 놓은 것으로 끝낸 뒤 copyRequested (화면에 보이던 것이 그림에 — Ruling 16). 취소·Esc·오른쪽 클릭·R·모양 바뀜은 버림."""
         if self._finished:
             return
-        self._discard_stroke()
+        self._finish_missed_release()
         self._check_overlay_place()
         self._finished = True
         self._drag = None
@@ -406,7 +412,9 @@ class ScreenshotFrame(QObject):
         if self._finished:
             return
         before = self._layer.style
+        count = len(self._layer.marks)
         self._repaint_marks(setter(value))
+        self._marks_counted(count)      # 지우개 끌기를 버리면 표시 수가 되돌아옴
         if self._layer.style.tool != "eraser":
             self._last_drawing_tool = self._layer.style.tool
         if self._layer.style != before:
@@ -738,7 +746,8 @@ class ScreenshotFrame(QObject):
             self._seen_selected = selected
             self.selectionChanged.emit(selected)
 
-    def _paint(self, index: int, painter: QPainter, width: int, height: int) -> None:
+    def _paint(self, index: int, painter: QPainter, width: int, height: int, area: Optional[sr.Rect] = None) -> None:
+        """area = 다시 그릴 전역 사각형(없으면 전부) — 표시는 거기 닿는 것만 그림(덮개·틀·손잡이·동그라미는 그대로)."""
         painter.setCompositionMode(QPainter.CompositionMode_Source)
         painter.fillRect(0, 0, width, height, DIM)
         if self.screens[index] != self._spec:
@@ -748,7 +757,7 @@ class ScreenshotFrame(QObject):
         lx, ly = x - gx, y - gy
         painter.fillRect(lx, ly, w, h, INSIDE)
         painter.setCompositionMode(QPainter.CompositionMode_SourceOver)
-        self._layer.paint(painter, (gx, gy), self._rect)
+        self._layer.paint(painter, (gx, gy), self._rect, area)
         if self._ring is not None:
             markup.paint_eraser_ring(painter, self._ring, sm.ERASE_RADIUS[self._layer.style.width], (gx, gy))
         painter.setPen(QPen(QColor(255, 255, 255), 1))

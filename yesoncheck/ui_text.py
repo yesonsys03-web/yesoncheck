@@ -319,7 +319,7 @@ TEXTS = {
     "annot.list.pencil": {"ko": "[{range} 펜슬 {stroke}px · {count}획]", "en": "[{range} Pencil {stroke}px · {count} strokes]"},
     "annot.pencil.hint": {"ko": "펜슬: 영상 위에 긋습니다 · 마지막 획 되돌리기 Ctrl+Z (Mac ⌘Z) · 옮기거나 크기를 바꾸려면 다른 도구로 바꾼 뒤 선을 누르세요",
                           "en": "Pencil: draw on the video · undo the last stroke with Ctrl+Z (⌘Z on Mac) · to move or resize, switch to another tool and press on a line"},
-    # 스크린샷 틀 (screenshot_frame) — 틀 아래 안내 줄의 뒤쪽 (앞쪽은 찍을 픽셀 크기)
+    # 스크린샷 틀의 도구 줄 (screenshot_toolbar) — 단추의 툴팁 (키 안내도 여기 — 안내 줄은 없앰, 도구 줄 끝에는 그림 크기만)
     "shot.tool.move": {"ko": "옮기기 (1)", "en": "Move (1)"},
     "shot.tool.pencil": {"ko": "펜슬 (2, D)", "en": "Pencil (2, D)"},
     "shot.tool.rect": {"ko": "사각형 (3)", "en": "Rectangle (3)"},

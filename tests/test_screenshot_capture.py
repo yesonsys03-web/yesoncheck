@@ -1078,3 +1078,16 @@ def test_partly_erased_line_in_the_picture(player, shots):
     ring_colour = [rgb(image, xx, yy) for yy in range(image.height()) for xx in range(image.width())
                    if near(rgb(image, xx, yy), (255, 255, 255), 20)]
     assert ring_colour == []                                 # 지우개 동그라미는 그림에 없음
+
+
+def test_enter_while_drawing_puts_the_stroke_into_the_picture(player, shots):
+    frame = open_frame(player)
+    x, y = frame.rect[:2]
+    frame.set_tool("pencil")
+    overlay = active_overlay(frame)
+    gx, gy = frame.spec.geometry[:2]
+    QApplication.sendEvent(overlay, QMouseEvent(QEvent.MouseButtonPress, QPoint(x + 40 - gx, y + 75 - gy), Qt.LeftButton, Qt.LeftButton, Qt.NoModifier))
+    QApplication.sendEvent(overlay, QMouseEvent(QEvent.MouseMove, QPoint(x + 160 - gx, y + 75 - gy), Qt.NoButton, Qt.LeftButton, Qt.NoModifier))
+    copy_and_wait(player)                                   # 놓기 전에 복사 — 긋던 획이 그림에 (Ruling 16)
+    image = QApplication.clipboard().image()
+    assert near(rgb(image, 100, 75), RED)

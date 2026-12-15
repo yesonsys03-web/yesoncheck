@@ -295,3 +295,12 @@ def test_outlines_shapes():
     assert len(e) == 1 and len(e[0]) == sm.ELLIPSE_ERASE_STEPS + 1 and e[0][0] == e[0][-1]
     assert len(sm.outlines(M("arrow", "#ff3333", 4, ((0, 0), (100, 0))))) == 2
     assert sm.outlines(PEN) == (PEN.points,)
+
+
+def test_hit_mark_box_prefilter_keeps_the_edge_values():
+    """둘레 상자(굵기 포함)를 GRAB + 굵기/2만큼 넓힌 밖이면 건너뜀 — 선 끝 바깥의 경계는 지금과 같음."""
+    line = M("line", "#ff3333", 2, ((100, 100), (200, 100)))                     # 닿음 7, 굵기 포함 상자 x 99..201 → 넓힌 상자 92..208
+    assert sm.hit_mark([line], (207, 100)) == 0                                  # 끝에서 7 (넓힌 상자 안)
+    assert sm.hit_mark([line], (100, 93)) == 0                                   # 위로 7
+    assert sm.hit_mark([line], (100, 92)) is None
+    assert sm.hit_mark([line], (208, 100)) is None

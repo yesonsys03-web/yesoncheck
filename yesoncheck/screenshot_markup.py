@@ -58,9 +58,15 @@ def _paint_one(painter: QPainter, mark: sm.Mark) -> None:
         raise ValueError(f"그릴 수 없는 표시 도구: {mark.tool!r}")
 
 
+ONLY_PAD = 2        # 부분 다시 그리기 — 다시 그릴 사각형을 이만큼 넓혀 닿는 표시를 고름 (안티앨리어싱 가장자리)
+
+
 def paint_marks(painter: QPainter, marks: Iterable[sm.Mark], origin: Tuple[float, float],
-                clip: Optional[sr.Rect]) -> None:
-    """전역 좌표의 표시를 `origin`을 뺀 자리에 그림. `clip`(전역)이 있으면 그 안만. painter 상태는 되돌림."""
+                clip: Optional[sr.Rect], only: Optional[sr.Rect] = None) -> None:
+    """전역 좌표의 표시를 `origin`을 뺀 자리에 그림. `clip`(전역)이 있으면 그 안만. `only`(전역 — 다시 그릴 사각형)가 있으면 그것을
+    사방 ONLY_PAD 넓힌 사각형에 닿는 표시만 그림(그 밖의 픽셀은 그리지 않는 부분 다시 그리기용 — 경로를 다시 만들지 않게).
+    painter 상태는 되돌림."""
+    near = None if only is None else (only[0] - ONLY_PAD, only[1] - ONLY_PAD, only[2] + 2 * ONLY_PAD, only[3] + 2 * ONLY_PAD)
     painter.save()
     try:
         painter.setRenderHint(QPainter.Antialiasing, True)
@@ -69,6 +75,8 @@ def paint_marks(painter: QPainter, marks: Iterable[sm.Mark], origin: Tuple[float
             painter.setClipRect(QRectF(*clip), Qt.IntersectClip)
         for mark in marks:
             if clip is not None and not sm.touches(mark, clip):
+                continue
+            if near is not None and not sm.touches(mark, near):
                 continue
             _paint_one(painter, mark)
     finally:
@@ -414,13 +422,14 @@ class MarkLayer:
             return None
         return sm.Mark(self.style.tool, self.style.color, self.style.width, tuple(self._points))
 
-    def paint(self, painter: QPainter, origin: Tuple[float, float], clip: Optional[sr.Rect]) -> None:
-        """끝난 표시(끄는 중이면 끄는 중의 모양) + 그리는 중인 것 + 고른 표시의 손잡이(clip 안만)."""
+    def paint(self, painter: QPainter, origin: Tuple[float, float], clip: Optional[sr.Rect],
+              only: Optional[sr.Rect] = None) -> None:
+        """끝난 표시(끄는 중이면 끄는 중의 모양) + 그리는 중인 것 + 고른 표시의 손잡이(clip 안만). only = 다시 그릴 전역 사각형(paint_marks)."""
         marks = [self._shown(i) for i in range(len(self.marks))]
         live = self.current()
         if live is not None:
             marks.append(live)
-        paint_marks(painter, marks, origin, clip)
+        paint_marks(painter, marks, origin, clip, only)
         if self._selected is None:
             return
         painter.save()

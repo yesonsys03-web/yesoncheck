@@ -190,10 +190,15 @@ def _segments(mark: Mark) -> List[Tuple[Point, Point]]:
 def hit_mark(marks: Sequence[Mark], point: Point) -> Optional[int]:
     """위에 그려진 것(뒤쪽 번호)부터 — 선까지의 거리가 GRAB + 굵기의 반 이하인 첫 표시의 번호, 없으면 None.
 
-    사각형·타원의 안쪽 빈 곳은 잡히지 않음 (큰 사각형 안에도 그릴 수 있게)."""
+    사각형·타원의 안쪽 빈 곳은 잡히지 않음 (큰 사각형 안에도 그릴 수 있게). 둘레 상자(굵기 포함)를 GRAB + 굵기의 반만큼 넓힌
+    상자 밖의 점이면 그 표시는 선을 보지 않고 건너뜀 (결과는 같음 — 선은 그 상자 안에 있으므로)."""
+    px, py = point
     for index in range(len(marks) - 1, -1, -1):
         mark = marks[index]
         reach = GRAB + mark.width / 2
+        x, y, w, h = bounds(mark)
+        if px < x - reach or px > x + w + reach or py < y - reach or py > y + h + reach:
+            continue
         if any(_segment_distance(point, a, b) <= reach for a, b in _segments(mark)):
             return index
     return None

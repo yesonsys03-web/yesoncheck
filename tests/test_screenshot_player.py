@@ -343,7 +343,10 @@ def test_default_frame_after_the_video_is_released(player, tmp_path, qapp):
     qapp.processEvents()
     player.start_screenshot()
     shown_area = player._screenshot_video_area()
-    if player.videoWidget.video_item.pixmap().isNull():
-        assert shown_area == _viewport_rect(player)
-    else:                                     # 놓은 뒤에도 옛 그림이 화면에 남아 있으면 그 그림 기준
-        assert shown_area == sr.picture_area(_viewport_rect(player), _picture_edges(player))
+    assert not player.videoWidget.video_item.pixmap().isNull()      # A를 놓아도 옛 그림이 영상 아이템에 남음 (이 Mac offscreen)
+    vx, vy, vw, vh = _viewport_rect(player)
+    l, t, r, b = _picture_edges(player)
+    l, t, r, b = max(l, vx), max(t, vy), min(r, vx + vw), min(b, vy + vh)   # 그 그림 ∩ 뷰포트 — 제품 식을 쓰지 않고 따로 구함
+    x, y, w, h = shown_area
+    assert l - 1e-3 <= x <= l + 1 and t - 1e-3 <= y <= t + 1
+    assert r - 1 <= x + w <= r + 1e-3 and b - 1 <= y + h <= b + 1e-3

@@ -733,3 +733,33 @@ def test_eraser_ring_is_drawn_by_its_own_function_only(qapp):
     assert min(rgb(image, 60, 50)) > 150 and min(rgb(image, 50, 60)) > 150   # 원 위(중심 (50, 50) 지역, 반지름 10) — 흰 선(안티앨리어싱)
     assert max(rgb(image, 61, 50)) < 120                                     # 바깥의 어두운 선
     assert rgb(image, 50, 50) == (0, 0, 0)                                  # 채우지 않음
+
+
+# 부분 다시 그리기는 닿는 표시만 (최종 리뷰 F2)
+
+THREE = (sm.Mark("line", "#ff3333", 2, ((10, 10), (60, 10))),
+         sm.Mark("line", "#ffcc00", 2, ((200, 200), (260, 200))),
+         sm.Mark("line", "#33cc66", 2, ((10, 300), (60, 300))))
+
+
+def test_paint_marks_only_draws_marks_touching_the_area(qapp, monkeypatch):
+    drawn = []
+    real = markup._paint_one
+    monkeypatch.setattr(markup, "_paint_one", lambda painter, mark: (drawn.append(mark), real(painter, mark)))
+    image = solid(400, 400)
+    painter = QPainter(image)
+    try:
+        markup.paint_marks(painter, THREE, (0, 0), None, only=(190, 190, 20, 20))
+        assert drawn == [THREE[1]]
+        drawn.clear()
+        markup.paint_marks(painter, THREE, (0, 0), None)
+        assert drawn == list(THREE)
+        drawn.clear()
+        x, y, w, h = sm.bounds(THREE[0])                    # 상자의 오른쪽 끝에서 1px 떨어진 사각형 — 넓힌 2px 안(안티앨리어싱 가장자리)
+        markup.paint_marks(painter, THREE, (0, 0), None, only=(x + w + 1, y, 10, h))
+        assert drawn == [THREE[0]]
+        drawn.clear()
+        markup.paint_marks(painter, THREE, (0, 0), None, only=(x + w + 3, y, 10, h))
+        assert drawn == []
+    finally:
+        painter.end()

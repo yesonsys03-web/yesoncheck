@@ -8,8 +8,8 @@ from types import SimpleNamespace
 
 import pytest
 from PyQt5 import sip
-from PyQt5.QtCore import QEvent, QPoint, Qt
-from PyQt5.QtGui import QCloseEvent, QColor, QKeyEvent, QMouseEvent
+from PyQt5.QtCore import QEvent, QPoint, QRect, Qt
+from PyQt5.QtGui import QCloseEvent, QColor, QKeyEvent, QMouseEvent, QPainter
 from PyQt5.QtTest import QTest
 from PyQt5.QtWidgets import QApplication, QWidget
 
@@ -880,7 +880,8 @@ def test_r_and_resize_keep_the_marks(frame_for):
     assert f.rect == DEFAULT_RECT and f.marks == marks and f.style == PENCIL
 
 
-def test_copy_drops_an_unfinished_stroke_and_keeps_finished_marks_readable(frame_for):
+def test_copy_finishes_an_unfinished_stroke_and_the_receiver_reads_it(frame_for):
+    """복사(Enter)는 긋던 획을 마지막으로 받은 자리에서 끝낸 뒤 — 화면에 보이던 것이 그림에 (Ruling 16)."""
     f = frame_for([A], (A, FRAME), style=PENCIL)
     seen = []
     f.copyRequested.connect(lambda spec, rect: seen.append(f.marks))
@@ -890,10 +891,11 @@ def test_copy_drops_an_unfinished_stroke_and_keeps_finished_marks_readable(frame
     press(f.overlays[0], (150, 120))
     move(f.overlays[0], (200, 130))
     key(f.overlays[0], Qt.Key_Return, "\r")
-    assert frame_for.copied == [(A, FRAME)] and len(f.marks) == 1 and f.marks == first
-    assert seen == [first]                                 # 받는 쪽이 신호 안에서 읽어도 끝난 것만
+    assert frame_for.copied == [(A, FRAME)] and len(f.marks) == 2 and f.marks[0] == first[0]
+    assert f.marks[1].points[0] == (150, 120) and f.marks[1].points[-1] == (200, 130)
+    assert seen == [f.marks]                               # 받는 쪽이 신호 안에서 읽는 것도 끝낸 획까지
     release(f.overlays[0], (200, 130))
-    assert f.marks == first
+    assert len(f.marks) == 2
 
 
 def test_request_copy_and_request_cancel(frame_for):
@@ -1202,7 +1204,7 @@ def test_move_tool_double_click_on_a_mark_still_copies(frame_for):
     assert frame_for.copied == [(A, FRAME)] and f.marks == (DRAWN,)
 
 
-def test_copy_and_reset_mid_edit_drop_the_drag(frame_for):
+def test_reset_drops_and_copy_finishes_a_drag_mid_edit(frame_for):
     f = frame_with_rect(frame_for)
     press(f.overlays[0], (180, 120))
     move(f.overlays[0], (220, 160))
@@ -1218,8 +1220,8 @@ def test_copy_and_reset_mid_edit_drop_the_drag(frame_for):
     assert g.marks == (DRAWN,)
     press(g.overlays[0], (180, 120))
     move(g.overlays[0], (220, 160))
-    g.request_copy()
-    assert g.marks == (DRAWN,) and len(frame_for.copied) == 1
+    g.request_copy()                                       # 복사는 끌기를 끝낸 뒤 (Ruling 16) — R·색 바뀜은 버림
+    assert g.marks == (sm.move_mark(DRAWN, 40, 40),) and len(frame_for.copied) == 1
 
 
 # 놓음을 놓친 뒤의 누름 (Task 10 A1) — 마지막 자리에서 놓은 것으로 친 뒤 새 누름
@@ -1519,14 +1521,16 @@ def test_eraser_ring_goes_away_when_the_pointer_enters_the_toolbar(frame_for):
 
 
 def test_hover_with_other_tools_changes_nothing_and_repaints_nothing(frame_for):
+    """추적이 꺼진 창에는 Qt가 단추 없는 움직임을 건네지 않으므로 처리기를 직접 불러 제품 코드에 닿게 함(펜·타블렛의 단추 없는 움직임)."""
     for style in (sm.DEFAULT_STYLE, PENCIL, RECT_TOOL):
         f = frame_for([A], (A, FRAME), style=style)
         f.show()
         o = f.overlays[0]
+        assert not o.hasMouseTracking()
         calls = update_spy(o)
         try:
             for p in ((150, 150), (200, 160), (500, 400)):
-                move(o, p, Qt.NoButton)
+                o.mouseMoveEvent(QMouseEvent(QEvent.MouseMove, QPoint(*p), Qt.NoButton, Qt.NoButton, Qt.NoModifier))
             assert calls == [] and f.rect == FRAME and f.marks == () and f.eraser_ring is None
         finally:
             del o.update
@@ -1534,17 +1538,15 @@ def test_hover_with_other_tools_changes_nothing_and_repaints_nothing(frame_for):
 
 
 def test_last_point_for_a_missed_release_is_not_moved_by_hover(frame_for):
-    """마우스 추적(지우개 도구)을 켜도 '놓음을 놓친 누름'의 마지막 자리는 끌기 중의 마지막 자리 — 펜슬 획 뒤 지우개로 바꾸고 떠돌아도."""
-    f = frame_for([A], (A, FRAME), style=PENCIL)
-    f.show()
+    """마우스 추적(지우개 도구)이 켜져도 '놓음을 놓친 누름'의 마지막 자리는 끌기 중의 마지막 자리 — 떠도는 움직임(_hover)은 바꾸지 않음."""
+    f = frame_with_two_lines(frame_for)
     o = f.overlays[0]
-    press(o, (150, 150)); move(o, (180, 160)); release(o, (180, 160))
-    f.set_tool("eraser")
-    move(o, (250, 190), Qt.NoButton)                       # 누르지 않고 떠돎
-    f.set_tool("pencil")
-    press(o, (200, 120)); move(o, (240, 130))
-    press(o, (120, 180)); release(o, (120, 180))           # 놓음을 놓친 누름 — 둘째 획은 (240, 130)에서 끝
-    assert f.marks[1].points[-1] == (240, 130)
+    press(o, (150, 120)); move(o, (150, 140))             # 위 선을 지우는 끌기 — 마지막 자리 (150, 140)
+    cut = f.marks
+    move(o, (200, 180), Qt.NoButton)                       # 아래 선 위로 떠돎 — 마지막 자리가 바뀌면 다음 누름이 아래 선까지 지움
+    assert f._last == (150, 140)
+    press(o, (200, 155)); release(o, (200, 155))
+    assert f.marks == cut
 
 
 # Task 11 A — 더블클릭으로 온 놓친 놓음, undoChanged의 가드
@@ -1663,3 +1665,64 @@ def test_mouse_tracking_is_on_only_with_the_eraser(frame_for):
     g = frame_for([A], (A, FRAME), style=PENCIL)
     g.show()
     assert [o.hasMouseTracking() for o in g.overlays] == [False]
+
+
+# 최종 리뷰 고침 — 복사는 진행 중인 것을 끝낸 뒤(F1, Ruling 16), 모양이 바뀌면 marksChanged(F3)
+
+def test_copy_button_while_moving_a_mark_copies_the_moved_mark(frame_for):
+    f = frame_with_rect(frame_for)
+    o = f.overlays[0]
+    press(o, (180, 120)); move(o, (200, 130))
+    bar = [b for b in o.children() if b.objectName() == "shotToolbar"][0]
+    from PyQt5.QtWidgets import QToolButton
+    QTest.mouseClick(bar.findChild(QToolButton, "shotCopy"), Qt.LeftButton)
+    assert frame_for.copied == [(A, FRAME)] and f.marks == (sm.move_mark(DRAWN, 20, 10),)
+
+
+def test_enter_while_erasing_copies_the_erased_state(frame_for):
+    f = frame_with_line(frame_for)
+    o = f.overlays[0]
+    press(o, (200, 130)); move(o, (200, 170))
+    pieces = f.marks
+    assert len(pieces) == 2
+    key(o, Qt.Key_Return, "\r")
+    assert frame_for.copied == [(A, FRAME)] and f.marks == pieces
+
+
+def test_enter_while_drawing_a_tiny_shape_copies_no_mark(frame_for):
+    f = frame_for([A], (A, FRAME), style=RECT_TOOL)
+    f.show()
+    o = f.overlays[0]
+    press(o, (150, 150)); move(o, (151, 151))
+    key(o, Qt.Key_Return, "\r")
+    assert frame_for.copied == [(A, FRAME)] and f.marks == ()
+
+
+def test_tool_key_mid_erase_restores_and_reports_the_count(frame_for):
+    f = frame_with_line(frame_for)
+    counts = []
+    f.marksChanged.connect(counts.append)
+    o = f.overlays[0]
+    press(o, (200, 130)); move(o, (200, 170))
+    assert counts == [2]
+    key(o, Qt.Key_1, "1")                                  # 도구가 바뀜 — 끌기를 버리고 되살림
+    assert f.marks == (LONG,) and counts == [2, 1]
+
+
+def test_partial_repaint_keeps_marks_outside_the_area(frame_for):
+    """부분 다시 그리기는 닿는 표시만 그림(최종 리뷰 F2) — 다시 그린 자리 밖의 표시는 지워지지 않고 남음."""
+    f = frame_for([A], (A, (0, 0, 800, 600)), style=sm.Style("line", "#33cc66", 4))
+    f.show()
+    o = f.overlays[0]
+    for y in (100, 300, 500):
+        drag(o, (100, y), (300, y))
+    image = o.grab().toImage()                             # 한 번 전부 그린 그림 위에
+    painter = QPainter(image)                              # Qt의 부분 다시 그리기처럼 — 그 사각형으로 자르고 그 사각형만 넘김
+    try:
+        painter.setClipRect(QRect(150, 280, 40, 40))
+        f._paint(0, painter, o.width(), o.height(), (150, 280, 40, 40))
+    finally:
+        painter.end()
+    for x, y in ((200, 100), (170, 300), (200, 300), (200, 500)):   # (170, 300)은 다시 그린 자리 안
+        c = QColor.fromRgba(image.pixel(x, y))
+        assert (c.red(), c.green(), c.blue()) == (0x33, 0xcc, 0x66), (x, y, c.name())

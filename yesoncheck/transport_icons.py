@@ -145,7 +145,7 @@ def _draw(painter, kind, colour, s):
         path.lineTo(QPointF(s * 0.4, s * 0.74))
         path.lineTo(QPointF(s * 0.82, s * 0.28))
         painter.drawPath(path)
-    elif kind == "frame":  # 굵은 네 모서리 꺾쇠(ㄱ자) + 가운데 점 — 영상 영역으로 (OCR은 가는 꺾쇠 + 가운데 글자 줄)
+    elif kind == "frame":  # 굵은 네 모서리 꺾쇠(ㄱ자) + 가운데 점 — 영상에 맞춤 (OCR은 가는 꺾쇠 + 가운데 글자 줄)
         u = s / 18.0
         low, high, arm, thick = 1 * u, 17 * u, 6 * u, 3 * u
         for x, y in ((low, low), (high - arm, low), (low, high - thick), (high - arm, high - thick)):
