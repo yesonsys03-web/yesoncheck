@@ -1984,3 +1984,23 @@ def test_real_popup_shows_the_menu_and_closes_with_the_frame(frame_for, qapp):
     assert frame_for.cancelled == []                          # 메뉴가 떠서 포커스가 옮겨도 취소가 아님
     qapp.applicationStateChanged.emit(Qt.ApplicationInactive)
     assert f.phrase_menu is None and not menu.isVisible()
+
+
+def test_real_menu_signal_order_hide_first_then_trigger_still_places_text(frame_for):
+    """진짜 QMenu는 aboutToHide가 먼저, triggered가 나중 — 메뉴가 숨어도 띄운 때의 자리·색·굵기를 잃지 않음 (문구와 직접 입력 둘 다)."""
+    f = frame_for([A], (A, FRAME), style=PENCIL)
+    f.show()
+    right_click(f.overlays[0], (150, 140))
+    menu = frame_for.menus[0][0]
+    menu.aboutToHide.emit()
+    phrase_action(menu, "그림자 빠짐").trigger()
+    assert f.marks == (expected_text_mark("그림자 빠짐", (150, 140), FRAME),)
+    frame_for.answers = ["직접 쓴 수정"]
+    right_click(f.overlays[0], (160, 170))
+    menu = frame_for.menus[1][0]
+    menu.aboutToHide.emit()
+    phrase_action(menu, ui_text.text("shot.phrase.custom")).trigger()
+    assert wait_until(lambda: len(f.marks) == 2)
+    assert frame_for.asks == [(160, 170)]
+    assert f.marks[1] == expected_text_mark("직접 쓴 수정", (160, 170), FRAME)
+    assert frame_for.cancelled == []
