@@ -57,6 +57,7 @@ RESET_KEYS = (Qt.Key_R,)
 RESET_TEXTS = ("ㄱ",)
 PENCIL_KEYS = (Qt.Key_D,)
 PENCIL_TEXTS = ("ㅇ",)
+DELETE_KEYS = (Qt.Key_Delete, Qt.Key_Backspace)
 TOOL_KEYS = {Qt.Key_1 + i: tool for i, tool in enumerate(sm.TOOLS)}     # 1~6 — sm.KEY_TOOLS와 같은 차례
 
 
@@ -168,6 +169,8 @@ class ScreenshotFrame(QObject):
     markStarted = pyqtSignal()          # 그리기 도구로 표시를 시작할 때마다
     styleChanged = pyqtSignal(object)   # sm.Style — 도구·색·굵기가 바뀔 때
     marksChanged = pyqtSignal(int)      # 끝난 표시의 수가 바뀔 때
+    undoChanged = pyqtSignal(bool)      # 되돌릴 것이 있는지가 바뀔 때
+    selectionChanged = pyqtSignal(object)   # 고른 표시의 번호(없으면 None)가 바뀔 때
 
     def __init__(self, screens: Sequence[sr.ScreenSpec], start: Tuple[sr.ScreenSpec, sr.Rect],
                  default: Callable[[], Tuple[sr.ScreenSpec, sr.Rect]], parent: QWidget, adjusted: bool = False,
@@ -187,6 +190,8 @@ class ScreenshotFrame(QObject):
         self._last: Optional[Tuple[int, int]] = None     # 마지막으로 받은 누름·움직임 자리 (놓음을 놓친 뒤의 누름)
         self._failed = False        # 처리기 실패를 이미 알렸음 (틀마다 한 번)
         self._toolbar: Optional[screenshot_toolbar.MarkToolbar] = None
+        self._seen_can_undo = self._layer.can_undo     # undoChanged·selectionChanged를 바뀔 때만 내려고
+        self._seen_selected = self._layer.selected
 
     # 읽기 속성 ------------------------------------------------------------
     @property
@@ -393,6 +398,18 @@ class ScreenshotFrame(QObject):
         self._marks_counted(count)
         return True
 
+    def delete_selected(self) -> bool:
+        """고른 표시를 지움 (Delete·Backspace·휴지통 단추). 지웠으면 True — 고른 것이 없거나 그리는 중·끄는 중이면 False."""
+        if self._finished:
+            return False
+        count = len(self._layer.marks)
+        dirty = self._layer.delete_selected()
+        if dirty is None:
+            return False
+        self._repaint_marks(dirty)
+        self._marks_counted(count)
+        return True
+
     def request_copy(self) -> None:
         """Enter와 같음."""
         self._copy()
@@ -429,7 +446,7 @@ class ScreenshotFrame(QObject):
         return True
 
     def _step_back(self) -> None:
-        """오른쪽 놓음 — 그리던 획·편집 끌기 → (틀 끌기는 버리고) 마지막 단계 → 되돌릴 것이 없으면 취소."""
+        """오른쪽 놓음 — 그리던 획·편집 끌기 → (틀 끌기는 버리고) 마지막 단계 → 되돌릴 것이 없으면 취소 (표시가 0이어도 지운 것이 있으면 되돌림)."""
         if self._finished:
             return
         if self._layer.drawing or self._layer.editing:
@@ -569,6 +586,10 @@ class ScreenshotFrame(QObject):
             return
         if modifiers & (Qt.ControlModifier | Qt.AltModifier | Qt.MetaModifier):
             return      # Ctrl·Alt·Meta와 함께면 아무것도 안 함 (메인 창의 단축키 규칙과 같음) — Shift·키패드는 됨
+        if k in DELETE_KEYS:
+            if not int(modifiers) & ~int(Qt.KeypadModifier):     # 수식 키 없이만 (Shift+Delete도 아님)
+                self.delete_selected()
+            return
         if k in COPY_KEYS or text in COPY_TEXTS:
             self._copy()
         elif k == Qt.Key_Escape:
@@ -600,9 +621,20 @@ class ScreenshotFrame(QObject):
                 overlay.update()
 
     def _repaint_marks(self, rect: Optional[sr.Rect]) -> None:
-        """MarkLayer가 돌려준 다시 그릴 사각형 — None(바뀐 것 없음)이면 아무것도 안 함."""
+        """MarkLayer가 돌려준 다시 그릴 사각형 — None(바뀐 것 없음)이면 그리지 않음. 그 뒤 되돌릴 것·고른 것이 바뀌었으면 알림
+        (표시 층을 바꾸는 길은 모두 이 함수를 지남)."""
         if rect is not None:
             self._repaint(rect)
+        self._emit_layer_state()
+
+    def _emit_layer_state(self) -> None:
+        can_undo, selected = self._layer.can_undo, self._layer.selected
+        if can_undo != self._seen_can_undo:
+            self._seen_can_undo = can_undo
+            self.undoChanged.emit(can_undo)
+        if selected != self._seen_selected:
+            self._seen_selected = selected
+            self.selectionChanged.emit(selected)
 
     def _paint(self, index: int, painter: QPainter, width: int, height: int) -> None:
         painter.setCompositionMode(QPainter.CompositionMode_Source)
@@ -626,16 +658,19 @@ class ScreenshotFrame(QObject):
     def _make_toolbar(self) -> None:
         bar = screenshot_toolbar.MarkToolbar(self._overlays[self._screen_index(self._spec)])
         bar.set_style(self._layer.style)
-        bar.set_mark_count(len(self._layer.marks))
+        bar.set_can_undo(self._layer.can_undo)
+        bar.set_has_selection(self._layer.selected is not None)
         bar.toolChosen.connect(self._bar_tool)
         bar.colorChosen.connect(self._bar_color)
         bar.widthChosen.connect(self._bar_width)
         bar.undoRequested.connect(self._bar_undo)
+        bar.deleteRequested.connect(self._bar_delete)
         bar.resetRequested.connect(self._bar_reset)
         bar.copyRequested.connect(self._bar_copy)
         bar.cancelRequested.connect(self._bar_cancel)
         self.styleChanged.connect(bar.set_style)
-        self.marksChanged.connect(bar.set_mark_count)
+        self.undoChanged.connect(bar.set_can_undo)
+        self.selectionChanged.connect(self._bar_selection)
         self._toolbar = bar
         self._place_toolbar()
         bar.show()
@@ -686,6 +721,21 @@ class ScreenshotFrame(QObject):
             self.undo()
         except BaseException:
             self._handler_failed("도구 줄의 되돌리기 단추를 처리하다가 오류가 났습니다")
+
+    def _bar_delete(self) -> None:
+        try:
+            self.delete_selected()
+        except BaseException:
+            self._handler_failed("도구 줄의 지우기 단추를 처리하다가 오류가 났습니다")
+
+    def _bar_selection(self, selected) -> None:
+        """selectionChanged → 휴지통 단추의 켜짐."""
+        try:
+            bar = self._toolbar
+            if bar is not None and not sip.isdeleted(bar):
+                bar.set_has_selection(selected is not None)
+        except BaseException:
+            self._handler_failed("도구 줄의 지우기 단추를 맞추다가 오류가 났습니다")
 
     def _bar_reset(self) -> None:
         try:

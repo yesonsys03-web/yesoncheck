@@ -612,3 +612,38 @@ def test_handle_edit_also_waits_for_click_slop():
     layer.edit_to((340, 230))
     layer.end_edit()
     assert layer.marks == [sm.resize_mark(BOX, "br", (340, 230))]
+
+
+# 고른 표시 지우기 (Task 10 B) ----------------------------------------------------------------
+
+def test_delete_selected_removes_it_and_undo_puts_it_back_at_the_same_place():
+    layer = layer_with(BOX, LINE)
+    assert layer.can_undo
+    assert layer.delete_selected() is None             # 고른 것 없음 — 아무것도 안 함
+    layer.select(0)
+    d = layer.delete_selected()
+    assert covers(d, BOX)
+    assert layer.marks == [LINE] and layer.selected is None and layer.can_undo
+    layer.undo()
+    assert layer.marks == [BOX, LINE] and layer.selected is None    # 같은 번호로
+    layer.undo(); layer.undo()
+    assert layer.marks == [] and not layer.can_undo
+
+
+def test_delete_selected_of_the_only_mark_leaves_something_to_undo():
+    layer = layer_with(BOX)
+    layer.select(0)
+    layer.delete_selected()
+    assert layer.marks == [] and layer.can_undo
+    layer.undo()
+    assert layer.marks == [BOX]
+
+
+def test_delete_selected_does_nothing_while_drawing_or_editing():
+    layer = layer_with(BOX)
+    layer.begin_edit(0, None, (200, 100))
+    assert layer.delete_selected() is None and layer.marks == [BOX]
+    layer.cancel_edit()
+    layer.select(0)
+    layer.press((10, 10))                               # 그리기 — 고른 것도 풀림
+    assert layer.delete_selected() is None and layer.marks == [BOX]

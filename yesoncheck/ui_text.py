@@ -328,6 +328,7 @@ TEXTS = {
     "shot.tool.arrow": {"ko": "화살표 (6)", "en": "Arrow (6)"},
     "shot.width": {"ko": "굵기 {width}", "en": "Width {width}"},
     "shot.undo": {"ko": "되돌리기 (Ctrl+Z · Mac ⌘Z · 오른쪽 클릭)", "en": "Undo (Ctrl+Z · ⌘Z on Mac · right-click)"},
+    "shot.delete": {"ko": "고른 표시 지우기 (Delete)", "en": "Delete the selected mark (Delete)"},
     "shot.reset": {"ko": "영상에 맞춤 (R)", "en": "Fit to the video (R)"},
     "shot.copy": {"ko": "복사 (Enter)", "en": "Copy (Enter)"},
     "shot.cancel": {"ko": "취소 (Esc)", "en": "Cancel (Esc)"},

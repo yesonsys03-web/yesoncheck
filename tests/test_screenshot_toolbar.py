@@ -353,16 +353,16 @@ def test_reset_button_goes_back_like_r(frame_for):
     assert f.marks == finished
 
 
-def test_toolbar_is_at_most_600px_wide_in_both_languages(frame_for):
+def test_toolbar_is_at_most_660px_wide_in_both_languages(frame_for):
     widths = []
     for language in ("ko", "en"):
         ui_text.set_language(language)
         f = shown(frame_for, [A], (A, FRAME))
         bar = bar_of(f)
         label = bar.findChild(QLabel, "shotHint")
-        # 라벨(숫자 글 — 글꼴에 따라 폭이 다름)을 뺀 몫이 '600 − 가장 넓은 크기 글을 그 글꼴로 그린 폭'을 넘지 않음
+        # 라벨(숫자 글 — 글꼴에 따라 폭이 다름)을 뺀 몫이 '660 − 가장 넓은 크기 글을 그 글꼴로 그린 폭'을 넘지 않음
         widest = label.fontMetrics().horizontalAdvance("0000×0000") + label.width() - label.fontMetrics().horizontalAdvance(label.text())
-        assert bar.width() - label.width() <= 600 - widest, (language, bar.width(), label.width(), widest)
+        assert bar.width() - label.width() <= 660 - widest, (language, bar.width(), label.width(), widest)
         widths.append(bar.width())
         f.close(immediate=True)
     assert widths[0] == widths[1]                              # 글자가 든 것은 숫자 라벨뿐 — 언어와 무관
@@ -466,3 +466,60 @@ def test_a_press_on_the_toolbar_never_reaches_the_frame(frame_for):
             assert f.marks == ()
             assert f.rect == FRAME and not f.user_adjusted
         f.close()
+
+
+# 고른 표시 지우기 (Task 10 B) — 휴지통 단추
+
+def rect_frame(frame_for):
+    f = shown(frame_for, [A], (A, FRAME), style=sm.Style("rect", "#ff3333", 4))
+    o = f.overlays[0]
+    mouse(o, QEvent.MouseButtonPress, (130, 120))
+    mouse(o, QEvent.MouseMove, (230, 180), Qt.NoButton, Qt.LeftButton)
+    mouse(o, QEvent.MouseButtonRelease, (230, 180))
+    return f
+
+
+def select_first(f):
+    o = f.overlays[0]
+    mouse(o, QEvent.MouseButtonPress, (180, 120))
+    mouse(o, QEvent.MouseButtonRelease, (180, 120))
+    assert f.selected_mark == 0
+
+
+def test_delete_button_follows_selection_and_deletes(frame_for):
+    f = rect_frame(frame_for)
+    trash = button(f, "shotDelete")
+    assert not trash.isEnabled()
+    select_first(f)
+    assert trash.isEnabled()
+    QTest.mouseClick(trash, Qt.LeftButton)
+    assert f.marks == () and not trash.isEnabled()
+    assert button(f, "shotUndo").isEnabled()               # 표시 0이어도 되돌릴 것이 있으면 켜짐
+    QTest.mouseClick(button(f, "shotUndo"), Qt.LeftButton)
+    assert len(f.marks) == 1 and not trash.isEnabled()
+
+
+def test_delete_button_sits_after_undo_and_looks_dim_when_off(frame_for):
+    f = rect_frame(frame_for)
+    bar = bar_of(f)
+    order = ["shotUndo", "shotDelete", "shotReset", "shotCopy", "shotCancel"]
+    xs = [bar.findChild(QToolButton, n).x() for n in order]
+    assert xs == sorted(xs)
+    trash = button(f, "shotDelete")
+    off = brightest(bar, trash.geometry())
+    select_first(f)
+    on = brightest(bar, trash.geometry())
+    assert off * 2 < on, (off, on)
+
+
+def test_delete_button_tooltip_in_both_languages(frame_for):
+    for language, text in (("ko", "고른 표시 지우기 (Delete)"), ("en", "Delete the selected mark (Delete)")):
+        ui_text.set_language(language)
+        f = shown(frame_for, [A], (A, FRAME))
+        assert button(f, "shotDelete").toolTip() == ui_text.text("shot.delete") == text
+        f.close(immediate=True)
+
+
+def test_toolbar_has_no_mark_count_setter():
+    assert not hasattr(markup.MarkToolbar, "set_mark_count")
+    assert hasattr(markup.MarkToolbar, "set_can_undo") and hasattr(markup.MarkToolbar, "set_has_selection")

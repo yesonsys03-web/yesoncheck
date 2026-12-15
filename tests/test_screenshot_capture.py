@@ -1017,3 +1017,16 @@ def test_selected_mark_handles_are_not_in_the_picture(player, shots):
               if near(rgb(image, xx, yy), (255, 255, 255), 20)]
     assert whites == [], f"그림에 손잡이(흰 사각형)가 들어감: {whites[:5]}"
     assert near(rgb(image, 100, 75), RED) and rgb(image, 40, 60) == BLUE
+
+
+def test_deleted_mark_is_not_in_the_picture(player, shots):
+    frame = open_frame(player)
+    x, y = frame.rect[:2]
+    draw_line(frame, (x + 40, y + 40), (x + 160, y + 40), tool="line")
+    draw_line(frame, (x + 40, y + 110), (x + 160, y + 110), tool="line")
+    drag(active_overlay(frame), frame.spec, (x + 100, y + 40), (x + 100, y + 40))    # 첫 선을 고름
+    assert frame.selected_mark == 0 and frame.delete_selected() is True
+    copy_and_wait(player)
+    image = QApplication.clipboard().image()
+    assert rgb(image, 100, 40) == BLUE
+    assert near(rgb(image, 100, 110), RED)

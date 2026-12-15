@@ -1271,3 +1271,81 @@ def test_press_while_dragging_the_frame_ends_that_drag(frame_for):
     release(o, (520, 160))
     assert f.rect == sr.new_rect((500, 400), (520, 160), A.geometry)
     assert frame_for.cancelled == []
+
+
+# 고른 표시 지우기 (Task 10 B) — Delete·Backspace·delete_selected
+
+def select_drawn(f):
+    press(f.overlays[0], (180, 120)); release(f.overlays[0], (180, 120))
+    assert f.selected_mark == 0
+
+
+@pytest.mark.parametrize("k", [Qt.Key_Delete, Qt.Key_Backspace])
+def test_delete_keys_remove_the_selected_mark(frame_for, k):
+    f = frame_with_rect(frame_for)
+    key(f.overlays[0], k, "")                            # 고른 것 없음 — 아무 일 없음
+    assert f.marks == (DRAWN,) and frame_for.cancelled == []
+    select_drawn(f)
+    key(f.overlays[0], k, "")
+    assert f.marks == () and f.selected_mark is None and frame_for.cancelled == []
+
+
+def test_delete_key_ignored_with_modifiers_autorepeat_and_mid_drag(frame_for):
+    f = frame_with_rect(frame_for)
+    select_drawn(f)
+    mod_key(f.overlays[0], Qt.Key_Delete, "", Qt.ControlModifier)
+    key(f.overlays[0], Qt.Key_Delete, "", autorepeat=True)
+    assert f.marks == (DRAWN,)
+    press(f.overlays[0], (180, 120)); move(f.overlays[0], (220, 160))
+    assert f.delete_selected() is False
+    key(f.overlays[0], Qt.Key_Delete, "")
+    release(f.overlays[0], (220, 160))
+    assert len(f.marks) == 1
+
+
+def test_right_click_after_deleting_the_only_mark_brings_it_back_then_cancels(frame_for):
+    f = frame_with_rect(frame_for)
+    select_drawn(f)
+    assert f.delete_selected() is True and f.marks == ()
+    right_click(f.overlays[0], (290, 190))
+    assert f.marks == (DRAWN,) and frame_for.cancelled == []
+    right_click(f.overlays[0], (290, 190))
+    assert f.marks == () and frame_for.cancelled == []
+    right_click(f.overlays[0], (290, 190))
+    assert frame_for.cancelled == ["right_click"]
+
+
+def test_undo_and_selection_signals_only_on_change(frame_for):
+    f = frame_for([A], (A, FRAME), style=RECT_TOOL)
+    undos, sels, counts = [], [], []
+    f.undoChanged.connect(undos.append)
+    f.selectionChanged.connect(sels.append)
+    f.marksChanged.connect(counts.append)
+    f.show()
+    drag(f.overlays[0], (130, 120), (230, 180))
+    drag(f.overlays[0], (250, 140), (290, 180))
+    assert undos == [True] and sels == [] and counts == [1, 2]
+    select_drawn(f)
+    select_drawn(f)                                      # 같은 표시 — 다시 내지 않음
+    assert sels == [0]
+    f.delete_selected()
+    assert sels == [0, None] and counts == [1, 2, 1] and undos == [True]
+    f.undo(); f.undo(); f.undo()
+    assert undos == [True, False] and counts == [1, 2, 1, 2, 1, 0]
+
+
+def test_delete_repaints_the_mark_and_its_handles(frame_for):
+    f = frame_with_rect(frame_for)
+    select_drawn(f)
+    overlay = f.overlays[0]
+    calls = []
+    real_update = overlay.update
+    overlay.update = lambda *args: (calls.append(args), real_update(*args))
+    try:
+        f.delete_selected()
+        assert calls and all(len(a) == 1 for a in calls)
+        r = calls[-1][0]
+        for x, y in ((124, 114), (236, 186)):            # 손잡이 바깥 모서리까지
+            assert r.contains(QPoint(x, y)), (r, x, y)
+    finally:
+        del overlay.update

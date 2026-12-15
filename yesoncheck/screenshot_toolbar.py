@@ -1,4 +1,4 @@
-"""스크린샷 틀 안의 도구 줄 (MarkToolbar) — 도구 여섯·색 다섯·굵기 셋·되돌리기·영상에 맞춤·복사·취소 + 오른쪽 끝의 그림 크기.
+"""스크린샷 틀 안의 도구 줄 (MarkToolbar) — 도구·색 다섯·굵기 셋·되돌리기·지우기·영상에 맞춤·복사·취소 + 오른쪽 끝의 그림 크기.
 
 단추를 누르면 신호만 냄(틀이 잇음 — screenshot_frame). 테마를 따르지 않음(임의의 화면 위에 뜸): 어두운 반투명 바탕, 밝은 고정색 아이콘.
 """
@@ -60,7 +60,7 @@ def _width_icon(width: int) -> QIcon:
 
 
 class MarkToolbar(QWidget):
-    """틀 창 안의 도구 줄 — 도구 여섯·색 다섯·굵기 셋·되돌리기·영상에 맞춤·복사·취소 + 오른쪽 끝의 그림 크기 글.
+    """틀 창 안의 도구 줄 — 도구·색 다섯·굵기 셋·되돌리기·지우기(고른 표시)·영상에 맞춤·복사·취소 + 오른쪽 끝의 그림 크기 글.
 
     단추는 포커스를 가져가지 않음(키는 늘 틀 창으로). 도구 줄 위의 마우스(빈 곳·라벨·단추의 오른쪽 클릭)는 여기서 삼킴
     — 부모인 틀 창으로 넘어가 표시·틀 끌기·취소를 일으키지 않게. set_style은 신호를 내지 않음."""
@@ -69,6 +69,7 @@ class MarkToolbar(QWidget):
     colorChosen = pyqtSignal(str)
     widthChosen = pyqtSignal(int)
     undoRequested = pyqtSignal()
+    deleteRequested = pyqtSignal()
     resetRequested = pyqtSignal()
     copyRequested = pyqtSignal()
     cancelRequested = pyqtSignal()
@@ -108,6 +109,10 @@ class MarkToolbar(QWidget):
         self._undo.setEnabled(False)
         self._undo.clicked.connect(self.undoRequested)
         layout.addWidget(self._undo)
+        self._delete = self._button("shotDelete", self._icon("trash"), ui_text.text("shot.delete"))
+        self._delete.setEnabled(False)
+        self._delete.clicked.connect(self.deleteRequested)
+        layout.addWidget(self._delete)
         reset = self._button("shotReset", self._icon("frame"), ui_text.text("shot.reset"))
         reset.clicked.connect(self.resetRequested)
         layout.addWidget(reset)
@@ -172,8 +177,13 @@ class MarkToolbar(QWidget):
                 if b.property("shotValue") == value:
                     b.setChecked(True)
 
-    def set_mark_count(self, count: int) -> None:
-        self._undo.setEnabled(count > 0)
+    def set_can_undo(self, can_undo: bool) -> None:
+        """되돌리기 단추 — 되돌릴 것이 있을 때만 켜짐 (표시가 0이어도 지운 것을 되돌릴 수 있음)."""
+        self._undo.setEnabled(bool(can_undo))
+
+    def set_has_selection(self, selected: bool) -> None:
+        """휴지통 단추 — 고른 표시가 있을 때만 켜짐."""
+        self._delete.setEnabled(bool(selected))
 
     def set_hint(self, text: str) -> None:
         self._hint.setText(text)

@@ -13,7 +13,7 @@ from PyQt5.QtCore import QPointF, QRectF, Qt
 from PyQt5.QtGui import QColor, QIcon, QPainter, QPainterPath, QPen, QPixmap, QPolygonF
 
 KINDS = ("first", "prev", "play", "pause", "next", "last", "loop", "volume", "wipe", "annotate", "ocr", "close", "screenshot",
-         "move", "rect", "ellipse", "line", "arrow", "undo", "check", "frame")
+         "move", "rect", "ellipse", "line", "arrow", "undo", "check", "frame", "trash")
 ICON_DPR = 2.0  # 아이콘은 Retina에서도 또렷하게 2배로 그려 둠 (보이는 크기는 size)
 
 
@@ -152,6 +152,16 @@ def _draw(painter, kind, colour, s):
         for x, y in ((low, low), (high - thick, low), (low, high - arm), (high - thick, high - arm)):
             painter.drawRect(QRectF(x, y, thick, arm))
         painter.drawEllipse(QPointF(9 * u, 9 * u), 2 * u, 2 * u)
+    elif kind == "trash":  # 휴지통 — 위에 채운 뚜껑과 손잡이, 아래로 좁아지는 통(테두리) + 안의 세로 줄 둘
+        u = s / 18.0
+        painter.drawRect(QRectF(2.5 * u, 3.5 * u, 13 * u, 2 * u))
+        painter.drawRect(QRectF(7 * u, 1.5 * u, 4 * u, 2 * u))
+        painter.setBrush(Qt.NoBrush)
+        painter.setPen(QPen(colour, 1.6 * u, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+        painter.drawPolygon(QPolygonF([QPointF(4 * u, 7 * u), QPointF(14 * u, 7 * u),
+                                       QPointF(13 * u, 16.5 * u), QPointF(5 * u, 16.5 * u)]))
+        painter.drawLine(QPointF(7.5 * u, 9.5 * u), QPointF(7.5 * u, 14 * u))
+        painter.drawLine(QPointF(10.5 * u, 9.5 * u), QPointF(10.5 * u, 14 * u))
     elif kind == "close":  # ✕ — 도구 패널의 닫기
         painter.setBrush(Qt.NoBrush)
         painter.setPen(QPen(colour, s * 0.11, Qt.SolidLine, Qt.RoundCap))

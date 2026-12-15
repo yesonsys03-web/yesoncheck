@@ -134,6 +134,11 @@ class MarkLayer:
         return self._selected
 
     @property
+    def can_undo(self) -> bool:
+        """되돌릴 단계가 있는지 (표시가 있는지와 다름 — 지운 것도 되돌릴 수 있음)."""
+        return bool(self._history)
+
+    @property
     def editing(self) -> bool:
         """고른 표시를 옮기거나 크기를 바꾸는 끌기 중인지."""
         return self._edit is not None
@@ -213,6 +218,17 @@ class MarkLayer:
         dirty = sm.union_rect(sm.mark_rect(edit["current"]), sm.mark_rect(shape))
         edit["current"] = shape
         return dirty
+
+    def delete_selected(self) -> Optional[sr.Rect]:
+        """고른 표시를 지우고 고른 것을 풂 (되돌리기 한 단계 — 되돌리면 같은 번호로). 지울 사각형(손잡이 포함),
+        고른 것이 없거나 그리는 중·편집 중이면 None."""
+        index = self._selected
+        if index is None or self.drawing or self._edit is not None:
+            return None
+        self._history.append(tuple(self.marks))
+        mark = self.marks.pop(index)
+        self._selected = None
+        return sm.mark_rect(mark)
 
     def end_edit(self) -> Optional[sr.Rect]:
         """끌기를 끝냄 — 모양이 원본과 다르면 되돌리기 기록에 한 단계. 편집 중이 아니거나 그대로면 None."""
