@@ -24,6 +24,9 @@
 - 표시(그리기 도구로 틀 안에 그린 것)는 screenshot_markup.MarkLayer가 쥐고 그림 — 여기는 입력을 가르기만. 처음 도구는 옮기기(move)라
   표시를 쓰지 않으면 예전 틀 그대로. 그리기 도구면 틀 안 누름이 표시(손잡이·틀 밖은 그대로), 오른쪽 놓음은 한 단계 뒤로(그리던 획 →
   틀 끌기 → 마지막 표시 → 그것도 없으면 취소). 표시는 전역 좌표로 남고(틀을 옮기거나 R을 눌러도) 그릴 때 틀로 자름.
+  펜슬이 아닌 도구에서 틀 안을 누를 때: 고른 표시의 손잡이 → 크기 바꾸기 끌기, 표시의 선 → 고르고 옮기기 끌기, 그 밖 → 고른 것을 풀고
+  예전 갈래(그리기·틀 옮기기). 펜슬 도구는 늘 그리기. 편집 끌기는 그리던 획과 같은 자리에서 버려짐(Esc·오른쪽 놓음·되돌리기·R·복사·취소·
+  도구/색/굵기 바뀜), 끝난 편집은 되돌리기 한 단계.
 - 도구 줄(screenshot_toolbar.MarkToolbar)은 틀이 있는 화면의 창의 자식 위젯 하나 — 틀이 바뀔 때마다 틀 아래(자리가 없으면 위, 그래도
   없으면 틀 안)로 다시 놓고 다른 화면으로 가면 그 화면의 창으로 옮김. 그림 크기 글은 그 오른쪽 끝의 라벨. 단추는 포커스를 가져가지 않아
   키는 늘 틀 창으로 오고, 도구 줄 위의 마우스는 도구 줄이 삼킴. 도구 줄의 신호는 바운드 메서드(_bar_*)로 받아 예외는 _handler_failed로.
@@ -210,6 +213,11 @@ class ScreenshotFrame(QObject):
         return self._layer.style
 
     @property
+    def selected_mark(self) -> Optional[int]:
+        """고른 표시의 번호 (없으면 None)."""
+        return self._layer.selected
+
+    @property
     def marks(self) -> Tuple[sm.Mark, ...]:
         """끝난 표시 (그리는 중인 획은 들지 않음)."""
         return tuple(self._layer.marks)
@@ -369,15 +377,20 @@ class ScreenshotFrame(QObject):
             self.styleChanged.emit(self._layer.style)
 
     def undo(self) -> bool:
-        """한 단계 뒤로 — 그리는 중이면 그 획을, 아니면 마지막 표시를 뺌. 뺀 것이 없으면 False."""
+        """한 단계 뒤로 — 그리는 중이면 그 획을, 편집 끌기 중이면 그 끌기를 버림, 아니면 마지막 단계(더한 표시·끝난 편집)를 되돌림.
+        무언가 되돌렸으면 True (표시 수가 그대로인 모양 되돌리기도). 표시 수가 바뀌었을 때만 marksChanged."""
         if self._finished:
             return False
-        if self._layer.drawing:
+        if self._layer.drawing or self._layer.editing:
             self._discard_stroke()
             return True
         count = len(self._layer.marks)
-        self._repaint_marks(self._layer.undo())
-        return self._marks_counted(count)
+        dirty = self._layer.undo()
+        if dirty is None:
+            return False
+        self._repaint_marks(dirty)
+        self._marks_counted(count)
+        return True
 
     def request_copy(self) -> None:
         """Enter와 같음."""
@@ -402,7 +415,9 @@ class ScreenshotFrame(QObject):
         self._cancel("button")
 
     def _discard_stroke(self) -> None:
+        """그리던 획과 편집 끌기를 버림 (끝난 표시는 그대로)."""
         self._repaint_marks(self._layer.discard())
+        self._repaint_marks(self._layer.cancel_edit())
 
     def _marks_counted(self, before: int) -> bool:
         """표시 수가 before에서 바뀌었으면 marksChanged를 내고 True."""
@@ -413,15 +428,14 @@ class ScreenshotFrame(QObject):
         return True
 
     def _step_back(self) -> None:
-        """오른쪽 놓음 — 그리던 획 → (틀 끌기는 버리고) 마지막 표시 → 표시가 없으면 취소."""
+        """오른쪽 놓음 — 그리던 획·편집 끌기 → (틀 끌기는 버리고) 마지막 단계 → 되돌릴 것이 없으면 취소."""
         if self._finished:
             return
-        if self._layer.drawing:
+        if self._layer.drawing or self._layer.editing:
             self._discard_stroke()
             return
         self._drag = None
-        if self._layer.marks:
-            self.undo()
+        if self.undo():
             return
         self._cancel("right_click")
 
@@ -436,6 +450,9 @@ class ScreenshotFrame(QObject):
             return
         spec = self.screens[index]
         hit = sr.hit_test(self._rect, point) if spec == self._spec else None
+        if hit == "move" and self._layer.style.tool != "pencil" and self._begin_mark_edit(point):
+            return
+        self._repaint_marks(self._layer.select(None))
         if hit == "move" and self._layer.style.tool != "move":
             self._drag = None
             self._layer.press(point)
@@ -450,8 +467,28 @@ class ScreenshotFrame(QObject):
             kind = "new"
         self._drag = {"kind": kind, "spec": spec, "start": point, "rect": self._rect, "last": point, "moved": False}
 
+    def _begin_mark_edit(self, point: Tuple[int, int]) -> bool:
+        """고른 표시의 손잡이 → 크기 바꾸기, 표시의 선 → 고르고 옮기기 끌기를 시작하고 True. 둘 다 아니면 False."""
+        marks = self._layer.marks
+        selected = self._layer.selected
+        if selected is not None:
+            handle = sm.hit_handle(marks[selected], point)
+            if handle is not None:
+                self._drag = None
+                self._repaint_marks(self._layer.begin_edit(selected, handle, point))
+                return True
+        index = sm.hit_mark(marks, point)
+        if index is None:
+            return False
+        self._drag = None
+        self._repaint_marks(self._layer.begin_edit(index, None, point))
+        return True
+
     def _move(self, point: Tuple[int, int]) -> None:
         if self._finished:
+            return
+        if self._layer.editing:
+            self._repaint_marks(self._layer.edit_to(point))
             return
         if self._layer.drawing:
             self._repaint_marks(self._layer.move(point))
@@ -480,6 +517,10 @@ class ScreenshotFrame(QObject):
             self._step_back()
             return
         if button != Qt.LeftButton or self._finished:
+            return
+        if self._layer.editing:
+            self._repaint_marks(self._layer.edit_to(point))
+            self._repaint_marks(self._layer.end_edit())
             return
         if self._layer.drawing:
             count = len(self._layer.marks)
@@ -517,7 +558,7 @@ class ScreenshotFrame(QObject):
         if k in COPY_KEYS or text in COPY_TEXTS:
             self._copy()
         elif k == Qt.Key_Escape:
-            if self._layer.drawing:
+            if self._layer.drawing or self._layer.editing:
                 self._discard_stroke()
             else:
                 self._cancel("esc")

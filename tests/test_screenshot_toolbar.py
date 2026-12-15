@@ -424,10 +424,11 @@ def test_stroke_and_frame_drag_released_over_the_toolbar_end_normally(frame_for)
     mouse(overlay, QEvent.MouseButtonRelease, over_bar)
     assert len(f.marks) == 1 and f.marks[0].points[-1] == over_bar
     f.set_tool("move")
-    mouse(overlay, QEvent.MouseButtonPress, (150, 150))
+    start = (280, 110)                                            # 방금 그린 획의 선이 아닌 틀 안 (선 위면 표시를 옮김)
+    mouse(overlay, QEvent.MouseButtonPress, start)
     mouse(overlay, QEvent.MouseMove, over_bar, Qt.NoButton, Qt.LeftButton)
     mouse(overlay, QEvent.MouseButtonRelease, over_bar)
-    dx, dy = over_bar[0] - 150, over_bar[1] - 150
+    dx, dy = over_bar[0] - start[0], over_bar[1] - start[1]
     assert f.rect[0] == max(0, FRAME[0] + dx) and f.user_adjusted
     mouse(overlay, QEvent.MouseMove, (5, 5), Qt.NoButton, Qt.NoButton)   # 놓은 뒤 움직임은 끌기가 아님
     assert f.rect[0] == max(0, FRAME[0] + dx)

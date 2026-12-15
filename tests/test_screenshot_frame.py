@@ -941,7 +941,7 @@ def test_marks_changed_reports_the_count(frame_for):
     drag(f.overlays[0], (150, 150), (220, 180))
     drag(f.overlays[0], (130, 120), (160, 140))
     assert counts == [1, 2]
-    drag(f.overlays[0], (200, 150), (201, 151))           # 너무 작은 도형 — 버려져 수가 그대로
+    drag(f.overlays[0], (250, 190), (251, 191))           # 너무 작은 도형 — 버려져 수가 그대로 (표시의 선이 아닌 곳)
     assert counts == [1, 2] and len(f.marks) == 2
     assert f.undo() is True
     assert counts == [1, 2, 1]
@@ -1031,3 +1031,192 @@ def test_input_after_copy_ignores_tools_and_undo(frame_for):
     drag(f.overlays[0], (150, 120), (220, 130))
     assert f.style == PENCIL and f.marks == marks and changed == [] and counts == [1]
     assert len(frame_for.copied) == 1 and frame_for.cancelled == []
+
+
+# 그린 표시 고르기·옮기기·크기 바꾸기 -------------------------------------------------------------
+
+RECT_TOOL = sm.Style("rect", "#ff3333", 4)
+DRAWN = sm.Mark("rect", "#ff3333", 4, ((130, 120), (230, 180)))     # 아래 시험들이 그리는 사각형
+
+
+def frame_with_rect(frame_for, style=RECT_TOOL):
+    f = frame_for([A], (A, FRAME), style=RECT_TOOL)
+    f.show()
+    drag(f.overlays[0], (130, 120), (230, 180))
+    assert f.marks == (DRAWN,)
+    if style != RECT_TOOL:
+        f.set_tool(style.tool)
+    return f
+
+
+def test_same_draw_tool_on_a_line_moves_the_mark(frame_for):
+    f = frame_with_rect(frame_for)
+    assert f.selected_mark is None
+    drag(f.overlays[0], (180, 120), (200, 130))                     # 위 변을 눌러 (20, 10)
+    assert f.marks == (sm.move_mark(DRAWN, 20, 10),) and f.rect == FRAME and f.selected_mark == 0
+    assert not f.user_adjusted
+
+
+def test_move_tool_moves_a_mark_on_its_line_and_the_frame_elsewhere(frame_for):
+    f = frame_with_rect(frame_for, sm.DEFAULT_STYLE)
+    drag(f.overlays[0], (130, 150), (110, 160))                     # 왼쪽 변
+    moved = sm.move_mark(DRAWN, -20, 10)
+    assert f.marks == (moved,) and f.rect == FRAME and f.selected_mark == 0
+    drag(f.overlays[0], (280, 110), (290, 120))                     # 선이 아닌 틀 안 → 틀이 옮겨짐
+    assert f.rect == (110, 110, 200, 100) and f.marks == (moved,) and f.selected_mark is None
+
+
+def test_pencil_tool_on_a_line_draws_a_new_stroke(frame_for):
+    f = frame_with_rect(frame_for, PENCIL)
+    drag(f.overlays[0], (180, 120), (200, 150))
+    assert len(f.marks) == 2 and f.marks[0] == DRAWN and f.marks[1].tool == "pencil"
+    assert f.selected_mark is None
+
+
+def test_press_and_release_only_selects(frame_for):
+    f = frame_with_rect(frame_for)
+    press(f.overlays[0], (180, 120))
+    release(f.overlays[0], (180, 120))
+    assert f.selected_mark == 0 and f.marks == (DRAWN,)
+    assert f.undo() is True
+    assert f.marks == () and f.selected_mark is None
+
+
+def test_handles_resize_a_rect_and_move_a_line_end(frame_for):
+    f = frame_with_rect(frame_for)
+    press(f.overlays[0], (180, 120)); release(f.overlays[0], (180, 120))    # 고름
+    drag(f.overlays[0], (230, 180), (260, 190))                     # br 손잡이
+    assert f.marks == (sm.Mark("rect", "#ff3333", 4, ((130, 120), (260, 190))),) and f.rect == FRAME
+    f.set_tool("line")
+    drag(f.overlays[0], (150, 150), (200, 160))
+    line = f.marks[1]
+    assert line.points == ((150, 150), (200, 160))
+    drag(f.overlays[0], (175, 155), (175, 155))                     # 선을 눌러 고름
+    assert f.selected_mark == 1
+    drag(f.overlays[0], (200, 160), (220, 190))                     # end 손잡이
+    assert f.marks[1].points == ((150, 150), (220, 190))
+
+
+def test_inside_of_a_rect_draws_a_new_rect(frame_for):
+    f = frame_with_rect(frame_for)
+    drag(f.overlays[0], (160, 140), (200, 165))
+    assert len(f.marks) == 2 and f.marks[0] == DRAWN
+    assert f.marks[1] == sm.Mark("rect", "#ff3333", 4, ((160, 140), (200, 165)))
+
+
+def test_escape_and_right_release_mid_edit_drop_only_the_drag(frame_for):
+    f = frame_with_rect(frame_for)
+    press(f.overlays[0], (180, 120))
+    move(f.overlays[0], (220, 160))
+    key(f.overlays[0], Qt.Key_Escape, "\x1b")
+    assert f.marks == (DRAWN,) and frame_for.cancelled == [] and f.is_open and f.rect == FRAME
+    move(f.overlays[0], (240, 170))                                 # 끌기는 버렸음
+    release(f.overlays[0], (240, 170))
+    assert f.marks == (DRAWN,)
+    press(f.overlays[0], (180, 120))
+    move(f.overlays[0], (220, 160))
+    mouse(f.overlays[0], QEvent.MouseButtonPress, (220, 160), Qt.RightButton, Qt.LeftButton | Qt.RightButton)
+    mouse(f.overlays[0], QEvent.MouseButtonRelease, (220, 160), Qt.RightButton, Qt.LeftButton)
+    assert f.marks == (DRAWN,) and frame_for.cancelled == [] and f.is_open
+    release(f.overlays[0], (220, 160))
+    assert f.marks == (DRAWN,)
+
+
+def test_undo_after_moving_goes_back_one_step_at_a_time(frame_for):
+    f = frame_with_rect(frame_for)
+    drag(f.overlays[0], (180, 120), (200, 130))
+    mod_key(f.overlays[0], Qt.Key_Z, "z", Qt.ControlModifier)
+    assert f.marks == (DRAWN,)
+    mod_key(f.overlays[0], Qt.Key_Z, "z", Qt.ControlModifier)
+    assert f.marks == ()
+    mod_key(f.overlays[0], Qt.Key_Z, "z", Qt.ControlModifier)
+    assert f.marks == () and frame_for.cancelled == []
+
+
+def right_click(overlay, local):
+    press(overlay, local, Qt.RightButton)
+    release(overlay, local, Qt.RightButton)
+
+
+def test_right_click_after_moving_steps_back_then_cancels(frame_for):
+    f = frame_with_rect(frame_for)
+    drag(f.overlays[0], (180, 120), (200, 130))
+    right_click(f.overlays[0], (290, 190))
+    assert f.marks == (DRAWN,) and frame_for.cancelled == []
+    right_click(f.overlays[0], (290, 190))
+    assert f.marks == () and frame_for.cancelled == []
+    right_click(f.overlays[0], (290, 190))
+    assert frame_for.cancelled == ["right_click"]
+
+
+def test_undo_mid_edit_drops_the_drag_and_says_true(frame_for):
+    f = frame_with_rect(frame_for)
+    press(f.overlays[0], (180, 120))
+    move(f.overlays[0], (220, 160))
+    assert f.undo() is True
+    assert f.marks == (DRAWN,)
+    release(f.overlays[0], (220, 160))
+    assert f.marks == (DRAWN,)
+
+
+def test_edits_do_not_emit_mark_started_or_marks_changed(frame_for):
+    f = frame_for([A], (A, FRAME), style=RECT_TOOL)
+    started, counts = [], []
+    f.markStarted.connect(lambda: started.append(1))
+    f.marksChanged.connect(counts.append)
+    f.show()
+    drag(f.overlays[0], (130, 120), (230, 180))
+    assert started == [1] and counts == [1]
+    drag(f.overlays[0], (180, 120), (200, 130))                     # 옮기기
+    drag(f.overlays[0], (250, 190), (270, 200))                     # br 손잡이 (옮긴 뒤 (250, 190))
+    assert started == [1] and counts == [1]
+    assert f.undo() is True and counts == [1]                       # 모양 되돌리기 — 수는 그대로
+    assert f.undo() is True and counts == [1]
+    assert f.undo() is True and counts == [1, 0]
+
+
+def test_edit_move_repaints_old_and_new_place(frame_for):
+    f = frame_with_rect(frame_for)
+    overlay = f.overlays[0]
+    calls = []
+    real_update = overlay.update
+    overlay.update = lambda *args: (calls.append(args), real_update(*args))
+    try:
+        press(overlay, (180, 120))
+        calls.clear()
+        move(overlay, (190, 180))                                   # (10, 60)
+        assert calls, "편집 움직임이 다시 그리기를 청하지 않음"
+        for args in calls:
+            assert len(args) == 1, f"전체 다시 그리기: {args}"
+        r = calls[-1][0]
+        for x, y in ((128, 118), (232, 182), (138, 178), (242, 242)):   # 옛 모양의 모서리·새 모양의 모서리
+            assert r.contains(QPoint(x, y)), (r, x, y)
+        release(overlay, (190, 180))
+    finally:
+        del overlay.update
+
+
+def test_move_tool_double_click_on_a_mark_still_copies(frame_for):
+    f = frame_with_rect(frame_for, sm.DEFAULT_STYLE)
+    mouse(f.overlays[0], QEvent.MouseButtonDblClick, (180, 120))
+    assert frame_for.copied == [(A, FRAME)] and f.marks == (DRAWN,)
+
+
+def test_copy_and_reset_mid_edit_drop_the_drag(frame_for):
+    f = frame_with_rect(frame_for)
+    press(f.overlays[0], (180, 120))
+    move(f.overlays[0], (220, 160))
+    key(f.overlays[0], Qt.Key_R, "r")
+    assert f.marks == (DRAWN,) and f.rect == DEFAULT_RECT
+    release(f.overlays[0], (220, 160))
+    assert f.marks == (DRAWN,)
+    f.request_reset()
+    g = frame_with_rect(frame_for)
+    press(g.overlays[0], (180, 120))
+    move(g.overlays[0], (220, 160))
+    g.set_color("#ffcc00")
+    assert g.marks == (DRAWN,)
+    press(g.overlays[0], (180, 120))
+    move(g.overlays[0], (220, 160))
+    g.request_copy()
+    assert g.marks == (DRAWN,) and len(frame_for.copied) == 1

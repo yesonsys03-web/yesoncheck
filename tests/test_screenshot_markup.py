@@ -388,3 +388,192 @@ def test_layer_paint_includes_the_stroke_in_progress(qapp):
         painter.end()
     assert painted(image, RED)[50].any()
     assert painted(image, hex_rgb("#33aaff"))[80].any()
+
+
+# 고르기·옮기기·크기 바꾸기 -------------------------------------------------------------------
+
+WHITE = (255, 255, 255)
+BOX = sm.Mark("rect", "#ff3333", 4, ((100, 100), (300, 200)))
+LINE = sm.Mark("line", "#ff3333", 2, ((100, 100), (200, 100)))
+
+
+def layer_with(*marks, tool="rect"):
+    layer = markup.MarkLayer(sm.Style(tool, "#ff3333", 4))
+    for mark in marks:
+        layer.set_tool(mark.tool)
+        layer.set_width(mark.width)
+        layer.press(mark.points[0])
+        layer.release(mark.points[-1])
+    layer.set_tool(tool)
+    layer.set_width(4)
+    assert layer.marks == list(marks)
+    return layer
+
+
+def covers(rect, mark):
+    """rect가 mark의 굵기·손잡이까지 덮는지."""
+    x, y, w, h = sm.bounds(mark)
+    pad = markup.HANDLE_SIZE / 2
+    return (rect[0] <= x - pad and rect[1] <= y - pad
+            and rect[0] + rect[2] >= x + w + pad and rect[1] + rect[3] >= y + h + pad)
+
+
+def paint_layer(layer, w=400, h=300):
+    image = solid(w, h)
+    painter = QPainter(image)
+    try:
+        layer.paint(painter, (0, 0), None)
+    finally:
+        painter.end()
+    return image
+
+
+def test_select_draws_handles_on_screen_but_not_in_the_picture(qapp):
+    layer = layer_with(BOX)
+    assert layer.selected is None and not layer.editing
+    r = layer.select(0)
+    assert layer.selected == 0 and r is not None and covers(r, BOX)
+    assert layer.select(0) is None                      # 같은 값
+    screen = paint_layer(layer)
+    for cx, cy in ((100, 100), (300, 100), (100, 200), (300, 200)):
+        assert rgb(screen, cx - 3, cy - 3) == WHITE and rgb(screen, cx + 2, cy + 2) == WHITE
+    picture = solid(400, 300)
+    markup.draw_marks_on_image(picture, layer.marks, (0, 0, 400, 300))
+    assert not painted(picture, WHITE, tolerance=10).any()
+    plain = solid(400, 300)
+    painter = QPainter(plain)
+    try:
+        markup.paint_marks(painter, layer.marks, (0, 0), None)
+    finally:
+        painter.end()
+    assert not painted(plain, WHITE, tolerance=10).any()
+    assert layer.select(None) is not None and layer.selected is None
+    assert not painted(paint_layer(layer), WHITE, tolerance=10).any()
+
+
+def test_paint_handles_restores_the_painter(qapp):
+    image = solid(100, 100)
+    painter = QPainter(image)
+    try:
+        before = (painter.pen().color().name(), painter.brush().style(), painter.transform(), painter.hasClipping())
+        markup.paint_handles(painter, sm.Mark("line", "#ff3333", 2, ((20, 20), (80, 20))), (10, 10))
+        after = (painter.pen().color().name(), painter.brush().style(), painter.transform(), painter.hasClipping())
+    finally:
+        painter.end()
+    assert before == after
+    assert rgb(image, 10, 10) == WHITE and rgb(image, 70, 10) == WHITE     # origin을 뺀 자리
+    dark = image.pixelColor(10 - 4, 10)                                     # 1px 어두운 테두리
+    assert (dark.red(), dark.green(), dark.blue()) == (0x20, 0x20, 0x20)
+
+
+def test_move_edit_recomputes_from_the_original_and_undoes_in_one_step():
+    layer = layer_with(BOX)
+    r = layer.begin_edit(0, None, (200, 100))
+    assert layer.editing and layer.selected == 0 and r is not None
+    layer.edit_to((210, 110))
+    layer.edit_to((230, 90))                            # 원본에서 (30, -10) — 첫 결과에 쌓이지 않음
+    assert layer.marks == [BOX]                         # 끝나기 전엔 끝난 표시 그대로
+    layer.end_edit()
+    assert not layer.editing and layer.selected == 0
+    assert layer.marks == [sm.move_mark(BOX, 30, -10)]
+    u = layer.undo()
+    assert layer.marks == [BOX] and layer.selected is None
+    assert covers(u, BOX) and covers(u, sm.move_mark(BOX, 30, -10))
+    layer.undo()
+    assert layer.marks == [] and layer.undo() is None
+
+
+def test_edit_without_change_leaves_no_undo_step():
+    layer = layer_with(BOX)
+    layer.begin_edit(0, None, (200, 100))
+    layer.end_edit()
+    assert layer.marks == [BOX]
+    layer.undo()
+    assert layer.marks == []
+
+
+def test_resize_edit_follows_the_handle_and_keeps_shape_when_too_small():
+    layer = layer_with(LINE)
+    layer.begin_edit(0, "end", (200, 100))
+    d = layer.edit_to((250, 150))
+    moved = sm.Mark("line", "#ff3333", 2, ((100, 100), (250, 150)))
+    assert covers(d, LINE) and covers(d, moved)
+    assert layer.edit_to((101, 100)) is None            # resize_mark가 None — 화면의 모양 그대로
+    layer.end_edit()
+    assert layer.marks == [moved]
+
+
+def test_cancel_edit_restores_the_original_without_undo_step():
+    layer = layer_with(BOX)
+    layer.begin_edit(0, "br", (300, 200))
+    layer.edit_to((400, 280))
+    big = sm.resize_mark(BOX, "br", (400, 280))
+    c = layer.cancel_edit()
+    assert covers(c, big) and covers(c, BOX)
+    assert not layer.editing and layer.selected == 0 and layer.marks == [BOX]
+    assert layer.cancel_edit() is None
+    layer.undo()
+    assert layer.marks == []
+
+
+def test_edit_contract_while_drawing_or_editing():
+    layer = layer_with(BOX)
+    layer.press((10, 10))
+    with pytest.raises(ValueError):
+        layer.begin_edit(0, None, (200, 100))
+    layer.discard()
+    layer.begin_edit(0, None, (200, 100))
+    with pytest.raises(ValueError):
+        layer.press((10, 10))
+    layer.edit_to((220, 100))
+    assert layer.undo() is not None                     # 편집 중의 되돌리기 = 그 끌기만 버림
+    assert not layer.editing and layer.marks == [BOX]
+    assert layer.edit_to((0, 0)) is None and layer.end_edit() is None   # 편집 중이 아니면 아무것도 안 함
+
+
+def test_edit_paints_the_dragged_shape(qapp):
+    layer = layer_with(LINE)
+    layer.begin_edit(0, None, (150, 100))
+    layer.edit_to((150, 200))
+    image = paint_layer(layer)
+    assert painted(image, RED)[200].any() and not painted(image, RED)[100].any()
+
+
+def test_tool_change_press_and_undo_release_the_selection():
+    layer = layer_with(BOX)
+    layer.select(0)
+    layer.set_tool("ellipse")
+    assert layer.selected == 0                          # 펜슬이 아닌 도구는 그대로
+    layer.set_tool("pencil")
+    assert layer.selected is None
+    layer.set_tool("rect")
+    layer.select(0)
+    layer.press((10, 10))
+    assert layer.selected is None
+    layer.discard()
+    layer.select(0)
+    layer.undo()
+    assert layer.selected is None
+
+
+def test_style_change_mid_edit_drops_the_drag():
+    layer = layer_with(BOX)
+    layer.begin_edit(0, None, (200, 100))
+    layer.edit_to((250, 150))
+    d = layer.set_color("#ffcc00")
+    assert covers(d, sm.move_mark(BOX, 50, 50)) and not layer.editing and layer.marks == [BOX]
+
+
+def test_undo_after_adding_and_editing_marks_goes_step_by_step():
+    layer = layer_with(BOX, LINE)
+    layer.begin_edit(0, "br", (300, 200))
+    layer.edit_to((350, 250))
+    layer.end_edit()
+    resized = sm.resize_mark(BOX, "br", (350, 250))
+    assert layer.marks == [resized, LINE]
+    layer.undo()
+    assert layer.marks == [BOX, LINE]
+    layer.undo()
+    assert layer.marks == [BOX]
+    layer.undo()
+    assert layer.marks == []

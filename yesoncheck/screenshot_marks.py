@@ -1,4 +1,4 @@
-"""스크린샷 틀 안 표시의 순수 규칙 (Qt 없음) — 도구·색·굵기, 표시 자료, 화살촉, 둘레, 도구 줄 자리.
+"""스크린샷 틀 안 표시의 순수 규칙 (Qt 없음) — 도구·색·굵기, 표시 자료, 화살촉, 둘레, 도구 줄 자리, 고르기·옮기기·크기 바꾸기.
 
 좌표는 전역 논리 픽셀(틀의 `Rect`와 같은 좌표계), 굵기도 논리 픽셀 — 그림에 그릴 때 `scale_for`의
 배율을 곱함. 화면 위의 틀과 그려 넣는 쪽이 이 규칙을 부름 — 여기는 계산만.
@@ -16,6 +16,12 @@ WIDTHS = (2, 4, 8)
 MIN_SHAPE = 3       # 도형의 가로·세로 중 큰 쪽이 이보다 작으면 버림 (논리 px)
 PENCIL_STEP = 1     # 펜슬은 마지막 점에서 이만큼 떨어진 점만 붙임 (논리 px)
 KEY_TOOLS: Dict[str, str] = {str(i + 1): t for i, t in enumerate(TOOLS)}
+GRAB = 6            # 표시의 선에서 이만큼 + 굵기의 반 안이면 잡힘 (논리 px)
+HANDLE_GRAB = 7     # 손잡이 점에서 가로·세로 모두 이 안이면 잡힘 (논리 px)
+MIN_EDIT = 4        # 펜슬 크기 바꾸기 — 둘레 상자의 가장 작은 한 변 (논리 px)
+ELLIPSE_STEPS = 72  # 타원 둘레를 이만큼의 다각형으로 보고 잡기를 셈
+BOX_HANDLES = ("tl", "tr", "bl", "br")
+END_HANDLES = ("start", "end")
 
 Point = Tuple[float, float]
 
@@ -131,3 +137,141 @@ def toolbar_place(frame: Rect, bar: Tuple[int, int], screen: Tuple[int, int], ga
     else:
         x, ty = x + gap, y + h - gap - bh
     return (max(0, min(x, screen[0] - bw)), ty)
+
+
+# 고르기·옮기기·크기 바꾸기 ------------------------------------------------------------------
+
+def _segment_distance(p: Point, a: Point, b: Point) -> float:
+    ax, ay = a
+    dx, dy = b[0] - ax, b[1] - ay
+    length2 = dx * dx + dy * dy
+    if length2 == 0:
+        return math.hypot(p[0] - ax, p[1] - ay)
+    t = max(0.0, min(1.0, ((p[0] - ax) * dx + (p[1] - ay) * dy) / length2))
+    return math.hypot(p[0] - (ax + t * dx), p[1] - (ay + t * dy))
+
+
+def _box(points: Sequence[Point]) -> Tuple[float, float, float, float]:
+    """(왼, 위, 오른, 아래) — 굵기 없이."""
+    xs = [p[0] for p in points]
+    ys = [p[1] for p in points]
+    return (min(xs), min(ys), max(xs), max(ys))
+
+
+def _segments(mark: Mark) -> List[Tuple[Point, Point]]:
+    """그 표시가 그리는 선 조각들 (잡기 판정용)."""
+    pts = mark.points
+    if mark.tool == "pencil":
+        if len(pts) == 1:
+            return [(pts[0], pts[0])]
+        return list(zip(pts[:-1], pts[1:]))
+    first, last = pts[0], pts[-1]
+    if mark.tool == "rect":
+        x0, y0, x1, y1 = _box((first, last))
+        corners = [(x0, y0), (x1, y0), (x1, y1), (x0, y1)]
+        return [(corners[i], corners[(i + 1) % 4]) for i in range(4)]
+    if mark.tool == "ellipse":
+        x0, y0, x1, y1 = _box((first, last))
+        cx, cy, rx, ry = (x0 + x1) / 2, (y0 + y1) / 2, (x1 - x0) / 2, (y1 - y0) / 2
+        ring = [(cx + rx * math.cos(2 * math.pi * k / ELLIPSE_STEPS), cy + ry * math.sin(2 * math.pi * k / ELLIPSE_STEPS))
+                for k in range(ELLIPSE_STEPS)]
+        return [(ring[k], ring[(k + 1) % ELLIPSE_STEPS]) for k in range(ELLIPSE_STEPS)]
+    if mark.tool == "line":
+        return [(first, last)]
+    if mark.tool == "arrow":
+        a, b = arrow_head(first, last, mark.width)
+        return [(first, last), (a, last), (last, b)]
+    raise ValueError(f"모르는 표시 도구: {mark.tool!r}")
+
+
+def hit_mark(marks: Sequence[Mark], point: Point) -> Optional[int]:
+    """위에 그려진 것(뒤쪽 번호)부터 — 선까지의 거리가 GRAB + 굵기의 반 이하인 첫 표시의 번호, 없으면 None.
+
+    사각형·타원의 안쪽 빈 곳은 잡히지 않음 (큰 사각형 안에도 그릴 수 있게)."""
+    for index in range(len(marks) - 1, -1, -1):
+        mark = marks[index]
+        reach = GRAB + mark.width / 2
+        if any(_segment_distance(point, a, b) <= reach for a, b in _segments(mark)):
+            return index
+    return None
+
+
+def handles(mark: Mark) -> Tuple[Tuple[str, Point], ...]:
+    """손잡이 (이름, 점). 사각형·타원·펜슬은 둘레 상자(굵기 제외)의 네 모서리, 선·화살표는 두 끝. 점 하나인 펜슬은 ()."""
+    if mark.tool in ("line", "arrow"):
+        return (("start", mark.points[0]), ("end", mark.points[-1]))
+    if mark.tool not in ("rect", "ellipse", "pencil"):
+        raise ValueError(f"모르는 표시 도구: {mark.tool!r}")
+    x0, y0, x1, y1 = _box(mark.points)
+    if mark.tool == "pencil" and x0 == x1 and y0 == y1:
+        return ()
+    return (("tl", (x0, y0)), ("tr", (x1, y0)), ("bl", (x0, y1)), ("br", (x1, y1)))
+
+
+def hit_handle(mark: Mark, point: Point) -> Optional[str]:
+    """handles의 차례로 — 가로·세로 거리가 모두 HANDLE_GRAB 이하인 첫 손잡이 이름, 없으면 None."""
+    for name, (hx, hy) in handles(mark):
+        if abs(point[0] - hx) <= HANDLE_GRAB and abs(point[1] - hy) <= HANDLE_GRAB:
+            return name
+    return None
+
+
+def move_mark(mark: Mark, dx: float, dy: float) -> Mark:
+    """모든 점을 같은 만큼 (틀 안에 가두지 않음)."""
+    return mark._replace(points=tuple((x + dx, y + dy) for x, y in mark.points))
+
+
+def _opposite(box: Tuple[float, float, float, float], handle: str) -> Point:
+    x0, y0, x1, y1 = box
+    return {"tl": (x1, y1), "tr": (x0, y1), "bl": (x1, y0), "br": (x0, y0)}[handle]
+
+
+def resize_mark(mark: Mark, handle: str, point: Point) -> Optional[Mark]:
+    """손잡이 handle을 point로 끈 모양. None = 너무 작아 받지 않음 (부른 쪽은 화면의 모양을 그대로 둠).
+
+    사각형·타원은 맞은편 모서리 고정(뒤집혀도 됨), 선·화살표는 그 끝만, 펜슬은 맞은편 고정·축마다 비례·뒤집지 않음
+    (MIN_EDIT에서 멈춤, 원래 길이 0인 축은 그대로). 그 도구에 없는 손잡이는 ValueError."""
+    if mark.tool in ("line", "arrow"):
+        if handle not in END_HANDLES:
+            raise ValueError(f"{mark.tool}에 없는 손잡이: {handle!r}")
+        start, end = (point, mark.points[-1]) if handle == "start" else (mark.points[0], point)
+        if max(abs(end[0] - start[0]), abs(end[1] - start[1])) < MIN_SHAPE:
+            return None
+        return mark._replace(points=(start, end))
+    if mark.tool not in ("rect", "ellipse", "pencil"):
+        raise ValueError(f"모르는 표시 도구: {mark.tool!r}")
+    if handle not in BOX_HANDLES:
+        raise ValueError(f"{mark.tool}에 없는 손잡이: {handle!r}")
+    box = _box(mark.points)
+    ox, oy = _opposite(box, handle)
+    if mark.tool != "pencil":
+        if max(abs(point[0] - ox), abs(point[1] - oy)) < MIN_SHAPE:
+            return None
+        return mark._replace(points=((ox, oy), point))
+    sx = 1 if handle in ("tr", "br") else -1        # 끄는 모서리가 맞은편의 어느 쪽인지 (오른쪽 +1)
+    sy = 1 if handle in ("bl", "br") else -1
+    old_w, old_h = box[2] - box[0], box[3] - box[1]
+    new_w = max(float(MIN_EDIT), sx * (point[0] - ox))
+    new_h = max(float(MIN_EDIT), sy * (point[1] - oy))
+
+    def scaled(value: float, origin: float, old: float, new: float) -> float:
+        return value if old == 0 else origin + (value - origin) * new / old
+
+    return mark._replace(points=tuple((scaled(x, ox, old_w, new_w), scaled(y, oy, old_h, new_h))
+                                      for x, y in mark.points))
+
+
+def mark_rect(mark: Mark) -> Rect:
+    """그 표시(손잡이 포함)를 다시 그릴 사각형 — bounds의 네 모서리로 dirty_rect."""
+    x, y, w, h = bounds(mark)
+    return dirty_rect(((x, y), (x + w, y), (x, y + h), (x + w, y + h)), mark.width)
+
+
+def union_rect(a: Optional[Rect], b: Optional[Rect]) -> Optional[Rect]:
+    if a is None:
+        return b
+    if b is None:
+        return a
+    x0, y0 = min(a[0], b[0]), min(a[1], b[1])
+    x1, y1 = max(a[0] + a[2], b[0] + b[2]), max(a[1] + a[3], b[1] + b[3])
+    return (x0, y0, x1 - x0, y1 - y0)

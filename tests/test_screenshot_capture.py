@@ -990,3 +990,30 @@ def test_marks_are_cleared_when_the_frame_closes(player, shots):
     press_key(active_overlay(frame), Qt.Key_Escape)
     assert wait_until(lambda: player._screenshot_frame is None)
     assert player._screenshot_marks == ()
+
+
+def test_moved_mark_is_drawn_at_its_new_place(player, shots):
+    frame = open_frame(player)
+    x, y = frame.rect[:2]
+    draw_line(frame, (x + 40, y + 75), (x + 100, y + 75), tool="line")
+    frame.set_tool("move")
+    drag(active_overlay(frame), frame.spec, (x + 70, y + 75), (x + 70, y + 115))     # 선을 눌러 아래로 40
+    assert frame.marks[0].points == ((x + 40, y + 115), (x + 100, y + 115)) and frame.rect[:2] == (x, y)
+    copy_and_wait(player)
+    image = QApplication.clipboard().image()
+    assert near(rgb(image, 70, 115), RED)
+    assert rgb(image, 70, 75) == BLUE
+
+
+def test_selected_mark_handles_are_not_in_the_picture(player, shots):
+    frame = open_frame(player)
+    x, y = frame.rect[:2]
+    draw_line(frame, (x + 40, y + 75), (x + 160, y + 75), tool="line")
+    drag(active_overlay(frame), frame.spec, (x + 100, y + 75), (x + 100, y + 75))   # 고르기만
+    assert frame.selected_mark == 0
+    copy_and_wait(player)
+    image = QApplication.clipboard().image()
+    whites = [(xx, yy) for yy in range(image.height()) for xx in range(image.width())
+              if near(rgb(image, xx, yy), (255, 255, 255), 20)]
+    assert whites == [], f"그림에 손잡이(흰 사각형)가 들어감: {whites[:5]}"
+    assert near(rgb(image, 100, 75), RED) and rgb(image, 40, 60) == BLUE

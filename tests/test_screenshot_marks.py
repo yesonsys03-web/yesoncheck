@@ -105,3 +105,101 @@ def test_colors_are_the_annotation_colors():
     # 이 시험만 Qt가 불려도 됨 (player_annotations를 import)
     from yesoncheck import player_annotations
     assert sm.COLORS == tuple(value for value, _key in player_annotations.ANNOTATION_COLORS)
+
+
+# 표시 고르기·옮기기·크기 바꾸기 ---------------------------------------------------------------
+
+M = sm.Mark
+RECT = M("rect", "#ff3333", 4, ((100, 100), (300, 200)))
+LINE = M("line", "#ff3333", 2, ((100, 100), (200, 100)))
+PEN = M("pencil", "#ff3333", 4, ((100, 100), (150, 120), (200, 100)))
+
+
+def test_edit_values():
+    assert sm.GRAB == 6 and sm.HANDLE_GRAB == 7 and sm.MIN_EDIT == 4 and sm.ELLIPSE_STEPS == 72
+    assert sm.BOX_HANDLES == ("tl", "tr", "bl", "br") and sm.END_HANDLES == ("start", "end")
+
+
+def test_hit_mark_takes_the_line_not_the_inside():
+    assert sm.hit_mark([RECT], (200, 100)) == 0          # 위 변
+    assert sm.hit_mark([RECT], (200, 108)) == 0          # GRAB 6 + 굵기의 반 2 = 8 안
+    assert sm.hit_mark([RECT], (200, 110)) is None       # 10 > 8
+    assert sm.hit_mark([RECT], (200, 150)) is None       # 안쪽 빈 곳
+    assert sm.hit_mark([RECT], (100, 150)) == 0          # 왼쪽 변
+    ell = RECT._replace(tool="ellipse")
+    assert sm.hit_mark([ell], (200, 100)) == 0           # 타원의 위 끝
+    assert sm.hit_mark([ell], (100, 100)) is None        # 둘레 상자의 모서리는 둘레에서 멂
+    assert sm.hit_mark([ell], (200, 150)) is None        # 가운데
+    assert sm.hit_mark([LINE], (150, 105)) == 0          # 5 <= 6 + 1
+    assert sm.hit_mark([LINE], (150, 108)) is None       # 8 > 7
+    assert sm.hit_mark([LINE], (210, 100)) is None       # 끝에서 10
+    assert sm.hit_mark([PEN], (125, 110)) == 0           # 꺾은선 위
+    assert sm.hit_mark([PEN], (150, 150)) is None
+    assert sm.hit_mark([M("pencil", "#ff3333", 4, ((50, 50),))], (53, 53)) == 0   # 점 하나
+
+
+def test_hit_mark_takes_the_arrow_head_lines():
+    arrow = M("arrow", "#ff3333", 8, ((0, 100), (200, 100)))
+    a, _b = sm.arrow_head(arrow.points[0], arrow.points[-1], arrow.width)
+    mid = (200 + 0.9 * (a[0] - 200), 100 + 0.9 * (a[1] - 100))   # 촉 한 선의 바깥쪽 — 몸통에서는 GRAB 밖
+    assert abs(mid[1] - 100) > sm.GRAB + arrow.width / 2
+    assert sm.hit_mark([arrow], mid) == 0
+    assert sm.hit_mark([arrow._replace(tool="line")], mid) is None
+    assert sm.hit_mark([], (0, 0)) is None
+
+
+def test_hit_mark_prefers_the_one_drawn_last():
+    assert sm.hit_mark([RECT, RECT._replace(color="#ffcc00")], (200, 100)) == 1
+
+
+def test_handles_and_hit_handle():
+    assert sm.handles(RECT) == (("tl", (100, 100)), ("tr", (300, 100)), ("bl", (100, 200)), ("br", (300, 200)))
+    assert sm.handles(RECT._replace(points=((300, 200), (100, 100)))) == sm.handles(RECT)      # 저장된 차례와 무관
+    assert sm.handles(LINE) == (("start", (100, 100)), ("end", (200, 100)))
+    assert sm.handles(PEN) == (("tl", (100, 100)), ("tr", (200, 100)), ("bl", (100, 120)), ("br", (200, 120)))
+    assert sm.handles(M("pencil", "#ff3333", 4, ((50, 50),))) == ()
+    assert sm.hit_handle(RECT, (303, 204)) == "br"
+    assert sm.hit_handle(RECT, (310, 200)) is None
+
+
+def test_move_mark_shifts_every_point():
+    assert sm.move_mark(RECT, 10, -5).points == ((110, 95), (310, 195))
+    assert sm.move_mark(PEN, -100, 0).points == ((0, 100), (50, 120), (100, 100))
+    assert sm.move_mark(RECT, 10, -5)[:3] == RECT[:3]
+
+
+def test_resize_shapes_by_the_dragged_corner_or_end():
+    assert sm.resize_mark(RECT, "br", (350, 260)).points == ((100, 100), (350, 260))
+    assert sm.resize_mark(RECT, "tl", (50, 60)).points == ((300, 200), (50, 60))
+    assert sm.resize_mark(RECT, "br", (60, 40)).points == ((100, 100), (60, 40))       # 뒤집혀도 됨
+    assert sm.resize_mark(RECT, "br", (101, 101)) is None                              # MIN_SHAPE 미만
+    assert sm.resize_mark(LINE, "end", (250, 150)).points == ((100, 100), (250, 150))
+    assert sm.resize_mark(LINE, "start", (199, 100)) is None
+    with pytest.raises(ValueError):
+        sm.resize_mark(LINE, "br", (0, 0))
+    with pytest.raises(ValueError):
+        sm.resize_mark(RECT, "start", (0, 0))
+    with pytest.raises(ValueError):
+        sm.resize_mark(RECT, "middle", (0, 0))
+
+
+def test_resize_pencil_scales_about_the_opposite_corner_without_flipping():
+    assert sm.resize_mark(PEN, "br", (300, 140)).points == ((100, 100), (200, 140), (300, 100))
+    small = sm.resize_mark(PEN, "br", (50, 50)).points                                 # 맞은편을 넘어가면 MIN_EDIT에서 멈춤
+    assert small == ((100, 100), (102, 104), (104, 100))
+    flat = M("pencil", "#ff3333", 4, ((100, 100), (200, 100)))
+    assert sm.resize_mark(flat, "br", (300, 180)).points == ((100, 100), (300, 100))   # 길이 0인 축은 그대로
+    tl = sm.resize_mark(PEN, "tl", (0, 80)).points                                     # 맞은편 br (200, 120) 고정
+    assert tl == ((0, 80), (100, 120), (200, 80))
+    with pytest.raises(ValueError):
+        sm.resize_mark(PEN, "end", (0, 0))
+
+
+def test_mark_rect_and_union_rect():
+    r = sm.mark_rect(RECT)
+    x, y, w, h = sm.bounds(RECT)
+    assert r == sm.dirty_rect(((x, y), (x + w, y), (x, y + h), (x + w, y + h)), RECT.width)
+    assert sm.union_rect(None, None) is None
+    assert sm.union_rect((0, 0, 10, 10), None) == (0, 0, 10, 10)
+    assert sm.union_rect(None, (5, 5, 1, 1)) == (5, 5, 1, 1)
+    assert sm.union_rect((0, 0, 10, 10), (20, 5, 10, 20)) == (0, 0, 30, 25)

@@ -1,16 +1,21 @@
 """스크린샷 틀 안 표시 그리기 — 화면(`paint_marks`)과 찍은 그림(`draw_marks_on_image`)이 같은 그리기 코드, 틀이 쥐는 표시 묶음(`MarkLayer`).
 
+고른 표시의 손잡이(`paint_handles`)는 화면의 틀(`MarkLayer.paint`)에만 — `paint_marks`·`draw_marks_on_image`는 그리지 않음(찍은 그림에 안 들어감).
+
 표시의 좌표·굵기는 전역 논리 픽셀(`screenshot_marks` 참고). 화면은 `origin`(그리는 장치의 전역 왼쪽 위)을 빼서,
 그림은 `scale_for`의 배율로 늘린 뒤 영역의 왼쪽 위를 빼서 같은 `_paint_one`으로 그림 — 화면에서 본 표시 = 그림의 표시.
 """
 
 from typing import Iterable, List, Optional, Sequence, Tuple
 
-from PyQt5.QtCore import QPointF, QRectF, Qt
+from PyQt5.QtCore import QPointF, QRect, QRectF, Qt
 from PyQt5.QtGui import QBrush, QColor, QImage, QPainter, QPainterPath, QPen
 
 from yesoncheck import screenshot_marks as sm
 from yesoncheck import screenshot_rules as sr
+
+HANDLE_SIZE = 8                 # 고른 표시의 손잡이 한 변 (논리 px)
+HANDLE_BORDER = "#202020"
 
 
 def _paint_one(painter: QPainter, mark: sm.Mark) -> None:
@@ -70,6 +75,23 @@ def paint_marks(painter: QPainter, marks: Iterable[sm.Mark], origin: Tuple[float
         painter.restore()
 
 
+def paint_handles(painter: QPainter, mark: sm.Mark, origin: Tuple[float, float]) -> None:
+    """`sm.handles(mark)`의 점마다 한 변 HANDLE_SIZE의 흰 사각형 + 1px 어두운 테두리 (전역에서 origin을 뺀 자리). painter 상태는 되돌림."""
+    painter.save()
+    try:
+        painter.setRenderHint(QPainter.Antialiasing, False)
+        painter.setPen(QPen(QColor(HANDLE_BORDER), 1))
+        painter.setBrush(Qt.NoBrush)
+        half = HANDLE_SIZE // 2
+        for _name, (x, y) in sm.handles(mark):
+            left = int(round(x - origin[0])) - half
+            top = int(round(y - origin[1])) - half
+            painter.fillRect(left, top, HANDLE_SIZE, HANDLE_SIZE, QColor(255, 255, 255))
+            painter.drawRect(QRect(left, top, HANDLE_SIZE - 1, HANDLE_SIZE - 1))
+    finally:
+        painter.restore()
+
+
 def draw_marks_on_image(image: QImage, marks: Sequence[sm.Mark], rect: sr.Rect) -> int:
     """`rect` 영역을 찍은 그림(배율 1.0)에 표시를 그려 넣음. 돌려주는 값 = 영역과 겹쳐 그린 표시 수.
 
@@ -93,13 +115,34 @@ def draw_marks_on_image(image: QImage, marks: Sequence[sm.Mark], rect: sr.Rect) 
 
 
 class MarkLayer:
-    """틀이 쥐는 표시 상태 — 끝난 표시와 그리는 중인 획·도형 (위젯 아님)."""
+    """틀이 쥐는 표시 상태 — 끝난 표시, 그리는 중인 획·도형, 고른 표시와 그 편집 끌기, 되돌리기 기록 (위젯 아님).
+
+    되돌리기 기록: 표시가 더해질 때와 편집이 끝나 모양이 바뀐 때 그 직전의 표시 묶음을 한 단계로 쌓음 — undo는 한 단계 앞의 묶음으로."""
 
     def __init__(self, style: sm.Style = sm.DEFAULT_STYLE):
         self.style: sm.Style = sm.check_style(style)
         self.marks: List[sm.Mark] = []
         self.drawing: bool = False
         self._points: List[sm.Point] = []
+        self._selected: Optional[int] = None
+        self._edit: Optional[dict] = None       # 끄는 중: index·handle·start·original·current
+        self._history: List[Tuple[sm.Mark, ...]] = []
+
+    @property
+    def selected(self) -> Optional[int]:
+        """고른 표시의 번호 (없으면 None)."""
+        return self._selected
+
+    @property
+    def editing(self) -> bool:
+        """고른 표시를 옮기거나 크기를 바꾸는 끌기 중인지."""
+        return self._edit is not None
+
+    def _shown(self, index: int) -> sm.Mark:
+        """화면에 보이는 그 표시 — 끄는 중이면 끄는 중의 모양."""
+        if self._edit is not None and self._edit["index"] == index:
+            return self._edit["current"]
+        return self.marks[index]
 
     # 모양 고르기 — 값이 바뀌고 그리는 중이면 그 획은 버림(같은 값이면 아무것도 안 함).
     # 돌려주는 값 = 버린 획을 지울 사각형(없으면 None)
@@ -117,15 +160,82 @@ class MarkLayer:
         sm.check_style(style)
         if style == self.style:
             return None
-        dirty = self.discard()
+        dirty = sm.union_rect(self.discard(), self.cancel_edit())
         self.style = style
+        if style.tool == "pencil":      # 펜슬 도구는 늘 그리기 — 고른 것을 풂
+            dirty = sm.union_rect(dirty, self.select(None))
         return dirty
+
+    # 고르기·편집 — 돌려주는 값 = 다시 그릴 전역 사각형(없으면 None)
+
+    def select(self, index: Optional[int]) -> Optional[sr.Rect]:
+        """고른 표시를 바꿈(같으면 None). 옛·새 고른 표시(손잡이 포함)를 덮는 사각형."""
+        if index == self._selected:
+            return None
+        dirty = None
+        if self._selected is not None:
+            dirty = sm.mark_rect(self._shown(self._selected))
+        if index is not None:
+            dirty = sm.union_rect(dirty, sm.mark_rect(self.marks[index]))
+        self._selected = index
+        return dirty
+
+    def begin_edit(self, index: int, handle: Optional[str], point: sm.Point) -> Optional[sr.Rect]:
+        """그 표시를 고르고 편집 끌기를 시작 (handle=None = 옮기기). 그리는 중이면 ValueError."""
+        if self.drawing:
+            raise ValueError("그리는 중에 편집을 시작함 (부른 쪽의 오류)")
+        if self._edit is not None:
+            raise ValueError("편집 중에 편집을 또 시작함 (부른 쪽의 오류)")
+        dirty = self.select(index)
+        mark = self.marks[index]
+        self._edit = {"index": index, "handle": handle, "start": point, "original": mark, "current": mark}
+        return sm.union_rect(dirty, sm.mark_rect(mark))
+
+    def edit_to(self, point: sm.Point) -> Optional[sr.Rect]:
+        """끌기 시작 때의 원본에서 다시 계산(쌓아 가지 않음). 너무 작아 받지 않거나 바뀐 것이 없으면 None."""
+        edit = self._edit
+        if edit is None:
+            return None
+        original = edit["original"]
+        if edit["handle"] is None:
+            shape = sm.move_mark(original, point[0] - edit["start"][0], point[1] - edit["start"][1])
+        else:
+            shape = sm.resize_mark(original, edit["handle"], point)
+        if shape is None or shape == edit["current"]:
+            return None
+        dirty = sm.union_rect(sm.mark_rect(edit["current"]), sm.mark_rect(shape))
+        edit["current"] = shape
+        return dirty
+
+    def end_edit(self) -> Optional[sr.Rect]:
+        """끌기를 끝냄 — 모양이 원본과 다르면 되돌리기 기록에 한 단계. 편집 중이 아니거나 그대로면 None."""
+        edit = self._edit
+        if edit is None:
+            return None
+        self._edit = None
+        if edit["current"] == edit["original"]:
+            return None
+        self._history.append(tuple(self.marks))
+        self.marks[edit["index"]] = edit["current"]
+        return sm.mark_rect(edit["current"])
+
+    def cancel_edit(self) -> Optional[sr.Rect]:
+        """끌기만 버림 — 원본으로 (고른 것은 그대로). 편집 중이 아니면 None."""
+        edit = self._edit
+        if edit is None:
+            return None
+        self._edit = None
+        return sm.union_rect(sm.mark_rect(edit["current"]), sm.mark_rect(edit["original"]))
 
     # 그리기
 
     def press(self, point: sm.Point) -> None:
+        """그리기를 시작 — 고른 것을 풂(손잡이를 지울 사각형은 부른 쪽이 select(None)으로 먼저 받음). 편집 중이면 ValueError."""
         if self.style.tool not in sm.DRAW_TOOLS:
             raise ValueError(f"그리기 도구가 아님: {self.style.tool!r} (부른 쪽의 오류)")
+        if self._edit is not None:
+            raise ValueError("편집 중에 그리기를 시작함 (부른 쪽의 오류)")
+        self._selected = None
         self._points = [point] if self.style.tool == "pencil" else [point, point]
         self.drawing = True
 
@@ -159,6 +269,7 @@ class MarkLayer:
         self._points = []
         self.drawing = False
         if mark is not None:
+            self._history.append(tuple(self.marks))
             self.marks.append(mark)
         return dirty
 
@@ -172,11 +283,24 @@ class MarkLayer:
         return dirty
 
     def undo(self) -> Optional[sr.Rect]:
-        """마지막 표시를 뺌. 지울 사각형, 표시가 없으면 None."""
-        if not self.marks:
+        """한 단계 뒤로 — 편집 끌기 중이면 그 끌기만 버림, 아니면 한 단계 앞의 표시 묶음으로 (더한 표시를 빼거나 편집 전 모양으로).
+        고른 것을 풂. 바뀐 표시의 옛·새 자리(와 손잡이)를 모두 덮는 사각형, 되돌릴 것이 없으면 None."""
+        if self._edit is not None:
+            return self.cancel_edit()
+        if not self._history:
             return None
-        mark = self.marks.pop()
-        return sm.dirty_rect(mark.points, mark.width)
+        before = self._history.pop()
+        dirty = self.select(None)
+        for i in range(max(len(before), len(self.marks))):
+            old = self.marks[i] if i < len(self.marks) else None
+            new = before[i] if i < len(before) else None
+            if old == new:
+                continue
+            for mark in (old, new):
+                if mark is not None:
+                    dirty = sm.union_rect(dirty, sm.mark_rect(mark))
+        self.marks = list(before)
+        return dirty
 
     def current(self) -> Optional[sm.Mark]:
         """그리는 중인 획·도형(크기와 상관없이), 없으면 None."""
@@ -185,9 +309,18 @@ class MarkLayer:
         return sm.Mark(self.style.tool, self.style.color, self.style.width, tuple(self._points))
 
     def paint(self, painter: QPainter, origin: Tuple[float, float], clip: Optional[sr.Rect]) -> None:
-        """끝난 표시 + 그리는 중인 것."""
-        marks = list(self.marks)
+        """끝난 표시(끄는 중이면 끄는 중의 모양) + 그리는 중인 것 + 고른 표시의 손잡이(clip 안만)."""
+        marks = [self._shown(i) for i in range(len(self.marks))]
         live = self.current()
         if live is not None:
             marks.append(live)
         paint_marks(painter, marks, origin, clip)
+        if self._selected is None:
+            return
+        painter.save()
+        try:
+            if clip is not None:
+                painter.setClipRect(QRectF(clip[0] - origin[0], clip[1] - origin[1], clip[2], clip[3]), Qt.IntersectClip)
+            paint_handles(painter, self._shown(self._selected), origin)
+        finally:
+            painter.restore()
