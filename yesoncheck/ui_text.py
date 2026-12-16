@@ -347,7 +347,7 @@ TEXTS = {
         "ko": "이름 있는 파일을 만들지 못해 그림만 복사했습니다 — 붙여 넣으면 이름 없이 올라갑니다",
         "en": "Could not create the named file, so only the image was copied — it will be pasted without a name",
     },
-    # 스크린샷을 클립보드에 복사한 뒤 영상 영역 오른쪽 위에 잠깐 (player_screenshot — size는 찍은 그림의 픽셀 크기)
+    # 스크린샷을 클립보드에 복사한 뒤 틀의 도구 줄 오른쪽 끝(크기 글 자리)에 잠깐 (player_screenshot → screenshot_toolbar.show_note — size는 찍은 그림의 픽셀 크기)
     "shot.copied": {"ko": "스크린샷 복사됨 ({size})", "en": "Screenshot copied ({size})"},
     # Mac 화면 기록 권한이 없어 앱이 그릴 수 없는 영역(창 밖·제목 막대)을 복사하지 않을 때의 안내 (player_screenshot)
     "shot.permission.text": {
