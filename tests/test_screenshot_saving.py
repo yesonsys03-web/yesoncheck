@@ -6,6 +6,7 @@
 
 import os
 import re
+import sys
 from datetime import datetime
 
 import pytest
@@ -16,6 +17,11 @@ from PyQt5.QtWidgets import QApplication, QToolButton
 from tests.test_screenshot_capture import (  # noqa: F401 (픽스처)
     active_overlay, draw_a_rect, fake_grab, hint_text, make_config, new_player, platform_sys, player, press_key, wait_until)
 from yesoncheck import mac_screen_access, player_screenshot, screenshot_files, screenshot_save, ui_text
+
+# 폴더 권한 비트(chmod 0o500)로 쓰기를 막는 시험 — Windows의 chmod는 읽기 전용 표시만 바꾸고, root는 권한 비트를 무시함
+needs_posix_permissions = pytest.mark.skipif(
+    sys.platform == "win32" or (hasattr(os, "geteuid") and os.geteuid() == 0),
+    reason="chmod 0o500으로 폴더 쓰기를 막을 수 없음 (Windows의 chmod는 읽기 전용 표시만, root는 권한 비트를 무시)")
 
 
 @pytest.fixture(autouse=True)
@@ -157,6 +163,32 @@ def test_mac_permission_error_adds_the_privacy_hint(player, dialogs, monkeypatch
     assert len(dialogs.criticals) == 1
     text = dialogs.criticals[0]
     assert screenshot_save.MAC_DENIED_HINT in text and "PermissionError" in text
+
+
+@needs_posix_permissions
+def test_mac_write_denied_folder_shows_the_privacy_hint_with_the_real_save(player, dialogs, monkeypatch, tmp_path, frozen_clock):
+    """진짜 save_png로 쓰기가 막힌 폴더에 — 오류 창에 macOS 개인정보 안내와 저장하려던 경로(숨은 임시 파일 이름은 어디에도 없음)."""
+    monkeypatch.setattr(player_screenshot, "sys", platform_sys("darwin"))
+    monkeypatch.setattr(mac_screen_access, "preflight", lambda: True)
+    player._screenshot_grab = fake_grab([], player)
+    player._screenshot_in_window = lambda spec, rect: False      # 창 밖 대역 — 앱 그림(GL) 길을 안 탐
+    denied = tmp_path / "denied"
+    denied.mkdir()
+    screenshot_save.set_folder(str(denied))
+    denied.chmod(0o500)
+    try:
+        player.start_screenshot()
+        frame = player._screenshot_frame
+        save_and_wait(player)
+        assert os.listdir(denied) == []
+    finally:
+        denied.chmod(0o700)
+    assert len(dialogs.criticals) == 1
+    text = dialogs.criticals[0]
+    assert screenshot_save.MAC_DENIED_HINT in text and "PermissionError" in text
+    assert screenshot_save.SAVE_FAILED.format(path=str(denied / FIXED_NAME)) in text
+    assert ".tmp_" not in text
+    assert frame.is_away and frame.away_reason == "error" and not frame.is_busy
 
 
 def test_permission_error_off_mac_has_no_hint(player, dialogs, monkeypatch):

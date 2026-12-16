@@ -1,15 +1,24 @@
 """screenshot_save — 저장 폴더 규칙, 덮어쓰지 않는 저장, 폴더 열기."""
 
+import errno
 import json
 import os
+import sys
 from types import SimpleNamespace
 
 import pytest
 from PyQt5.QtCore import QStandardPaths
 from PyQt5.QtGui import QColor, QImage
 
-from yesoncheck import screenshot_save
+from tests.test_screenshot_capture import platform_sys
+from yesoncheck import screenshot_save, user_files
 from yesoncheck.user_files import UserFileError
+
+# 폴더 권한 비트(chmod 0o500)로 쓰기를 막아 진짜 OS 오류를 보는 시험 — Windows의 chmod는 읽기 전용 표시만 바꿔 폴더 쓰기를 막지 못하고,
+# root는 권한 비트를 무시하므로 둘에서는 막을 수 없음
+needs_posix_permissions = pytest.mark.skipif(
+    sys.platform == "win32" or (hasattr(os, "geteuid") and os.geteuid() == 0),
+    reason="chmod 0o500으로 폴더 쓰기를 막을 수 없음 (Windows의 chmod는 읽기 전용 표시만, root는 권한 비트를 무시)")
 
 
 def small_image():
@@ -161,10 +170,121 @@ def test_save_png_failed_write_leaves_no_files(tmp_path, monkeypatch):
     def boom(src, dst):
         raise OSError("replace failed")
 
-    monkeypatch.setattr(screenshot_save.os, "replace", boom)
+    monkeypatch.setattr(user_files, "_replace", boom)      # 바꿔 끼우기는 user_files.replace_with_retry — 그 모듈의 이름을 바꿈
     with pytest.raises(OSError, match="replace failed"):
         screenshot_save.save_png(small_image(), str(tmp_path), "a.png", create=False)
     assert os.listdir(tmp_path) == []
+
+
+@pytest.fixture
+def write_denied_folder(tmp_path):
+    """쓰기가 막힌 폴더 (0o500) — 끝나면 권한을 되돌려 임시 폴더를 지울 수 있게."""
+    folder = tmp_path / "denied"
+    folder.mkdir()
+    folder.chmod(0o500)
+    yield folder
+    folder.chmod(0o700)
+
+
+@needs_posix_permissions
+def test_save_png_into_a_write_denied_folder_raises_the_os_permission_error(write_denied_folder):
+    with pytest.raises(PermissionError) as info:
+        screenshot_save.save_png(small_image(), str(write_denied_folder), "a_f0001.png", create=False)
+    assert info.value.errno in (errno.EACCES, errno.EPERM)
+    assert info.value.filename == str(write_denied_folder / "a_f0001.png")     # 숨은 임시 파일이 아니라 저장하려던 이름
+    assert os.listdir(write_denied_folder) == []
+
+
+def test_save_png_disk_error_while_writing_is_the_os_error_and_leaves_no_files(tmp_path, monkeypatch):
+    def disk_full(path, mode="r", *args, **kwargs):
+        raise OSError(errno.ENOSPC, os.strerror(errno.ENOSPC), path)
+
+    monkeypatch.setattr(screenshot_save, "open", disk_full, raising=False)
+    with pytest.raises(OSError) as info:
+        screenshot_save.save_png(small_image(), str(tmp_path), "a.png", create=False)
+    assert type(info.value) is OSError and info.value.errno == errno.ENOSPC        # 감싸지 않음 — 이유(errno)가 그대로
+    assert os.listdir(tmp_path) == []
+
+
+def test_save_png_on_windows_retries_a_busy_replace_then_saves(tmp_path, monkeypatch):
+    monkeypatch.setattr(screenshot_save, "sys", platform_sys("win32"))
+    real_replace = os.replace
+    calls, sleeps = [], []
+
+    def busy_twice(src, dst):       # 백신·색인기가 막 만든 파일을 잠깐 연 것처럼
+        calls.append(dst)
+        if len(calls) <= 2:
+            raise PermissionError(errno.EACCES, "The process cannot access the file", dst)
+        real_replace(src, dst)
+
+    monkeypatch.setattr(user_files, "_replace", busy_twice)
+    monkeypatch.setattr(user_files, "_sleep", sleeps.append)
+    result = screenshot_save.save_png(small_image(), str(tmp_path), "a.png", create=False)
+    assert result == str(tmp_path / "a.png")
+    assert calls == [result] * 3 and sleeps == [user_files._REPLACE_RETRY_INTERVAL_S] * 2
+    assert os.listdir(tmp_path) == ["a.png"] and QImage(result).size() == small_image().size()
+
+
+def test_save_png_on_windows_gives_up_after_the_retries_with_the_original_error(tmp_path, monkeypatch):
+    monkeypatch.setattr(screenshot_save, "sys", platform_sys("win32"))
+    calls, sleeps = [], []
+
+    def always_busy(src, dst):
+        calls.append(dst)
+        raise PermissionError(errno.EACCES, "The process cannot access the file", dst)
+
+    monkeypatch.setattr(user_files, "_replace", always_busy)
+    monkeypatch.setattr(user_files, "_sleep", sleeps.append)
+    with pytest.raises(PermissionError, match="cannot access the file"):
+        screenshot_save.save_png(small_image(), str(tmp_path), "a.png", create=False)
+    assert len(calls) == user_files._REPLACE_RETRIES + 1 and len(sleeps) == user_files._REPLACE_RETRIES
+    assert os.listdir(tmp_path) == []
+
+
+@pytest.mark.parametrize("platform", ["darwin", "linux"])
+def test_save_png_off_windows_does_not_retry_the_replace(tmp_path, monkeypatch, platform):
+    monkeypatch.setattr(screenshot_save, "sys", platform_sys(platform))
+    calls, sleeps = [], []
+
+    def denied(src, dst):
+        calls.append(dst)
+        raise PermissionError(errno.EACCES, "denied", dst)
+
+    monkeypatch.setattr(user_files, "_replace", denied)
+    monkeypatch.setattr(user_files, "_sleep", sleeps.append)
+    with pytest.raises(PermissionError, match="denied"):
+        screenshot_save.save_png(small_image(), str(tmp_path), "a.png", create=False)
+    assert len(calls) == 1 and sleeps == []
+    assert os.listdir(tmp_path) == []
+
+
+class _OsWithStuckFiles:
+    """screenshot_save의 `os` 대역 — remove만 늘 실패(다른 프로그램이 연 파일처럼), replace도 실패, 나머지는 진짜 os."""
+
+    def __getattr__(self, name):
+        return getattr(os, name)
+
+    @staticmethod
+    def remove(path):
+        raise PermissionError(errno.EACCES, "still open by another program", path)
+
+    @staticmethod
+    def replace(src, dst):
+        raise OSError(errno.EIO, "replace failed")
+
+
+def test_save_png_cleanup_failure_is_logged_and_the_original_error_is_raised(tmp_path, monkeypatch, capsys):
+    def replace_failed(src, dst):
+        raise OSError(errno.EIO, "replace failed")
+
+    monkeypatch.setattr(user_files, "_replace", replace_failed)
+    monkeypatch.setattr(screenshot_save, "os", _OsWithStuckFiles())
+    with pytest.raises(OSError) as info:
+        screenshot_save.save_png(small_image(), str(tmp_path), "a.png", create=False)
+    assert type(info.value) is OSError and info.value.errno == errno.EIO and "replace failed" in str(info.value)
+    err = capsys.readouterr().err
+    assert "Traceback" in err and "still open by another program" in err
+    assert str(tmp_path / "a.png") in err            # 차지했지만 못 지운 파일 — 기록에 경로
 
 
 def test_save_png_image_save_false_is_a_save_error(tmp_path):

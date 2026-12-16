@@ -2,18 +2,22 @@
 
 기본 폴더: Windows는 다운로드, 그 밖(Mac)은 사진 아래 `yesoncheck_screenshot`. 사용자가 고른 폴더는 이 PC의 prefs.json
 (hover_strip.prefs_path()와 같은 파일)의 `screenshot_save_dir`에 — 읽기·쓰기는 mac_prefs(잠금·원자적 쓰기)가 맡는다.
-저장은 이미 있는 파일을 절대 덮지 않고 `<이름>_2.png` … 로 번호를 붙인다. 실패는 삼키지 않고 예외로 올린다.
+저장은 이미 있는 파일을 절대 덮지 않고 `<이름>_2.png` … 로 번호를 붙인다. 실패는 삼키지 않고 예외로 올린다 — PNG는 메모리에서
+만들고(Qt 인코더) 파일은 파이썬 I/O로 써서 권한·디스크 가득·읽기 전용 같은 실패가 errno와 파일 이름을 든 OSError(PermissionError 등) 그대로
+올라온다(Qt의 QImage.save는 bool만 돌려줘 이유를 잃음). `sys`에서는 sys.platform만 부를 때 읽음(시험이 모듈의 sys를 바꿈).
 """
 
 import os
+import secrets
 import subprocess
 import sys
+import traceback
 from typing import Optional, Tuple
 
-from PyQt5.QtCore import QStandardPaths
+from PyQt5.QtCore import QBuffer, QIODevice, QStandardPaths
 from PyQt5.QtGui import QImage
 
-from yesoncheck import hover_strip, mac_prefs
+from yesoncheck import hover_strip, mac_prefs, user_files
 
 PREF_KEY = "screenshot_save_dir"
 FOLDER_NAME = "yesoncheck_screenshot"
@@ -87,36 +91,68 @@ def clear_folder() -> None:
 
 def save_png(image: QImage, folder: str, name: str, create: bool) -> str:
     """image를 folder에 PNG로 — 이미 있는 이름은 덮지 않고 `<이름>_2.png` … 로 번호를 붙임 → 쓴 경로.
-    폴더가 없으면 create일 때만 만들고, 아니면 SaveFolderError. 같은 폴더의 임시 파일에 쓴 뒤 O_EXCL로 이름을 차지하고 os.replace.
-    실패하면 차지한 빈 파일·임시 파일을 지우고 예외를 그대로 올림."""
+
+    PNG는 먼저 메모리에서 만듦(인코더가 실패하면 SaveFolderError — OS 이유가 없는 실패). 폴더가 없으면 create일 때만 만들고, 아니면
+    SaveFolderError. 그다음 이름마다 O_EXCL로 차지해 보고(있으면 다음 번호 — 다른 창이 같은 때 저장해도 덮지 않음) 차지한 이름을
+    _fill_claimed가 같은 폴더의 임시 파일 + 바꿔 끼우기로 채움. OS 실패(권한·디스크·읽기 전용)는 감싸지 않은 OSError — 쓰기가 막힌
+    폴더에서는 차지하기가 먼저 실패하므로 그 PermissionError의 파일 이름은 저장하려던 이름(숨은 임시 파일이 아님)."""
+    data = _png_bytes(image, os.path.join(folder, name))
     if not os.path.isdir(folder):
         if not create:
             raise SaveFolderError(MISSING_FOLDER.format(folder=folder))
         os.makedirs(folder, exist_ok=True)
-    tmp = os.path.join(folder, f".tmp_{os.getpid()}_{name}")
-    try:
-        if not image.save(tmp, "PNG", PNG_QUALITY):
-            raise SaveFolderError(SAVE_FAILED.format(path=tmp))
-        stem, ext = os.path.splitext(name)
-        for candidate in [name] + [f"{stem}_{n}{ext}" for n in range(2, MAX_SAME_NAME + 1)]:
-            final = os.path.join(folder, candidate)
-            try:
-                os.close(os.open(final, os.O_CREAT | os.O_EXCL | os.O_WRONLY))
-            except FileExistsError:
-                continue
-            try:
-                os.replace(tmp, final)
-            except BaseException:
-                os.remove(final)  # 차지만 하고 못 채운 빈 파일
-                raise
-            return final
-        raise SaveFolderError(f"같은 이름의 파일이 너무 많습니다 ({MAX_SAME_NAME}개) — {os.path.join(folder, name)}")
-    finally:
+    stem, ext = os.path.splitext(name)
+    for candidate in [name] + [f"{stem}_{n}{ext}" for n in range(2, MAX_SAME_NAME + 1)]:
+        final = os.path.join(folder, candidate)
         try:
-            if os.path.exists(tmp):
-                os.remove(tmp)
-        except OSError as exc:      # 지우기 실패가 원래 예외를 가리지 않게 — 기록만
-            print(f"{LOG_PREFIX} 임시 파일을 지우지 못함: {tmp}: {type(exc).__name__}: {exc}", file=sys.stderr, flush=True)
+            os.close(os.open(final, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o666))
+        except FileExistsError:
+            continue
+        _fill_claimed(final, data)
+        return final
+    raise SaveFolderError(f"같은 이름의 파일이 너무 많습니다 ({MAX_SAME_NAME}개) — {os.path.join(folder, name)}")
+
+
+def _png_bytes(image: QImage, path: str) -> bytes:
+    """image를 메모리에서 PNG 바이트로 (품질 PNG_QUALITY). 인코더가 실패하면(빈 그림 등) path를 저장하지 못했다는 SaveFolderError."""
+    buffer = QBuffer()
+    if not buffer.open(QIODevice.WriteOnly):
+        raise SaveFolderError(SAVE_FAILED.format(path=path) + " (PNG를 담을 메모리 버퍼를 열지 못함)")
+    try:
+        if not image.save(buffer, "PNG", PNG_QUALITY):
+            raise SaveFolderError(SAVE_FAILED.format(path=path)
+                                  + f" (PNG를 만들지 못함 — Qt PNG 인코더 실패, 그림 {image.width()}×{image.height()})")
+    finally:
+        buffer.close()
+    return bytes(buffer.data())
+
+
+def _fill_claimed(final: str, data: bytes) -> None:
+    """O_EXCL로 차지한 빈 final을 data로 채움: 같은 폴더의 임시 파일에 쓴 뒤 바꿔 끼움(user_files.replace_with_retry — Windows는 백신·색인기가
+    막 만든 파일을 잠깐 열어 바꿔 끼우기가 PermissionError면 다시 시도, 그 밖은 바로 올림). 실패하면 임시 파일과 차지한 빈 파일을 지우고
+    (지우지 못하면 트레이스백째 기록 — _remove_after_failure) 원래 예외를 그대로 올림 — 정리 실패가 원래 예외를 가리지 않게."""
+    folder, candidate = os.path.split(final)
+    tmp = os.path.join(folder, f".tmp_{os.getpid()}_{secrets.token_hex(4)}_{candidate}")
+    tmp_made = False
+    try:
+        with open(tmp, "xb") as fh:
+            tmp_made = True
+            fh.write(data)
+        user_files.replace_with_retry(tmp, final, windows=sys.platform == "win32")
+    except BaseException:
+        if tmp_made:
+            _remove_after_failure(tmp, "임시 파일")
+        _remove_after_failure(final, "차지한 빈 파일")
+        raise
+
+
+def _remove_after_failure(path: str, what: str) -> None:
+    """(except 블록 안에서) 실패한 저장이 남긴 path를 지움. 지우지 못하면 트레이스백째(원래 예외도 그 안에) stderr에 남기고 돌아감 —
+    부른 쪽이 원래 예외를 올림."""
+    try:
+        os.remove(path)
+    except Exception:
+        print(f"{LOG_PREFIX} 저장에 실패한 뒤 {what}을 지우지 못함: {path}\n{traceback.format_exc()}", file=sys.stderr, flush=True)
 
 
 def open_folder(folder: str, platform: Optional[str] = None) -> None:
