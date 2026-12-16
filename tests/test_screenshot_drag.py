@@ -17,7 +17,7 @@ from PyQt5.QtWidgets import QApplication, QToolButton, QWidget
 
 from tests.conftest import write_test_video
 from tests.test_screenshot_capture import (  # noqa: F401 (픽스처)
-    active_overlay, clipboard_file, copy_and_wait, draw_a_rect, fake_grab, hint_text, make_config, new_player,
+    active_overlay, clipboard_file, copy_and_wait, draw_a_rect, fake_grab, hint_text, make_config, new_player, note_text,
     platform_sys, player, wait_until)
 from yesoncheck import mac_screen_access, player_screenshot, screenshot_drag, screenshot_files, screenshot_toolbar, ui_text
 from yesoncheck import screenshot_rules as sr
@@ -109,6 +109,7 @@ def test_ignore_action_result_is_not_an_error(player, dialogs, capsys):
     drag_and_wait(player)
     assert dialogs.messages == [] and dialogs.criticals == []
     assert hint_text(player) == frame.hint_text()                 # 놓였는지 모름 — 도구 줄 글을 바꾸지 않음
+    assert note_text(player) == ""                                # 잠깐 글도 없음
     assert player._screenshot_frame is frame and not frame.is_away and active_overlay(frame).isVisible()
     out = capsys.readouterr().out
     folder = screenshot_files.folder()
@@ -127,7 +128,8 @@ def test_early_release_does_not_drag(player, capsys):
     frame = player._screenshot_frame
     drag_and_wait(player)
     assert execs == []
-    assert hint_text(player) == ui_text.text("shot.drag.released")
+    assert note_text(player) == ui_text.text("shot.drag.released")
+    assert hint_text(player) == frame.hint_text()
     assert "[스크린샷] 끌지 않음 — 찍기 전에 단추를 놓음" in capsys.readouterr().out
     assert player._screenshot_frame is frame and not frame.is_away and active_overlay(frame).isVisible()
     assert not toolbar_button(player, "shotDrag").isDown()
@@ -140,8 +142,9 @@ def test_early_release_note_lasts_drag_note_ms(player, monkeypatch):
     player.start_screenshot()
     frame = player._screenshot_frame
     drag_and_wait(player)
-    assert hint_text(player) == ui_text.text("shot.drag.released")
-    assert wait_until(lambda: hint_text(player) == frame.hint_text())     # 잠깐 글이 끝나면 그림 크기로
+    assert note_text(player) == ui_text.text("shot.drag.released")
+    assert wait_until(lambda: note_text(player) == "")                    # 잠깐 글이 끝나면 숨음
+    assert hint_text(player) == frame.hint_text()
 
 
 # --- 찍는 동안 틀 ---

@@ -168,6 +168,26 @@ def toolbar_place(frame: Rect, bar: Tuple[int, int], screen: Tuple[int, int], ga
     return (max(0, min(x, screen[0] - bw)), ty)
 
 
+def note_place(bar: Rect, note: Tuple[int, int], screen: Tuple[int, int], gap: int) -> Tuple[int, int]:
+    """도구 줄 옆 잠깐 글(복사됨·저장됨·끌기 안내)의 왼쪽 위 (화면 지역 좌표). bar는 이미 놓인 도구 줄 (x, y, w, h).
+
+    도구 줄과 겹치지 않고 화면 안: 같은 줄 오른쪽 → 같은 줄 왼쪽 → 도구 줄 아래 → 위(아래·위는 x를 도구 줄 왼쪽에 맞추고 화면 안으로 밂).
+    도구 줄은 이 글 때문에 움직이지 않음 — 글이 뜨고 지는 동안 커서 밑의 단추가 밀려 다른 단추를 누르지 않게(최종 리뷰 M-2).
+    글이 화면보다 넓지 않게 맞추는 것은 부른 쪽(도구 줄이 여러 줄로)."""
+    bx, by, bw, bh = bar
+    nw, nh = note
+    sw, sh = screen
+    if by + nh <= sh:
+        if bx + bw + gap + nw <= sw:
+            return (bx + bw + gap, by)
+        if bx - gap - nw >= 0:
+            return (bx - gap - nw, by)
+    x = max(0, min(bx, sw - nw))
+    if by + bh + gap + nh <= sh:
+        return (x, by + bh + gap)
+    return (x, max(0, by - gap - nh))
+
+
 # 고르기·옮기기·크기 바꾸기 ------------------------------------------------------------------
 
 def _segment_distance(p: Point, a: Point, b: Point) -> float:

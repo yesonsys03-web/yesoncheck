@@ -94,6 +94,22 @@ def test_toolbar_place_below_then_above_then_inside_and_clamped():
     assert sm.toolbar_place((10, 10, 90, 50), (900, 30), (800, 600), 6)[0] == 0
 
 
+def test_note_place_beside_the_toolbar_never_on_it_and_inside_the_screen():
+    bar = (100, 306, 240, 30)                                                   # (x, y, w, h) — 도구 줄은 이미 놓였음
+    assert sm.note_place(bar, (120, 30), (800, 600), 0) == (340, 306)         # 같은 줄 오른쪽
+    clamped = (560, 306, 240, 30)                                             # 화면 오른쪽 끝에 맞춰 놓인 도구 줄
+    assert sm.note_place(clamped, (120, 30), (800, 600), 0) == (440, 306)     # 오른쪽 자리가 없으면 같은 줄 왼쪽
+    assert sm.note_place(clamped, (120, 30), (800, 600), 2) == (438, 306)
+    wide = (100, 306, 600, 30)
+    assert sm.note_place(wide, (300, 30), (800, 600), 0) == (100, 336)        # 양옆 모두 안 되면 아래 (x는 도구 줄 왼쪽)
+    assert sm.note_place((400, 306, 400, 30), (500, 30), (800, 600), 0) == (300, 336)   # 아래 — 화면 안으로 밂
+    bottom = (100, 570, 600, 30)
+    assert sm.note_place(bottom, (300, 30), (800, 600), 0) == (100, 540)      # 아래도 안 되면 위
+    tall = (0, 100, 300, 30)
+    assert sm.note_place(tall, (400, 60), (800, 600), 0) == (300, 100)        # 같은 줄이어도 높이가 화면 안이면 됨
+    assert sm.note_place((0, 560, 300, 30), (400, 60), (800, 600), 0) == (0, 500)     # 같은 줄이면 아래로 넘침 → 위
+
+
 def test_module_does_not_import_qt():
     code = "import sys, yesoncheck.screenshot_marks; print(any(m.startswith('PyQt5') for m in sys.modules))"
     out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=True,

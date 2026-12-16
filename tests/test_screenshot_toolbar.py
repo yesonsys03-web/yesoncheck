@@ -6,7 +6,7 @@
 
 import pytest
 from PyQt5 import sip
-from PyQt5.QtCore import QEvent, QPoint, Qt
+from PyQt5.QtCore import QEvent, QPoint, QRect, Qt
 from PyQt5.QtGui import QColor, QImage, QRegion
 from PyQt5.QtTest import QTest
 from PyQt5.QtWidgets import QApplication, QLabel, QToolButton, QWidget
@@ -607,27 +607,77 @@ def test_new_texts_exist_in_both_languages():
             ui_text.set_language("ko")
 
 
-def test_note_shows_then_returns_to_the_hint(bar):
+def note_label(bar):
+    """잠깐 글 라벨 — 도구 줄의 자식이 아니라 도구 줄과 같은 창(부모)의 자식 (도구 줄의 폭·자리에 끼지 않음)."""
+    (label,) = bar.parentWidget().findChildren(QLabel, "shotNote")
+    assert label.parent() is bar.parent() and bar.findChild(QLabel, "shotNote") is None
+    return label
+
+
+def test_note_shows_beside_the_bar_and_leaves_the_size_text_and_width_alone(bar):
     changed = []
     bar.noteChanged.connect(lambda: changed.append(1))
     bar.set_hint("1280×720")
+    bar.adjustSize()
+    width = bar.width()
+    note = note_label(bar)
+    assert note.isHidden()
     bar.show_note("저장됨: a.png", 30)
-    label = bar.findChild(QLabel, "shotHint")
-    assert label.text() == "저장됨: a.png" and changed == [1]
+    hint = bar.findChild(QLabel, "shotHint")
+    assert note.text() == "저장됨: a.png" and not note.isHidden() and changed == [1]
+    assert hint.text() == "1280×720"              # 크기 글은 그대로 — 도구 줄 폭이 글에 따라 바뀌지 않음
+    bar.adjustSize()
+    assert bar.width() == width
     bar.set_hint("1300×720")                      # 잠깐 글이 떠 있는 동안 기본 글이 바뀜
-    assert label.text() == "저장됨: a.png"
-    assert wait_until(lambda: label.text() == "1300×720") and changed == [1, 1]
+    assert hint.text() == "1300×720" and note.text() == "저장됨: a.png"
+    assert wait_until(note.isHidden) and changed == [1, 1]
 
 
 def test_second_note_restarts_the_timer(bar):
-    label = bar.findChild(QLabel, "shotHint")
-    bar.set_hint("base")
+    note = note_label(bar)
     bar.show_note("first", 60)
     QTest.qWait(30)
     bar.show_note("second", 120)
     QTest.qWait(60)                               # 처음 글의 시간(60ms)이 지났음
-    assert label.text() == "second"
-    assert wait_until(lambda: label.text() == "base")
+    assert note.text() == "second" and not note.isHidden()
+    assert wait_until(note.isHidden)
+
+
+def test_note_text_is_plain_text(bar):
+    bar.show_note("저장됨: <b>clip</b>.png", 3000)
+    assert note_label(bar).textFormat() == Qt.PlainText
+
+
+def test_clicks_on_the_note_do_not_reach_the_frame(frame_for):
+    """잠깐 글 위의 누름·끌기·더블클릭·오른쪽 클릭은 틀로 새지 않음 (도구 줄과 같음 — 틀 창의 자식이라 받지 않으면 틀로 감)."""
+    f = shown(frame_for, [A], (A, FRAME), style=PENCIL)
+    f.show_note("저장됨: clip_f12.png", 3000)
+    (note,) = f.overlays[0].findChildren(QLabel, "shotNote")
+    assert note.isVisible()
+    mouse(note, QEvent.MouseButtonPress, (2, 2))
+    mouse(note, QEvent.MouseMove, (60, 20), Qt.NoButton, Qt.LeftButton)
+    mouse(note, QEvent.MouseButtonRelease, (60, 20))
+    mouse(note, QEvent.MouseButtonDblClick, (2, 2))
+    mouse(note, QEvent.MouseButtonRelease, (2, 2))
+    mouse(note, QEvent.MouseButtonPress, (2, 2), Qt.RightButton)
+    mouse(note, QEvent.MouseButtonRelease, (2, 2), Qt.RightButton)
+    assert f.marks == () and f.rect == FRAME
+    assert frame_for.cancelled == [] and frame_for.copied == []
+
+
+def test_note_follows_the_toolbar_to_another_screen(frame_for):
+    f = shown(frame_for, [A, B], (A, FRAME))
+    f.show_note("저장됨: clip_f12.png", 3000)
+    other = f.overlays[1]
+    mouse(other, QEvent.MouseButtonPress, (100, 100))            # 다른 화면에 새 영역
+    mouse(other, QEvent.MouseMove, (400, 300), Qt.NoButton, Qt.LeftButton)
+    mouse(other, QEvent.MouseButtonRelease, (400, 300))
+    assert f.spec == B
+    bar = bar_of(f)
+    (note,) = [n for o in f.overlays for n in o.findChildren(QLabel, "shotNote")]
+    assert bar.parent() is other and note.parent() is other and note.isVisible()
+    assert not note.geometry().intersects(bar.geometry())
+    assert QRect(0, 0, B.geometry[2], B.geometry[3]).contains(note.geometry())
 
 
 def test_release_drag_button_unpresses_it(bar):

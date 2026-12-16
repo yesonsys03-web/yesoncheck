@@ -15,7 +15,8 @@ from PyQt5.QtGui import QKeyEvent
 from PyQt5.QtWidgets import QApplication, QToolButton
 
 from tests.test_screenshot_capture import (  # noqa: F401 (픽스처)
-    active_overlay, draw_a_rect, fake_grab, hint_text, make_config, new_player, platform_sys, player, press_key, wait_until)
+    active_overlay, draw_a_rect, fake_grab, hint_text, make_config, new_player, note_text, platform_sys, player, press_key,
+    wait_until)
 from yesoncheck import mac_screen_access, player_screenshot, screenshot_files, screenshot_save, ui_text
 
 # 폴더 권한 비트(chmod 0o500)로 쓰기를 막는 시험 — Windows의 chmod는 읽기 전용 표시만 바꾸고, root는 권한 비트를 무시함
@@ -77,7 +78,8 @@ def test_save_writes_a_named_png_and_keeps_frame_and_clipboard(player, capsys, f
     assert frame.is_open and not frame.is_away and len(frame.marks) == 1
     out = capsys.readouterr().out
     assert re.search(r"\[스크린샷\] 저장함: \d+×\d+px — ", out) and os.path.join(folder, name) in out
-    assert hint_text(player) == ui_text.text("shot.saved", name=name)
+    assert note_text(player) == ui_text.text("shot.saved", name=name)
+    assert hint_text(player) == frame.hint_text()                 # 크기 글은 그대로 — 저장됨 글은 도구 줄 옆에
 
 
 def test_second_save_gets_number_two(player, frozen_clock):
@@ -95,7 +97,7 @@ def test_save_button_does_the_same_as_ctrl_s(player):
     assert finished(player, frame)
     folder, _ = screenshot_save.current_folder()
     [name] = saved_files(folder)
-    assert hint_text(player) == ui_text.text("shot.saved", name=name)
+    assert note_text(player) == ui_text.text("shot.saved", name=name)
 
 
 def test_default_folder_is_created_without_asking(player, dialogs):

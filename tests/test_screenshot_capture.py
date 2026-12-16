@@ -141,8 +141,15 @@ def clipboard_file():
 
 
 def hint_text(player):
-    """열린 틀의 도구 줄 오른쪽 끝 글 (그림 크기·잠깐 글)."""
+    """열린 틀의 도구 줄 오른쪽 끝 글 (그림 크기 — 잠깐 글은 note_text)."""
     return active_overlay(player._screenshot_frame).findChild(QLabel, "shotHint").text()
+
+
+def note_text(player):
+    """도구 줄 옆 잠깐 글(shotNote — 도구 줄 밖의 따로 된 라벨) — 숨었으면 "". 좁은 화면에서 접힌 줄은 이어 붙임.
+    틀이 비워져(오류) 창이 숨어 있어도 글이 아직 살아 있으면 그 글 (라벨 자신이 숨지 않았으면)."""
+    (note,) = [n for o in player._screenshot_frame.overlays for n in o.findChildren(QLabel, "shotNote")]
+    return "" if note.isHidden() else note.text().replace("\n", "")
 
 
 def video_area(player):
@@ -204,7 +211,7 @@ def test_real_offscreen_grab_inside_window(player):
 
 
 def test_copied_note_on_the_toolbar_and_log_line(player, capsys, monkeypatch):
-    """복사됨 글은 틀의 도구 줄 오른쪽 끝에 COPIED_NOTE_MS 동안(그 뒤 그림 크기) — 영상 영역의 글은 없어짐. 기록 줄은 그대로."""
+    """복사됨 글은 도구 줄 옆 따로 된 라벨에 COPIED_NOTE_MS 동안(그 뒤 숨음) — 도구 줄의 크기 글은 그대로, 영상 영역의 글은 없어짐. 기록 줄은 그대로."""
     monkeypatch.setattr(player_screenshot.screenshot_toolbar, "COPIED_NOTE_MS", 300)
     order = []
     player._screenshot_grab = fake_grab(order, player)
@@ -215,14 +222,16 @@ def test_copied_note_on_the_toolbar_and_log_line(player, capsys, monkeypatch):
     copy_and_wait(player)
     assert player._screenshot_frame is frame
     hint = active_overlay(frame).findChild(QLabel, "shotHint")
-    assert hint.text() == ui_text.text("shot.copied", size="100×80") == "스크린샷 복사됨 (100×80)"
-    assert hint.text().startswith(ui_text.text("shot.copied", size="").split("(")[0])
+    assert note_text(player) == ui_text.text("shot.copied", size="100×80") == "스크린샷 복사됨 (100×80)"
+    assert note_text(player).startswith(ui_text.text("shot.copied", size="").split("(")[0])
+    assert hint.text() == frame.hint_text()                         # 크기 글 자리는 그대로 (도구 줄이 넓어지지 않게)
     out = capsys.readouterr().out
     assert (f"[스크린샷] 복사함: 100×80px (화면 찍기) — 화면 {spec.name!r} 배율 {spec.dpr}, "
             f"영역 ({rect[0]}, {rect[1]}) 100×80") in out
     assert not hasattr(player.videoWidget, "show_screenshot_note")
     assert not hasattr(player.videoWidget, "screenshot_note_label")
-    assert wait_until(lambda: hint.text() == frame.hint_text())     # 잠깐 글이 끝나면 그림 크기로
+    assert wait_until(lambda: note_text(player) == "")              # 잠깐 글이 끝나면 숨음
+    assert hint.text() == frame.hint_text()
 
 
 def assert_away_for_error(player, frame, marks):
@@ -230,6 +239,7 @@ def assert_away_for_error(player, frame, marks):
     assert player._screenshot_frame is frame and frame.is_away and frame.away_reason == "error"
     assert not frame.is_busy and frame.marks == marks
     assert not any(o.isVisible() for o in frame.overlays)
+    assert not note_text(player).startswith("스크린샷 복사됨")
     assert not hint_text(player).startswith("스크린샷 복사됨")
 
 
@@ -766,7 +776,7 @@ def test_write_failure_copies_image_only_and_alerts(player, shots, dialogs, caps
     assert mime.hasImage() and mime.urls() == []
     assert len(dialogs.criticals) == 1
     assert "이름 있는 파일을 만들지 못해 그림만 복사했습니다" in dialogs.criticals[0] and "Traceback" in dialogs.criticals[0]
-    assert hint_text(player) == "스크린샷 복사됨 (40×30)"          # 그림은 복사했음 — 글은 도구 줄에
+    assert note_text(player) == "스크린샷 복사됨 (40×30)"          # 그림은 복사했음 — 글은 도구 줄에
     frame = player._screenshot_frame
     assert frame.is_away and frame.away_reason == "error" and not frame.is_busy   # 오류 창이 틀에 가리지 않게
     assert "파일 없음(그림만)" in capsys.readouterr().out
@@ -859,7 +869,7 @@ def assert_image_only_with_alert(player, dialogs):
     mime = QApplication.clipboard().mimeData()
     assert mime.hasImage() and mime.urls() == []
     assert len(dialogs.criticals) == 1 and "이름 있는 파일을 만들지 못해" in dialogs.criticals[0]
-    assert hint_text(player) == "스크린샷 복사됨 (40×30)"          # 글은 도구 줄에
+    assert note_text(player) == "스크린샷 복사됨 (40×30)"          # 글은 도구 줄에
     frame = player._screenshot_frame
     assert frame.is_away and frame.away_reason == "error" and not frame.is_busy   # 오류 창이 틀에 가리지 않게
 
@@ -1018,7 +1028,7 @@ def test_no_marks_means_the_picture_is_untouched_and_no_draw_call(player, shots,
     image = QApplication.clipboard().image()
     assert (image.width(), image.height()) == (40, 30)
     assert all_pixels_are(image, BLUE)
-    assert hint_text(player) == "스크린샷 복사됨 (40×30)"
+    assert note_text(player) == "스크린샷 복사됨 (40×30)"
 
 
 def test_marks_outside_the_frame_are_not_in_the_picture_or_the_log(player, shots, capsys):

@@ -29,7 +29,8 @@
 - 키는 모두 받아 삼킴(메인 창으로 새지 않게), 자동 반복은 아무것도 안 함. 한글 자판은 key()가 0이거나 다른 값이고 text()가 ㄴ·ㄱ.
   Ctrl과 함께인 키는 Ctrl+Z(되돌리기)·Ctrl+S(저장)만 — 그 밖의 Ctrl·Alt·Meta 키는 아무것도 안 함.
 - cancelled를 낸 뒤·바쁜 동안은 입력을 무시(닫는 것은 부른 쪽). cancelled는 틀마다 한 번.
-- QGuiApplication 신호는 바운드 메서드로 잇고 close에서만 끊음(숨기기는 끊지 않음 — 바쁨·비움이 막음). 그 슬롯도 _handler_failed 가드.
+- QGuiApplication 신호는 바운드 메서드로 잇고 shut(close가 먼저 부름 — 끌기 중에 창이 닫히면 shut만)에서만 끊음(숨기기는 끊지 않음 —
+  바쁨·비움이 막음). 그 슬롯도 _handler_failed 가드.
 - PyQt5 가상 함수에서 예외를 내보내지 않음(qFatal) — 모든 처리기 가드가 ScreenshotFrame._handler_failed를 거침: 그 틀에서 처음이면
   error_window.report_from_handler("[스크린샷]", …) 뒤 cancelled("error")(어두운 틀이 오류 창을 가리지 않게), 그 뒤는 stderr 한 줄씩.
 - 부모 창(플레이어)의 단축키(QShortcut·메뉴 단축키·니모닉)는 틀 창에서 돌지 않음 — 틀 창이 ShortcutOverride를 받아들여 그 키가
@@ -54,8 +55,9 @@
 - 도구 줄(screenshot_toolbar.MarkToolbar)은 틀이 있는 화면의 창의 자식 위젯 하나 — 틀이 바뀔 때마다 틀 아래(자리가 없으면 위, 그래도
   없으면 틀 안)로 다시 놓고 다른 화면으로 가면 그 화면의 창으로 옮김. 그림 크기 글은 그 오른쪽 끝의 라벨. 단추는 포커스를 가져가지 않아
   키는 늘 틀 창으로 오고, 도구 줄 위의 마우스는 도구 줄이 삼킴. 도구 줄의 신호는 바운드 메서드(_bar_*)로 받아 예외는 _handler_failed로.
-  끌기 단추는 누르는 순간 request_drag(끌기는 단추가 눌린 채 시작해야 함 — 그 단추가 drag_source()), 도구 줄 오른쪽 글이 바뀌면(잠깐 글
-  — show_note) 폭이 달라지므로 다시 놓음. 저장 폴더(set_save_folder)는 틀이 기억해 도구 줄을 만들 때도 넘김.
+  끌기 단추는 누르는 순간 request_drag(끌기는 단추가 눌린 채 시작해야 함 — 그 단추가 drag_source()). 잠깐 글(show_note — 복사됨·저장됨·
+  끌기 안내)은 도구 줄 밖의 따로 된 라벨(같은 창의 자식)이라 뜨고 지는 동안 단추가 움직이지 않음(최종 리뷰 M-2) — 도구 줄을 놓을 때마다
+  그 옆(sm.note_place)에 놓음. 저장 폴더(set_save_folder)는 틀이 기억해 도구 줄을 만들 때도 넘김.
 """
 
 import sys
@@ -1103,7 +1105,8 @@ class ScreenshotFrame(QObject):
         bar.show()
 
     def _place_toolbar(self) -> None:
-        """안내 글을 맞추고 틀이 있는 화면의 창에 sm.toolbar_place 자리로 놓음 (다른 화면이면 그 창으로 옮김)."""
+        """크기 글을 맞추고 틀이 있는 화면의 창에 sm.toolbar_place 자리로 놓음 (다른 화면이면 잠깐 글과 함께 그 창으로 옮김) → 떠 있는
+        잠깐 글을 그 옆에(place_note — 도구 줄은 글 때문에 움직이지 않음)."""
         bar = self._toolbar
         if bar is None or sip.isdeleted(bar) or not self._overlays:
             return
@@ -1111,17 +1114,17 @@ class ScreenshotFrame(QObject):
         if sip.isdeleted(overlay):
             return
         if bar.parent() is not overlay:
-            bar.setParent(overlay)      # setParent는 숨기므로 다시 보임
-            bar.show()
+            bar.reparent(overlay)       # setParent는 숨기므로 다시 보임 (잠깐 글도 함께)
         bar.set_hint(self.hint_text())
         bar.adjustSize()
         gx, gy, sw, sh = self._spec.geometry
         x, y, w, h = self._rect
         bar.move(*sm.toolbar_place((x - gx, y - gy, w, h), (bar.width(), bar.height()), (sw, sh), HINT_GAP))
+        bar.place_note((sw, sh))
 
     def show_note(self, text: str, ms: int) -> None:
-        """도구 줄 오른쪽 글을 ms 동안 text로 (복사됨·저장됨·끌기 안내 — 틀이 다른 화면에 있어도 보이게). 도구 줄이 없으면(보이기 전·
-        닫은 뒤) 아무것도 안 함. 글이 바뀌어 폭이 달라지면 도구 줄의 noteChanged로 다시 놓음."""
+        """도구 줄 옆에 ms 동안 text (복사됨·저장됨·끌기 안내 — 틀이 다른 화면에 있어도 보이게). 도구 줄이 없으면(보이기 전·닫은 뒤)
+        아무것도 안 함. 글은 도구 줄 밖의 따로 된 라벨이라 단추는 움직이지 않음 — 도구 줄의 noteChanged로 그 라벨만 놓음."""
         bar = self._toolbar
         if bar is not None and not sip.isdeleted(bar):
             bar.show_note(text, ms)
@@ -1224,7 +1227,7 @@ class ScreenshotFrame(QObject):
             self._handler_failed("도구 줄의 저장 단추를 처리하다가 오류가 났습니다")
 
     def _bar_note_changed(self) -> None:
-        """도구 줄 오른쪽 글이 바뀜(잠깐 글이 뜨거나 끝남) — 폭이 달라졌을 수 있어 다시 놓음."""
+        """잠깐 글이 뜨거나 끝남 — 그 글을 도구 줄 옆에 놓음 (_place_toolbar — 도구 줄 자신의 폭·자리는 그대로)."""
         try:
             self._place_toolbar()
         except BaseException:

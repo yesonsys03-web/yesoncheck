@@ -2568,21 +2568,75 @@ def test_show_note_and_save_folder_reach_the_toolbar(frame_for):
     assert save.toolTip() == ui_text.text("shot.save", folder="/second/yesoncheck_screenshot")
     hint = bar.findChild(QLabel, "shotHint")
     f.show_note("저장됨: clip_f12.png", 3000)
-    assert hint.text() == "저장됨: clip_f12.png"
+    assert note_of(f).text() == "저장됨: clip_f12.png" and note_of(f).isVisible()
+    assert hint.text() == f.hint_text()            # 크기 글은 그대로 — 잠깐 글은 옆의 따로 된 라벨
 
 
-def test_note_change_replaces_the_toolbar(frame_for):
-    near_right = (600, 100, 150, 100)                       # 도구 줄이 화면 오른쪽 끝에 맞춰 놓이는 자리
-    f = frame_for([A], (A, near_right))
+def button_places(bar):
+    """도구 줄 단추마다 화면(전역) 위의 사각형 — 이름 → (x, y, w, h)."""
+    places = {}
+    for b in bar.findChildren(QToolButton):
+        top_left = b.mapToGlobal(QPoint(0, 0))
+        places[b.objectName()] = (top_left.x(), top_left.y(), b.width(), b.height())
+    assert len(places) >= 20
+    return places
+
+
+def note_of(f):
+    (note,) = [n for o in f.overlays for n in o.findChildren(QLabel, "shotNote")]
+    return note
+
+
+def assert_note_beside_bar_inside_screen(f, bar, text):
+    """잠깐 글: 보이고, 글 전부(줄 바꿈만 더함), 규칙(sm.note_place)의 자리, 그 화면 안, 도구 줄과 겹치지 않음, 줄마다 라벨 안에 다 들어감."""
+    note = note_of(f)
+    g = f.spec.geometry
+    assert note.isVisible() and note.parent() is bar.parent() and note.text().replace("\n", "") == text
+    assert (note.x(), note.y()) == sm.note_place((bar.x(), bar.y(), bar.width(), bar.height()), (note.width(), note.height()),
+                                                 (g[2], g[3]), screenshot_toolbar.NOTE_GAP)
+    assert QRect(0, 0, g[2], g[3]).contains(note.geometry()), (note.geometry(), g)
+    assert not note.geometry().intersects(bar.geometry())
+    fm = note.fontMetrics()
+    assert all(fm.horizontalAdvance(line) <= note.contentsRect().width() for line in note.text().split("\n"))
+
+
+LONG_NOTE = "저장됨: " + "a_long_video_name_for_the_note_" * 2 + "f0042.png"
+SHORT_NOTE = "저장됨: clip_f0042.png"
+
+
+@pytest.mark.parametrize("spec, rect, text, clamped, side", [
+    (B, (1650, 100, 150, 100), SHORT_NOTE, True, "left"),     # 화면 오른쪽 끝 — 도구 줄이 오른쪽 끝에 맞춰 놓임, 글은 같은 줄 왼쪽
+    (A, (600, 100, 150, 100), LONG_NOTE, True, "below"),      # 좁은 화면 오른쪽 끝, 긴 글 — 양옆이 모자라 도구 줄 아래
+    (A, (0, 400, 150, 100), LONG_NOTE, False, "below"),       # 맞추지 않음 — 양옆이 모자라 글은 도구 줄 아래
+    (B, (850, 100, 150, 100), SHORT_NOTE, False, "right"),    # 넓은 화면 — 맞추지 않음, 글은 같은 줄 오른쪽
+    (A, (0, 0, 800, 600), LONG_NOTE, False, "above"),         # 화면 가득한 틀 — 도구 줄이 틀 안 아래 끝, 글은 그 위
+])
+def test_note_does_not_move_the_toolbar_buttons(frame_for, spec, rect, text, clamped, side):
+    """잠깐 글(복사됨·저장됨·끌기 안내)이 뜨고 지는 동안 도구 줄 단추는 화면 위 그 자리 그대로 — 커서 밑의 단추가 밀려 다른 단추(닫기 포함)를
+    누르지 않게(최종 리뷰 M-2). 글은 도구 줄 옆의 따로 된 라벨로 화면 안에 다 보임."""
+    f = frame_for([A, B], (spec, rect))
     f.show()
     bar = toolbar_of(f)
+    assert (bar.x() + bar.width() == spec.geometry[2]) is clamped
+    before = button_places(bar)
+    f.show_note(text, 300)
+    assert button_places(bar) == before
+    assert_note_beside_bar_inside_screen(f, bar, text)
+    note = note_of(f)
+    actual = ("right" if note.x() >= bar.x() + bar.width() else "left" if note.x() + note.width() <= bar.x()
+              else "below" if note.y() >= bar.y() + bar.height() else "above")
+    assert actual == side
+    assert wait_until(lambda: note_of(f).isHidden())                           # 글이 끝나도
+    assert button_places(bar) == before
 
-    def placed():
-        return sm.toolbar_place(near_right, (bar.width(), bar.height()), (800, 600), screenshot_frame.HINT_GAP)
 
-    before = bar.width()
-    assert (bar.x(), bar.y()) == placed()
-    f.show_note("저장됨: clip_f12.png", 60)
-    assert bar.width() > before and (bar.x(), bar.y()) == placed() and bar.x() + bar.width() <= 800
-    assert wait_until(lambda: bar.width() == before)       # 글이 끝나면 좁아진 폭으로 다시
-    assert (bar.x(), bar.y()) == placed()
+def test_note_wider_than_the_screen_wraps_and_stays_on_the_screen(frame_for):
+    f = frame_for([A], (A, (600, 100, 150, 100)))
+    f.show()
+    bar = toolbar_of(f)
+    before = button_places(bar)
+    text = "저장됨: " + "x" * 400 + ".png"                                   # 한 줄이면 800px 화면보다 넓음
+    f.show_note(text, 3000)
+    assert button_places(bar) == before
+    assert "\n" in note_of(f).text()
+    assert_note_beside_bar_inside_screen(f, bar, text)
