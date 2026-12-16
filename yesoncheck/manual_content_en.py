@@ -796,15 +796,15 @@ PAGES = (
                  "At first the frame fits the picture shown on screen exactly (the video area if you zoomed in so the picture goes past it, or if there is no video); it opens there every time — a position or size you set in an earlier frame is forgotten once that frame is closed.",
                  "The captured image (copy, drag and save alike) is exactly what you see, in **device pixels** (twice the size on a 2x screen). "
                  "Paste it in a chat window with **{Ctrl+V}** (⌘+V on Mac).",
-                 "When it is copied, `Screenshot copied (width×height)` appears at the right end of the tool bar (where the size to capture shows) for 1.5 seconds. Playback does not stop unless you start a mark.",
+                 "When it is copied, `Screenshot copied (width×height)` appears next to the tool bar for 1.5 seconds (the tool bar buttons do not move while it shows). Playback does not stop unless you start a mark.",
                  "**Drag** — **hold down** the drag button on the tool bar (six dots — hovering it shows {{shot.drag}}) and drag it into a chat window. "
-                 "The capture is taken the moment you press the button, and the drag starts only if the button is still held after the capture — let go before that and nothing is dragged; {{shot.drag.released}} shows on the tool bar for 1.5 seconds. "
+                 "The capture is taken the moment you press the button, and the drag starts only if the button is still held after the capture — let go before that and nothing is dragged; {{shot.drag.released}} shows next to the tool bar for 1.5 seconds. "
                  "While you drag the frame is hidden, and it shows again when you drop (if you switched to another app meanwhile, when you come back to YesonCheck). "
                  "What you drag is the same image as a copy plus a named PNG file; depending on the receiving program it arrives as a file or as an image. "
                  "Dropping on a YesonCheck window (the video area or the lists) does nothing. Dragging does not change the clipboard.",
                  "**Save** — the save button on the tool bar (a down arrow over a base line) or **{Ctrl+S}** (⌘+S on Mac) saves the captured image as a PNG in the save folder. "
                  "The name is the same as for a copy (`video-name_f<frame number>.png`, or `YesonCheck_<date>_<time>.png` with no video), and if a file with that name already exists it is not overwritten — `_2`, `_3`… is added. "
-                 "Once saved, `Saved: <file name>` shows on the tool bar for 3 seconds and the frame stays. Saving does not change the clipboard. Hover the save button to see the current save folder.",
+                 "Once saved, `Saved: <file name>` shows next to the tool bar for 3 seconds and the frame stays. Saving does not change the clipboard. Hover the save button to see the current save folder.",
                  "**Save folder** — by default `Downloads\\yesoncheck_screenshot` on Windows and `Pictures/yesoncheck_screenshot` on Mac, created on the first save. "
                  "Open it, change it or go back to the default folder in Settings → {{settings.shot_folder}} (saved on this PC only — [[settings]]). "
                  "If the chosen folder has gone or cannot be written to, nothing is saved anywhere else and an error window says why. "
