@@ -434,3 +434,11 @@ def pytest_addoption(parser):
     # 한국어 화면 글자의 기준 파일(tests/data/main_window_texts_ko.json)을 다시 적음 — tests/test_ui_texts_baseline.py
     parser.addoption("--write-ui-texts", action="store_true", default=False,
                      help="메인 창의 한국어 화면 글자 기준 파일을 지금 화면으로 다시 적는다 (화면 글자를 일부러 바꿨을 때만)")
+
+
+@pytest.fixture(autouse=True)
+def _standard_locations_in_tmp(monkeypatch, tmp_path_factory):
+    """스크린샷 기본 저장 폴더(다운로드·사진)의 위치를 시험마다 새 임시 폴더로 — 시험이 사용자의 진짜 다운로드·사진 폴더를 만들거나 열지 않게."""
+    from yesoncheck import screenshot_save
+
+    monkeypatch.setattr(screenshot_save, "standard_location", lambda kind: str(tmp_path_factory.mktemp("std")))
