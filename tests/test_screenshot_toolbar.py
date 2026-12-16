@@ -52,12 +52,6 @@ def expected_place(f, bar):
     return sm.toolbar_place(local_frame(f), (bar.width(), bar.height()), (g[2], g[3]), screenshot_frame.HINT_GAP)
 
 
-def put_frame_on(f, spec, rect):
-    """틀을 다른 화면으로 옮겨 놓음 — 틀 밖을 끌어 새 영역을 만드는 길이 없어짐(화면 사이 옮기기는 이 계획의 Task 3). 그때까지 내부 상태로."""
-    f._spec, f._rect = spec, rect
-    f._frame_changed()
-
-
 def shown(frame_for, specs, start, **kwargs):
     f = frame_for(specs, start, **kwargs)
     f.show()
@@ -99,8 +93,10 @@ def test_toolbar_follows_the_frame_when_it_moves_and_to_another_screen(frame_for
     assert (bar.x(), bar.y()) == expected_place(f, bar)
     # 다른 화면으로 → 그 화면의 창으로 옮겨 감
     other = f.overlays[1]
-    put_frame_on(f, B, (900, 100, 300, 200))
-    assert f.spec == B
+    mouse(overlay, QEvent.MouseButtonPress, (250, 200))
+    mouse(overlay, QEvent.MouseMove, (1050, 200), Qt.NoButton, Qt.LeftButton)     # 전역 (1050, 200) — 가운데가 B에 듦
+    mouse(overlay, QEvent.MouseButtonRelease, (1050, 200))
+    assert f.spec == B and f.rect == (1000, 150, 200, 100)
     bar = bar_of(f)
     assert bar.parent() is other and bar.isVisible()
     assert (bar.x(), bar.y()) == expected_place(f, bar)
@@ -673,7 +669,10 @@ def test_note_follows_the_toolbar_to_another_screen(frame_for):
     f = shown(frame_for, [A, B], (A, FRAME))
     f.show_note("저장됨: clip_f12.png", 3000)
     other = f.overlays[1]
-    put_frame_on(f, B, (900, 100, 300, 200))                     # 다른 화면으로
+    overlay = f.overlays[0]
+    mouse(overlay, QEvent.MouseButtonPress, (150, 150))                           # 틀을 끌어 다른 화면으로
+    mouse(overlay, QEvent.MouseMove, (950, 150), Qt.NoButton, Qt.LeftButton)
+    mouse(overlay, QEvent.MouseButtonRelease, (950, 150))
     assert f.spec == B
     bar = bar_of(f)
     (note,) = [n for o in f.overlays for n in o.findChildren(QLabel, "shotNote")]

@@ -8,6 +8,7 @@
 그리기·입력 (2026-12-17 — 틀 밖을 어둡게 하지 않음): 창은 전체가 투명(알파 0)이고 틀 안·손잡이 잡는 자리(sr.catch_rects)만 알파 1이라
 마우스를 받음 — 알파 0인 픽셀의 클릭은 Mac·Windows 모두 밑의 창으로 감. 틀 테두리는 바깥 어두운 줄(EDGE_DARK) + 안쪽 흰 줄의 두 겹,
 손잡이는 어두운 사각형 위의 흰 사각형. 틀 밖을 끌어 새 영역을 만드는 동작은 없음 — 틀은 옮기기·손잡이·R로만 바뀜.
+옮기기(2026-12-17): 옮긴 사각형의 가운데가 든 화면으로 틀이 넘어가고(sr.move_across — 두 화면에 걸치지 않음, 틀은 늘 한 화면 안), 크기 바꾸기는 그 화면 안.
 
 틀의 상태 (2026-12-16 — 복사·저장·끌기 뒤에도 Esc까지 남음):
 - 열림: 입력을 받음. 복사(Enter·S·ㄴ·복사 단추·더블클릭)·저장(Ctrl+S, Mac ⌘S·저장 단추)·끌기(끌기 단추를 누름)는 진행 중인 것을
@@ -942,7 +943,7 @@ class ScreenshotFrame(QObject):
         dx, dy = point[0] - drag["start"][0], point[1] - drag["start"][1]
         kind = drag["kind"]
         if kind == "move":
-            self._rect = sr.move_rect(drag["rect"], dx, dy, self._spec.geometry)
+            self._spec, self._rect = sr.move_across(drag["rect"], dx, dy, self._spec, self.screens)
         else:
             self._rect = sr.resize_rect(drag["rect"], kind, dx, dy, self._spec.geometry)
         self._frame_changed()

@@ -32,9 +32,12 @@ def clamp_rect(rect: Rect, screen: Rect) -> Rect:
     return (x, y, w, h)
 
 
-def move_rect(start: Rect, dx: int, dy: int, screen: Rect) -> Rect:
+def move_across(start: Rect, dx: int, dy: int, spec: "ScreenSpec", screens: Sequence["ScreenSpec"]) -> Tuple["ScreenSpec", Rect]:
+    """옮기기 — 옮긴 사각형의 가운데가 든 화면(없으면 지금 화면 spec)으로 넘어가고, 그 화면 안으로 밈. 두 화면에 걸치지 않음."""
     x, y, w, h = start
-    return clamp_rect((x + dx, y + dy, w, h), screen)
+    moved = (x + dx, y + dy, w, h)
+    target = screen_of((moved[0] + w // 2, moved[1] + h // 2), screens) or spec
+    return target, clamp_rect(moved, target.geometry)
 
 
 def resize_rect(start: Rect, handle: str, dx: int, dy: int, screen: Rect) -> Rect:

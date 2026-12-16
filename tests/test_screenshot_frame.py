@@ -161,10 +161,33 @@ def test_paint_leaves_outside_clear_and_catches_only_the_frame(frame_for):
     assert alpha(f.overlays[1].grab().toImage(), 500, 300) == 0         # 틀이 없는 화면은 전부 투명
 
 
-def put_frame_on(f, spec, rect):
-    """틀을 다른 화면으로 옮겨 놓음 — 틀 밖을 끌어 새 영역을 만드는 길이 없어짐(화면 사이 옮기기는 이 계획의 Task 3). 그때까지 내부 상태로."""
-    f._spec, f._rect = spec, rect
-    f._frame_changed()
+def test_dragging_the_frame_moves_it_to_another_screen_and_back(frame_for):
+    f = frame_for([A, B], (A, (100, 100, 200, 100)))
+    f.show()
+    press(f.overlays[0], (150, 150)); move(f.overlays[0], (950, 150))   # 누른 창(A)이 계속 받음 — 전역 (950, 150)
+    assert f.spec == B and f.rect == (900, 100, 200, 100)
+    release(f.overlays[0], (950, 150))
+    assert f.drag_source().window() is f.overlays[1]                    # 도구 줄도 B의 창으로
+    assert alpha(f.overlays[0].grab().toImage(), 150, 150) == 0         # 앞 화면에는 틀이 남지 않음
+    assert alpha(f.overlays[1].grab().toImage(), 150, 150) == 1
+    drag(f.overlays[1], (150, 150), (-650, 150))                        # B에서 끌어 A로 — 전역 (150, 150)
+    assert f.spec == A and f.rect == (100, 100, 200, 100)
+
+
+def test_copy_after_moving_to_another_screen_uses_that_screen(frame_for):
+    f = frame_for([A, B], (A, (100, 100, 200, 100)))
+    f.show()
+    drag(f.overlays[0], (150, 150), (950, 150))
+    assert f.hint_text() == sr.size_text(sr.pixel_size((900, 100, 200, 100), B.dpr))
+    press_key(active_overlay(f), Qt.Key_Return)
+    assert frame_for.copied == [(B, (900, 100, 200, 100))]
+
+
+def test_resizing_stays_on_its_screen(frame_for):
+    f = frame_for([A, B], (A, (100, 100, 200, 100)))
+    f.show()
+    drag(f.overlays[0], (300, 200), (1500, 200))                        # 오른쪽 아래 손잡이를 B 쪽으로
+    assert f.spec == A and f.rect == (100, 100, 700, 100)
 
 
 def test_drag_inside_moves(frame_for):
@@ -384,14 +407,14 @@ def test_close_later_deletes_overlays(frame_for):
 
 
 def test_handler_exception_is_reported_once_and_cancels(frame_for, monkeypatch, capsys):
-    """screenshot_frame.sr.move_rect를 터지게 바꾸고 끌며 여러 번 움직임 → report_from_handler 한 번, cancelled("error") 한 번,
+    """screenshot_frame.sr.move_across를 터지게 바꾸고 끌며 여러 번 움직임 → report_from_handler 한 번, cancelled("error") 한 번,
     이벤트 밖으로 안 샘. 그 틀의 다음 실패는 stderr 한 줄씩만."""
     frame_for.expect_errors = True
 
     def boom(*args):
         raise RuntimeError("시험용 실패")
 
-    monkeypatch.setattr(screenshot_frame.sr, "move_rect", boom)
+    monkeypatch.setattr(screenshot_frame.sr, "move_across", boom)
     f = frame_for([A], (A, (100, 100, 200, 100)))
     f.show()
     press(f.overlays[0], (150, 150))              # 틀 안 — 옮기기 끌기
@@ -757,7 +780,8 @@ def test_marks_of_another_screen_are_not_painted(frame_for):
     f.show()
     drag(f.overlays[0], (150, 150), (220, 180))
     assert is_mark_red(f.overlays[0].grab().toImage(), 185, 165)
-    put_frame_on(f, B, (900, 50, 200, 150))               # 틀을 화면 B로
+    f.set_tool("move")
+    drag(f.overlays[0], (150, 120), (950, 120))           # 틀을 화면 B로 — 끌어서 (가운데가 B에 듦)
     assert f.spec == B and len(f.marks) == 1
     img = f.overlays[0].grab().toImage()
     assert alpha(img, 185, 165) == 0

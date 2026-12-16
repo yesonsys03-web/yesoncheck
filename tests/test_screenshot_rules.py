@@ -17,9 +17,33 @@ def test_clamp_pushes_inside_and_bounds_size():
     assert sr.clamp_rect((0, 0, 900, 700), SCREEN) == (0, 0, 800, 600)
 
 
-def test_move_keeps_size_and_stops_at_edge():
-    assert sr.move_rect((100, 100, 200, 100), 1000, 0, SCREEN) == (600, 100, 200, 100)
-    assert sr.move_rect((900, 0, 100, 100), -2000, 0, RIGHT) == (800, 0, 100, 100)
+L = sr.ScreenSpec("L", (0, 0, 800, 600), 1.0)
+R = sr.ScreenSpec("R", (800, 0, 1000, 700), 2.0)
+
+
+def test_move_across_stays_on_the_same_screen():
+    assert sr.move_across((100, 100, 200, 100), 50, 20, L, [L, R]) == (L, (150, 120, 200, 100))
+
+
+def test_move_across_stops_at_the_screen_edge():
+    assert sr.move_across((100, 100, 200, 100), 1000, 0, L, [L]) == (L, (600, 100, 200, 100))
+
+
+def test_move_across_switches_when_the_centre_crosses():
+    assert sr.move_across((100, 100, 200, 100), 800, 0, L, [L, R]) == (R, (900, 100, 200, 100))
+    assert sr.move_across((100, 100, 200, 100), 650, 0, L, [L, R]) == (R, (800, 100, 200, 100))   # 가운데만 넘음 → 그 화면 안으로
+    assert sr.move_across((100, 100, 200, 100), 550, 0, L, [L, R]) == (L, (600, 100, 200, 100))   # 가운데가 아직 L
+
+
+def test_move_across_keeps_the_screen_when_the_centre_is_in_a_gap():
+    far = sr.ScreenSpec("F", (1000, 0, 800, 600), 1.0)
+    assert sr.move_across((100, 100, 200, 100), 750, 0, L, [L, far]) == (L, (600, 100, 200, 100))
+
+
+def test_move_across_shrinks_to_a_smaller_screen():
+    big = sr.ScreenSpec("B", (0, 0, 1920, 1080), 1.0)
+    small = sr.ScreenSpec("S", (1920, 0, 800, 600), 1.0)
+    assert sr.move_across((100, 100, 1000, 700), 1900, 0, big, [big, small]) == (small, (1920, 0, 800, 600))
 
 
 @pytest.mark.parametrize("handle,dx,dy,expected", [
