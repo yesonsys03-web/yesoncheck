@@ -7,7 +7,7 @@ entry for entry (no Qt). The deploy notes (GitHub Release, update banner) still 
 from yesoncheck.release_notes import Release
 
 RELEASES = (
-    Release("2.6.0", "2026-12-15",
+    Release("2.6.0", "2026-12-16",
             "Annotations have a new **pencil** tool for writing directly on the video with a tablet pen or the mouse. The **S** key "
             "copies a region of the screen as an image that you can paste into a chat, and before copying you can draw marks in "
             "the frame with the pencil, shapes and correction phrases. The sidebar count line also shows how many rows are "
