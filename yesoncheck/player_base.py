@@ -43,7 +43,7 @@ from PyQt5.QtWidgets import (
 from yesoncheck.video_widget import VIEWPORT_ENV, CustomVideoWidget
 from yesoncheck import bookmarks, build_info, default_app, downscale_filter, error_window, external_tools, file_associations, \
     instance_link, instances, mac_native_gate, mac_open_panel, mac_sound_player, manual_open, media_player_log, paths, timing_log, \
-    tool_panel, \
+    screenshot_files, tool_panel, \
     ui_text, user_files, video_list, windows_display
 from yesoncheck import sidebar_sort  # 사이드바 정렬 기준의 기본값 (SidebarSortMixin)
 from yesoncheck.main_window_styles import (
@@ -841,6 +841,9 @@ class VideoPlayerBase(PlayerHoverThumbsMixin, PlayerScreenshotMixin, PlayerColor
         
         # 사이드바 드래그앤드롭 처리
         if source == self.sidebar:
+            if event.type() in (QEvent.DragEnter, QEvent.Drop) and screenshot_files.is_own_drag(event.mimeData().formats()):
+                event.ignore()  # 이 앱이 끈 스크린샷 — 받지 않음
+                return True
             if event.type() == QEvent.DragEnter:
                 if event.mimeData().hasUrls():
                     event.accept()

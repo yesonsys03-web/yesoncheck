@@ -1,0 +1,415 @@
+"""스크린샷 끌기 (PlayerScreenshotMixin의 끌기 길 + screenshot_drag) — 끌기 단추를 누르는 순간 찍고, 단추가 아직 눌려 있으면
+PNG 파일 URL·그림·이 앱의 표지를 실은 QDrag를 시작, 끝나면 틀을 다시 보임. 이 앱 창에 놓은 표지 달린 끌기는 받지 않음.
+
+진짜 끌기(QDrag.exec_ — 중첩 이벤트 루프)는 화면 없는 시험에서 돌릴 수 없어 늘 인스턴스 속성 대역(_screenshot_exec_drag)으로,
+단추 상태도 대역(_screenshot_button_down). 화면 찍기는 fake_grab. 놓기는 QApplication.sendEvent로 DragEnter → DragMove → Drop.
+"""
+
+import os
+import pathlib
+
+import pytest
+from PyQt5 import sip
+from PyQt5.QtCore import QMimeData, QPoint, QPointF, Qt, QUrl
+from PyQt5.QtGui import QColor, QDragEnterEvent, QDragMoveEvent, QDropEvent, QImage
+from PyQt5.QtTest import QTest
+from PyQt5.QtWidgets import QApplication, QToolButton, QWidget
+
+from tests.conftest import write_test_video
+from tests.test_screenshot_capture import (  # noqa: F401 (픽스처)
+    active_overlay, clipboard_file, copy_and_wait, draw_a_rect, fake_grab, hint_text, make_config, new_player,
+    platform_sys, player, wait_until)
+from yesoncheck import mac_screen_access, player_screenshot, screenshot_drag, screenshot_files, screenshot_toolbar, ui_text
+from yesoncheck import screenshot_rules as sr
+
+
+@pytest.fixture(autouse=True)
+def release_left_button():
+    """QTest.mousePress는 Qt의 눌린 단추 상태(QApplication.mouseButtons)를 남김 — 시험마다 놓아 다른 시험에 새지 않게."""
+    yield
+    if QApplication.mouseButtons() & Qt.LeftButton:
+        QTest.mouseRelease(QWidget(), Qt.LeftButton)
+
+
+def toolbar_button(player, name):
+    return active_overlay(player._screenshot_frame).findChild(QToolButton, name)
+
+
+def settled(player, frame):
+    """찍기·끌기가 끝남 — 기다림 없음, 틀이 바쁘지 않음, 끄는 중 아님."""
+    return player._screenshot_pending is None and not frame.is_busy and not player._screenshot_dragging
+
+
+def drag_and_wait(player):
+    """끌기 단추를 누르고 찍기·끌기가 끝나기를 기다림."""
+    frame = player._screenshot_frame
+    QTest.mousePress(toolbar_button(player, "shotDrag"), Qt.LeftButton)
+    assert wait_until(lambda: settled(player, frame))
+
+
+def small_image(w=8, h=6):
+    image = QImage(w, h, QImage.Format_RGB32)
+    image.fill(QColor(200, 40, 40))
+    return image
+
+
+@pytest.fixture
+def tmp_png(tmp_path):
+    path = tmp_path / "shot.png"
+    assert small_image().save(str(path), "PNG")
+    return path
+
+
+@pytest.fixture
+def mac_outside(player, monkeypatch):
+    """Mac + 창 밖 영역(화면 찍기 길) + 화면 기록 권한 있음 — 진짜 권한 API는 부르지 않음."""
+    monkeypatch.setattr(player_screenshot, "sys", platform_sys("darwin"))
+    monkeypatch.setattr(mac_screen_access, "preflight", lambda: True)
+    player._screenshot_in_window = lambda spec, rect: False      # 창 밖 대역 — 앱 그림(GL) 길을 안 탐
+
+
+# --- 끌기 내용 ---
+
+def test_drag_waits_for_capture_then_drags_png_image_and_marker(player, monkeypatch):
+    drags = []
+    player._screenshot_button_down = lambda: True
+    player._screenshot_exec_drag = lambda drag: drags.append(drag.mimeData()) or Qt.IgnoreAction
+    player._screenshot_grab = fake_grab([], player)
+    player.start_screenshot(); draw_a_rect(player._screenshot_frame)
+    QTest.mousePress(toolbar_button(player, "shotDrag"), Qt.LeftButton)
+    assert drags == []                                      # 누른 차례에는 찍지 않음 — 찍기를 기다림
+    assert wait_until(lambda: drags)
+    mime = drags[0]
+    assert mime.hasImage() and mime.hasFormat(screenshot_files.OWN_DRAG_FORMAT)
+    path = mime.urls()[0].toLocalFile()
+    assert os.path.basename(path).endswith(".png") and os.path.isfile(path)
+    assert pathlib.Path(path).parent.parent == pathlib.Path(screenshot_files.folder())   # 이번 찍기의 새 하위 폴더
+    assert wait_until(lambda: not player._screenshot_frame.is_busy) and active_overlay(player._screenshot_frame).isVisible()
+
+
+def test_drag_mime_and_pixmap(qapp, tmp_png):
+    image = QImage(400, 300, QImage.Format_RGB32)
+    image.fill(QColor(10, 20, 30))
+    mime = screenshot_drag.drag_mime(image, str(tmp_png))
+    assert mime.hasImage() and [u.toLocalFile() for u in mime.urls()] == [QUrl.fromLocalFile(str(tmp_png)).toLocalFile()]
+    assert bytes(mime.data(screenshot_files.OWN_DRAG_FORMAT)) == b"1"
+    assert screenshot_files.is_own_drag(mime.formats())
+    thumb = screenshot_drag.drag_pixmap(image)
+    assert (thumb.width(), thumb.height()) == (screenshot_drag.DRAG_THUMB_WIDTH, 150) and screenshot_drag.DRAG_THUMB_WIDTH == 200
+    small = screenshot_drag.drag_pixmap(small_image(120, 50))
+    assert (small.width(), small.height()) == (120, 50)          # 좁은 그림은 키우지 않음
+
+
+def test_ignore_action_result_is_not_an_error(player, dialogs, capsys):
+    player._screenshot_button_down = lambda: True
+    player._screenshot_exec_drag = lambda drag: Qt.IgnoreAction
+    player._screenshot_grab = fake_grab([], player)
+    player.start_screenshot()
+    frame = player._screenshot_frame
+    drag_and_wait(player)
+    assert dialogs.messages == [] and dialogs.criticals == []
+    assert hint_text(player) == frame.hint_text()                 # 놓였는지 모름 — 도구 줄 글을 바꾸지 않음
+    assert player._screenshot_frame is frame and not frame.is_away and active_overlay(frame).isVisible()
+    out = capsys.readouterr().out
+    folder = screenshot_files.folder()
+    [sub] = os.listdir(folder)
+    [name] = os.listdir(os.path.join(folder, sub))
+    w, h = sr.pixel_size(frame.rect, frame.spec.dpr)
+    assert f"[스크린샷] 끌기: {w}×{h}px — 파일 {name} (결과 0 — 참고용)" in out
+
+
+def test_early_release_does_not_drag(player, capsys):
+    execs = []
+    player._screenshot_button_down = lambda: False
+    player._screenshot_exec_drag = lambda drag: execs.append(drag) or Qt.CopyAction
+    player._screenshot_grab = fake_grab([], player)
+    player.start_screenshot()
+    frame = player._screenshot_frame
+    drag_and_wait(player)
+    assert execs == []
+    assert hint_text(player) == ui_text.text("shot.drag.released")
+    assert "[스크린샷] 끌지 않음 — 찍기 전에 단추를 놓음" in capsys.readouterr().out
+    assert player._screenshot_frame is frame and not frame.is_away and active_overlay(frame).isVisible()
+    assert not toolbar_button(player, "shotDrag").isDown()
+
+
+def test_early_release_note_lasts_drag_note_ms(player, monkeypatch):
+    monkeypatch.setattr(screenshot_toolbar, "DRAG_NOTE_MS", 200)
+    player._screenshot_button_down = lambda: False
+    player._screenshot_grab = fake_grab([], player)
+    player.start_screenshot()
+    frame = player._screenshot_frame
+    drag_and_wait(player)
+    assert hint_text(player) == ui_text.text("shot.drag.released")
+    assert wait_until(lambda: hint_text(player) == frame.hint_text())     # 잠깐 글이 끝나면 그림 크기로
+
+
+# --- 찍는 동안 틀 ---
+
+def test_windows_drag_hides_the_frame_before_capture(player):
+    order = []
+    player._screenshot_button_down = lambda: True
+    player._screenshot_exec_drag = lambda drag: Qt.CopyAction
+    player._screenshot_grab = fake_grab(order, player)
+    player.start_screenshot()
+    frame = player._screenshot_frame
+    drag_and_wait(player)
+    assert len(order) == 1 and order[0]["overlays_visible"] == [False] * len(frame.overlays)
+
+
+def test_mac_drag_fades_instead_of_hiding(player, mac_outside):
+    seen = []
+    inner = fake_grab([], player)
+
+    def grab(spec, rect):
+        seen.append([(o.isVisible(), o.windowOpacity()) for o in player._screenshot_frame.overlays])
+        return inner(spec, rect)
+
+    player._screenshot_grab = grab
+    player._screenshot_button_down = lambda: True
+    player._screenshot_exec_drag = lambda drag: Qt.CopyAction
+    player.start_screenshot()
+    frame = player._screenshot_frame
+    drag_and_wait(player)
+    assert seen == [[(True, 0.0)] * len(frame.overlays)]         # 숨기지 않고 불투명도 0 — 끌기의 출발 창이 살아 있게
+    assert all(o.isVisible() and o.windowOpacity() == 1.0 for o in frame.overlays)
+
+
+def test_mac_copy_still_hides_the_frame(player, mac_outside):
+    """끌기만 흐리게 — 복사는 지금처럼 숨기고 찍음."""
+    order = []
+    player._screenshot_grab = fake_grab(order, player)
+    player.start_screenshot()
+    copy_and_wait(player)
+    assert order[0]["overlays_visible"] == [False] * len(player._screenshot_frame.overlays)
+
+
+def test_frame_hides_right_after_the_drag_starts(player, mac_outside):
+    seen = {}
+
+    def exec_drag(drag):
+        overlays = player._screenshot_frame.overlays
+        seen["at_start"] = [o.isVisible() for o in overlays]
+        QTest.qWait(10)                                      # 끌기의 중첩 루프 — 0ms 타이머가 돎
+        seen["after"] = [o.isVisible() for o in overlays]
+        return Qt.CopyAction
+
+    player._screenshot_grab = fake_grab([], player)
+    player._screenshot_button_down = lambda: True
+    player._screenshot_exec_drag = exec_drag
+    player.start_screenshot()
+    frame = player._screenshot_frame
+    drag_and_wait(player)
+    count = len(frame.overlays)
+    assert seen == {"at_start": [True] * count, "after": [False] * count}
+    assert all(o.isVisible() and o.windowOpacity() == 1.0 for o in frame.overlays)     # exec가 돌아온 뒤 다시 보임
+
+
+def test_late_hide_timer_does_not_hide_the_shown_frame(player, mac_outside):
+    """exec_가 이벤트를 돌리지 않고 돌아오면(끌기가 바로 끝남) 0ms 타이머는 다시 보인 틀을 숨기지 않음."""
+    player._screenshot_grab = fake_grab([], player)
+    player._screenshot_button_down = lambda: True
+    player._screenshot_exec_drag = lambda drag: Qt.IgnoreAction
+    player.start_screenshot()
+    frame = player._screenshot_frame
+    drag_and_wait(player)
+    QTest.qWait(30)
+    assert not frame.is_away and all(o.isVisible() for o in frame.overlays)
+
+
+# --- 클립보드·파일 ---
+
+def test_drag_leaves_the_clipboard_alone(player):
+    QApplication.clipboard().setText("before")
+    player._screenshot_button_down = lambda: True
+    player._screenshot_exec_drag = lambda drag: Qt.CopyAction
+    player._screenshot_grab = fake_grab([], player)
+    player.start_screenshot()
+    drag_and_wait(player)
+    assert QApplication.clipboard().text() == "before"
+    assert not QApplication.clipboard().mimeData().hasUrls()
+
+
+def test_drag_after_copy_leaves_the_copied_file_alone(player):
+    player._screenshot_button_down = lambda: True
+    player._screenshot_exec_drag = lambda drag: Qt.CopyAction
+    player._screenshot_grab = fake_grab([], player)
+    player.start_screenshot(); copy_and_wait(player)
+    copied = clipboard_file(); before = open(copied, "rb").read()
+    draw_a_rect(player._screenshot_frame); drag_and_wait(player)
+    assert open(copied, "rb").read() == before and clipboard_file() == copied
+
+
+# --- 끌기 도중 ---
+
+def test_drag_ending_in_another_app_leaves_the_frame_away(player):
+    player._screenshot_grab = fake_grab([], player)
+    player._screenshot_button_down = lambda: True
+
+    def exec_drag(drag):
+        player._screenshot_frame.app_state = lambda: Qt.ApplicationInactive     # 다른 앱 창에 놓음 — 그 앱이 활성
+        return Qt.CopyAction
+
+    player._screenshot_exec_drag = exec_drag
+    player.start_screenshot()
+    frame = player._screenshot_frame
+    drag_and_wait(player)
+    assert player._screenshot_frame is frame and frame.is_away and frame.away_reason == "app_inactive"
+    assert not any(o.isVisible() for o in frame.overlays)
+
+
+def test_window_close_during_drag_defers_deleting_the_frame(player, dialogs):
+    player._screenshot_grab = fake_grab([], player)
+    player._screenshot_button_down = lambda: True
+    seen = {}
+
+    def exec_drag(drag):
+        source = drag.source()
+        seen["overlays"] = list(player._screenshot_frame.overlays)
+        player.close()                                       # closeEvent → _screenshot_close(immediate=True)
+        seen["source_alive"] = not sip.isdeleted(source)     # 끄는 중인 출발 위젯을 바로 지우지 않음
+        seen["frame"] = player._screenshot_frame
+        return Qt.IgnoreAction
+
+    player._screenshot_exec_drag = exec_drag
+    player.start_screenshot()
+    frame = player._screenshot_frame
+    QTest.mousePress(toolbar_button(player, "shotDrag"), Qt.LeftButton)
+    assert wait_until(lambda: "frame" in seen and not player._screenshot_dragging)
+    assert seen["source_alive"] and seen["frame"] is None
+    assert player._screenshot_frame is None and not frame.is_open
+    assert dialogs.criticals == []
+    assert wait_until(lambda: all(sip.isdeleted(o) for o in seen["overlays"]))    # 끌기가 끝난 뒤 deleteLater로 사라짐
+
+
+def test_drag_failure_puts_the_frame_away_with_traceback(player, dialogs):
+    player._screenshot_grab = fake_grab([], player)
+    player._screenshot_button_down = lambda: True
+
+    def exec_drag(drag):
+        raise RuntimeError("대역 끌기 실패")
+
+    player._screenshot_exec_drag = exec_drag
+    player.start_screenshot()
+    frame = player._screenshot_frame
+    drag_and_wait(player)
+    assert len(dialogs.criticals) == 1
+    text = dialogs.criticals[0]
+    assert "Traceback" in text and "대역 끌기 실패" in text and "스크린샷을 끌지 못했습니다" in text
+    assert player._screenshot_frame is frame and frame.is_away and frame.away_reason == "error"
+    assert not player._screenshot_dragging
+
+
+# --- 단추 상태 ---
+
+class FakeUser32:
+    def __init__(self, swapped, states):
+        self.swapped = swapped
+        self.states = states          # vk → GetAsyncKeyState 값
+        self.asked = []
+
+    def GetSystemMetrics(self, index):
+        assert index == 23            # SM_SWAPBUTTON
+        return 1 if self.swapped else 0
+
+    def GetAsyncKeyState(self, vk):
+        self.asked.append(vk)
+        return self.states.get(vk, 0)
+
+
+def test_left_button_down_on_windows_respects_swapped_buttons(monkeypatch):
+    fake = FakeUser32(swapped=True, states={2: 0x8000, 1: 0})
+    monkeypatch.setattr(screenshot_drag, "_windows_user32", lambda: fake)
+    assert screenshot_drag.left_button_down("win32") is True and fake.asked == [2]      # 왼손잡이 — 주 단추는 물리적 오른쪽(VK 2)
+    fake = FakeUser32(swapped=False, states={1: 0x8001, 2: 0x8000})
+    monkeypatch.setattr(screenshot_drag, "_windows_user32", lambda: fake)
+    assert screenshot_drag.left_button_down("win32") is True and fake.asked == [1]
+    fake = FakeUser32(swapped=False, states={1: 0x0001})     # 아랫 비트(지난번 뒤 눌린 적 있음)는 세지 않음 — 0x8000만
+    monkeypatch.setattr(screenshot_drag, "_windows_user32", lambda: fake)
+    assert screenshot_drag.left_button_down("win32") is False
+
+
+def test_left_button_down_elsewhere_reads_qt(qapp):
+    widget = QWidget()
+    for platform in ("darwin", "linux"):
+        QTest.mousePress(widget, Qt.LeftButton)
+        assert screenshot_drag.left_button_down(platform) is True
+        QTest.mouseRelease(widget, Qt.LeftButton)
+        assert screenshot_drag.left_button_down(platform) is False      # 누른 단추 없음
+
+
+# --- 이 앱 창에 놓기 ---
+
+def drop_target(player, where):
+    """놓는 곳 — "video"(영상 영역), "sidebar"(Mov 목록), "window"(창 본문). 스크롤 영역은 뷰포트에 놓음."""
+    widget = {"video": player.videoWidget, "sidebar": player.sidebar, "window": player}[where]
+    return widget.viewport() if where in ("video", "sidebar") else widget
+
+
+def deliver_drag(player, where, mime):
+    """Qt가 보내는 순서(DragEnter → DragMove → Drop)로 그 자리에 보냄 (tests/test_sequence_frame_open.py의 deliver_drag와 같은 방식 —
+    받아 주는 부모를 찾는 것·드롭을 받은 위젯에 건네는 것은 Qt가 함). 플레이어가 끌기를 받았는지(DragEnter·Drop 중 하나라도 수락)를 돌려줌."""
+    target = drop_target(player, where)
+    enter = QDragEnterEvent(QPoint(5, 5), Qt.CopyAction, mime, Qt.LeftButton, Qt.NoModifier)
+    QApplication.sendEvent(target, enter)
+    move = QDragMoveEvent(QPoint(5, 5), Qt.CopyAction, mime, Qt.LeftButton, Qt.NoModifier)
+    move.setAccepted(enter.isAccepted())        # 실제 창은 DragEnter의 수락 여부를 DragMove에 이어 줌
+    QApplication.sendEvent(target, move)
+    drop = QDropEvent(QPointF(5, 5), Qt.CopyAction, mime, Qt.LeftButton, Qt.NoModifier)
+    QApplication.sendEvent(target, drop)
+    return enter.isAccepted() or drop.isAccepted()
+
+
+def handler_accepts(player, where, mime):
+    """놓기 처리기를 직접 부름(Qt의 대상 고르기 없이 — 처리기 하나하나의 가드) → 수락한 이벤트가 있었는지."""
+    events = [QDragEnterEvent(QPoint(5, 5), Qt.CopyAction, mime, Qt.LeftButton, Qt.NoModifier),
+              QDragMoveEvent(QPoint(5, 5), Qt.CopyAction, mime, Qt.LeftButton, Qt.NoModifier),
+              QDropEvent(QPointF(5, 5), Qt.CopyAction, mime, Qt.LeftButton, Qt.NoModifier)]
+    events[1].setAccepted(True)                 # 앞 DragEnter가 수락된 것처럼 — 처리기가 거둬야 함
+    if where == "video":
+        widget = player.videoWidget
+        widget.dragEnterEvent(events[0]); widget.dragMoveEvent(events[1]); widget.dropEvent(events[2])
+    elif where == "window":
+        player.dragEnterEvent(events[0]); player.dropEvent(events[2])
+        events = [events[0], events[2]]          # 창 본문에는 dragMoveEvent 처리기가 없음
+    else:
+        assert player.eventFilter(player.sidebar, events[0]) is True
+        assert player.eventFilter(player.sidebar, events[2]) is True
+        events = [events[0], events[2]]          # Mov 목록의 eventFilter는 DragEnter·Drop만 받음
+    return any(e.isAccepted() for e in events)
+
+
+def mov_names(player):
+    return [player.sidebar.item(i).text() for i in range(player.sidebar.count())]
+
+
+@pytest.mark.parametrize("where", ["video", "sidebar", "window"])
+def test_own_drag_dropped_on_the_player_is_ignored(player, where, monkeypatch, tmp_path, tmp_png):
+    opened = []; monkeypatch.setattr(player, "open_file", lambda *a, **k: opened.append(a))
+    mime = screenshot_drag.drag_mime(small_image(), str(tmp_png))
+    accepted = deliver_drag(player, where, mime)          # DragEnter → DragMove → Drop
+    assert accepted is False and opened == []
+    # 표지만 봄 — 표지가 있으면 영상 URL이어도 받지 않음 (처리기를 하나씩 직접 불러도: 받았다면 열거나 목록에 넣었을 것)
+    marked_movie = screenshot_drag.drag_mime(small_image(), write_test_video(str(tmp_path / "movs" / "a.mov")))
+    assert deliver_drag(player, where, marked_movie) is False
+    assert handler_accepts(player, where, marked_movie) is False
+    assert opened == [] and mov_names(player) == []
+
+
+@pytest.mark.parametrize("where", ["video", "sidebar", "window"])
+def test_other_file_drops_still_open(player, where, monkeypatch, tmp_path, tmp_png, dialogs):
+    """표지 없는 같은 내용(그림 + PNG URL)은 지금처럼 받음 — 표지만 봄. 표지 없는 영상 URL은 지금처럼 열림(목록이면 넣음)."""
+    opened = []; monkeypatch.setattr(player, "open_file", lambda side, path=None, *a, **k: opened.append((side, path)))
+    plain = QMimeData()
+    plain.setImageData(small_image())
+    plain.setUrls([QUrl.fromLocalFile(str(tmp_png))])
+    assert deliver_drag(player, where, plain) is True
+    mov = write_test_video(str(tmp_path / "movs" / "a.mov"))
+    movie = QMimeData()
+    movie.setImageData(small_image())
+    movie.setUrls([QUrl.fromLocalFile(mov)])
+    assert deliver_drag(player, where, movie) is True
+    if where == "sidebar":
+        assert mov_names(player) == ["a.mov"] and opened == []
+    else:
+        assert [side for side, _path in opened] == ["A"] and os.path.basename(opened[0][1]) == "a.mov"

@@ -39,7 +39,7 @@ from PyQt5.QtWidgets import (
     QOpenGLWidget,
 )
 
-from yesoncheck import error_window, gl_bindings, paths, ui_text, windows_display
+from yesoncheck import error_window, gl_bindings, paths, screenshot_files, ui_text, windows_display
 from yesoncheck.annotation_burn import burned_stroke_extent
 from yesoncheck.annotation_overlay import PENCIL_DOT_HALF, PENCIL_THIN_DOT_HALF, AnnotationOverlay
 from yesoncheck.frame_handles import native_surface_of, whole_surface_handle
@@ -536,18 +536,27 @@ class CustomVideoWidget(QGraphicsView):
         self.video_item.setTransformationMode(Qt.SmoothTransformation)  # 부드러운 변환 모드
     
     def dragEnterEvent(self, event):
+        if screenshot_files.is_own_drag(event.mimeData().formats()):
+            event.ignore()  # 이 앱이 끈 스크린샷 — 받지 않음 (A 영상이 PNG로 바뀌지 않게)
+            return
         if event.mimeData().hasUrls():
             event.accept()
         else:
             event.ignore()
 
     def dragMoveEvent(self, event):
+        if screenshot_files.is_own_drag(event.mimeData().formats()):
+            event.ignore()  # 이 앱이 끈 스크린샷 — 받지 않음
+            return
         if event.mimeData().hasUrls():
             event.accept()
         else:
             event.ignore()
 
     def dropEvent(self, event):
+        if screenshot_files.is_own_drag(event.mimeData().formats()):
+            event.ignore()  # 이 앱이 끈 스크린샷 — 받지 않음
+            return
         urls = event.mimeData().urls()
         # 부모 위젯을 찾아서 VideoPlayer 인스턴스를 찾기
         parent = self.parent()
