@@ -61,6 +61,7 @@ from yesoncheck.player_menus import PlayerMenusMixin
 from yesoncheck.player_ocr import PlayerOcrMixin
 from yesoncheck.player_overlay import PlayerOverlayMixin
 from yesoncheck.player_screenshot import PlayerScreenshotMixin
+from yesoncheck.player_screenshot_folder import PlayerScreenshotFolderMixin
 from yesoncheck.player_tools import PlayerToolsMixin
 from yesoncheck.player_transport import PlayerTransportMixin
 from yesoncheck.sidebar_controls import WidePopupComboBox
@@ -112,7 +113,7 @@ def korean_date(day):
     return f"{day.year}년 {day.month:02d}월 {day.day:02d}일"
 
 
-class VideoPlayerBase(PlayerHoverThumbsMixin, PlayerScreenshotMixin, PlayerColorMixin, PlayerFastSeekMixin, PlayerH264CacheMixin, PlayerTransportMixin, PlayerToolsMixin, PlayerMenusMixin, PlayerLanguageMixin, PlayerOcrMixin,
+class VideoPlayerBase(PlayerHoverThumbsMixin, PlayerScreenshotMixin, PlayerScreenshotFolderMixin, PlayerColorMixin, PlayerFastSeekMixin, PlayerH264CacheMixin, PlayerTransportMixin, PlayerToolsMixin, PlayerMenusMixin, PlayerLanguageMixin, PlayerOcrMixin,
                       PlayerOverlayMixin, QMainWindow):
     # 창을 닫을 때 실행 중인 공유 설정 불러오기를 기다리는 최대 시간 (그 뒤에는 로그만 남기고 닫음)
     SHARED_CONFIG_CLOSE_WAIT_MS = 5000
@@ -1059,6 +1060,7 @@ class VideoPlayerBase(PlayerHoverThumbsMixin, PlayerScreenshotMixin, PlayerColor
         self._add_display_menu(settings_menu)
         self._add_downscale_menu(settings_menu)  # (Windows) 축소 필터 — Linear·고품질 (downscale_filter)
         self._add_hover_thumbs_menu(settings_menu)  # 슬라이더 썸네일 켜기/끄기 (PlayerHoverThumbsMixin)
+        self._add_screenshot_folder_menu(settings_menu)  # 스크린샷 저장 폴더 보기·열기·바꾸기 (PlayerScreenshotFolderMixin)
 
         # 공유 설정 폴더 변경 (Windows: PC마다 고름)
         self.shared_config_action = None
@@ -1118,6 +1120,7 @@ class VideoPlayerBase(PlayerHoverThumbsMixin, PlayerScreenshotMixin, PlayerColor
         self._sync_decoder_menu()
         self._sync_display_menu()
         self._sync_color_menu()
+        self._sync_screenshot_folder_menu()
     
     def _latched_on_native_under_ffmpeg(self) -> bool:
         """스트림 아이템의 그리기 실패 걸쇠가 네이티브(IOSurface) 면에 걸린 채이고 지금 유효한 디코더가 ffmpeg인가 — 바꿔 끼움이 그 쪽을 열지 못한 창

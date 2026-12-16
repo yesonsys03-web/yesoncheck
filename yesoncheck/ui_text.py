@@ -561,6 +561,13 @@ TEXTS = {
         "ko": "슬라이더 위에 커서를 올리면 그 프레임의 작은 그림을 보여 줍니다 — 이 창은 바로, 이미 열린 다른 창은 다음에 켤 때부터",
         "en": "Shows a small picture of the frame under the cursor on the slider — applies to this window now; other open "
               "windows follow the next time they start"},
+    "settings.shot_folder": {"ko": "스크린샷 저장 폴더", "en": "Screenshot folder"},
+    "settings.shot_folder.default": {"ko": "{path} (기본)", "en": "{path} (default)"},
+    "settings.shot_folder.unreadable": {"ko": "설정을 읽지 못했습니다", "en": "Couldn't read the setting"},
+    "settings.shot_folder.open": {"ko": "저장 폴더 열기", "en": "Open folder"},
+    "settings.shot_folder.change": {"ko": "저장 폴더 바꾸기…", "en": "Change folder…"},
+    "settings.shot_folder.reset": {"ko": "기본 폴더로", "en": "Use default folder"},
+    "settings.shot_folder.pick": {"ko": "스크린샷 저장 폴더 고르기", "en": "Choose screenshot folder"},
     "settings.shared_config": {"ko": "공유 설정 폴더 변경...", "en": "Change shared settings folder..."},
     # Help
     "help.manual": {"ko": "사용법", "en": "User guide"},
