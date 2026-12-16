@@ -14,13 +14,14 @@
   놓은 것으로 끝낸 뒤 바쁨이 되고 신호를 냄(_request — 셋이 한 길).
 - 바쁨(is_busy — 찍는 동안): 입력(마우스·키·도구 줄)·앱 상태·포커스 신호를 모두 무시, 화면 바뀜은 표지만(_screens_dirty). 부른 쪽이
   찍는 동안 hide_overlays()(숨김)·fade_overlays()(Mac 끌기 — 불투명도 0, 끌기의 출발 창이 살아 있게)로 틀을 안 보이게 하고, 끝나면
-  show_again() — 바쁨을 풀고 화면이 바뀌었으면 취소("screens_changed"), 앱이 비활성이면 비움("app_inactive" — 어두운 틀이 다른 앱 위에
-  뜨지 않게), 아니면 다시 보이고 활성. 찍기가 실패하면 부른 쪽이 go_away("error").
+  show_again() — 바쁨을 풀고 화면이 바뀌었으면 취소("screens_changed"), 아니면 다시 보이고(앱이 활성일 때만 활성 — 다른 앱을 쓰는 중이면
+  틀만 보이고 포커스를 뺏지 않음). 찍기가 실패하면 부른 쪽이 go_away("error").
 - 비움(is_away·away_reason — 창을 숨기기만, 표시·되돌리기 이력·도구·자리 그대로): go_away(사유)가 진행 중인 것을 놓은 것으로 끝내고
-  문구 창을 닫고 숨김(기록 `[스크린샷] 틀 비움 (<사유>)`). 사유 넷: "app_inactive"(앱이 비활성)·"focus_left"(포커스가 틀 창이 아닌 이 앱의
-  창으로)·"error"(찍기 실패 — 오류 창이 틀에 가리지 않게)·"permission"(Mac 화면 기록 권한 안내). 앱이 다시 Active가 되면 저절로
-  되살리는 것은 app_inactive뿐이고 모달(modal_open())이 없을 때만 — 그 밖은 activate()(S)로만(기록 `[스크린샷] 틀 되살림`). 비운 동안
-  찍기 요청은 무시, 화면 바뀜은 바로 취소.
+  문구 창을 닫고 숨김(기록 `[스크린샷] 틀 비움 (<사유>)`). 사유 셋: "modal"(이 앱의 모달 창 — 오류 창·물음 창 — 이 떠 있는 동안)·
+  "error"(찍기 실패 — 오류 창이 틀에 가리지 않게)·"permission"(Mac 화면 기록 권한 안내). 다른 앱이나 이 앱의 다른 창(플레이어 창)을 써도
+  틀은 Esc까지 그대로 보임(2026-12-17). 저절로 되살아나는 것은 "modal"뿐 — 포커스 신호가 올 때 모달이 없으면 _revive()(창만 다시 보임, 활성·
+  포커스는 뺏지 않음). 그 밖의 비움은 activate()(S)로만. 틀을 누르면 그 창이 활성이 되어 Esc·Enter·⌘S가 틀로 옴(기록 `[스크린샷] 틀 되살림`).
+  비운 동안 찍기 요청은 무시, 화면 바뀜은 바로 취소.
 - 취소(_finished — cancelled를 냈음, 틀마다 한 번): 그 뒤 입력 무시. 닫는 것은 부른 쪽.
 
 지킬 것:
@@ -39,8 +40,8 @@
   error_window.report_from_handler("[스크린샷]", …) 뒤 cancelled("error")(어두운 틀이 오류 창을 가리지 않게), 그 뒤는 stderr 한 줄씩.
 - 부모 창(플레이어)의 단축키(QShortcut·메뉴 단축키·니모닉)는 틀 창에서 돌지 않음 — 틀 창이 ShortcutOverride를 받아들여 그 키가
   보통 키 누름으로 틀에 옴(삼켜짐).
-- 포커스가 틀 창이 아닌 이 앱의 창으로 가면 비움("focus_left") — 어두운 틀이 남은 채 S·Esc가 안 먹고 Space가 재생을 토글하지 않게,
-  그리고 사용자가 일부러 간 창(OCR 검토 창 등)을 다른 앱을 다녀온 뒤 저절로 덮지 않게(S로만 되살림).
+- 포커스가 다른 앱이나 이 앱의 다른 창으로 가도 틀은 그대로 보임(앱이 비활성이 돼도 WA_MacAlwaysShowToolWindow로 Mac이 숨기지 않음).
+  모달 창이 떠 있을 때만 비우고("modal" — 틀이 모달을 가리지 않게), 모달이 없어지면 포커스를 뺏지 않고 되살림. 틀을 누르면 활성.
 - 오른쪽 클릭은 놓을 때 처리(수정 문구 메뉴 — 아래) — 누를 때 숨기면 놓음이 밑의 영상으로 가서 Windows의 우클릭 메뉴가 뜰 수 있음.
 - 창을 숨길 때는 불투명도 0 뒤 hide(_hide_overlay) + 그림자 없음 — 사라지는 애니메이션이 찍기에 섞이지 않게(진짜 화면에서 확인 전).
 - 표시(그리기 도구로 틀 안에 그린 것)는 screenshot_markup.MarkLayer가 쥐고 그림 — 여기는 입력을 가르기만. 처음 도구는 옮기기(move)라
@@ -48,7 +49,7 @@
   틀을 닫지도 않음): 진행 중인 것(그리던 획·끄던 편집·지우개 끌기·틀 끌기)이 있으면 그것만 버림 → 아니면 틀 안이면 그 자리에 수정 문구
   메뉴(sm.PHRASES + 직접 입력…) → 고른 문구가 그 자리 옆에 글자 표시(종류 "text", sm.place_text, 색·굵기 = 메뉴를 띄운 때의 것) → 틀 밖이면
   아무 일도 없음. 메뉴는 인스턴스 속성 show_phrase_menu(menu, 전역 점)가, 직접 입력 창은 ask_phrase_text(전역 점) → 글|None이 띄움(시험이
-  바꿔 끼움). 메뉴·입력 창으로 간 포커스는 focus_left가 아님(그 창의 transientParent가 틀 창), 틀이 닫히거나 안 보이게 되는 모든 길
+  바꿔 끼움). 메뉴·입력 창으로 간 포커스는 모달이 있어도 "modal" 비움이 아님(그 창의 transientParent가 틀 창), 틀이 닫히거나 안 보이게 되는 모든 길
   (취소·복사·저장·끌기·비움·hide_overlays·fade_overlays·close)은 떠 있는 메뉴·입력 창도 닫음. 표시는 전역 좌표로 남고(틀을 옮기거나 R을 눌러도) 그릴 때 틀로 자름.
   펜슬이 아닌 도구에서 틀 안을 누를 때: 고른 표시의 손잡이 → 크기 바꾸기 끌기, 표시의 선 → 고르고 옮기기 끌기, 그 밖 → 고른 것을 풀고
   예전 갈래(그리기·틀 옮기기). 펜슬 도구는 늘 그리기. 편집·지우개 끌기는 그리던 획과 같은 자리에서 버려짐(Esc·오른쪽 놓음·되돌리기·R·
@@ -95,7 +96,7 @@ ERASER_TEXTS = ("ㄷ",)
 DELETE_KEYS = (Qt.Key_Delete, Qt.Key_Backspace)
 TOOL_KEYS = {Qt.Key_1 + i: tool for i, tool in enumerate(sm.TOOLS)}     # 1~7 — sm.KEY_TOOLS와 같은 차례
 CUSTOM_PHRASE = "shotPhraseCustom"      # 문구 메뉴의 '직접 입력…' 항목 objectName
-AWAY_REASONS = ("app_inactive", "focus_left", "error", "permission")    # 비움의 사유 — 저절로 되살리는 것은 app_inactive뿐
+AWAY_REASONS = ("modal", "error", "permission")    # 비움의 사유 — 저절로 되살리는 것은 modal뿐
 DRAG_BUTTON = "shotDrag"                # 도구 줄의 끌기 단추 objectName — 끌기의 출발 위젯
 
 
@@ -125,6 +126,7 @@ class _FrameOverlay(QWidget):
         self._frame = frame
         self._index = index
         self.setAttribute(Qt.WA_TranslucentBackground)
+        self.setAttribute(Qt.WA_MacAlwaysShowToolWindow)    # 앱이 비활성이어도 Mac이 Tool 창을 숨기지 않음 — 다른 앱을 쓰는 동안도 틀이 보임
         self.setFocusPolicy(Qt.StrongFocus)
         self.setGeometry(QRect(*frame.screens[index].geometry))
 
@@ -215,13 +217,13 @@ class ScreenshotFrame(QObject):
 
     cancelled의 사유: "esc"(Esc 키)·"button"(request_cancel — 도구 줄의 취소)·"screens_changed"(화면이 생기거나 빠짐, R이 틀이 모르는
     화면을 줌)·"error"(처리기 실패 — 알림 뒤)·"window_closed"(창 관리자가 틀의 창을 닫음 — 닫기는 받아들이고 알림: 앱 끝내기·로그아웃을
-    막지 않게). 앱 비활성·다른 창으로 간 포커스는 취소가 아니라 비움(go_away — 사유는 AWAY_REASONS, 모듈 설명의 '틀의 상태').
+    막지 않게). 다른 창으로 간 포커스는 취소도 비움도 아님(틀은 그대로 보임) — 이 앱의 모달 창이 뜰 때만 비움(go_away — 사유는 AWAY_REASONS, 모듈 설명의 '틀의 상태').
 
     style: 처음 도구·색·굵기 (sm.Style). 표시는 신호를 받은 쪽이 frame.marks로 읽음(진행 중이던 것은 그 전에 놓은 것으로 끝냄).
 
     show_phrase_menu(menu, 전역 점) — 문구 메뉴를 띄움(기본 menu.popup), ask_phrase_text(전역 점) → 글|None — 직접 입력 창(기본 QInputDialog),
-    app_state() → Qt.ApplicationState(기본 QGuiApplication.applicationState — show_again이 봄), modal_open() → bool(기본: 이 앱에 모달
-    창이 떠 있는가 — 비움(app_inactive)에서 Active가 되어도 모달이 있으면 되살리지 않음). 모두 인스턴스 속성이라 시험이 바꿔 끼움."""
+    app_state() → Qt.ApplicationState(기본 QGuiApplication.applicationState — show_again이 활성화할지 가름), modal_open() → bool(기본: 이 앱에 모달
+    창이 떠 있는가 — 포커스 신호가 올 때 있으면 비움("modal"), 없어지면 되살림). 모두 인스턴스 속성이라 시험이 바꿔 끼움."""
 
     copyRequested = pyqtSignal(object, object)
     saveRequested = pyqtSignal(object, object)
@@ -291,7 +293,7 @@ class ScreenshotFrame(QObject):
 
     @property
     def is_away(self) -> bool:
-        """비움 — 창을 숨긴 채 표시·도구·자리를 그대로 둠 (되살리기는 activate, 또는 app_inactive면 앱이 Active로)."""
+        """비움 — 창을 숨긴 채 표시·도구·자리를 그대로 둠 (되살리기는 activate, 또는 "modal"이면 모달이 없어질 때 저절로)."""
         return self._away is not None
 
     @property
@@ -347,7 +349,6 @@ class ScreenshotFrame(QObject):
         app = QGuiApplication.instance()
         app.screenAdded.connect(self._on_screens_changed)
         app.screenRemoved.connect(self._on_screens_changed)
-        app.applicationStateChanged.connect(self._on_application_state)
         app.focusWindowChanged.connect(self._on_focus_window)
         self._connected = True
         self._open = True
@@ -358,15 +359,19 @@ class ScreenshotFrame(QObject):
         if self._finished or self._busy or not self._overlays:
             return
         if self._away is not None:
-            self._away = None       # 창을 보이기 전에 — 보이는 동안 오는 포커스 신호가 비움 중으로 읽히지 않게
-            self._show_overlays()
-            print(f"{LOG_PREFIX} 틀 되살림", flush=True)
+            self._revive()
         active = self._overlays[self._screen_index(self._spec)]
         if sip.isdeleted(active):
             return
         active.raise_()
         active.activateWindow()
         active.setFocus()
+
+    def _revive(self) -> None:
+        """비움을 풀고 창을 다시 보임(기록 한 줄) — 활성·포커스는 뺏지 않음 (모달이 없어진 뒤 저절로 돌아올 때, 그리고 activate가 씀)."""
+        self._away = None       # 창을 보이기 전에 — 보이는 동안 오는 포커스 신호가 비움 중으로 읽히지 않게
+        self._show_overlays()
+        print(f"{LOG_PREFIX} 틀 되살림", flush=True)
 
     def hide_overlays(self) -> None:
         """찍는 동안(바쁨) 창을 숨기기만 — 앱 신호는 끊지 않음(바쁜 동안 앱 상태·포커스는 무시, 화면 바뀜은 show_again이 취소)."""
@@ -385,21 +390,18 @@ class ScreenshotFrame(QObject):
                 overlay.setWindowOpacity(0.0)
 
     def show_again(self) -> None:
-        """찍기 뒤(복사·저장·끌기) — 바쁨을 풂 → 바쁜 동안 화면이 바뀌었으면 취소("screens_changed"), 앱이 비활성이면 비움("app_inactive"
-        — 찍는 사이·끄는 사이 다른 앱으로 간 경우: 어두운 틀이 다른 앱 위에 뜨지 않게), 아니면 창을 다시 보이고(불투명도 1) 도구 줄을 다시
-        놓고 끌기 단추를 놓고 활성. 바쁘지 않으면(취소·비움 뒤 포함)·닫은 틀이면 아무것도 안 함."""
+        """찍기 뒤(복사·저장·끌기) — 바쁨을 풂 → 바쁜 동안 화면이 바뀌었으면 취소("screens_changed"), 창을 다시 보이고(불투명도 1) 도구 줄을 다시
+        놓고 끌기 단추를 놓고, 앱이 활성일 때만 활성(찍는 사이·끄는 사이 다른 앱으로 간 경우 — 틀만 보이고 포커스는 뺏지 않음). 바쁘지 않으면(취소·비움 뒤 포함)·닫은 틀이면 아무것도 안 함."""
         if self._finished or not self._open or not self._busy:
             return
         if self._end_busy():
-            return
-        if self.app_state() != Qt.ApplicationActive:
-            self.go_away("app_inactive")
             return
         self._show_overlays()
         bar = self._toolbar
         if bar is not None and not sip.isdeleted(bar):
             bar.release_drag_button()
-        self.activate()
+        if self.app_state() == Qt.ApplicationActive:
+            self.activate()
 
     def go_away(self, reason: str) -> None:
         """비움 — 진행 중인 것(그리던 획·끄던 편집·지우개 끌기·틀 끌기)을 마지막으로 받은 자리에서 놓은 것으로 끝내고, 떠 있는 문구
@@ -483,7 +485,6 @@ class ScreenshotFrame(QObject):
             return
         app.screenAdded.disconnect(self._on_screens_changed)
         app.screenRemoved.disconnect(self._on_screens_changed)
-        app.applicationStateChanged.disconnect(self._on_application_state)
         app.focusWindowChanged.disconnect(self._on_focus_window)
 
     # 앱 신호 (신호 슬롯 — 예외는 _handler_failed) ----------------------------------------
@@ -497,36 +498,26 @@ class ScreenshotFrame(QObject):
         except BaseException:
             self._handler_failed("화면이 바뀐 것을 처리하다가 오류가 났습니다")
 
-    def _on_application_state(self, state) -> None:
-        """앱이 비활성 → 비움(app_inactive). 비움(app_inactive)에서 Active가 되면 모달이 없을 때만 되살림 — 다른 사유의 비움은 S로만.
-        바쁜 동안은 무시(show_again이 그때의 상태를 봄)."""
+    def _on_focus_window(self, window) -> None:
+        """포커스가 바뀜 — 틀의 창(문구 메뉴·입력 창 포함)이면 무시. 그 밖에서 이 앱의 모달 창이 떠 있으면 비움("modal"), 모달이 없고
+        비움이 "modal"이면 포커스를 뺏지 않고 되살림. 다른 창으로 간 것만으로는 아무것도 안 함. 바쁜 동안·취소 뒤는 무시."""
         try:
             if self._finished or self._busy:
-                return
-            if self._away is None:
-                if state != Qt.ApplicationActive:
-                    self.go_away("app_inactive")
-            elif self._away == "app_inactive" and state == Qt.ApplicationActive and not self.modal_open():
-                self.activate()
-        except BaseException:
-            self._handler_failed("앱의 활성 상태가 바뀐 것을 처리하다가 오류가 났습니다")
-
-    def _on_focus_window(self, window) -> None:
-        """포커스 창이 틀 창이 아닌 이 앱의 창이면 비움(focus_left). None(앱이 비활성)은 app_inactive의 몫, 틀 창 사이의 이동은 그대로,
-        바쁜 동안·비운 동안은 무시."""
-        try:
-            if window is None or self._finished or self._busy or self._away is not None:
                 return
             mine = {sip.unwrapinstance(o.windowHandle()) for o in self._overlays
                     if not sip.isdeleted(o) and o.windowHandle() is not None}
             seen = window
-            for _ in range(8):      # 문구 메뉴·입력 창(틀 창의 자식 창 — transientParent가 틀 창)도 틀의 것
+            for _ in range(8):      # 문구 메뉴·입력 창(틀 창의 자식 창 — transientParent가 틀 창)도 틀의 것; None은 사슬 없음
+                if seen is None:
+                    break
                 if sip.unwrapinstance(seen) in mine:
                     return
                 seen = seen.transientParent()
-                if seen is None:
-                    break
-            self.go_away("focus_left")
+            if self.modal_open():
+                if self._away is None:
+                    self.go_away("modal")
+            elif self._away == "modal":
+                self._revive()
         except BaseException:
             self._handler_failed("포커스가 옮긴 것을 처리하다가 오류가 났습니다")
 
@@ -826,11 +817,15 @@ class ScreenshotFrame(QObject):
     def _press(self, index: int, point: Tuple[int, int], button) -> None:
         if self._finished or self._busy:
             return
+        spec = self.screens[index]
+        if spec == self._spec and sr.hit_test(self._rect, point) is not None:     # 틀을 누르면 그 창이 활성 — Esc·Enter·⌘S가 틀로 옴
+            overlay = self._overlays[index]
+            if not sip.isdeleted(overlay) and not overlay.isActiveWindow():
+                self.activate()
         if button != Qt.LeftButton:       # 오른쪽은 놓을 때 처리 (_release → _right_release) — 누름은 삼키기만, 끌기도 건드리지 않음
             return
         self._finish_missed_release()
         self._last = point
-        spec = self.screens[index]
         hit = sr.hit_test(self._rect, point) if spec == self._spec else None
         if hit is None:                   # 틀 밖 — 새 영역을 만들지 않음 (보통은 창이 투명이라 여기까지 안 옴)
             return

@@ -248,7 +248,7 @@ def test_drag_after_copy_leaves_the_copied_file_alone(player):
 
 # --- 끌기 도중 ---
 
-def test_drag_ending_in_another_app_leaves_the_frame_away(player):
+def test_drag_ending_in_another_app_shows_the_frame_again(player):
     player._screenshot_grab = fake_grab([], player)
     player._screenshot_button_down = lambda: True
 
@@ -260,8 +260,8 @@ def test_drag_ending_in_another_app_leaves_the_frame_away(player):
     player.start_screenshot()
     frame = player._screenshot_frame
     drag_and_wait(player)
-    assert player._screenshot_frame is frame and frame.is_away and frame.away_reason == "app_inactive"
-    assert not any(o.isVisible() for o in frame.overlays)
+    assert player._screenshot_frame is frame and not frame.is_away     # 다른 앱에 놓아도 틀은 다시 보임
+    assert all(o.isVisible() and o.windowOpacity() == 1.0 for o in frame.overlays)
 
 
 @pytest.mark.parametrize("closer", ["close", "close_for_update"])

@@ -456,15 +456,17 @@ def test_cancel_still_remembers_tool_color_and_width(player):
     assert tuple(player._screenshot_frame.style) == ("rect", "#33cc66", 8)
 
 
-def test_inactive_app_puts_the_frame_away_and_esc_then_s_opens_default(player):
-    """앱 비활성은 취소가 아니라 비움(같은 틀·옮긴 자리 그대로) — S로 되살린 뒤 Esc로 닫으면 다음 S는 기본 자리."""
+def test_modal_puts_the_frame_away_and_esc_then_s_opens_default(player):
+    """모달 창은 취소가 아니라 비움(같은 틀·옮긴 자리 그대로) — S로 되살린 뒤 Esc로 닫으면 다음 S는 기본 자리."""
     player.start_screenshot()
     frame = player._screenshot_frame
     default_rect = frame.rect
     resize_to(frame, 110, 70)
     moved = frame.rect
-    frame._on_application_state(Qt.ApplicationInactive)
-    assert player._screenshot_frame is frame and frame.is_away and frame.away_reason == "app_inactive"
+    frame.modal_open = lambda: True
+    frame._on_focus_window(None)
+    assert player._screenshot_frame is frame and frame.is_away and frame.away_reason == "modal"
+    frame.modal_open = lambda: False
     player.start_screenshot()                                   # S — 되살림
     assert player._screenshot_frame is frame and not frame.is_away and frame.rect == moved
     press_key(active_overlay(frame), Qt.Key_Escape)

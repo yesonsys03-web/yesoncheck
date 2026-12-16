@@ -219,31 +219,31 @@ def test_main_window_shortcut_does_not_fire_from_the_frame(shown):
     assert fired == ["F5"] and shown._screenshot_frame is frame and frame.is_open
 
 
-def test_focus_to_main_window_puts_the_frame_away(shown, capsys):
-    """F4 — 틀이 뜬 채 메인 창이 활성이 되면 틀이 비움(숨김 — 닫지 않음, 표시 그대로), 기록 '틀 비움 (focus_left)'."""
+def test_focus_to_main_window_keeps_the_frame_shown(shown, capsys):
+    """F4 — 틀이 뜬 채 메인 창이 활성이 되어도 틀은 그대로 보임(2026-12-17), 기록에 '틀 비움' 없음."""
     shown.start_screenshot()
     frame = shown._screenshot_frame
     overlay_with_focus(shown)
     capsys.readouterr()
     shown.activateWindow()
-    assert wait_until(lambda: frame.is_away)
-    assert shown._screenshot_frame is frame and frame.away_reason == "focus_left"
-    assert not any(o.isVisible() for o in frame.overlays)
+    assert wait_until(shown.isActiveWindow)
+    assert shown._screenshot_frame is frame and not frame.is_away
+    assert all(o.isVisible() for o in frame.overlays)
     out = capsys.readouterr().out
-    assert "[스크린샷] 틀 비움 (focus_left)" in out and "취소" not in out
+    assert "틀 비움" not in out and "취소" not in out
 
 
-def test_main_window_esc_does_not_close_an_away_frame(shown):
-    """비운 틀은 메인 창의 Esc로 닫히지 않음(메인 창은 틀을 모름) — S로 되살린 뒤 Esc로 닫힘."""
+def test_main_window_esc_does_not_close_the_frame(shown):
+    """메인 창이 활성일 때의 Esc는 틀을 닫지 않음(메인 창은 틀을 모름) — 틀을 활성으로 되돌린 뒤 Esc로 닫힘."""
     shown.start_screenshot()
     frame = shown._screenshot_frame
     overlay_with_focus(shown)
     shown.activateWindow()
-    assert wait_until(lambda: frame.is_away)
+    assert wait_until(shown.isActiveWindow)
     QTest.keyClick(shown, Qt.Key_Escape)
     QTest.qWait(20)
-    assert shown._screenshot_frame is frame and frame.is_away and frame.is_open
-    shown.start_screenshot()                       # S — 되살림
+    assert shown._screenshot_frame is frame and not frame.is_away and frame.is_open
+    shown.start_screenshot()                       # S — 틀을 다시 활성으로
     assert shown._screenshot_frame is frame and not frame.is_away
     press_key(active_overlay(frame), Qt.Key_Escape)
     assert shown._screenshot_frame is None

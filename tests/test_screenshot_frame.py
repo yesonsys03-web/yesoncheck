@@ -127,6 +127,12 @@ def alpha(image, x, y):
     return QColor.fromRgba(image.pixel(x, y)).alpha()
 
 
+def go_modal(f, qapp):
+    """이 앱의 모달 창이 뜬 것으로 — 포커스 신호 하나로 비움(modal)."""
+    f.modal_open = lambda: True
+    qapp.focusWindowChanged.emit(None)
+
+
 def test_one_overlay_per_screen_with_flags(frame_for):
     f = frame_for([A, B], (A, (100, 100, 200, 100)))
     f.show()
@@ -136,6 +142,7 @@ def test_one_overlay_per_screen_with_flags(frame_for):
         flags = o.windowFlags()
         assert flags & Qt.Tool and flags & Qt.FramelessWindowHint and flags & Qt.WindowStaysOnTopHint
         assert o.testAttribute(Qt.WA_TranslucentBackground)
+        assert o.testAttribute(Qt.WA_MacAlwaysShowToolWindow)
         assert o.focusPolicy() == Qt.StrongFocus
     assert wait_until(lambda: f.overlays[0].isActiveWindow())
     assert f.is_open
@@ -305,16 +312,15 @@ def test_screen_added_cancels(frame_for, qapp):
     assert frame_for.cancelled == ["screens_changed"]
 
 
-def test_app_inactive_goes_away_not_cancels(frame_for, qapp, capsys):
-    """앱이 비활성이면 취소가 아니라 비움(2026-12-16) — 한 번만, Active만으로는 아무 일도 없음."""
+def test_app_inactive_keeps_the_frame_shown(frame_for, qapp, capsys):
+    """앱이 비활성이어도 틀은 그대로 보임(2026-12-17) — 취소도 비움도 아님."""
     f = frame_for([A], (A, (100, 100, 200, 100)))
     f.show()
-    qapp.applicationStateChanged.emit(Qt.ApplicationActive)
-    assert frame_for.cancelled == [] and not f.is_away
     qapp.applicationStateChanged.emit(Qt.ApplicationInactive)
     qapp.applicationStateChanged.emit(Qt.ApplicationHidden)
-    assert frame_for.cancelled == [] and f.is_away and f.away_reason == "app_inactive" and f.is_open
-    assert capsys.readouterr().out.count("[스크린샷] 틀 비움") == 1
+    assert frame_for.cancelled == [] and not f.is_away and f.is_open
+    assert all(o.isVisible() for o in f.overlays)
+    assert "틀 비움" not in capsys.readouterr().out
 
 
 def test_no_cancel_after_overlays_are_hidden(frame_for, qapp):
@@ -512,22 +518,17 @@ def test_shortcut_override_is_accepted_by_the_overlay(frame_for):
     assert frame_for.copied == [] and frame_for.cancelled == []
 
 
-def test_focus_to_parent_window_goes_away(frame_for, qapp):
-    """F4 — 틀이 뜬 채 포커스가 앱의 다른 창(부모)으로 가면 비움(focus_left — 2026-12-16, 예전엔 취소) 한 번, 취소는 없음."""
+def test_focus_to_another_window_keeps_the_frame_shown(frame_for, qapp):
+    """F4 — 틀이 뜬 채 포커스가 앱의 다른 창(부모)으로 가도 틀은 그대로 보임(2026-12-17), 취소도 없음."""
     f = frame_for([A], (A, (100, 100, 200, 100)))
     parent = f_parent(frame_for, f)
     parent.show()
     f.show()
     assert wait_until(lambda: f.overlays[0].isActiveWindow())
-    assert not f.is_away                                # 틀을 띄우고 활성화하는 동안은 비움이 아님
+    assert not f.is_away
     parent.activateWindow()
-    assert wait_until(lambda: f.is_away)
-    assert f.away_reason == "focus_left" and not f.overlays[0].isVisible()
-    f.overlays[0].activateWindow()
-    QTest.qWait(30)
-    parent.activateWindow()
-    QTest.qWait(30)
-    assert f.is_away and f.away_reason == "focus_left" and frame_for.cancelled == []
+    assert wait_until(parent.isActiveWindow)
+    assert not f.is_away and f.overlays[0].isVisible() and frame_for.cancelled == []
 
 
 def test_focus_moving_between_overlays_does_not_cancel(frame_for):
@@ -553,13 +554,6 @@ def test_focus_change_after_hide_does_not_cancel(frame_for, qapp):
     assert wait_until(lambda: parent.isActiveWindow())
     qapp.focusWindowChanged.emit(parent.windowHandle())
     assert frame_for.cancelled == [] and not f.is_away and f.is_busy
-
-
-def test_focus_window_none_is_left_to_app_inactive(frame_for, qapp):
-    f = frame_for([A], (A, (100, 100, 200, 100)))
-    f.show()
-    qapp.focusWindowChanged.emit(None)
-    assert frame_for.cancelled == []
 
 
 def test_activate_raises_and_focuses_the_frame_screen_window(frame_for):
@@ -1853,7 +1847,7 @@ def test_custom_phrase_answered_after_the_frame_was_cancelled_places_nothing(fra
         if how == "cancel":
             f.request_cancel()
         else:
-            qapp.applicationStateChanged.emit(Qt.ApplicationInactive)     # 입력 창이 떠 있는 동안 다른 앱으로
+            go_modal(f, qapp)     # 입력 창이 떠 있는 동안 모달이 뜸
         return "늦은 글"
 
     f.ask_phrase_text = ask
@@ -1879,9 +1873,17 @@ def test_focus_going_to_the_menu_or_the_dialog_does_not_cancel(frame_for, qapp):
     qapp.focusWindowChanged.emit(menu_window)
     qapp.focusWindowChanged.emit(nested)
     assert frame_for.cancelled == [] and not f.is_away
+    f.modal_open = lambda: True                               # 모달이 떠 있어도 틀의 자식 창으로 간 포커스는 비움이 아님
+    qapp.focusWindowChanged.emit(menu_window)
+    qapp.focusWindowChanged.emit(nested)
+    assert not f.is_away
+    f.modal_open = lambda: False
     stranger = QWindow()
-    qapp.focusWindowChanged.emit(stranger)                    # 그 밖의 이 앱 창은 비움 (2026-12-16 — 예전엔 취소)
-    assert f.is_away and f.away_reason == "focus_left" and frame_for.cancelled == []
+    qapp.focusWindowChanged.emit(stranger)                    # 모달이 없으면 낯선 창으로 가도 그대로
+    assert not f.is_away and frame_for.cancelled == []
+    f.modal_open = lambda: True
+    qapp.focusWindowChanged.emit(stranger)                    # 모달이 있으면 비움
+    assert f.is_away and f.away_reason == "modal" and frame_for.cancelled == []
 
 
 @pytest.mark.parametrize("how", ["esc", "away", "hide", "close"])
@@ -1894,7 +1896,7 @@ def test_the_menu_is_closed_whenever_the_frame_goes(frame_for, qapp, how):
         key(f.overlays[0], Qt.Key_Escape, "\x1b")
         assert frame_for.cancelled == ["esc"]
     elif how == "away":
-        qapp.applicationStateChanged.emit(Qt.ApplicationInactive)
+        go_modal(f, qapp)
         assert f.is_away
     elif how == "hide":
         f.hide_overlays()
@@ -1988,7 +1990,7 @@ def test_default_dialog_is_rejected_when_the_frame_is_cancelled(frame_for, qapp,
 
     def switch_app(dialog):
         dialog.setTextValue("글")
-        qapp.applicationStateChanged.emit(Qt.ApplicationInactive)
+        go_modal(g, qapp)
         return dialog.result()
 
     _FakeDialog.plan = switch_app
@@ -2007,7 +2009,7 @@ def test_real_popup_shows_the_menu_and_closes_with_the_frame(frame_for, qapp):
     assert menu is not None and wait_until(menu.isVisible)
     QTest.qWait(30)
     assert frame_for.cancelled == [] and not f.is_away        # 메뉴가 떠서 포커스가 옮겨도 취소·비움이 아님
-    qapp.applicationStateChanged.emit(Qt.ApplicationInactive)  # 비움도 메뉴를 닫음
+    go_modal(f, qapp)  # 비움도 메뉴를 닫음
     assert f.is_away and f.phrase_menu is None and not menu.isVisible()
     f.activate()
     right_click(f.overlays[0], (150, 140))
@@ -2400,48 +2402,41 @@ def test_fade_keeps_overlays_shown_but_invisible(frame_for):
     assert all(o.isVisible() and o.windowOpacity() == 1.0 for o in f.overlays)
 
 
-def test_app_inactive_goes_away_and_active_brings_it_back(frame_for, qapp, capsys):
+def test_a_modal_hides_the_frame_and_it_comes_back_without_taking_focus(frame_for, qapp, capsys):
     f = open_with_a_mark(frame_for)
-    qapp.applicationStateChanged.emit(Qt.ApplicationInactive)
-    assert f.is_away and f.away_reason == "app_inactive" and frame_for.cancelled == []
-    assert not any(o.isVisible() for o in f.overlays) and len(f.marks) == 1
-    qapp.applicationStateChanged.emit(Qt.ApplicationActive)
-    assert not f.is_away and active_overlay(f).isVisible()
-    out = capsys.readouterr().out
-    assert "[스크린샷] 틀 비움 (app_inactive)" in out and "[스크린샷] 틀 되살림" in out
-    assert f.away_reason is None and active_overlay(f).windowOpacity() == 1.0
-    assert wait_until(lambda: active_overlay(f).isActiveWindow())
-    press_key(active_overlay(f), Qt.Key_Return)
-    assert len(frame_for.copied) == 1
-
-
-def test_no_auto_return_while_a_modal_is_open(frame_for, qapp):
-    f = open_with_a_mark(frame_for)
+    calls = []
+    f.activate = lambda: calls.append("activate")
     f.modal_open = lambda: True
-    qapp.applicationStateChanged.emit(Qt.ApplicationInactive)
-    qapp.applicationStateChanged.emit(Qt.ApplicationActive)
-    assert f.is_away and f.away_reason == "app_inactive" and not any(o.isVisible() for o in f.overlays)
-    f.activate()                                            # S
-    assert not f.is_away and active_overlay(f).isVisible() and frame_for.cancelled == []
+    qapp.focusWindowChanged.emit(QWindow())
+    assert f.is_away and f.away_reason == "modal" and not any(o.isVisible() for o in f.overlays)
+    assert len(f.marks) == 1 and frame_for.cancelled == []
+    f.modal_open = lambda: False
+    qapp.focusWindowChanged.emit(QWindow())
+    assert not f.is_away and all(o.isVisible() and o.windowOpacity() == 1.0 for o in f.overlays)
+    assert calls == []                                       # 되살림은 포커스를 뺏지 않음
+    out = capsys.readouterr().out
+    assert "[스크린샷] 틀 비움 (modal)" in out and "[스크린샷] 틀 되살림" in out
 
 
-def test_focus_left_goes_away_and_only_activate_brings_it_back(frame_for, qapp, capsys):
+def test_focus_none_with_a_modal_open_hides_the_frame(frame_for, qapp):
     f = open_with_a_mark(frame_for)
-    stranger = QWindow()
-    qapp.focusWindowChanged.emit(stranger)
-    assert f.is_away and f.away_reason == "focus_left" and frame_for.cancelled == []
-    assert not any(o.isVisible() for o in f.overlays) and len(f.marks) == 1
-    qapp.applicationStateChanged.emit(Qt.ApplicationInactive)
-    qapp.applicationStateChanged.emit(Qt.ApplicationActive)
-    assert f.is_away and f.away_reason == "focus_left"     # 저절로 돌아오지 않음
-    f.request_copy()                                        # 비운 틀은 찍지 않음
-    assert frame_for.copied == []
-    assert capsys.readouterr().out.count("[스크린샷] 틀 비움") == 1
+    qapp.focusWindowChanged.emit(None)
+    assert not f.is_away                                     # 모달 없이 앱 밖 — 그대로
+    f.modal_open = lambda: True
+    qapp.focusWindowChanged.emit(None)                       # Mac 네이티브 파일 대화 모양
+    assert f.is_away and f.away_reason == "modal"
+    f.modal_open = lambda: False
+    qapp.focusWindowChanged.emit(None)
+    assert not f.is_away
+
+
+def test_error_away_does_not_come_back_on_focus(frame_for, qapp):
+    f = open_with_a_mark(frame_for)
+    f.request_copy(); f.hide_overlays(); f.go_away("error")
+    qapp.focusWindowChanged.emit(QWindow())
+    assert f.is_away and f.away_reason == "error"
     f.activate()
-    assert not f.is_away and active_overlay(f).isVisible()
-    assert "[스크린샷] 틀 되살림" in capsys.readouterr().out
-    f.request_copy()
-    assert len(frame_for.copied) == 1
+    assert not f.is_away
 
 
 def test_go_away_for_error_keeps_marks_and_waits_for_activate(frame_for, qapp):
@@ -2454,8 +2449,7 @@ def test_go_away_for_error_keeps_marks_and_waits_for_activate(frame_for, qapp):
     f.go_away("error")
     assert f.is_away and f.away_reason == "error" and not f.is_busy and f.marks == marks
     assert not any(o.isVisible() for o in f.overlays) and frame_for.cancelled == []
-    qapp.applicationStateChanged.emit(Qt.ApplicationInactive)
-    qapp.applicationStateChanged.emit(Qt.ApplicationActive)
+    qapp.focusWindowChanged.emit(QWindow())
     assert f.is_away and f.away_reason == "error"
     f.activate()
     assert not f.is_away and all(o.isVisible() and o.windowOpacity() == 1.0 for o in f.overlays)
@@ -2468,23 +2462,48 @@ def test_app_state_and_focus_are_ignored_while_busy(frame_for, qapp):
     f = open_with_a_mark(frame_for)
     f.request_copy()
     f.hide_overlays()
-    qapp.applicationStateChanged.emit(Qt.ApplicationInactive)
+    f.modal_open = lambda: True
     qapp.focusWindowChanged.emit(QWindow())
-    qapp.applicationStateChanged.emit(Qt.ApplicationActive)
-    assert f.is_busy and not f.is_away and frame_for.cancelled == []
-    assert not any(o.isVisible() for o in f.overlays)       # 바쁜 동안 되살리지도 않음
+    assert f.is_busy and not f.is_away and frame_for.cancelled == []     # 바쁜 동안은 모달이어도 비우지 않음
+    assert not any(o.isVisible() for o in f.overlays)
+    f.modal_open = lambda: False
     f.show_again()
     assert not f.is_away and active_overlay(f).isVisible()
-    qapp.applicationStateChanged.emit(Qt.ApplicationInactive)   # 숨기기가 앱 신호를 끊지 않았음 — 바쁨이 끝나면 다시 들음
-    assert f.is_away and f.away_reason == "app_inactive"
+    qapp.applicationStateChanged.emit(Qt.ApplicationInactive)   # 앱 상태는 더 이상 듣지 않음 — 그대로
+    assert not f.is_away
+    f.modal_open = lambda: True
+    qapp.focusWindowChanged.emit(QWindow())                     # 숨기기가 신호를 끊지 않았음 — 바쁨이 끝나면 다시 들음
+    assert f.is_away and f.away_reason == "modal"
 
 
-def test_show_again_while_app_inactive_goes_away_instead(frame_for):
+def test_show_again_while_app_inactive_shows_without_activating(frame_for):
     f = open_with_a_mark(frame_for); f.request_copy(); f.hide_overlays()
+    calls = []
+    f.activate = lambda: calls.append("activate")
     f.app_state = lambda: Qt.ApplicationInactive
     f.show_again()
-    assert f.is_away and f.away_reason == "app_inactive" and not any(o.isVisible() for o in f.overlays)
-    assert not f.is_busy and frame_for.cancelled == []
+    assert not f.is_away and not f.is_busy and calls == []
+    assert all(o.isVisible() and o.windowOpacity() == 1.0 for o in f.overlays)
+
+
+def test_show_again_while_app_active_activates(frame_for):
+    f = open_with_a_mark(frame_for); f.request_copy(); f.hide_overlays()
+    calls = []
+    f.activate = lambda: calls.append("activate")
+    f.app_state = lambda: Qt.ApplicationActive
+    f.show_again()
+    assert calls == ["activate"]
+
+
+def test_press_on_the_frame_makes_it_active_again(frame_for):
+    f = frame_for([A], (A, (100, 100, 200, 100)))
+    parent = f_parent(frame_for, f)
+    parent.show()
+    f.show()
+    parent.activateWindow()
+    assert wait_until(lambda: parent.isActiveWindow()) and f.overlays[0].isVisible()
+    press(f.overlays[0], (150, 150)); release(f.overlays[0], (150, 150))
+    assert wait_until(lambda: f.overlays[0].isActiveWindow())
 
 
 def test_screens_change_while_busy_cancels_at_show_again(frame_for, qapp):
@@ -2505,11 +2524,12 @@ def test_screens_change_while_busy_cancels_when_it_goes_away(frame_for, qapp):
 
 def test_screens_change_while_away_cancels(frame_for, qapp):
     f = open_with_a_mark(frame_for)
-    qapp.applicationStateChanged.emit(Qt.ApplicationInactive)
+    go_modal(f, qapp)
     assert f.is_away
     qapp.screenAdded.emit(qapp.primaryScreen())
     assert frame_for.cancelled == ["screens_changed"]
-    qapp.applicationStateChanged.emit(Qt.ApplicationActive)     # 취소된 틀은 되살리지 않음
+    f.modal_open = lambda: False
+    qapp.focusWindowChanged.emit(None)                          # 취소된 틀은 되살리지 않음
     assert not any(o.isVisible() for o in f.overlays)
 
 
@@ -2517,7 +2537,7 @@ def test_going_away_mid_stroke_keeps_the_stroke(frame_for, qapp):
     f = open_with_a_mark(frame_for)
     press(f.overlays[0], (150, 120))
     move(f.overlays[0], (200, 130))
-    qapp.applicationStateChanged.emit(Qt.ApplicationInactive)
+    go_modal(f, qapp)
     assert f.is_away and len(f.marks) == 2
     assert f.marks[1].points[0] == (150, 120) and f.marks[1].points[-1] == (200, 130)
     release(f.overlays[0], (230, 160))
@@ -2529,7 +2549,7 @@ def test_going_away_mid_frame_drag_ends_the_drag_there(frame_for, qapp):
     f.show()
     press(f.overlays[0], (150, 150))
     move(f.overlays[0], (170, 160))
-    qapp.focusWindowChanged.emit(QWindow())
+    go_modal(f, qapp)
     assert f.is_away and f.rect == (120, 110, 200, 100)
     f.activate()
     move(f.overlays[0], (300, 300))                         # 끌기는 끝났음
@@ -2540,7 +2560,7 @@ def test_going_away_closes_the_phrase_menu(frame_for, qapp):
     f = open_with_a_mark(frame_for)
     right_click(f.overlays[0], (150, 140))
     menu = frame_for.menus[0][0]
-    qapp.applicationStateChanged.emit(Qt.ApplicationInactive)
+    go_modal(f, qapp)
     assert f.is_away and f.phrase_menu is None
     assert sip.isdeleted(menu) or not menu.isVisible()
     assert wait_until(lambda: sip.isdeleted(menu))

@@ -230,7 +230,7 @@ def test_open_frame_tooltip_follows_a_change_while_the_frame_is_away(player, tmp
     player.start_screenshot()
     frame = player._screenshot_frame
     assert wait_until(lambda: frame.is_open)
-    frame.go_away("focus_left")
+    frame.go_away("error")
     assert frame.is_away
     player.screenshot_folder_change_action.trigger()
     player.start_screenshot()                           # S — 되살림
