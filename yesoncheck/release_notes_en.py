@@ -31,15 +31,16 @@ RELEASES = (
                     "show a frame on the screen; move or resize it and press Enter to copy that region to the clipboard as an image. "
                     "Paste it into a chat with Ctrl+V (⌘V on Mac) and it arrives as a file named after the video and frame (for "
                     "example `EP101_SC001_TK1_f0042.png`).",
-                    "The frame starts fitted to the video picture (a position you adjusted and then copied is remembered while the "
-                    "window stays open) and can also cover another monitor or regions outside the app. `Esc` cancels, `R` fits it "
-                    "to the video again.",
+                    "The frame opens fitted to the video picture every time (a position you moved it to earlier is not remembered) "
+                    "and can also cover another monitor or regions outside the app. `Esc` cancels, `R` fits it to the video again.",
                     "The files for pasting are kept for a while in your user folder on this PC, and files older than 7 days are "
                     "deleted automatically.",
-                    "**Mac**: to capture a region that reaches outside the app window, turn on YesonCheck in System Settings → "
-                    "Privacy & Security → Screen Recording (named 'Screen & System Audio Recording' from macOS 15). Without that "
-                    "permission nothing is copied and a notice tells you where to turn it on. Regions inside the app window, such as "
-                    "the video area, are copied without the permission.",
+                    "**Mac**: a region inside the app window (below the title bar) is drawn by the app itself, so it needs no "
+                    "permission and shows no macOS prompt — another app's window lying over the app window is not included. To "
+                    "capture a region that reaches outside the app window, turn on YesonCheck in System Settings → Privacy & Security "
+                    "→ Screen Recording (named 'Screen & System Audio Recording' from macOS 15). Without that permission nothing is "
+                    "copied and a notice tells you where to turn it on. Even after you turn it on, macOS asks again from time to time "
+                    "whether to keep allowing it (a macOS rule the app cannot turn off).",
                 )),
                 ("Marks inside the screenshot frame", (
                     "You can draw marks right inside the frame before copying — pick pencil, rectangle, ellipse, line or arrow plus "
