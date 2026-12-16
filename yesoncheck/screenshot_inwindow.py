@@ -5,7 +5,8 @@
 (사용자 12-16 "사용자들은 이런 팝업창 뜨지 않는게 좋아"). 창 밖(다른 앱·바탕화면)은 macOS가 권한을 강제하므로 지금 길 그대로.
 
 read_viewport: GL 뷰포트(QOpenGLWidget)가 마지막으로 그린 그림을 다시 그리지 않고 읽음 — 뷰포트의 MSAA FBO를 단일 샘플 FBO로 blit한 뒤
-toImage. 읽은 알파는 버림(RGB32로 다시 해석 — 변환 아님): 4444의 알파가 FBO에 남아도 화면은 뷰포트를 불투명으로 보이므로.
+toImage. 읽은 알파는 버림 — 넷째 바이트를 0xFF로 채운 RGB32(RGB는 그대로, premultiplied 풀기 없음): 색 셰이더 없이 그린 4444는
+FBO에 알파가 남지만 화면은 뷰포트를 불투명으로 보이므로.
 
 compose_window 차례(12-16 스파이크 — 이 Mac 실화면과 창 안 최대 차 1~2):
   ① 창을 뷰포트 자리만 뺀 영역으로 render ② 그 자리에 read_viewport의 그림 ③ 뷰포트 위에 겹친 위젯(widgets_above)의
@@ -63,6 +64,12 @@ def read_viewport(viewport, bind=gl_bindings.bind_readback) -> QImage:
         viewport.doneCurrent()
     if image.isNull() or not image.reinterpretAsFormat(QImage.Format_RGB32):
         raise GLBindingError(f"읽은 그림을 RGB32로 쓰지 못했습니다 — 형식 {image.format()}, 크기 {image.width()}×{image.height()}")
+    # 다시 해석만 하면 넷째 바이트(FBO 알파)가 메모리에 남고, RGB32를 ARGB 그림에 그리면 Qt가 바이트째 복사해 합친 그림이
+    # 반투명·투명이 됨(리뷰 I-1 — 색 셰이더 없이 그린 4444: 설정 끔·색 실패·혼합 와이프). ARGB로 바꾸면 Qt가 넷째 바이트를 0xFF로
+    # 채우고 RGB는 그대로 — 그것을 다시 RGB32로 해석해 Qt가 바라는 0xFFRRGGBB로 둠. convertToFormat(RGB32)는 같은 형식이라 아무것도 안 함.
+    image = image.convertToFormat(QImage.Format_ARGB32_Premultiplied)
+    if not image.reinterpretAsFormat(QImage.Format_RGB32):
+        raise GLBindingError(f"불투명으로 바꾼 그림을 RGB32로 쓰지 못했습니다 — 형식 {image.format()}")
     image.setDevicePixelRatio(dpr)
     return image
 

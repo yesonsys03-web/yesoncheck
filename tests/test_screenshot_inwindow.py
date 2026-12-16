@@ -40,18 +40,20 @@ def test_bind_readback_names_and_ext_fallback(monkeypatch):
 
 
 class FakeViewport:
-    def __init__(self, log, context=True):
+    def __init__(self, log, context=True, size=(300, 200), dpr=2.0):
         self.log = log
         self._context = object() if context else None
+        self._size = size
+        self._dpr = dpr
 
     def width(self):
-        return 300
+        return self._size[0]
 
     def height(self):
-        return 200
+        return self._size[1]
 
     def devicePixelRatioF(self):
-        return 2.0
+        return self._dpr
 
     def defaultFramebufferObject(self):
         return 7
@@ -137,7 +139,8 @@ def test_read_viewport_without_context_raises(fake_fbo):
     assert bound == [] and fake_fbo.cls.made == []
 
 
-def test_read_viewport_discards_alpha_without_converting(monkeypatch, qapp):
+def alpha_fbo(fill):
+    """가짜 FBO — toImage가 ARGB32_Premultiplied를 fill 값 그대로(알파 포함) 돌려줌."""
     class AlphaFBO:
         def __init__(self, w, h):
             self.size = (w, h)
@@ -147,16 +150,23 @@ def test_read_viewport_discards_alpha_without_converting(monkeypatch, qapp):
 
         def toImage(self):
             image = QImage(self.size[0], self.size[1], QImage.Format_ARGB32_Premultiplied)
-            image.fill(0xFF000000)
-            bits = image.bits()
-            bits.setsize(image.byteCount())
-            bits[0:4] = bytes((10, 20, 30, 0))       # 리틀 엔디언 (B, G, R, A) — 알파 0, premultiplied로는 잘못된 값
+            image.fill(fill)
             return image
+    return AlphaFBO
 
-    monkeypatch.setattr(screenshot_inwindow, "QOpenGLFramebufferObject", AlphaFBO)
+
+def first_pixel_bytes(image):
+    return image.constBits().asstring(4)       # 리틀 엔디언 (B, G, R, A|X)
+
+
+def test_read_viewport_makes_alpha_bytes_opaque_keeping_rgb(monkeypatch, qapp):
+    """FBO 알파가 0이어도(색 셰이더 없이 그린 4444 — 리뷰 I-1) 읽은 그림의 넷째 바이트는 0xFF, RGB 바이트는 그대로.
+    pixel()은 RGB32에서 넷째 바이트를 덮어 보이므로 원시 바이트로 봄."""
+    monkeypatch.setattr(screenshot_inwindow, "QOpenGLFramebufferObject", alpha_fbo(0x001E140A))
     log = []
     image = screenshot_inwindow.read_viewport(FakeViewport(log), bind=fake_gl(log))
-    assert image.pixel(0, 0) == 0xFF1E140A       # RGB 바이트 그대로, 알파만 불투명 (premultiplied 풀기 없음)
+    assert image.format() == QImage.Format_RGB32
+    assert first_pixel_bytes(image) == bytes((0x0A, 0x14, 0x1E, 0xFF))   # premultiplied 풀기 없음
 
 
 # ------------------------------------------------------------------ 창 그림 합치기 (진짜 플레이어, offscreen raster 뷰포트)
@@ -171,6 +181,7 @@ from PyQt5.QtWidgets import QWidget
 
 from tests.test_screenshot_capture import make_config, new_player, player  # noqa: F401,E402 (픽스처)
 from yesoncheck import screenshot_rules as sr  # noqa: E402
+from yesoncheck import player_screenshot  # noqa: E402
 
 
 def as_array(image):
@@ -329,6 +340,24 @@ def test_window_picture_crops_rect_across_viewport_edge(player, vp, qapp, monkey
     local = sr.local_pixel_rect(player.geometry().getRect(), rect, 1.0)
     assert max_diff(image, truth.copy(QRect(*local))) <= 1
     assert reads == [vp]
+
+
+def test_window_picture_of_transparent_fbo_is_opaque(player, vp, qapp, monkeypatch):
+    """FBO 알파가 0인 뷰포트(설정 끔·색 실패·혼합 와이프의 4444 — 리뷰 I-1)도 창 그림은 화면처럼 불투명하고 색 그대로.
+    진짜 read_viewport를 가짜 FBO로 거쳐 합치기까지 봄."""
+    monkeypatch.setattr(screenshot_inwindow, "QOpenGLWidget", QWidget)   # raster 뷰포트를 GL로 다룸 → 읽기 길
+    monkeypatch.setattr(screenshot_inwindow, "QOpenGLFramebufferObject", alpha_fbo(0x001E140A))
+
+    def read(viewport):
+        fake = FakeViewport([], size=(viewport.width(), viewport.height()), dpr=viewport.devicePixelRatioF())
+        return screenshot_inwindow.read_viewport(fake, bind=fake_gl([]))
+
+    g = vp.mapToGlobal(QPoint(0, 0))
+    image = screenshot_inwindow.window_picture(player, vp, (g.x() + 10, g.y() + 10, 80, 60), read=read)
+    assert not player_screenshot._fully_transparent(image)
+    pixels = as_array(image)
+    assert (pixels[..., 3] == 255).all()
+    assert (pixels[..., :3] == (0x0A, 0x14, 0x1E)).all()
 
 
 def test_window_picture_raster_viewport_skips_readback(player, vp, qapp):
