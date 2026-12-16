@@ -2,8 +2,6 @@
 
 import json
 import os
-import subprocess
-import sys
 from types import SimpleNamespace
 
 import pytest
@@ -201,3 +199,10 @@ def test_open_folder_commands(monkeypatch, tmp_path):
 def test_conftest_keeps_standard_location_in_a_temp_folder():
     assert (screenshot_save.standard_location(QStandardPaths.PicturesLocation)
             != QStandardPaths.writableLocation(QStandardPaths.PicturesLocation))
+
+
+def test_standard_location_is_one_stable_temp_folder_per_test():
+    first = screenshot_save.standard_location(QStandardPaths.PicturesLocation)
+    assert screenshot_save.standard_location(QStandardPaths.DownloadLocation) == first
+    assert screenshot_save.default_folder("darwin") == screenshot_save.default_folder("darwin")
+    assert first != QStandardPaths.writableLocation(QStandardPaths.PicturesLocation)

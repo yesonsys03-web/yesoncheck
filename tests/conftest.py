@@ -441,4 +441,5 @@ def _standard_locations_in_tmp(monkeypatch, tmp_path_factory):
     """스크린샷 기본 저장 폴더(다운로드·사진)의 위치를 시험마다 새 임시 폴더로 — 시험이 사용자의 진짜 다운로드·사진 폴더를 만들거나 열지 않게."""
     from yesoncheck import screenshot_save
 
-    monkeypatch.setattr(screenshot_save, "standard_location", lambda kind: str(tmp_path_factory.mktemp("std")))
+    std = str(tmp_path_factory.mktemp("std"))  # 시험마다 한 번 — 그 시험의 모든 standard_location 부름이 같은 폴더
+    monkeypatch.setattr(screenshot_save, "standard_location", lambda kind: std)
