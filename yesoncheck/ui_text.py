@@ -345,12 +345,14 @@ TEXTS = {
     "shot.copied": {"ko": "스크린샷 복사됨 ({size})", "en": "Screenshot copied ({size})"},
     # Mac 화면 기록 권한이 없어 앱 창 밖 영역을 복사하지 않을 때의 안내 (임시 글 — 확정은 0a 확인 뒤)
     "shot.permission.text": {
-        "ko": "이 영역에는 다른 프로그램의 창이 있을 수 있는데, YesonCheck에 macOS의 '화면 기록' 권한이 없어 그 창이 빠진 그림이 됩니다 — 그래서 복사하지 않았습니다.\n"
-              "시스템 설정 → 개인정보 보호 및 보안 → 화면 기록(macOS 15부터는 '화면 및 시스템 오디오 기록')에서 YesonCheck를 켠 뒤 다시 찍어 주세요.\n"
-              "영상 영역처럼 이 창 안의 영역은 권한 없이 복사됩니다.",
-        "en": "This region may contain other apps' windows, but YesonCheck does not have macOS 'Screen Recording' permission, so those windows would be missing from the image — nothing was copied.\n"
-              "Turn on YesonCheck in System Settings → Privacy & Security → Screen Recording (named 'Screen & System Audio Recording' from macOS 15), then take the screenshot again.\n"
-              "Regions inside this window, such as the video area, are copied without the permission."},
+        "ko": "이 영역은 앱 창 밖이라 macOS의 '화면 기록' 권한이 있어야 찍을 수 있는데, YesonCheck에 그 권한이 없어 복사하지 않았습니다.\n"
+              "시스템 설정 → 개인정보 보호 및 보안 → 화면 기록(macOS 15부터는 '화면 및 시스템 오디오 기록')에서 YesonCheck를 켠 뒤 다시 찍어 주세요 — "
+              "켤 때 macOS가 '종료 후 다시 열기'를 하면 열린 YesonCheck 창이 모두 닫힙니다.\n"
+              "영상 영역처럼 앱 창 안의 영역은 권한도 macOS 확인 창도 없이 복사됩니다.",
+        "en": "This region is outside the app window, so it needs macOS 'Screen Recording' permission, which YesonCheck does not have — nothing was copied.\n"
+              "Turn on YesonCheck in System Settings → Privacy & Security → Screen Recording (named 'Screen & System Audio Recording' from macOS 15), "
+              "then take the screenshot again — if macOS does 'Quit & Reopen', every open YesonCheck window closes.\n"
+              "Regions inside the app window, such as the video area, are copied with no permission and no macOS prompt."},
     "shot.permission.details": {
         "ko": "영역: {rect} · 화면: {screen} · 화면 기록 권한(CGPreflightScreenCaptureAccess): 없음",
         "en": "Region: {rect} · Screen: {screen} · Screen Recording permission (CGPreflightScreenCaptureAccess): not granted"},

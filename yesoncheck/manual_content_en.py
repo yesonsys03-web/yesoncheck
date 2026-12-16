@@ -795,9 +795,11 @@ PAGES = (
                  "When it is copied, `Screenshot copied (width×height)` appears at the top right of the video for 1.5 seconds. Playback does not stop unless you start a mark.",
                  "The file name and frame number are not added to the image separately — turn on the B text in {{menu.view}} and they are visible, so they are captured too.",
              )),
-             ("note", "On Mac, to capture a region that reaches **outside** the app window, turn on YesonCheck in System Settings → Privacy & Security → "
-                      "Screen Recording (named 'Screen & System Audio Recording' from macOS 15). Without that permission nothing is copied and a notice tells you where to turn it on. "
-                      "Regions inside the app window, such as the video area, are copied without the permission."),
+             ("note", "On Mac, a region **inside** the app window (below the title bar) is drawn by the app itself, so it needs no permission and shows no macOS prompt — "
+                      "another app's window lying over the app window is not included. To capture a region that reaches **outside** the app window (other apps, the desktop), "
+                      "turn on YesonCheck in System Settings → Privacy & Security → Screen Recording (named 'Screen & System Audio Recording' from macOS 15). "
+                      "Without that permission nothing is copied and a notice tells you where to turn it on. If macOS does 'Quit & Reopen' when you turn it on, "
+                      "every open YesonCheck window closes, and even afterwards macOS asks again from time to time whether to keep allowing it (a macOS rule the app cannot turn off)."),
              ("h", "Marking inside the frame", "screenshot_marks"),
              ("p", "While the frame is up, use the **tool bar** below it to draw marks such as circles and arrows right away, then copy. "
                    "The marks go **only into the copied image** and are not saved as annotations on the shot — to keep them on the video so other PCs see them, use annotation mode (pencil)."),
