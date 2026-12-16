@@ -2,6 +2,7 @@
 
 import errno
 import json
+import ntpath
 import os
 import sys
 from types import SimpleNamespace
@@ -327,3 +328,34 @@ def test_standard_location_is_one_stable_temp_folder_per_test():
     assert screenshot_save.standard_location(QStandardPaths.DownloadLocation) == first
     assert screenshot_save.default_folder("darwin") == screenshot_save.default_folder("darwin")
     assert first != QStandardPaths.writableLocation(QStandardPaths.PicturesLocation)
+
+
+# ---- Windows 경로 구분자: Qt(QStandardPaths·QFileDialog)는 '/'를 주므로 os.path.join이 '\\'를 섞음 — 보이고 저장하는 경로는 모두 기본 구분자로.
+# 이 Mac에서는 모듈의 path_module을 ntpath로 바꿔 Windows 길을 그대로 돌림 (진짜 Windows는 CI 몫).
+
+@pytest.fixture
+def windows_paths(monkeypatch):
+    monkeypatch.setattr(screenshot_save, "path_module", ntpath)
+
+
+def test_default_folder_uses_native_separators_on_windows(monkeypatch, windows_paths):
+    monkeypatch.setattr(screenshot_save, "standard_location", lambda k: "C:/Users/me/Downloads")
+    assert screenshot_save.default_folder("win32") == "C:\\Users\\me\\Downloads\\yesoncheck_screenshot"
+
+
+def test_chosen_folder_is_stored_and_shown_with_native_separators_on_windows(prefs, windows_paths):
+    screenshot_save.set_folder("C:/Users/me/Shots/")
+    assert json.loads(prefs.read_text())[screenshot_save.PREF_KEY] == "C:\\Users\\me\\Shots"
+    assert screenshot_save.current_folder() == ("C:\\Users\\me\\Shots", False)
+
+
+def test_value_stored_by_an_earlier_build_with_slashes_is_accepted_and_shown_native(prefs, windows_paths):
+    prefs.write_text(json.dumps({screenshot_save.PREF_KEY: "C:/Users/me/Old"}))
+    assert screenshot_save.saved_folder() == "C:\\Users\\me\\Old"
+
+
+def test_native_separators_change_nothing_on_posix(prefs, tmp_path, monkeypatch):
+    monkeypatch.setattr(screenshot_save, "standard_location", lambda k: str(tmp_path))
+    assert screenshot_save.default_folder("darwin") == str(tmp_path / "yesoncheck_screenshot")
+    screenshot_save.set_folder(str(tmp_path / "mine"))
+    assert screenshot_save.saved_folder() == str(tmp_path / "mine")

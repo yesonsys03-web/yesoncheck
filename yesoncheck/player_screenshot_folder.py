@@ -108,6 +108,7 @@ class PlayerScreenshotFolderMixin:
             chosen = self._screenshot_choose_folder_dialog(self._screenshot_dialog_start(current))
             if not chosen:
                 return
+            chosen = screenshot_save.native_path(chosen)        # QFileDialog는 Windows에서도 '/' 경로를 줌
             screenshot_save.set_folder(chosen)
             self._sync_screenshot_folder_menu()
             self._screenshot_refresh_save_folder()

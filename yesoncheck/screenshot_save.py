@@ -5,6 +5,10 @@
 저장은 이미 있는 파일을 절대 덮지 않고 `<이름>_2.png` … 로 번호를 붙인다. 실패는 삼키지 않고 예외로 올린다 — PNG는 메모리에서
 만들고(Qt 인코더) 파일은 파이썬 I/O로 써서 권한·디스크 가득·읽기 전용 같은 실패가 errno와 파일 이름을 든 OSError(PermissionError 등) 그대로
 올라온다(Qt의 QImage.save는 bool만 돌려줘 이유를 잃음). `sys`에서는 sys.platform만 부를 때 읽음(시험이 모듈의 sys를 바꿈).
+
+경로 글: Qt(QStandardPaths·QFileDialog)는 Windows에서도 '/' 경로를 주므로 그대로 os.path.join하면 `C:/…/Downloads\\yesoncheck_screenshot`처럼
+구분자가 섞임 — 보이거나 저장하는 폴더는 모두 native_path로 그 OS의 구분자로 맞춤(Mac·Linux는 그대로). 옛 빌드가 '/'로 저장한 값도 받아
+읽을 때 맞춤. 경로 규칙은 모듈의 path_module(= os.path)이 맡아 시험이 ntpath로 바꿔 Windows 길을 이 Mac에서 돌림.
 """
 
 import os
@@ -19,6 +23,7 @@ from PyQt5.QtGui import QImage
 
 from yesoncheck import hover_strip, mac_prefs, user_files
 
+path_module = os.path                   # 경로 글 규칙 (시험이 ntpath로 바꿈)
 PREF_KEY = "screenshot_save_dir"
 FOLDER_NAME = "yesoncheck_screenshot"
 MAX_SAME_NAME = 999
@@ -41,6 +46,11 @@ def standard_location(kind: int) -> str:
     return QStandardPaths.writableLocation(kind)
 
 
+def native_path(path: str) -> str:
+    """경로 글을 그 OS의 구분자로 (Windows: '/' → '\\'·겹친 구분자·끝 구분자 정리, Mac·Linux: 그대로)."""
+    return path_module.normpath(path)
+
+
 def prefs_path() -> str:
     return hover_strip.prefs_path()
 
@@ -52,7 +62,7 @@ def default_folder(platform: Optional[str] = None) -> str:
     base = standard_location(QStandardPaths.DownloadLocation if windows else QStandardPaths.PicturesLocation)
     if not base:
         raise SaveFolderError(f"{'다운로드' if windows else '사진'} 폴더 위치를 OS에서 알아내지 못했습니다")
-    return os.path.join(base, FOLDER_NAME)
+    return native_path(path_module.join(base, FOLDER_NAME))
 
 
 def saved_folder() -> Optional[str]:
@@ -62,9 +72,9 @@ def saved_folder() -> Optional[str]:
     value = prefs.get(PREF_KEY)
     if value is None:
         return None
-    if not isinstance(value, str) or not value or not os.path.isabs(value):
+    if not isinstance(value, str) or not value or not path_module.isabs(value):
         raise ValueError(f"{path}의 {PREF_KEY}가 절대 경로 글이 아닙니다: {value!r}")
-    return value
+    return native_path(value)
 
 
 def current_folder() -> Tuple[str, bool]:
@@ -79,9 +89,9 @@ def set_folder(folder: str) -> None:
     """고른 폴더를 기억. 글이 아니면 TypeError, 빈 글·상대 경로면 ValueError (쓰기 전에)."""
     if not isinstance(folder, str):
         raise TypeError(f"폴더는 글이어야 합니다: {type(folder).__name__}")
-    if not folder or not os.path.isabs(folder):
+    if not folder or not path_module.isabs(folder):
         raise ValueError(f"절대 경로가 아닙니다: {folder!r}")
-    mac_prefs.update_pref(PREF_KEY, folder, path=prefs_path())
+    mac_prefs.update_pref(PREF_KEY, native_path(folder), path=prefs_path())
 
 
 def clear_folder() -> None:

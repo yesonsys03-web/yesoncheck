@@ -2625,7 +2625,14 @@ def test_note_does_not_move_the_toolbar_buttons(frame_for, spec, rect, text, cla
     note = note_of(f)
     actual = ("right" if note.x() >= bar.x() + bar.width() else "left" if note.x() + note.width() <= bar.x()
               else "below" if note.y() >= bar.y() + bar.height() else "above")
-    assert actual == side
+    # 어느 쪽에 들어가는지는 글의 실제 너비·도구 줄 너비 = 그 플랫폼의 글꼴 크기에 달림 (Windows CI에서 left가 below로 나옴) — 기대하는 쪽은
+    # 앱이 쓰는 순수 규칙에 잰 크기를 넣어 구하고 (자리 단언은 위 assert_note_beside_bar_inside_screen), 쪽마다 다 도는지는 글꼴을 아는
+    # 이 Mac에서만 정해 둔 쪽으로 고정
+    place = sm.note_place((bar.x(), bar.y(), bar.width(), bar.height()), (note.width(), note.height()),
+                          (spec.geometry[2], spec.geometry[3]), screenshot_toolbar.NOTE_GAP)
+    assert (note.x(), note.y()) == place
+    if sys.platform == "darwin":
+        assert actual == side
     assert wait_until(lambda: note_of(f).isHidden())                           # 글이 끝나도
     assert button_places(bar) == before
 

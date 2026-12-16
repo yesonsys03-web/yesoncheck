@@ -4,6 +4,7 @@
 """
 
 import json
+import ntpath
 import os
 
 import pytest
@@ -236,3 +237,17 @@ def test_open_frame_tooltip_follows_a_change_while_the_frame_is_away(player, tmp
     assert player._screenshot_frame is frame and not frame.is_away
     tip = active_overlay(frame).findChild(QToolButton, "shotSave").toolTip()
     assert tip == ui_text.text("shot.save", folder=new)
+
+
+def test_change_on_windows_shows_logs_and_stores_native_separators(player, prefs, monkeypatch, capsys):
+    """QFileDialog는 Windows에서도 '/' 경로를 줌 — 메뉴 줄·저장 단추 툴팁·기록·저장값은 모두 '\\'로."""
+    monkeypatch.setattr(screenshot_save, "path_module", ntpath)
+    stub_dialog(player, "C:/Users/me/Shots", [])
+    player.start_screenshot()
+    capsys.readouterr()
+    player.screenshot_folder_change_action.trigger()
+    native = "C:\\Users\\me\\Shots"
+    assert json.loads(prefs.read_text())[screenshot_save.PREF_KEY] == native
+    assert player.screenshot_folder_path_action.text() == native
+    assert active_overlay(player._screenshot_frame).findChild(QToolButton, "shotSave").toolTip() == ui_text.text("shot.save", folder=native)
+    assert f"[스크린샷] 저장 폴더: {native} (Settings 메뉴)" in capsys.readouterr().out
