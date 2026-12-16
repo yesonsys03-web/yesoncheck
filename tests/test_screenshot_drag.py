@@ -10,7 +10,7 @@ import pathlib
 
 import pytest
 from PyQt5 import sip
-from PyQt5.QtCore import QMimeData, QPoint, QPointF, Qt, QUrl
+from PyQt5.QtCore import QEvent, QEventLoop, QMimeData, QPoint, QPointF, Qt, QTimer, QUrl
 from PyQt5.QtGui import QColor, QDragEnterEvent, QDragMoveEvent, QDropEvent, QImage
 from PyQt5.QtTest import QTest
 from PyQt5.QtWidgets import QApplication, QToolButton, QWidget
@@ -37,7 +37,7 @@ def toolbar_button(player, name):
 
 def settled(player, frame):
     """찍기·끌기가 끝남 — 기다림 없음, 틀이 바쁘지 않음, 끄는 중 아님."""
-    return player._screenshot_pending is None and not frame.is_busy and not player._screenshot_dragging
+    return player._screenshot_pending is None and not frame.is_busy and player._screenshot_drag_frame is None
 
 
 def drag_and_wait(player):
@@ -210,10 +210,13 @@ def test_late_hide_timer_does_not_hide_the_shown_frame(player, mac_outside):
     player._screenshot_grab = fake_grab([], player)
     player._screenshot_button_down = lambda: True
     player._screenshot_exec_drag = lambda drag: Qt.IgnoreAction
+    fired = []
+    hide_for_drag = player._screenshot_hide_for_drag
+    player._screenshot_hide_for_drag = lambda: (hide_for_drag(), fired.append(True))     # 인스턴스 속성 — 타이머가 돈 것을 셈
     player.start_screenshot()
     frame = player._screenshot_frame
     drag_and_wait(player)
-    QTest.qWait(30)
+    assert wait_until(lambda: fired)                        # 늦은 0ms 타이머가 실제로 돈 뒤에
     assert not frame.is_away and all(o.isVisible() for o in frame.overlays)
 
 
@@ -258,28 +261,61 @@ def test_drag_ending_in_another_app_leaves_the_frame_away(player):
     assert not any(o.isVisible() for o in frame.overlays)
 
 
-def test_window_close_during_drag_defers_deleting_the_frame(player, dialogs):
+@pytest.mark.parametrize("closer", ["close", "close_for_update"])
+def test_window_close_during_drag_keeps_the_drag_source_alive_until_exec_returns(player, dialogs, closer):
+    """끄는 중(QDrag.exec_의 중첩 루프)에 창이 닫힘 — 그 루프가 돌리는 deleteLater가 출발 위젯(끌기 단추)과 QDrag(그 자식)를 끌기 도중에
+    지우면 안 됨(결정 E). 대역 exec는 진짜 QEventLoop를 돌림 — QTest.qWait는 DeferredDelete를 따로 비워 진짜 끌기 루프를 흉내 내지 못함.
+    close_for_update(다른 창의 업데이트가 닫기를 요청)도 같은 closeEvent 길."""
     player._screenshot_grab = fake_grab([], player)
     player._screenshot_button_down = lambda: True
     seen = {}
 
     def exec_drag(drag):
         source = drag.source()
-        seen["overlays"] = list(player._screenshot_frame.overlays)
-        player.close()                                       # closeEvent → _screenshot_close(immediate=True)
-        seen["source_alive"] = not sip.isdeleted(source)     # 끄는 중인 출발 위젯을 바로 지우지 않음
-        seen["frame"] = player._screenshot_frame
+        overlays = list(player._screenshot_frame.overlays)
+        seen["overlays"] = overlays
+        loop = QEventLoop()
+
+        def probe():
+            seen["source_alive"] = not sip.isdeleted(source)
+            seen["drag_alive"] = not sip.isdeleted(drag)
+            seen["overlays_alive"] = not any(sip.isdeleted(o) for o in overlays)
+            seen["overlays_hidden"] = not any(o.isVisible() for o in overlays if not sip.isdeleted(o))
+            seen["frame"] = player._screenshot_frame
+            loop.quit()
+
+        QTimer.singleShot(0, getattr(player, closer))        # closeEvent → _screenshot_close(immediate=True) — 끌기 루프가 돌림
+        QTimer.singleShot(50, probe)
+        loop.exec_()
         return Qt.IgnoreAction
 
     player._screenshot_exec_drag = exec_drag
     player.start_screenshot()
     frame = player._screenshot_frame
     QTest.mousePress(toolbar_button(player, "shotDrag"), Qt.LeftButton)
-    assert wait_until(lambda: "frame" in seen and not player._screenshot_dragging)
-    assert seen["source_alive"] and seen["frame"] is None
+    assert wait_until(lambda: "frame" in seen and player._screenshot_drag_frame is None)
+    assert seen["source_alive"] and seen["drag_alive"] and seen["overlays_alive"]     # 끄는 동안 살아 있음
+    assert seen["overlays_hidden"] and seen["frame"] is None                         # 그래도 닫힘 — 숨고 잊힘
     assert player._screenshot_frame is None and not frame.is_open
     assert dialogs.criticals == []
-    assert wait_until(lambda: all(sip.isdeleted(o) for o in seen["overlays"]))    # 끌기가 끝난 뒤 deleteLater로 사라짐
+    assert wait_until(lambda: all(sip.isdeleted(o) for o in seen["overlays"]))    # exec_가 돌아온 뒤(바깥 루프) 지워짐
+    assert sip.isdeleted(frame)
+
+
+def test_shut_frame_keeps_its_windows_until_close(player):
+    """틀의 shut — 닫기의 앞 절반(닫힘·숨김·신호 끊기), 지우기는 뒤의 close가: 미뤄 둔 지우기를 비워도 창이 남음."""
+    player.start_screenshot()
+    frame = player._screenshot_frame
+    overlays = list(frame.overlays)
+    frame.shut()
+    QApplication.sendPostedEvents(None, QEvent.DeferredDelete)
+    assert not frame.is_open and not any(sip.isdeleted(o) or o.isVisible() for o in overlays)
+    assert not sip.isdeleted(frame)
+    frame.shut()                                            # 여러 번 불러도 됨
+    player._screenshot_frame = None
+    frame.close()
+    QApplication.sendPostedEvents(None, QEvent.DeferredDelete)
+    assert all(sip.isdeleted(o) for o in overlays) and sip.isdeleted(frame)
 
 
 def test_drag_failure_puts_the_frame_away_with_traceback(player, dialogs):
@@ -297,7 +333,7 @@ def test_drag_failure_puts_the_frame_away_with_traceback(player, dialogs):
     text = dialogs.criticals[0]
     assert "Traceback" in text and "대역 끌기 실패" in text and "스크린샷을 끌지 못했습니다" in text
     assert player._screenshot_frame is frame and frame.is_away and frame.away_reason == "error"
-    assert not player._screenshot_dragging
+    assert player._screenshot_drag_frame is None
 
 
 # --- 단추 상태 ---

@@ -22,6 +22,7 @@
 지킬 것:
 - 창(_FrameOverlay)은 최상위 창이지만 Qt 부모는 넘겨받은 parent(플레이어 창) — 창과 함께 지워진다(부모 없는 파이썬 소유 창이 끝날 때의
   세그폴트를 부른 적이 있음). close(immediate=True)는 sip.delete로 바로 지움(창을 닫는 길은 이벤트 루프가 다시 돌지 않을 수 있음).
+  끌기(QDrag.exec_의 중첩 루프) 동안에는 shut만(지우지 않음) — 그 루프 안에서 낸 deleteLater는 그 루프가 실행해 끌기 단추·QDrag가 지워짐.
 - 지역 좌표 → 전역 = 지역 + 그 화면 geometry의 (x, y) (mapToGlobal에 기대지 않음 — 창 자리를 우리가 정함).
 - 끌기는 누름~놓음 사이만: 마우스 추적이 꺼진 창(지우개가 아닌 도구)에서는 움직임 이벤트의 buttons()를 보지 않음(펜·타블렛은 버튼 상태 없이
   움직임이 올 수 있음). 지우개 도구는 추적을 켜고, 그때 왼쪽 단추 없는 움직임은 동그라미만 옮김(_hover — 끌기를 잇지 않음, Ruling 15).
@@ -431,23 +432,34 @@ class ScreenshotFrame(QObject):
                 overlay.show()
         self._place_toolbar()
 
-    def close(self, immediate: bool = False) -> None:
-        """신호 끊기 → 창 숨김 → 지움(immediate면 바로, 아니면 deleteLater), 틀 객체 자신도 deleteLater. 여러 번 불러도 됨
-        (C++ 객체가 이미 지워진 뒤에도 — is_open 같은 파이썬 쪽 속성은 그대로 읽힘).
-
-        immediate=True는 틀 자신의 신호 슬롯·이벤트 처리기 안에서 부르지 말 것 — 처리기가 아직 스택에 있는 창을 sip.delete함.
-        창을 닫는 길(이벤트 루프가 다시 돌지 않을 수 있음)에서만 쓰고, 그 슬롯·처리기에서는 immediate=False가 안전."""
+    def shut(self) -> None:
+        """닫기의 앞 절반 — 닫힘 표지·앱 신호 끊기·문구 메뉴/입력 창 닫기·창 숨김. 창은 지우지 않음(뒤의 close가 지움): 끌기
+        (QDrag.exec_의 중첩 루프) 동안 닫을 때 — 그 루프 안에서 낸 deleteLater는 그 루프가 실행해 끄는 출발 위젯(끌기 단추)과 QDrag
+        (그 자식)가 끌기 도중에 지워지므로(결정 E). 여러 번 불러도 됨 (C++ 객체가 이미 지워진 뒤에도)."""
         self._open = False
         if sip.isdeleted(self):
-            self._overlays = []
             return
         self._disconnect()
         self._close_phrase_ui()
+        for overlay in self._overlays:
+            if not sip.isdeleted(overlay):
+                _hide_overlay(overlay)
+
+    def close(self, immediate: bool = False) -> None:
+        """shut(신호 끊기·창 숨김) → 지움(immediate면 바로, 아니면 deleteLater), 틀 객체 자신도 deleteLater. 여러 번 불러도 됨
+        (C++ 객체가 이미 지워진 뒤에도 — is_open 같은 파이썬 쪽 속성은 그대로 읽힘).
+
+        immediate=True는 틀 자신의 신호 슬롯·이벤트 처리기 안에서 부르지 말 것 — 처리기가 아직 스택에 있는 창을 sip.delete함.
+        창을 닫는 길(이벤트 루프가 다시 돌지 않을 수 있음)에서만 쓰고, 그 슬롯·처리기에서는 immediate=False가 안전.
+        끌기의 중첩 루프 안에서는 어느 쪽도 부르지 말고 shut만(위)."""
+        self.shut()
+        if sip.isdeleted(self):
+            self._overlays = []
+            return
         overlays, self._overlays = self._overlays, []
         for overlay in overlays:
             if sip.isdeleted(overlay):
                 continue
-            _hide_overlay(overlay)
             if immediate:
                 sip.delete(overlay)
             else:
