@@ -46,7 +46,7 @@ from PyQt5.QtWidgets import QApplication
 
 from yesoncheck import error_window, mac_screen_access, screenshot_files, ui_text
 from yesoncheck import screenshot_marks as sm
-from yesoncheck import screenshot_inwindow, screenshot_markup, screenshot_toolbar
+from yesoncheck import screenshot_inwindow, screenshot_markup, screenshot_save, screenshot_toolbar
 from yesoncheck import screenshot_rules as sr
 from yesoncheck.screenshot_frame import ScreenshotFrame
 
@@ -159,9 +159,11 @@ class PlayerScreenshotMixin:
             frame = ScreenshotFrame(screens, start, default=self._screenshot_default, parent=self,
                                     style=self._screenshot_style)
             frame.copyRequested.connect(self._screenshot_copy_requested)
+            frame.saveRequested.connect(self._screenshot_save_requested)
             frame.cancelled.connect(self._screenshot_cancelled)
             frame.markStarted.connect(self._screenshot_mark_started)
             self._screenshot_frame = frame
+            self._screenshot_refresh_save_folder()
             frame.show()
         except Exception:
             try:
@@ -224,7 +226,25 @@ class PlayerScreenshotMixin:
 
     def _screenshot_finishers(self) -> dict:
         """목적표 — 찍기의 목적 → 찍은 그림의 마무리 (image, spec, rect, method)."""
-        return {"copy": self._screenshot_finish_copy}
+        return {"copy": self._screenshot_finish_copy, "save": self._screenshot_finish_save}
+
+    def _screenshot_save_requested(self, spec: sr.ScreenSpec, rect: sr.Rect) -> None:
+        """틀의 saveRequested (Ctrl+S·⌘S·저장 단추) — 저장 목적의 찍기 길."""
+        self._screenshot_requested("save", spec, rect)
+
+    def _screenshot_save_folder_text(self) -> str:
+        """저장 단추 툴팁에 보일 지금 저장 폴더. 설정을 읽지 못하면 트레이스백을 stderr에 남기고 안내 글 — 틀은 그대로 열림(저장할 때 오류 창)."""
+        try:
+            return screenshot_save.current_folder()[0]
+        except Exception:
+            print(f"{LOG_PREFIX} 저장 폴더 설정을 읽지 못했습니다:\n{traceback.format_exc()}", file=sys.stderr, flush=True)
+            return ui_text.text("shot.save.unreadable")
+
+    def _screenshot_refresh_save_folder(self) -> None:
+        """열린 틀이 있으면 저장 단추 툴팁의 폴더를 지금 값으로 (틀을 만들 때·저장 폴더를 바꾼 뒤)."""
+        frame = self._screenshot_frame
+        if frame is not None:
+            frame.set_save_folder(self._screenshot_save_folder_text())
 
     def _screenshot_requested(self, purpose: str, spec: sr.ScreenSpec, rect: sr.Rect) -> None:
         """틀의 찍기 요청 (purpose "copy"·"save"·"drag" — 아니면 ValueError, 틀은 이미 바쁨). 도구·색·굵기 기억 → 찍는 법을 한 번 가름
@@ -377,6 +397,34 @@ class PlayerScreenshotMixin:
                 frame.show_again()      # 이 뒤 틀이 취소됐을 수 있음(screens_changed) — 더 만지지 않음
         except Exception:
             self._screenshot_fail("스크린샷은 복사했지만 표시·기록하다가 오류가 났습니다")
+
+    def _screenshot_finish_save(self, image: QImage, spec: sr.ScreenSpec, rect: sr.Rect, method: str) -> None:
+        """저장의 마무리 — 저장 폴더(기본이면 만듦)에 이름 붙은 PNG(덮지 않음, 같은 이름은 _2…) → 기록 줄 → 도구 줄에 저장됨 글 → 틀을
+        다시 보임. 클립보드는 건드리지 않음. 폴더 설정을 읽지 못함·폴더 없음·권한·디스크 실패는 다른 폴더에 쓰지 않고 _screenshot_fail
+        (Mac이고 PermissionError면 개인정보 안내를 덧붙임). 어떤 예외도 밖으로 내지 않음 — 틀의 바쁨은 show_again이나 go_away로 끝남."""
+        w, h = image.width(), image.height()
+        written = None
+        context = screenshot_save.SAVE_FAILED.format(path=_where(spec, rect))
+        try:
+            name = screenshot_files.file_name(self.filename_a, self.get_current_frame_index() + 1, datetime.now())
+            try:
+                folder, is_default = screenshot_save.current_folder()
+            except Exception:
+                context = screenshot_save.SAVE_FAILED.format(path=f"저장 폴더 설정을 읽지 못함: {screenshot_save.prefs_path()}")
+                raise
+            context = screenshot_save.SAVE_FAILED.format(path=os.path.join(folder, name))
+            written = screenshot_save.save_png(image, folder, name, create=is_default)
+            print(f"{LOG_PREFIX} 저장함: {w}×{h}px — {written}", flush=True)
+            frame = self._screenshot_frame
+            if frame is not None:
+                frame.show_note(ui_text.text("shot.saved", name=os.path.basename(written)), screenshot_toolbar.SAVED_NOTE_MS)
+                frame.show_again()      # 이 뒤 틀이 취소됐을 수 있음(screens_changed) — 더 만지지 않음
+        except Exception as exc:
+            if written is not None:
+                context = f"스크린샷은 저장했지만 표시·기록하다가 오류가 났습니다 — {written}"
+            elif sys.platform == "darwin" and isinstance(exc, PermissionError):
+                context += "\n" + screenshot_save.MAC_DENIED_HINT
+            self._screenshot_fail(context)
 
     def _screenshot_fail(self, context: str) -> None:
         """(except 블록 안에서) 찍기·마무리 실패 — 열린 틀을 비운 뒤(go_away("error"): 창을 숨기고 바쁨을 풂, 표시 그대로, S로 되살림 —
