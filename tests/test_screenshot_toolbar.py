@@ -4,6 +4,7 @@
 화면은 offscreen — 마우스는 QTest·QApplication.sendEvent로 위젯에 직접.
 """
 
+import pytest
 from PyQt5 import sip
 from PyQt5.QtCore import QEvent, QPoint, Qt
 from PyQt5.QtGui import QColor, QImage, QRegion
@@ -356,8 +357,8 @@ def test_reset_button_goes_back_like_r(frame_for):
     assert f.marks == finished
 
 
-BUTTONS_PART_LIMIT = 530      # 라벨을 뺀 몫(아이콘 단추·간격·여백 — 글자가 없어 글꼴과 무관)의 한도. 잰 값은 이 Mac·글꼴 없는 Windows CI
-                              # 모두 521px — 그 위 9px 여유라 단추 하나(이 Mac에서 25px)를 더하면 실패함 (판정 10: 단추가 늘어 도구 줄이
+BUTTONS_PART_LIMIT = 580      # 라벨을 뺀 몫(아이콘 단추·간격·여백 — 글자가 없어 글꼴과 무관)의 한도. 잰 값은 이 Mac·글꼴 없는 Windows CI
+                              # 모두 521px(끌기·저장 단추 둘을 더해 571px, 위 9px 여유로 580) — 그 위 9px 여유라 단추 하나(이 Mac에서 25px)를 더하면 실패함 (판정 10: 단추가 늘어 도구 줄이
                               # 틀보다 넓어지는 것을 알아챔). 예전 한도 '660 − 가장 넓은 크기 글'은 글꼴 없는 CI에서 라벨이 144px로 넓어 깨졌음
 
 
@@ -549,3 +550,93 @@ def test_seventh_tool_button_is_the_eraser(frame_for):
 
 def screenshot_toolbar_icons():
     return markup.TOOL_ICONS
+
+
+# ---- 끌기·저장 단추, 잠깐 글 (Task 3) ----
+
+@pytest.fixture
+def bar(qapp):
+    parent = QWidget()
+    toolbar = markup.MarkToolbar(parent)
+    yield toolbar
+    sip.delete(parent)
+
+
+def test_drag_and_save_buttons_sit_between_reset_and_copy(bar):
+    names = [w.objectName() for w in bar.findChildren(QToolButton)]
+    assert names[names.index("shotReset") + 1:names.index("shotCopy")] == ["shotDrag", "shotSave"]
+
+
+def test_drag_emits_on_press_not_click(bar):
+    got = []
+    bar.dragPressed.connect(lambda: got.append(1))
+    QTest.mousePress(bar.findChild(QToolButton, "shotDrag"), Qt.LeftButton)
+    assert got == [1]
+
+
+def test_save_button_emits_save_requested(bar):
+    got = []
+    bar.saveRequested.connect(lambda: got.append(1))
+    bar.findChild(QToolButton, "shotSave").click()
+    assert got == [1]
+
+
+def test_drag_and_save_tooltips_and_no_focus(bar):
+    assert bar.findChild(QToolButton, "shotDrag").toolTip() == ui_text.text("shot.drag")
+    for name in ("shotDrag", "shotSave"):
+        assert bar.findChild(QToolButton, name).focusPolicy() == Qt.NoFocus
+
+
+def test_save_button_and_tooltip_show_the_folder(bar):
+    bar.set_save_folder("/x/yesoncheck_screenshot")
+    assert bar.findChild(QToolButton, "shotSave").toolTip() == ui_text.text("shot.save", folder="/x/yesoncheck_screenshot")
+
+
+def test_cancel_button_says_close(bar):
+    assert bar.findChild(QToolButton, "shotCancel").toolTip() == ui_text.text("shot.cancel")
+    assert ui_text.korean("shot.cancel") == "닫기 (Esc)"
+
+
+def test_new_texts_exist_in_both_languages():
+    for key_name in ("shot.drag", "shot.save", "shot.save.unreadable", "shot.saved", "shot.drag.released"):
+        assert ui_text.korean(key_name)
+        ui_text.set_language("en")
+        try:
+            assert ui_text.text(key_name, folder="f", name="n")
+        finally:
+            ui_text.set_language("ko")
+
+
+def test_note_shows_then_returns_to_the_hint(bar):
+    changed = []
+    bar.noteChanged.connect(lambda: changed.append(1))
+    bar.set_hint("1280×720")
+    bar.show_note("저장됨: a.png", 30)
+    label = bar.findChild(QLabel, "shotHint")
+    assert label.text() == "저장됨: a.png" and changed == [1]
+    bar.set_hint("1300×720")                      # 잠깐 글이 떠 있는 동안 기본 글이 바뀜
+    assert label.text() == "저장됨: a.png"
+    assert wait_until(lambda: label.text() == "1300×720") and changed == [1, 1]
+
+
+def test_second_note_restarts_the_timer(bar):
+    label = bar.findChild(QLabel, "shotHint")
+    bar.set_hint("base")
+    bar.show_note("first", 60)
+    QTest.qWait(30)
+    bar.show_note("second", 120)
+    QTest.qWait(60)                               # 처음 글의 시간(60ms)이 지났음
+    assert label.text() == "second"
+    assert wait_until(lambda: label.text() == "base")
+
+
+def test_release_drag_button_unpresses_it(bar):
+    b = bar.findChild(QToolButton, "shotDrag")
+    b.setDown(True)
+    assert b.isDown()
+    bar.release_drag_button()
+    assert not b.isDown()
+
+
+def test_note_constants():
+    assert (markup.COPIED_NOTE_MS, markup.SAVED_NOTE_MS, markup.DRAG_NOTE_MS) == (1500, 3000, 1500)
