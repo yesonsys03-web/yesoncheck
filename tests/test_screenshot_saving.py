@@ -25,6 +25,23 @@ def prefs(tmp_path, monkeypatch):
     return path
 
 
+FIXED_NOW = datetime(2026, 12, 16, 9, 8, 7)
+FIXED_NAME = "YesonCheck_20261216_090807.png"     # 영상이 없는 창의 이름 — 시각을 초까지 씀
+
+
+class FrozenDatetime:
+    """player_screenshot의 `datetime` 대역 — now()가 늘 같은 때."""
+
+    @staticmethod
+    def now():
+        return FIXED_NOW
+
+
+@pytest.fixture
+def frozen_clock(monkeypatch):
+    monkeypatch.setattr(player_screenshot, "datetime", FrozenDatetime)
+
+
 def finished(player, frame):
     return wait_until(lambda: player._screenshot_pending is None and not frame.is_busy)
 
@@ -40,7 +57,7 @@ def saved_files(folder):
     return sorted(os.listdir(folder))
 
 
-def test_save_writes_a_named_png_and_keeps_frame_and_clipboard(player, capsys):
+def test_save_writes_a_named_png_and_keeps_frame_and_clipboard(player, capsys, frozen_clock):
     QApplication.clipboard().setText("before")
     player.start_screenshot()
     draw_a_rect(player._screenshot_frame)
@@ -48,7 +65,7 @@ def test_save_writes_a_named_png_and_keeps_frame_and_clipboard(player, capsys):
     folder, is_default = screenshot_save.current_folder()
     assert is_default
     [name] = saved_files(folder)
-    assert name == screenshot_files.file_name(player.filename_a, player.get_current_frame_index() + 1, datetime.now())
+    assert name == FIXED_NAME == screenshot_files.file_name(player.filename_a, player.get_current_frame_index() + 1, FIXED_NOW)
     assert QApplication.clipboard().text() == "before"
     frame = player._screenshot_frame
     assert frame.is_open and not frame.is_away and len(frame.marks) == 1
@@ -57,14 +74,12 @@ def test_save_writes_a_named_png_and_keeps_frame_and_clipboard(player, capsys):
     assert hint_text(player) == ui_text.text("shot.saved", name=name)
 
 
-def test_second_save_gets_number_two(player):
+def test_second_save_gets_number_two(player, frozen_clock):
     player.start_screenshot()
     save_and_wait(player)
     save_and_wait(player)
     folder, _ = screenshot_save.current_folder()
-    first, second = saved_files(folder)
-    assert second == first[:-len(".png")] + "_2.png" or first == second[:-len("_2.png")] + ".png"
-    assert len(saved_files(folder)) == 2
+    assert saved_files(folder) == [FIXED_NAME, FIXED_NAME[:-len(".png")] + "_2.png"]
 
 
 def test_save_button_does_the_same_as_ctrl_s(player):
@@ -110,7 +125,7 @@ def test_broken_prefs_save_is_an_error_not_the_default_folder(player, dialogs, p
     save_and_wait(player)
     assert len(dialogs.criticals) == 1
     text = dialogs.criticals[0]
-    assert text.count("스크린샷을 저장하지 못했습니다") >= 1 and str(prefs) in text and "Traceback" in text
+    assert "스크린샷을 저장하지 못했습니다" in text and str(prefs) in text and "Traceback" in text
     assert not os.path.exists(default)
     assert frame.is_away and frame.away_reason == "error" and not frame.is_busy
 
@@ -124,7 +139,7 @@ def test_failed_save_leaves_the_frame_usable(player, dialogs, tmp_path):
     player.start_screenshot()      # S: 비운 틀을 되살림
     assert player._screenshot_frame is frame and not frame.is_away
     press_key(active_overlay(frame), Qt.Key_Escape)
-    assert player._screenshot_frame is None or not frame.is_open
+    assert player._screenshot_frame is None and not frame.is_open
 
 
 def test_mac_permission_error_adds_the_privacy_hint(player, dialogs, monkeypatch):
