@@ -3,6 +3,7 @@
 저장 폴더는 시험마다 임시 prefs 파일 + conftest의 임시 표준 폴더. 폴더 고르기 창·Finder/탐색기는 인스턴스 대역으로만 (진짜로 열지 않음).
 """
 
+import json
 import os
 
 import pytest
@@ -10,7 +11,7 @@ from PyQt5.QtWidgets import QToolButton
 
 from tests.test_screenshot_capture import active_overlay, platform_sys, wait_until
 from tests.test_work_paths_ui import make_config, new_player  # noqa: F401 (픽스처)
-from yesoncheck import player_screenshot, screenshot_save, ui_text
+from yesoncheck import player_screenshot, player_screenshot_folder, screenshot_save, ui_text
 
 
 @pytest.fixture(autouse=True)
@@ -173,9 +174,42 @@ def test_broken_prefs_menu_says_unreadable_and_change_reports_error(player, dial
     stub_dialog(player, "/never", starts)
     player.screenshot_folder_change_action.trigger()
     assert starts == [] and len(dialogs.criticals) == 1 and "Traceback" in dialogs.criticals[0]
+    assert player_screenshot_folder.CHANGE_FAILED in dialogs.criticals[0] and "UserFileError" in dialogs.criticals[0]
+    assert prefs.read_bytes() == b"{ not json"            # 깨진 JSON은 바꾸기 창을 열지 않고 덮지도 않음 (나쁜 값과 다름 — 아래)
     player.screenshot_folder_reset_action.trigger()
     assert len(dialogs.criticals) == 2 and "Traceback" in dialogs.criticals[1]
     assert prefs.read_bytes() == b"{ not json"            # 깨진 파일은 덮지 않음
+
+
+@pytest.mark.parametrize("value", [3, "", "rel/dir"])
+def test_change_with_a_bad_saved_value_opens_at_the_default_and_the_choice_fixes_it(player, prefs, tmp_path, dialogs, capsys,
+                                                                                     value):
+    """값만 나쁜 설정(글이 아님·빈 글·상대 경로)은 바꾸기를 막지 않음: 트레이스백은 기록, 고르기 창은 기본 폴더에서, 고른 폴더가 그 값을 고침."""
+    prefs.write_text(json.dumps({"screenshot_save_dir": value, "slider_thumbnails": True}), encoding="utf-8")
+    os.makedirs(default())
+    chosen = str(tmp_path / "picked")
+    os.makedirs(chosen)
+    starts = []
+    stub_dialog(player, chosen, starts)
+    capsys.readouterr()
+    player.screenshot_folder_change_action.trigger()
+    assert starts == [default()] and not dialogs.errors()
+    err = capsys.readouterr().err
+    assert "Traceback" in err and "ValueError" in err and repr(value) in err
+    assert json.loads(prefs.read_text(encoding="utf-8")) == {"screenshot_save_dir": chosen, "slider_thumbnails": True}
+    assert screenshot_save.current_folder() == (chosen, False)
+    assert player.screenshot_folder_path_action.text() == chosen
+    assert player.screenshot_folder_reset_action.isEnabled()
+
+
+def test_change_with_a_bad_saved_value_cancelled_leaves_the_file_as_it_was(player, prefs, dialogs):
+    original = json.dumps({"screenshot_save_dir": 3, "slider_thumbnails": True})
+    prefs.write_text(original, encoding="utf-8")
+    starts = []
+    stub_dialog(player, "", starts)
+    player.screenshot_folder_change_action.trigger()
+    assert starts == [os.path.dirname(default())] and not dialogs.errors()     # 기본 폴더는 아직 없음 → 그 위
+    assert prefs.read_text(encoding="utf-8") == original
 
 
 def test_language_switch_retranslates_the_folder_menu(player):

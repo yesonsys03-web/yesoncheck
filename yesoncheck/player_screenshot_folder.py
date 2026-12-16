@@ -4,8 +4,9 @@
 폴더를 기억하고 읽는 일은 screenshot_save의 몫이고, 이 모듈은 메뉴를 만들고 슬롯에서 그것을 부르기만 한다. 바꾸거나 되돌린 뒤에는
 _screenshot_refresh_save_folder(PlayerScreenshotMixin)를 불러 열려 있는(또는 비워 둔) 틀의 저장 단추 툴팁이 새 폴더를 보이게 한다.
 
-실패는 삼키지 않는다: 설정을 읽지 못하면(깨진 파일·나쁜 값) 메뉴 첫 줄이 안내 글이고 트레이스백은 stderr, 바꾸기·열기는 오류 창(트레이스백째)이며
-깨진 설정 파일은 어떤 경우에도 덮지 않는다. 시험은 `_screenshot_choose_folder_dialog`·`_screenshot_reveal_folder`를 인스턴스에서 바꿔 진짜 창·Finder를 열지 않는다.
+실패는 삼키지 않는다: 설정을 읽지 못하면(깨진 파일·나쁜 값) 메뉴 첫 줄이 안내 글이고 트레이스백은 stderr, 열기는 오류 창(트레이스백째)이며
+깨진 설정 파일은 어떤 경우에도 덮지 않는다. 바꾸기는 깨진 파일이면 오류 창(창을 열지 않음), 값만 나쁘면(글이 아님·빈 글·상대 경로) 트레이스백을
+기록하고 기본 폴더에서 고르기 창을 열어 고른 폴더로 그 값을 고쳐 씀(명시적 선택). 시험은 `_screenshot_choose_folder_dialog`·`_screenshot_reveal_folder`를 인스턴스에서 바꿔 진짜 창·Finder를 열지 않는다.
 
 VideoPlayerBase의 부모 클래스로 붙음 (PlayerScreenshotMixin 바로 뒤). 이름은 모두 `screenshot`을 품음. player_base를 모듈 수준에서 import하지 말 것 (순환).
 """
@@ -93,9 +94,17 @@ class PlayerScreenshotFolderMixin:
             error_window.show_unexpected(LOG_PREFIX, OPEN_FAILED)
 
     def change_screenshot_folder(self, _checked=False) -> None:
-        """폴더 고르기 창 → 저장 → 메뉴·틀 툴팁 갱신 → 기록. 취소면 아무것도 안 함. 설정을 읽지 못하면 창을 열지 않고 오류 창."""
+        """폴더 고르기 창 → 저장 → 메뉴·틀 툴팁 갱신 → 기록. 취소면 아무것도 안 함.
+        설정 파일이 깨졌으면(UserFileError) 창을 열지 않고 오류 창(파일은 덮지 않음). 값만 나쁘면(ValueError — 글이 아님·빈 글·상대 경로)
+        막지 않음: 트레이스백은 기록, 창은 기본 폴더에서 열고, 고른 폴더가 그 값을 고쳐 씀(명시적 선택 — 지어낸 값이 아님; 슬라이더 썸네일
+        메뉴와 같은 규칙), 취소면 파일 그대로."""
         try:
-            current, _is_default = screenshot_save.current_folder()
+            try:
+                current, _is_default = screenshot_save.current_folder()
+            except ValueError:
+                print(f"{LOG_PREFIX} 저장 폴더 설정 값이 나빠 기본 폴더에서 고르기 창을 엶 — 고르면 그 값을 고쳐 씀:\n"
+                      f"{traceback.format_exc()}", file=sys.stderr, flush=True)
+                current = screenshot_save.default_folder()
             chosen = self._screenshot_choose_folder_dialog(self._screenshot_dialog_start(current))
             if not chosen:
                 return
