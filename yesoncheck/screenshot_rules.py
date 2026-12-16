@@ -11,7 +11,7 @@ Rect = Tuple[int, int, int, int]
 
 MIN_SIZE = 16      # 틀의 가장 작은 한 변 (화면 좌표)
 HANDLE_HIT = 6     # 손잡이 중심에서 가로·세로 이 거리 안이면 손잡이를 집은 것
-CLICK_SLOP = 3     # 틀 밖에서 이보다 덜 움직이고 놓으면 새 영역을 만들지 않음 (위젯이 씀)
+CLICK_SLOP = 3     # 표시 편집에서 이보다 덜 움직이면 모양을 바꾸지 않음 (고르려다 떨린 것 — screenshot_markup이 씀)
 HANDLES = ("nw", "n", "ne", "e", "se", "s", "sw", "w")
 
 
@@ -55,30 +55,6 @@ def resize_rect(start: Rect, handle: str, dx: int, dy: int, screen: Rect) -> Rec
     return (left, top, right - left, bottom - top)
 
 
-def _grow_axis(anchor: int, point: int) -> Tuple[int, int]:
-    """한 축의 (시작, 길이) — MIN_SIZE보다 짧으면 끄는 방향으로 늘림 (앵커 쪽 끝은 그대로)."""
-    if abs(point - anchor) >= MIN_SIZE:
-        lo = min(anchor, point)
-        return lo, abs(point - anchor)
-    if point >= anchor:
-        return anchor, MIN_SIZE
-    return anchor - MIN_SIZE, MIN_SIZE
-
-
-def new_rect(anchor: Tuple[int, int], point: Tuple[int, int], screen: Rect) -> Rect:
-    """끌어서 새로 만드는 사각형 — 두 점을 화면 안으로 자르고, 짧은 변은 끄는 방향으로 늘림."""
-    sx, sy, sw, sh = screen
-
-    def clip(p):
-        return (min(max(p[0], sx), sx + sw), min(max(p[1], sy), sy + sh))
-
-    ax, ay = clip(anchor)
-    px, py = clip(point)
-    x, w = _grow_axis(ax, px)
-    y, h = _grow_axis(ay, py)
-    return clamp_rect((x, y, w, h), screen)
-
-
 def _handle_centers(rect: Rect):
     x, y, w, h = rect
     mx, my = x + w // 2, y + h // 2
@@ -98,6 +74,13 @@ def hit_test(rect: Rect, point: Tuple[int, int]) -> Optional[str]:
     if x <= px < x + w and y <= py < y + h:
         return "move"
     return None
+
+
+def catch_rects(rect: Rect) -> Tuple[Rect, ...]:
+    """마우스를 받아야 하는 자리 — 틀 사각형 하나 + 손잡이 여덟의 잡는 사각형(그 차례). 합집합 = hit_test가 None이 아닌 점.
+    창은 이 자리만 알파 ≥ 1로 칠하고 나머지는 알파 0이라 클릭이 밑의 창으로 감."""
+    side = 2 * HANDLE_HIT + 1
+    return (rect,) + tuple((cx - HANDLE_HIT, cy - HANDLE_HIT, side, side) for _, cx, cy in _handle_centers(rect))
 
 
 def _inside(geometry: Rect, point: Tuple[int, int]) -> bool:

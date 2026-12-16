@@ -40,11 +40,16 @@ def test_resize_rejects_unknown_handle():
         sr.resize_rect((0, 0, 20, 20), "x", 1, 1, SCREEN)
 
 
-def test_new_rect_normalizes_clips_and_grows_to_min():
-    assert sr.new_rect((300, 300), (100, 200), SCREEN) == (100, 200, 200, 100)
-    assert sr.new_rect((790, 10), (900, -50), SCREEN) == (784, 0, 16, 16)   # 잘린 뒤 MIN까지, 화면 안
-    assert sr.new_rect((100, 100), (104, 101), SCREEN) == (100, 100, 16, 16)
-    assert sr.new_rect((100, 100), (96, 99), SCREEN) == (84, 84, 16, 16)    # 왼쪽 위로 끌면 그쪽으로
+def test_catch_rects_cover_exactly_the_points_hit_test_picks():
+    rect = (100, 100, 200, 100)
+    rects = sr.catch_rects(rect)
+    assert rects[0] == rect and len(rects) == 9
+
+    def inside(p):
+        return any(x <= p[0] < x + w and y <= p[1] < y + h for x, y, w, h in rects)
+    for px in range(80, 330):
+        for py in range(80, 230):
+            assert inside((px, py)) == (sr.hit_test(rect, (px, py)) is not None), (px, py)
 
 
 def test_hit_test_order():

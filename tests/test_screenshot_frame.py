@@ -141,13 +141,23 @@ def test_one_overlay_per_screen_with_flags(frame_for):
     assert f.is_open
 
 
-def test_paint_dims_outside_and_clears_inside(frame_for):
+def test_paint_leaves_outside_clear_and_catches_only_the_frame(frame_for):
     f = frame_for([A, B], (A, (100, 100, 200, 100)))
     f.show()
     img = f.overlays[0].grab().toImage()
-    assert alpha(img, 200, 150) == 1 and alpha(img, 10, 300) == 110     # 틀 안은 알파 1(마우스를 받음), 밖은 어둠
-    assert QColor.fromRgba(img.pixel(100, 150)).name() == "#ffffff"     # 왼쪽 테두리
-    assert alpha(f.overlays[1].grab().toImage(), 500, 300) == 110       # 탐침: 투명 창의 grab이 알파를 지킴
+    assert alpha(img, 10, 300) == 0 and alpha(img, 200, 150) == 1       # 밖은 투명(클릭이 밑으로), 안은 알파 1(클릭을 받음)
+    assert alpha(img, 150, 96) == 0                                     # 손잡이 사이의 바깥 띠도 투명
+    assert alpha(img, 96, 98) >= 1                                      # 손잡이 잡는 자리(nw 중심 (100,100)에서 4 안)
+    edge = QColor.fromRgba(img.pixel(99, 120))                          # 왼쪽 테두리 바로 바깥 — 어두운 줄 (손잡이 자리가 아닌 y)
+    assert edge.alpha() >= 180 and (edge.red(), edge.green(), edge.blue()) == (0, 0, 0)
+    assert QColor.fromRgba(img.pixel(100, 120)).name() == "#ffffff"     # 왼쪽 테두리 — 흰 줄
+    assert alpha(f.overlays[1].grab().toImage(), 500, 300) == 0         # 틀이 없는 화면은 전부 투명
+
+
+def put_frame_on(f, spec, rect):
+    """틀을 다른 화면으로 옮겨 놓음 — 틀 밖을 끌어 새 영역을 만드는 길이 없어짐(화면 사이 옮기기는 이 계획의 Task 3). 그때까지 내부 상태로."""
+    f._spec, f._rect = spec, rect
+    f._frame_changed()
 
 
 def test_drag_inside_moves(frame_for):
@@ -164,25 +174,11 @@ def test_drag_handle_resizes(frame_for):
     assert f.rect == (100, 100, 250, 130)
 
 
-def test_drag_outside_makes_new_region(frame_for):
-    f = frame_for([A], (A, (100, 100, 200, 100)))
-    f.show()
-    drag(f.overlays[0], (500, 400), (600, 480))
-    assert f.rect == (500, 400, 100, 80) and f.spec == A
-
-
 def test_click_outside_without_moving_keeps_frame(frame_for):
     f = frame_for([A], (A, (100, 100, 200, 100)))
     f.show()
     drag(f.overlays[0], (500, 400), (502, 401))
     assert f.rect == (100, 100, 200, 100)
-
-
-def test_drag_on_other_screen_starts_new_region_there(frame_for):
-    f = frame_for([A, B], (A, (100, 100, 200, 100)))
-    f.show()
-    drag(f.overlays[1], (100, 50), (300, 200))        # 지역 좌표 → 전역 (900, 50)~(1100, 200)
-    assert f.spec == B and f.rect == (900, 50, 200, 150)
 
 
 def test_click_on_other_screen_without_moving_keeps_frame(frame_for):
@@ -243,17 +239,6 @@ def test_double_click_inside_copies_outside_does_not(frame_for):
     assert frame_for.copied == []
     QTest.mouseDClick(f.overlays[0], Qt.LeftButton, Qt.NoModifier, QPoint(200, 150))
     assert frame_for.copied == [(A, (100, 100, 200, 100))]
-
-
-def test_double_click_press_outside_starts_a_drag(frame_for):
-    """빠른 둘째 누름은 더블클릭 이벤트로만 옴 — 틀 밖이면 누름처럼 끌기를 시작."""
-    f = frame_for([A], (A, (100, 100, 200, 100)))
-    f.show()
-    drag(f.overlays[0], (500, 400), (500, 400))
-    mouse(f.overlays[0], QEvent.MouseButtonDblClick, (500, 400))
-    move(f.overlays[0], (600, 480))
-    release(f.overlays[0], (600, 480))
-    assert f.rect == (500, 400, 100, 80) and frame_for.copied == []
 
 
 def test_escape_cancels_but_right_click_does_not(frame_for):
@@ -513,7 +498,7 @@ def test_inside_is_almost_transparent_but_takes_the_mouse(frame_for):
     f.show()
     img = f.overlays[0].grab().toImage()
     assert all(alpha(img, x, y) == 1 for x, y in ((150, 150), (250, 180), (110, 190)))
-    assert alpha(img, 50, 50) == 110 and alpha(img, 700, 500) == 110
+    assert alpha(img, 50, 50) == 0 and alpha(img, 700, 500) == 0        # 틀 밖은 투명 — 클릭이 밑의 창으로
 
 
 def test_shortcut_override_is_accepted_by_the_overlay(frame_for):
@@ -711,11 +696,15 @@ def test_draw_tool_on_a_handle_still_resizes(frame_for):
     assert f.rect == (100, 100, 250, 130) and f.marks == ()
 
 
-def test_draw_tool_outside_still_makes_a_new_region(frame_for):
-    f = frame_for([A], (A, FRAME), style=PENCIL)
+def test_press_outside_the_frame_does_nothing(frame_for):
+    f = frame_for([A, B], (A, (100, 100, 200, 100)), style=PENCIL)
     f.show()
-    drag(f.overlays[0], (500, 400), (600, 480))
-    assert f.rect == (500, 400, 100, 80) and f.marks == ()
+    drag(f.overlays[0], (500, 400), (600, 480))                         # 같은 화면의 틀 밖
+    drag(f.overlays[1], (100, 50), (300, 200))                          # 다른 화면
+    mouse(f.overlays[0], QEvent.MouseButtonDblClick, (500, 400))
+    move(f.overlays[0], (600, 480)); release(f.overlays[0], (600, 480))
+    assert f.spec == A and f.rect == (100, 100, 200, 100)
+    assert f.marks == () and f.is_open and frame_for.cancelled == []
 
 
 def test_mark_started_is_emitted_once_per_stroke_and_not_for_move(frame_for):
@@ -755,7 +744,7 @@ def test_marks_stay_when_the_frame_moves_and_are_clipped_when_painted(frame_for)
     drag(f.overlays[0], (250, 190), (550, 490))           # 틀을 (400, 400)으로
     assert f.rect == (400, 400, 200, 100) and f.marks == marks
     img = f.overlays[0].grab().toImage()
-    assert alpha(img, 185, 165) == 110 and rgb(img, 185, 165) == (0, 0, 0)   # 옛 자리(이제 틀 밖)는 어둠뿐
+    assert alpha(img, 185, 165) == 0                                          # 옛 자리(이제 틀 밖)는 투명뿐
 
 
 def test_marks_are_painted_inside_the_frame_in_their_colour(frame_for):
@@ -774,10 +763,10 @@ def test_marks_of_another_screen_are_not_painted(frame_for):
     f.show()
     drag(f.overlays[0], (150, 150), (220, 180))
     assert is_mark_red(f.overlays[0].grab().toImage(), 185, 165)
-    drag(f.overlays[1], (100, 50), (300, 200))            # 틀을 화면 B로 (틀 밖 → 새 영역)
+    put_frame_on(f, B, (900, 50, 200, 150))               # 틀을 화면 B로
     assert f.spec == B and len(f.marks) == 1
     img = f.overlays[0].grab().toImage()
-    assert alpha(img, 185, 165) == 110 and rgb(img, 185, 165) == (0, 0, 0)
+    assert alpha(img, 185, 165) == 0
 
 
 def test_right_release_while_drawing_discards_only_that_stroke(frame_for):
@@ -1291,10 +1280,10 @@ def test_press_while_dragging_the_frame_ends_that_drag(frame_for):
     o = f.overlays[0]
     press(o, (150, 150)); move(o, (170, 160))
     assert f.rect == (120, 110, 200, 100)
-    press(o, (500, 400))                                  # 틀 밖 — 새 영역을 시작
+    press(o, (500, 400))                                  # 틀 밖 — 첫 끌기를 끝낼 뿐 새 영역은 없음
     move(o, (520, 160))                                   # 첫 끌기가 남아 있으면 틀이 또 옮겨짐
     release(o, (520, 160))
-    assert f.rect == sr.new_rect((500, 400), (520, 160), A.geometry)
+    assert f.rect == (120, 110, 200, 100)
     assert frame_for.cancelled == []
 
 

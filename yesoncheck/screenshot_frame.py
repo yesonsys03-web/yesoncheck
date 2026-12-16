@@ -1,9 +1,13 @@
 # -*- coding: utf-8 -*-
-"""스크린샷 틀 (ScreenshotFrame) — 화면마다 테두리 없는 반투명 창 하나를 띄워 찍을 사각형을 고르게 한다.
+"""스크린샷 틀 (ScreenshotFrame) — 화면마다 테두리 없는 투명 창 하나를 띄워 찍을 사각형을 고르게 한다.
 
-틀은 플레이어를 모른다: 처음 자리·되돌릴 자리(default)를 받아 사각형을 옮기고·크기를 바꾸고·새로 만들게 하고, 사용자가 고르면
+틀은 플레이어를 모른다: 처음 자리·되돌릴 자리(default)를 받아 사각형을 옮기고·크기를 바꾸게 하고, 사용자가 고르면
 신호만 낸다 — copyRequested·saveRequested·dragRequested(spec, rect)·cancelled(사유). 화면을 찍는 일과 틀을 닫는 일은 부른 쪽(플레이어
 믹스인)의 몫. 계산(자르기·옮기기·크기·집기 판정)은 screenshot_rules — 여기는 창·이벤트·그리기만.
+
+그리기·입력 (2026-12-17 — 틀 밖을 어둡게 하지 않음): 창은 전체가 투명(알파 0)이고 틀 안·손잡이 잡는 자리(sr.catch_rects)만 알파 1이라
+마우스를 받음 — 알파 0인 픽셀의 클릭은 Mac·Windows 모두 밑의 창으로 감. 틀 테두리는 바깥 어두운 줄(EDGE_DARK) + 안쪽 흰 줄의 두 겹,
+손잡이는 어두운 사각형 위의 흰 사각형. 틀 밖을 끌어 새 영역을 만드는 동작은 없음 — 틀은 옮기기·손잡이·R로만 바뀜.
 
 틀의 상태 (2026-12-16 — 복사·저장·끌기 뒤에도 Esc까지 남음):
 - 열림: 입력을 받음. 복사(Enter·S·ㄴ·복사 단추·더블클릭)·저장(Ctrl+S, Mac ⌘S·저장 단추)·끌기(끌기 단추를 누름)는 진행 중인 것을
@@ -75,8 +79,8 @@ from yesoncheck import screenshot_markup as markup
 from yesoncheck import screenshot_rules as sr
 from yesoncheck import screenshot_toolbar
 
-DIM = QColor(0, 0, 0, 110)          # 틀 밖을 덮는 어둠
-INSIDE = QColor(0, 0, 0, 1)         # 틀 안 — 눈에 안 보이되 알파가 0이 아님: Windows의 층 창은 알파 0인 픽셀의 마우스를 밑의 창으로 보냄
+EDGE_DARK = QColor(0, 0, 0, 180)    # 흰 테두리·손잡이 바깥의 어두운 줄 — 밝은 바탕에서도 틀이 보이게 (틀 밖을 어둡게 하지 않음)
+INSIDE = QColor(0, 0, 0, 1)         # 틀 안·손잡이 자리 — 눈에 안 보이되 알파가 0이 아님: 알파 0인 픽셀의 마우스는 (Windows 층 창·Mac 모두) 밑의 창으로 감
 HANDLE_SIZE = 8                     # 그리는 손잡이 한 변
 HINT_GAP = 6                        # 틀과 도구 줄(안내 글이 든) 사이
 LOG_PREFIX = "[스크린샷]"
@@ -828,6 +832,8 @@ class ScreenshotFrame(QObject):
         self._last = point
         spec = self.screens[index]
         hit = sr.hit_test(self._rect, point) if spec == self._spec else None
+        if hit is None:                   # 틀 밖 — 새 영역을 만들지 않음 (보통은 창이 투명이라 여기까지 안 옴)
+            return
         tool = self._layer.style.tool
         if hit == "move" and tool not in ("pencil", "eraser") and self._begin_mark_edit(point):
             return
@@ -846,11 +852,9 @@ class ScreenshotFrame(QObject):
             return
         if hit == "move":
             kind = "move"
-        elif hit in sr.HANDLES:
-            kind = hit
         else:
-            kind = "new"
-        self._drag = {"kind": kind, "spec": spec, "start": point, "rect": self._rect, "last": point, "moved": False}
+            kind = hit
+        self._drag = {"kind": kind, "spec": spec, "start": point, "rect": self._rect, "last": point}
 
     def _in_progress(self) -> bool:
         return self._layer.drawing or self._layer.editing or self._layer.erasing or self._drag is not None
@@ -937,13 +941,7 @@ class ScreenshotFrame(QObject):
         drag["last"] = point
         dx, dy = point[0] - drag["start"][0], point[1] - drag["start"][1]
         kind = drag["kind"]
-        if kind == "new":
-            if not drag["moved"] and max(abs(dx), abs(dy)) <= sr.CLICK_SLOP:
-                return
-            drag["moved"] = True
-            self._spec = drag["spec"]
-            self._rect = sr.new_rect(drag["start"], point, self._spec.geometry)
-        elif kind == "move":
+        if kind == "move":
             self._rect = sr.move_rect(drag["rect"], dx, dy, self._spec.geometry)
         else:
             self._rect = sr.resize_rect(drag["rect"], kind, dx, dy, self._spec.geometry)
@@ -1059,22 +1057,27 @@ class ScreenshotFrame(QObject):
     def _paint(self, index: int, painter: QPainter, width: int, height: int, area: Optional[sr.Rect] = None) -> None:
         """area = 다시 그릴 전역 사각형(없으면 전부) — 표시는 거기 닿는 것만 그림(덮개·틀·손잡이·동그라미는 그대로)."""
         painter.setCompositionMode(QPainter.CompositionMode_Source)
-        painter.fillRect(0, 0, width, height, DIM)
+        painter.fillRect(0, 0, width, height, Qt.transparent)
         if self.screens[index] != self._spec:
             return
         gx, gy = self._spec.geometry[:2]
         x, y, w, h = self._rect
         lx, ly = x - gx, y - gy
-        painter.fillRect(lx, ly, w, h, INSIDE)
+        for cx, cy, cw, ch in sr.catch_rects(self._rect):          # 마우스를 받는 자리만 알파 1 — 나머지는 투명해 클릭이 밑의 창으로
+            painter.fillRect(cx - gx, cy - gy, cw, ch, INSIDE)
         painter.setCompositionMode(QPainter.CompositionMode_SourceOver)
         self._layer.paint(painter, (gx, gy), self._rect, area)
         if self._ring is not None:
             markup.paint_eraser_ring(painter, self._ring, sm.ERASE_RADIUS[self._layer.style.width], (gx, gy))
-        painter.setPen(QPen(QColor(255, 255, 255), 1))
         painter.setBrush(Qt.NoBrush)
+        painter.setPen(QPen(EDGE_DARK, 1))                           # 두 겹 테두리: 바깥 어두운 줄 → 안쪽 흰 줄
+        painter.drawRect(lx - 1, ly - 1, w + 1, h + 1)
+        painter.setPen(QPen(QColor(255, 255, 255), 1))
         painter.drawRect(lx, ly, w - 1, h - 1)
         half = HANDLE_SIZE // 2
+        dark_half = half + 1
         for cx, cy in _handle_points((lx, ly, w, h)):
+            painter.fillRect(cx - dark_half, cy - dark_half, HANDLE_SIZE + 2, HANDLE_SIZE + 2, EDGE_DARK)
             painter.fillRect(cx - half, cy - half, HANDLE_SIZE, HANDLE_SIZE, QColor(255, 255, 255))
 
     # 도구 줄 ---------------------------------------------------------------

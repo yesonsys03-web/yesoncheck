@@ -181,6 +181,12 @@ def test_overlays_hidden_before_grab_and_grab_after_delay(player):
     assert QApplication.clipboard().image().width() > 0
 
 
+def put_frame_on(f, spec, rect):
+    """틀을 다른 화면으로 옮겨 놓음 — 틀 밖을 끌어 새 영역을 만드는 길이 없어짐(화면 사이 옮기기는 이 계획의 Task 3). 그때까지 내부 상태로."""
+    f._spec, f._rect = spec, rect
+    f._frame_changed()
+
+
 def test_clipboard_image_is_rect_times_screen_dpr(player, two_screens):
     """B(배율 2)에 (900, 50, 101, 81)을 고르면 클립보드 그림 202×162, 그림의 배율은 1."""
     order = []
@@ -189,7 +195,7 @@ def test_clipboard_image_is_rect_times_screen_dpr(player, two_screens):
     frame = player._screenshot_frame
     b = two_screens.b
     bx = b.geometry[0]
-    drag(frame.overlays[1], b, (bx + 100, 50), (bx + 201, 131))
+    put_frame_on(frame, b, (bx + 100, 50, 101, 81))
     assert frame.spec == b and frame.rect == (bx + 100, 50, 101, 81)
     copy_and_wait(player)
     assert order[0]["spec"] == b and order[0]["rect"] == (bx + 100, 50, 101, 81)
@@ -991,7 +997,7 @@ def test_marks_land_at_the_same_place_on_a_scale_2_screen(player, shots, two_scr
     frame = player._screenshot_frame
     b = two_screens.b
     bx = b.geometry[0]
-    drag(frame.overlays[1], b, (bx + 100, 50), (bx + 201, 131))
+    put_frame_on(frame, b, (bx + 100, 50, 101, 81))
     assert frame.spec == b and frame.rect == (bx + 100, 50, 101, 81)
     draw_line(frame, (bx + 120, 90), (bx + 180, 90))
     copy_and_wait(player)

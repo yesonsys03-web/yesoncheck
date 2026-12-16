@@ -52,6 +52,12 @@ def expected_place(f, bar):
     return sm.toolbar_place(local_frame(f), (bar.width(), bar.height()), (g[2], g[3]), screenshot_frame.HINT_GAP)
 
 
+def put_frame_on(f, spec, rect):
+    """틀을 다른 화면으로 옮겨 놓음 — 틀 밖을 끌어 새 영역을 만드는 길이 없어짐(화면 사이 옮기기는 이 계획의 Task 3). 그때까지 내부 상태로."""
+    f._spec, f._rect = spec, rect
+    f._frame_changed()
+
+
 def shown(frame_for, specs, start, **kwargs):
     f = frame_for(specs, start, **kwargs)
     f.show()
@@ -91,11 +97,9 @@ def test_toolbar_follows_the_frame_when_it_moves_and_to_another_screen(frame_for
     mouse(overlay, QEvent.MouseButtonRelease, (250, 200))
     assert f.rect == (200, 150, 200, 100)
     assert (bar.x(), bar.y()) == expected_place(f, bar)
-    # 다른 화면에 새 영역 → 그 화면의 창으로 옮겨 감
+    # 다른 화면으로 → 그 화면의 창으로 옮겨 감
     other = f.overlays[1]
-    mouse(other, QEvent.MouseButtonPress, (100, 100))
-    mouse(other, QEvent.MouseMove, (400, 300), Qt.NoButton, Qt.LeftButton)
-    mouse(other, QEvent.MouseButtonRelease, (400, 300))
+    put_frame_on(f, B, (900, 100, 300, 200))
     assert f.spec == B
     bar = bar_of(f)
     assert bar.parent() is other and bar.isVisible()
@@ -256,13 +260,13 @@ def test_hint_text_lives_in_the_toolbar_and_no_hint_box_is_painted(frame_for):
     assert label.text() == f.hint_text() == "200×100"          # 그림 크기만 — 키 안내 글은 없음
     assert "Enter" not in label.text() and "Esc" not in label.text()
     assert label.geometry().right() >= bar.width() - 12      # 오른쪽 끝
-    # 틀 창 자신이 그린 것만(자식 위젯 빼고) — 옛 안내 상자 자리(틀 아래 왼쪽)는 어둠뿐
+    # 틀 창 자신이 그린 것만(자식 위젯 빼고) — 옛 안내 상자 자리(틀 아래 왼쪽)는 투명뿐
     overlay = f.overlays[0]
     image = QImage(overlay.size(), QImage.Format_ARGB32_Premultiplied)
     image.fill(Qt.transparent)
     overlay.render(image, QPoint(), QRegion(), QWidget.RenderFlags(QWidget.DrawWindowBackground))
     old_box = [alpha(image, x, y) for x in range(100, 300) for y in range(207, 226)]
-    assert set(old_box) == {110}
+    assert set(old_box) == {0}
     # 틀 크기가 바뀌면 라벨 글도 따라감
     mouse(overlay, QEvent.MouseButtonPress, (300, 200))          # 오른쪽 아래 손잡이
     mouse(overlay, QEvent.MouseMove, (340, 240), Qt.NoButton, Qt.LeftButton)
@@ -669,9 +673,7 @@ def test_note_follows_the_toolbar_to_another_screen(frame_for):
     f = shown(frame_for, [A, B], (A, FRAME))
     f.show_note("저장됨: clip_f12.png", 3000)
     other = f.overlays[1]
-    mouse(other, QEvent.MouseButtonPress, (100, 100))            # 다른 화면에 새 영역
-    mouse(other, QEvent.MouseMove, (400, 300), Qt.NoButton, Qt.LeftButton)
-    mouse(other, QEvent.MouseButtonRelease, (400, 300))
+    put_frame_on(f, B, (900, 100, 300, 200))                     # 다른 화면으로
     assert f.spec == B
     bar = bar_of(f)
     (note,) = [n for o in f.overlays for n in o.findChildren(QLabel, "shotNote")]
