@@ -14,7 +14,7 @@ VideoPlayerBase의 부모 클래스로 붙고(PlayerHoverThumbsMixin 바로 뒤)
 시스템 물음. → 찍기 타이머 _screenshot_capture: 찍고(_screenshot_take — 표시를 그려 넣음) 목적표(_screenshot_finishers)의 마무리로 —
 복사(_screenshot_finish_copy)는 그림을 장치 픽셀 그대로(배율 1) + 이번 찍기의 새 캐시 하위 폴더(screenshot_files.capture_folder)에 쓴
 PNG의 URL을 클립보드에 → 기록 줄 → 도구 줄에 복사됨 글(screenshot_toolbar.COPIED_NOTE_MS) → 틀을 다시 보임(show_again — 바쁨이 풀림;
-그사이 화면이 바뀌었으면 틀이 취소, 앱이 비활성이면 비움). 저장(_screenshot_finish_save)은 저장 폴더에, 끌기(_screenshot_finish_drag —
+그사이 화면이 바뀌었으면 틀이 취소, 앱이 활성일 때만 틀을 활성으로 — 비활성이면 틀만 보이고 포커스는 뺏지 않음. 틀은 이 앱의 모달 창이 뜰 때만 비움). 저장(_screenshot_finish_save)은 저장 폴더에, 끌기(_screenshot_finish_drag —
 끌기 단추를 누르는 순간 찍음; Mac 창 밖은 틀을 숨기지 않고 불투명도 0만)는 찍은 뒤 단추가 아직 눌려 있으면 새 하위 폴더의 PNG로 QDrag
 (screenshot_drag — 이 앱의 표지를 실어 이 앱 창의 놓기 처리가 무시) → exec_ 동안 틀 창을 숨김 → 끝나면 다시 보임; 일찍 놓았으면 끌지
 않고 도구 줄 글. 끌기·저장은 클립보드를 건드리지 않음. 찍기·마무리가 실패하면 _screenshot_fail: 틀을 비운 뒤(go_away("error") —

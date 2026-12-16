@@ -1823,6 +1823,30 @@ def test_custom_phrase_asks_after_the_menu_closes_and_places_stripped_text(frame
     assert f.marks[0] == expected_text_mark("수정 바람", (150, 140), FRAME)
 
 
+def test_focus_signals_during_the_frames_own_custom_text_ask_never_hide_the_frame(frame_for, qapp):
+    """틀 자신의 직접 입력 창(모달)이 떠 있는 동안 다른 앱으로 가도(포커스 None 포함) 틀은 비지 않고 입력한 글은 살아남음 —
+    그 창이 끝나면 예외도 끝."""
+    f = frame_for([A], (A, FRAME), style=PENCIL)
+    f.show()
+    seen = []
+
+    def ask(point):
+        f.modal_open = lambda: True
+        qapp.focusWindowChanged.emit(None)
+        qapp.focusWindowChanged.emit(QWindow())
+        seen.append(f.is_away)
+        return "수정 바람"
+
+    f.ask_phrase_text = ask
+    right_click(f.overlays[0], (150, 140))
+    phrase_action(frame_for.menus[0][0], ui_text.text("shot.phrase.custom")).trigger()
+    assert wait_until(lambda: len(f.marks) == 1)
+    assert seen == [False] and not f.is_away
+    assert f.marks[0] == expected_text_mark("수정 바람", (150, 140), FRAME)
+    qapp.focusWindowChanged.emit(None)                        # 입력이 끝났으니 모달이 있으면 다시 비움
+    assert f.is_away and f.away_reason == "modal"
+
+
 @pytest.mark.parametrize("answer", [None, "", "   "])
 def test_custom_phrase_cancelled_or_empty_places_nothing(frame_for, answer):
     f = frame_for([A], (A, FRAME), style=PENCIL)
@@ -1847,7 +1871,7 @@ def test_custom_phrase_answered_after_the_frame_was_cancelled_places_nothing(fra
         if how == "cancel":
             f.request_cancel()
         else:
-            go_modal(f, qapp)     # 입력 창이 떠 있는 동안 모달이 뜸
+            f.go_away("error")     # 입력 창이 떠 있는 동안 틀이 비움(권한·오류 등)
         return "늦은 글"
 
     f.ask_phrase_text = ask

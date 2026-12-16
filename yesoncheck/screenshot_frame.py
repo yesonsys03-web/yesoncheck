@@ -262,6 +262,7 @@ class ScreenshotFrame(QObject):
         self._seen_selected = self._layer.selected
         self._phrase_menu: Optional[QMenu] = None
         self._phrase_dialog: Optional[QDialog] = None
+        self._asking_phrase = False     # 틀 자신의 직접 입력 창(모달)을 묻는 중 — 그동안 포커스 신호는 '모달' 비움을 일으키지 않음
         self._phrase_at: Optional[Tuple[Tuple[int, int], str, int]] = None     # 메뉴를 띄운 (전역 점, 색, 굵기)
         self._phrase_pending: Optional[Tuple[Tuple[int, int], str, int]] = None  # 직접 입력을 물을 (전역 점, 색, 굵기)
         self.show_phrase_menu: Callable[[QMenu, Tuple[int, int]], None] = self._popup_phrase_menu
@@ -500,9 +501,9 @@ class ScreenshotFrame(QObject):
 
     def _on_focus_window(self, window) -> None:
         """포커스가 바뀜 — 틀의 창(문구 메뉴·입력 창 포함)이면 무시. 그 밖에서 이 앱의 모달 창이 떠 있으면 비움("modal"), 모달이 없고
-        비움이 "modal"이면 포커스를 뺏지 않고 되살림. 다른 창으로 간 것만으로는 아무것도 안 함. 바쁜 동안·취소 뒤는 무시."""
+        비움이 "modal"이면 포커스를 뺏지 않고 되살림. 다른 창으로 간 것만으로는 아무것도 안 함. 바쁜 동안·취소 뒤·틀 자신의 직접 입력 창을 묻는 동안(`_asking_phrase`)은 무시."""
         try:
-            if self._finished or self._busy:
+            if self._finished or self._busy or self._asking_phrase:
                 return
             mine = {sip.unwrapinstance(o.windowHandle()) for o in self._overlays
                     if not sip.isdeleted(o) and o.windowHandle() is not None}
@@ -774,7 +775,11 @@ class ScreenshotFrame(QObject):
             pending, self._phrase_pending = self._phrase_pending, None
             if pending is None or self._finished or self._busy or self._away is not None or not self._open:
                 return
-            text = self.ask_phrase_text(pending[0])
+            self._asking_phrase = True      # 그 창은 틀의 것 — 다른 앱으로 가도(포커스 None) 틀을 비워 입력한 글을 잃지 않게
+            try:
+                text = self.ask_phrase_text(pending[0])
+            finally:
+                self._asking_phrase = False
             if (sip.isdeleted(self) or self._finished or self._busy or self._away is not None or not self._open
                     or text is None):
                 return
