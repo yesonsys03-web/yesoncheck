@@ -231,7 +231,7 @@ def test_clicks_on_the_toolbar_do_not_draw_or_drag_or_cancel(frame_for):
     undo = button(f, "shotCopy")
     mouse(undo, QEvent.MouseButtonPress, (3, 3), Qt.RightButton)
     mouse(undo, QEvent.MouseButtonRelease, (3, 3), Qt.RightButton)
-    assert f.marks == () and f.rect == FRAME and not f.user_adjusted
+    assert f.marks == () and f.rect == FRAME
     assert frame_for.cancelled == [] and frame_for.copied == []
 
 
@@ -339,13 +339,13 @@ def test_reset_button_goes_back_like_r(frame_for):
     mouse(overlay, QEvent.MouseButtonPress, (300, 200))          # 손잡이로 크기 조정
     mouse(overlay, QEvent.MouseMove, (340, 240), Qt.NoButton, Qt.LeftButton)
     mouse(overlay, QEvent.MouseButtonRelease, (340, 240))
-    assert f.user_adjusted and f.rect != FRAME
+    assert f.rect != FRAME
     order = ["shotUndo", "shotReset", "shotCopy"]                 # 되돌리기와 복사 사이
     bar = bar_of(f)
     xs = [bar.findChild(QToolButton, n).x() for n in order]
     assert xs == sorted(xs)
     QTest.mouseClick(button(f, "shotReset"), Qt.LeftButton)
-    assert f.rect == DEFAULT_RECT and not f.user_adjusted
+    assert f.rect == DEFAULT_RECT
     assert f.marks == finished and frame_for.cancelled == []
     # 그리던 획은 버림 — request_reset을 그리는 중에 부르면 (단추는 마우스를 쥔 동안 누를 수 없음)
     f.set_tool("pencil")
@@ -436,7 +436,7 @@ def test_stroke_and_frame_drag_released_over_the_toolbar_end_normally(frame_for)
     mouse(overlay, QEvent.MouseMove, over_bar, Qt.NoButton, Qt.LeftButton)
     mouse(overlay, QEvent.MouseButtonRelease, over_bar)
     dx, dy = over_bar[0] - start[0], over_bar[1] - start[1]
-    assert f.rect[0] == max(0, FRAME[0] + dx) and f.user_adjusted
+    assert f.rect[0] == max(0, FRAME[0] + dx)
     mouse(overlay, QEvent.MouseMove, (5, 5), Qt.NoButton, Qt.NoButton)   # 놓은 뒤 움직임은 끌기가 아님
     assert f.rect[0] == max(0, FRAME[0] + dx)
     assert frame_for.cancelled == [] and len(f.marks) == 1
@@ -471,7 +471,7 @@ def test_a_press_on_the_toolbar_never_reaches_the_frame(frame_for):
             mouse(overlay, QEvent.MouseMove, far, Qt.NoButton, Qt.LeftButton)
             mouse(overlay, QEvent.MouseButtonRelease, far)
             assert f.marks == ()
-            assert f.rect == FRAME and not f.user_adjusted
+            assert f.rect == FRAME
         f.close()
 
 

@@ -141,18 +141,6 @@ def picture_area(viewport: Rect, picture: Optional[Tuple[float, float, float, fl
     return (left, top, right - left, bottom - top)
 
 
-def restore_rect(memory: Optional[Tuple[str, Rect, Rect]],
-                 screens: Sequence[ScreenSpec]) -> Optional[Tuple[ScreenSpec, Rect]]:
-    """기억한 (화면 이름, 화면 geometry, 사각형)을 되살림 — 이름과 geometry가 둘 다 같은 화면이 없으면 None."""
-    if memory is None:
-        return None
-    name, geometry, rect = memory
-    for spec in screens:
-        if spec.name == name and tuple(spec.geometry) == tuple(geometry):
-            return spec, clamp_rect(rect, spec.geometry)
-    return None
-
-
 def pixel_size(rect: Rect, dpr: float) -> Tuple[int, int]:
     return (int(rect[2] * dpr + 0.5), int(rect[3] * dpr + 0.5))   # Qt의 qRound와 같게 (파이썬 round는 .5에서 짝수로)
 
@@ -172,3 +160,14 @@ def contains(outer: Rect, inner: Rect) -> bool:
 
 def size_text(size: Tuple[int, int]) -> str:
     return f"{size[0]}×{size[1]}"
+
+
+def in_window(client: Rect, client_dpr: float, spec: ScreenSpec, rect: Rect) -> bool:
+    """(Mac) 앱이 직접 그릴 영역인가 — 창 안쪽(client: geometry — 제목 막대 뺌, 전역 좌표)에 다 들고 창 배율 = 틀 화면 배율일 때만
+    (배율이 다르면 앱 그림의 픽셀 수가 화면 찍기와 달라짐 — 그런 영역은 화면 찍기)."""
+    return contains(client, rect) and client_dpr == spec.dpr
+
+
+def local_pixel_rect(client: Rect, rect: Rect, dpr: float) -> Rect:
+    """전역 rect를 창 안쪽(client) 기준 장치 픽셀 사각형으로 — 자리·크기 모두 qRound (pixel_size와 같은 규칙)."""
+    return (int((rect[0] - client[0]) * dpr + 0.5), int((rect[1] - client[1]) * dpr + 0.5)) + pixel_size(rect, dpr)
