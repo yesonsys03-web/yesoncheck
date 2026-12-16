@@ -178,7 +178,7 @@ PAGES = (
                             "you used last"),
                  ("W (ㅈ)", "Wipe on ↔ off (when B is open)"),
                  ("T (ㅅ)", "Dark theme ↔ light theme"),
-                 ("S (ㄴ)", "Copy a screenshot — a screen region to the clipboard → [[annotations/screenshot|Screenshot copy]]"),
+                 ("S (ㄴ)", "Screenshot — opens the frame for picking the region to capture. Inside the frame {Enter} or {S} copies, {Ctrl+S} (⌘+S on Mac) saves and {Esc} closes → [[annotations/screenshot|Screenshot]]"),
                  ("B (ㅠ)", "Show ↔ hide the file name and frame number text — during a wipe, B's appears too, at the bottom right"),
                  ("Ctrl+O", "Reset the position and size of the overlay controls (⌘+O on Mac)"),
              )),
@@ -253,7 +253,7 @@ PAGES = (
                  "go to that frame.",
                  "**Time · length** — current time / total length.",
                  "**fps** — the frame rate of the video. During playback, the speed actually achieved (`real`) is shown as well.",
-                 "**Toggles** — {{transport.screenshot}} (click it to copy a screen region to the clipboard → [[annotations/screenshot|Screenshot copy]]), "
+                 "**Toggles** — {{transport.screenshot}} (click it for the frame that picks the region to capture — copy, drag, save → [[annotations/screenshot|Screenshot]]), "
                  "{{transport.wipe}}, {{transport.wipe.x}}, {{transport.wipe.y}}, {{transport.annotate}}, "
                  "{{transport.ocr}}. → [[compare]]",
                  "**Volume** — sound volume. In a narrow window only the icon remains.",
@@ -773,12 +773,12 @@ PAGES = (
                       "as the word `pencil`, and the data stays in the file. If an older window selects a pencil annotation in the list and changes its "
                       "line width or display frames, strokes added to it in another window after that window read the file can be lost. "
                       "Update every PC that uses the same shared folder."),
-             ("h", "Screenshot copy", "screenshot"),
-             ("p", "Copies a region of the screen to the clipboard as an image, exactly as it looks. Take a shot of the spot to fix and paste it "
+             ("h", "Screenshot — copy · drag · save", "screenshot"),
+             ("p", "Captures a region of the screen as an image, exactly as it looks, and copies it to the clipboard, drags it into a chat window, or saves it as a file. Take a shot of the spot to fix and paste it "
                    "straight into a chat window. You can pick not only the video area of the app but also another monitor or regions outside the app. "
-                   "When pasted it arrives as a file named `video-name_f<frame number>.png` (for example `EP101_SC001_TK1_f0042.png`), so you can tell "
+                   "When pasted or dropped it arrives as a file named `video-name_f<frame number>.png` (for example `EP101_SC001_TK1_f0042.png`), so you can tell "
                    "which scene it is at a glance (with no video open the name is a date). Programs that only accept images get the image. "
-                   "The file is kept briefly in a user folder on this PC, and files older than 7 days are removed automatically."),
+                   "The files used for copying and dragging are kept briefly in a user folder on this PC, and files older than 7 days are removed automatically — saved files are never removed."),
              ("list", (
                  "**Three ways to start** — press **{S}** (the same key on a Korean keyboard layout), the {{transport.screenshot}} button on the "
                  "playback bar just left of {{transport.wipe}} (always available, whatever annotation mode or video you have — icon only in a narrow window), or {{menu.tools}} → {{menu.tools.screenshot}}. "
@@ -787,27 +787,47 @@ PAGES = (
                  "the frame you see the size to capture (in pixels), and hovering a button shows its key.",
                  "Drag inside the frame to **move** it, drag a handle on an edge or corner to **resize** it. Dragging on the dimmed area outside the frame "
                  "creates a **new region** there (also on another monitor); the frame moves within one screen only.",
-                 "**{Enter}** or **{S}** (the same key on a Korean keyboard layout) copies (with the Move tool a double-click inside the frame copies too), **{Esc}** cancels (while you are drawing a mark it only drops that stroke), "
-                 "a right click inside the frame opens the correction phrase menu (see 'Marking inside the frame' below), and **{R}** (or the {{shot.reset}} button on the tool bar) puts the frame back at its first position. Switching to another app, or connecting or disconnecting a monitor, also cancels.",
-                 "At first the frame fits the picture shown on screen exactly (the video area if you zoomed in so the picture goes past it, or if there is no video); it opens there every time — a position or size you set in an earlier frame is not remembered, whether you copied or cancelled.",
-                 "The copied image is exactly what you see, in **device pixels** (twice the size on a 2x screen), and the frame is not in it. "
+                 "**{Enter}** or **{S}** (the same key on a Korean keyboard layout) copies (with the Move tool a double-click inside the frame copies too), **{Ctrl+S}** (⌘+S on Mac) saves, "
+                 "**{Esc}** closes the frame (while you are drawing a mark it only drops that stroke — the {{shot.cancel}} button on the tool bar always closes), "
+                 "a right click inside the frame opens the correction phrase menu (see 'Marking inside the frame' below), and **{R}** (or the {{shot.reset}} button on the tool bar) puts the frame back at its first position. "
+                 "Connecting or disconnecting a monitor closes the frame.",
+                 "**The frame stays after you copy** — it stays open until you close it with {Esc} or the {{shot.cancel}} button, so you can fix the marks or move the frame and copy, drag or save again. "
+                 "At the moment of capture the frame briefly disappears and comes back (on Mac a region inside the app window is drawn by the app itself, so the frame stays). Either way the frame is never in the image.",
+                 "At first the frame fits the picture shown on screen exactly (the video area if you zoomed in so the picture goes past it, or if there is no video); it opens there every time — a position or size you set in an earlier frame is forgotten once that frame is closed.",
+                 "The captured image (copy, drag and save alike) is exactly what you see, in **device pixels** (twice the size on a 2x screen). "
                  "Paste it in a chat window with **{Ctrl+V}** (⌘+V on Mac).",
-                 "When it is copied, `Screenshot copied (width×height)` appears at the top right of the video for 1.5 seconds. Playback does not stop unless you start a mark.",
+                 "When it is copied, `Screenshot copied (width×height)` appears at the right end of the tool bar (where the size to capture shows) for 1.5 seconds. Playback does not stop unless you start a mark.",
+                 "**Drag** — **hold down** the drag button on the tool bar (six dots — hovering it shows {{shot.drag}}) and drag it into a chat window. "
+                 "The capture is taken the moment you press the button, and the drag starts only if the button is still held after the capture — let go before that and nothing is dragged; {{shot.drag.released}} shows on the tool bar for 1.5 seconds. "
+                 "While you drag the frame is hidden, and it shows again when you drop (if you switched to another app meanwhile, when you come back to YesonCheck). "
+                 "What you drag is the same image as a copy plus a named PNG file; depending on the receiving program it arrives as a file or as an image. "
+                 "Dropping on a YesonCheck window (the video area or the lists) does nothing. Dragging does not change the clipboard.",
+                 "**Save** — the save button on the tool bar (a down arrow over a base line) or **{Ctrl+S}** (⌘+S on Mac) saves the captured image as a PNG in the save folder. "
+                 "The name is the same as for a copy (`video-name_f<frame number>.png`, or `YesonCheck_<date>_<time>.png` with no video), and if a file with that name already exists it is not overwritten — `_2`, `_3`… is added. "
+                 "Once saved, `Saved: <file name>` shows on the tool bar for 3 seconds and the frame stays. Saving does not change the clipboard. Hover the save button to see the current save folder.",
+                 "**Save folder** — by default `Downloads\\yesoncheck_screenshot` on Windows and `Pictures/yesoncheck_screenshot` on Mac, created on the first save. "
+                 "Open it, change it or go back to the default folder in Settings → {{settings.shot_folder}} (saved on this PC only — [[settings]]). "
+                 "If the chosen folder has gone or cannot be written to, nothing is saved anywhere else and an error window says why. "
+                 "On Mac, if you choose a folder such as Downloads or Desktop, macOS may ask on the first save whether to allow access — if you don't allow it the image cannot be saved, "
+                 "so allow YesonCheck in System Settings → Privacy & Security → Files & Folders, or choose another folder.",
+                 "**When you switch to another app** the frame hides, and when you come back to YesonCheck it shows again with the same position and marks. "
+                 "If a dialog was open in YesonCheck when you came back, or the focus went to another window of this app, or a capture or save failed and an error window opened, or the screen recording notice appeared, the frame stays hidden — "
+                 "press {S} (or the {{transport.screenshot}} button on the playback bar) to bring it back with the same position and marks.",
                  "The file name and frame number are not added to the image separately — turn on the B text in {{menu.view}} and they are visible, so they are captured too.",
              )),
              ("note", "On Mac, a region **inside** the app window (below the title bar) is drawn by the app itself, so it needs no permission and shows no macOS prompt — "
                       "another app's window lying over the app window is not included. To capture a region that reaches **outside** the app window (other apps, the desktop), "
                       "turn on YesonCheck in System Settings → Privacy & Security → Screen Recording (named 'Screen & System Audio Recording' from macOS 15). "
-                      "Without that permission nothing is copied and a notice tells you where to turn it on. If macOS does 'Quit & Reopen' when you turn it on, "
+                      "Without that permission nothing is captured (copy, drag and save alike), the frame is hidden and a notice tells you where to turn it on — press {S} to bring the frame back. If macOS does 'Quit & Reopen' when you turn it on, "
                       "every open YesonCheck window closes, and even afterwards macOS asks again from time to time whether to keep allowing it (a macOS rule the app cannot turn off)."),
              ("h", "Marking inside the frame", "screenshot_marks"),
-             ("p", "While the frame is up, use the **tool bar** below it to draw marks such as circles and arrows right away, then copy. "
-                   "The marks go **only into the copied image** and are not saved as annotations on the shot — to keep them on the video so other PCs see them, use annotation mode (pencil)."),
+             ("p", "While the frame is up, use the **tool bar** below it to draw marks such as circles and arrows right away, then copy, drag or save. "
+                   "The marks go **only into the captured image** and are not saved as annotations on the shot — to keep them on the video so other PCs see them, use annotation mode (pencil)."),
              ("list", (
                  "The **tool bar** sits right below the frame (above it if there is no room below, inside the bottom of the frame if neither fits). From the left it has seven tools — "
                  "{{shot.tool.move}}·{{shot.tool.pencil}}·{{shot.tool.rect}}·{{shot.tool.ellipse}}·{{shot.tool.line}}·{{shot.tool.arrow}}·{{shot.tool.eraser}} — "
                  "of which exactly one is pressed, then five colors (red, yellow, green, sky blue, white), three widths (2·4·8), "
-                 "the {{shot.undo}}, {{shot.delete}}, {{shot.reset}}, {{shot.copy}} and {{shot.cancel}} buttons, and the size to capture at the far right. The key in parentheses next to a tool name also switches to that tool.",
+                 "the {{shot.undo}}, {{shot.delete}}, {{shot.reset}}, drag, save, {{shot.copy}} and {{shot.cancel}} buttons, and the size to capture at the far right. The key in parentheses next to a tool name also switches to that tool.",
                  "The first tool is Move — the frame behaves exactly as before. Pick another tool and **drag inside the frame** to draw. The handles on edges and corners still resize, and dragging outside the frame still makes a new region.",
                  "The pencil follows your drag as a free curve (a tap makes a dot), a rectangle or ellipse uses the two dragged points as opposite corners, and a line or arrow runs from start to end (the arrowhead grows with the width, and on a short line it is at most half the line's length). "
                  "A shape dragged less than 3 pixels is not created. The width goes into the image exactly as you saw it (on a 2x screen it is twice as many pixels in the image), and pen pressure is not used.",
@@ -839,8 +859,9 @@ PAGES = (
                  "Marks stick to **that spot on the screen** — move or resize the frame and they stay where they are, and the parts outside the frame are neither shown nor put into the image (they show again when the frame returns). "
                  "Marks show only on the monitor where you drew them; if you make a new region on another monitor, the first monitor's marks are hidden. {R} puts back only the frame and leaves the marks as they are.",
                  "Starting a mark with a drawing tool **pauses** a video that is playing (if the picture moved, the marks would drift off it). While you use only the Move tool or the eraser, playback is left alone.",
-                 "The last tool, color and width are remembered while the window stays open, whether you copied or cancelled (not saved to disk) — from the second time on, press {S} and draw straight away. The marks themselves are not remembered, so the next frame opens empty.",
-                 "When you copy, the frame disappears and the marks are drawn onto the captured image. With no marks at all the image is exactly as captured.",
+                 "The last tool, color and width are remembered while the window stays open, whether you captured or closed (not saved to disk) — from the second time on, press {S} and draw straight away. The marks themselves are not remembered, so the next frame opens empty.",
+                 "When you copy, drag or save, the marks are drawn onto the captured image. With no marks at all the image is exactly as captured. "
+                 "The marks stay in the frame after the capture, so you can fix them and capture again.",
              )),
              ("note", "The tool bar has no text tool — put short correction phrases in with a right click and write longer explanations in the chat. Text is one line only. There is no redo of an undone step. The tool bar covers the bottom left of the region, so when the frame fills the screen you cannot draw on that spot."),
              ("h", "Editing · deleting · exporting", "edit"),
@@ -975,6 +996,9 @@ PAGES = (
                   "becomes slow, switch back to Linear. At 1:1 or when the view is enlarged, the two filters are the same. "
                   "Windows only."),
                  ("{{settings.hover_thumbs}}", "Turns the [[playback/hover|slider preview]] on and off (on by default)."),
+                 ("{{settings.shot_folder}} ▸", "The folder where [[annotations/screenshot|screenshots]] are saved — the first line is the current folder (`(default)` at the end when it is the default folder), "
+                                          "{{settings.shot_folder.open}} (creates the default folder first if it does not exist yet) · {{settings.shot_folder.change}} · "
+                                          "{{settings.shot_folder.reset}} (off when it is already the default). The default is `Downloads\\yesoncheck_screenshot` on Windows and `Pictures/yesoncheck_screenshot` on Mac."),
                  ("{{settings.shared_config}}",
                   "Chooses the folder that holds the shared settings such as the show paths. Windows only."),
                  ("언어 (Language)",
@@ -982,9 +1006,9 @@ PAGES = (
                   "At first it follows the language of the OS. Secondary windows (OCR review, bookmark manager and so on) and "
                   "error messages are in Korean."),
              )),
-             ("note", "Fast seeking, 4K H.264 memory, QuickTime-matching color, display rendering, downscale filter, slider thumbnail and language settings are saved "
+             ("note", "Fast seeking, 4K H.264 memory, QuickTime-matching color, display rendering, downscale filter, slider thumbnail, screenshot folder and language settings are saved "
                       "**on this PC only**. Other YesonCheck windows that are already open pick up the change the next time they "
-                      "are started."),
+                      "are started — except the screenshot folder, which other windows follow from their next save."),
          )),
     Page("windows", "Multiple windows · default video app", "Settings & management",
          "In YesonCheck, each window is one running copy of the app. You can open several windows and review videos side by side.",
