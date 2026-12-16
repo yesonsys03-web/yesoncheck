@@ -284,6 +284,7 @@ def test_save_png_cleanup_failure_is_logged_and_the_original_error_is_raised(tmp
     assert type(info.value) is OSError and info.value.errno == errno.EIO and "replace failed" in str(info.value)
     err = capsys.readouterr().err
     assert "Traceback" in err and "still open by another program" in err
+    assert "[스크린샷] 저장에 실패한 뒤 차지한 빈 파일을 지우지 못함" in err
     assert str(tmp_path / "a.png") in err            # 차지했지만 못 지운 파일 — 기록에 경로
 
 

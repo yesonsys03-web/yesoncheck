@@ -24,7 +24,7 @@ FOLDER_NAME = "yesoncheck_screenshot"
 MAX_SAME_NAME = 999
 PNG_QUALITY = 75
 OPEN_TIMEOUT_S = 10
-LOG_PREFIX = "[screenshot_save]"
+LOG_PREFIX = "[스크린샷]"                # 기록 줄 머리 — player_screenshot과 같음
 
 SAVE_FAILED = "스크린샷을 저장하지 못했습니다 — {path}"
 MISSING_FOLDER = "저장 폴더가 없습니다 — {folder}\nSettings → 스크린샷 저장 폴더에서 다시 고르거나 기본 폴더로 돌리세요."
