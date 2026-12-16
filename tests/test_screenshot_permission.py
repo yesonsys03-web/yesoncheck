@@ -1,4 +1,5 @@
-"""스크린샷 — Mac 화면 기록 권한 흐름 (임시 규칙: 앱 창 밖 영역 + 권한 없음이면 안내하고 복사하지 않음).
+"""스크린샷 — Mac 화면 기록 권한 흐름 (임시 규칙: 앱 창 밖 영역 + 권한 없음이면 틀을 비우고(permission — 표시 그대로, S로 되살림)
+안내하고 복사하지 않음).
 
 mac_screen_access의 진짜 함수는 부르지 않음(대역). 안내 창·시스템 물음은 틀의 슬롯 밖(0ms 타이머)에서 — 조건을 기다려 봄.
 """
@@ -100,25 +101,50 @@ def press_enter(player):
     press_key(active_overlay(player._screenshot_frame), Qt.Key_Return)
 
 
+def assert_away_for_permission(player, frame):
+    assert player._screenshot_frame is frame and frame.is_away and frame.away_reason == "permission"
+    assert not frame.is_busy and not any(o.isVisible() for o in frame.overlays)
+    assert player._screenshot_pending is None
+
+
 def test_outside_window_without_permission_does_not_copy(player, mac, access, calls, dialogs):
     access.preflight_value = False
     rect = outside_rect(player)
     assert not player_screenshot.sr.contains(player.frameGeometry().getRect(), rect)
-    open_frame_at(player, rect, calls)
+    frame, _ = open_frame_at(player, rect, calls)
     press_enter(player)
     assert wait_until(lambda: len(dialogs.boxes) == 1)
     assert "grab" not in calls and access.requests == 1
     assert "화면 기록" in dialogs.boxes[0].text
     assert "CGPreflightScreenCaptureAccess" in dialogs.boxes[0].details
-    assert player._screenshot_frame is None and player._screenshot_pending is None
+    assert_away_for_permission(player, frame)
+
+
+def test_permission_block_keeps_the_frame_away(player, mac, access, calls, dialogs):
+    """막음 → 같은 틀이 비움(permission — 안내·시스템 물음이 틀에 가리지 않게), 표시 그대로, 안내 한 번, S → 되살림(같은 표시·자리)."""
+    from tests.test_screenshot_capture import draw_a_rect
+    rect = outside_rect(player)
+    frame, _ = open_frame_at(player, rect, calls)
+    draw_a_rect(frame)
+    marks = frame.marks
+    assert len(marks) == 1
+    press_enter(player)
+    assert wait_until(lambda: len(dialogs.boxes) == 1)
+    assert_away_for_permission(player, frame)
+    assert frame.marks == marks
+    QTest.qWait(30)
+    assert len(dialogs.boxes) == 1 and "grab" not in calls
+    player.start_screenshot()                                  # S — 되살림
+    assert player._screenshot_frame is frame and not frame.is_away
+    assert active_overlay(frame).isVisible() and frame.marks == marks and frame.rect == rect
 
 
 def test_second_block_in_same_window_does_not_ask_again(player, mac, access, calls, dialogs):
     for _ in range(2):
-        open_frame_at(player, outside_rect(player), calls)
+        open_frame_at(player, outside_rect(player), calls)      # 두 번째는 S가 비운 틀을 되살림
         press_enter(player)
         n = len(dialogs.boxes)
-        assert wait_until(lambda: len(dialogs.boxes) == n + 1 and player._screenshot_frame is None)
+        assert wait_until(lambda: len(dialogs.boxes) == n + 1 and player._screenshot_frame.is_away)
         QTest.qWait(30)
     assert len(dialogs.boxes) == 2 and access.requests == 1
 
@@ -223,9 +249,10 @@ def test_block_logs_line(player, mac, access, calls, dialogs, capsys):
 
 def test_notice_and_request_are_deferred_out_of_the_frame_slot(player, mac, access, calls, dialogs):
     """Ruling 10 (a) — 틀의 키 처리 안(동기)에서는 창도 시스템 물음도 없음, 이벤트 루프가 돈 뒤 한 번씩."""
-    open_frame_at(player, outside_rect(player), calls)
+    frame, _ = open_frame_at(player, outside_rect(player), calls)
     press_enter(player)
-    assert dialogs.boxes == [] and access.requests == 0 and player._screenshot_frame is None
+    assert dialogs.boxes == [] and access.requests == 0
+    assert_away_for_permission(player, frame)                   # 틀은 키 처리 안에서 바로 비움 — 안내보다 먼저
     assert wait_until(lambda: len(dialogs.boxes) == 1)
     QTest.qWait(30)
     assert len(dialogs.boxes) == 1 and access.requests == 1

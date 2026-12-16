@@ -76,7 +76,6 @@ OVERLAY_FONT_FAMILIES = ["Helvetica Neue", "Arial"]
 # (그 아래 영상 픽스맵까지) 다시 그리므로, 획 전체가 아니라 마지막 마디 묶음만 바뀌게 (GL 뷰포트는 늘 전체를 그려 이득도 손해도 없음)
 PENCIL_PREVIEW_CHUNK = 24
 PENCIL_PREVIEW_Z = 14  # 다른 주석 미리보기와 같은 자리 — 주석 층(13.5) 위, 편집 핸들(16) 아래
-SCREENSHOT_NOTE_MS = 1500  # 스크린샷 복사됨 글을 보이는 시간 (show_screenshot_note — 부를 때 모듈 값을 읽음)
 
 
 def viewport_mode(platform_name, env, windows_renderer=windows_display.DEFAULT_RENDERER):
@@ -285,17 +284,6 @@ class CustomVideoWidget(QGraphicsView):
         self.annotation_mode_label.setAttribute(Qt.WA_TransparentForMouseEvents)
         self.annotation_mode_label.hide()
 
-        # 스크린샷 복사됨 글 — 오른쪽 위에 SCREENSHOT_NOTE_MS 동안 (배지처럼 setViewport 뒤에 만들어야 GL 뷰포트 위에 보임)
-        self.screenshot_note_label = QLabel(self)
-        self.screenshot_note_label.setStyleSheet(
-            "background-color: rgba(0, 0, 0, 180); color: white; padding: 5px; border-radius: 3px;"
-        )
-        self.screenshot_note_label.setAttribute(Qt.WA_TransparentForMouseEvents)
-        self.screenshot_note_label.hide()
-        self._screenshot_note_timer = QTimer(self)
-        self._screenshot_note_timer.setSingleShot(True)
-        self._screenshot_note_timer.timeout.connect(self.screenshot_note_label.hide)
-
         # ROI overlay for OCR detection
         self.roi_selection_enabled = False
         self.roi_start_view_pos = None
@@ -371,8 +359,6 @@ class CustomVideoWidget(QGraphicsView):
         super().resizeEvent(event)
         self.update_zoom_label_position()
         self.update_annotation_mode_label_position()
-        if self.screenshot_note_label.isVisible():
-            self.update_screenshot_note_position()
         if self.is_fit_to_window:
             self.fitInView(self.video_item, Qt.KeepAspectRatio)
 
@@ -389,29 +375,6 @@ class CustomVideoWidget(QGraphicsView):
         self.annotation_mode_label.move(
             max(10, self.width() - self.annotation_mode_label.width() - 10), 10
         )
-
-    def show_screenshot_note(self, text):
-        """스크린샷 복사됨 글을 오른쪽 위에 보이고 SCREENSHOT_NOTE_MS 뒤 숨김 (다시 부르면 처음부터 다시 셈)."""
-        self.screenshot_note_label.setText(text)
-        self.update_screenshot_note_position()
-        self.screenshot_note_label.show()
-        self.screenshot_note_label.raise_()
-        self._screenshot_note_timer.start(SCREENSHOT_NOTE_MS)
-
-    def hide_screenshot_note(self):
-        """복사됨 글을 바로 숨기고 타이머를 멈춤 — 다음 찍기에 그 글이 들어가지 않게 (복사를 요청할 때)."""
-        self._screenshot_note_timer.stop()
-        self.screenshot_note_label.hide()
-
-    def update_screenshot_note_position(self):
-        """오른쪽 위 10px — 주석 모드 배지가 보이면 그 아래 6px."""
-        label = self.screenshot_note_label
-        label.adjustSize()
-        y = 10
-        badge = self.annotation_mode_label
-        if badge.isVisible():
-            y = badge.y() + badge.height() + 6
-        label.move(max(10, self.width() - label.width() - 10), y)
 
     def wheelEvent(self, event: QWheelEvent):
         """전역 휠 이벤트 처리 - 사이드바를 제외한 모든 영역에서 프레임 이동 또는 줌"""

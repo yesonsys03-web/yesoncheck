@@ -177,7 +177,7 @@ def test_read_viewport_makes_alpha_bytes_opaque_keeping_rgb(monkeypatch, qapp):
 import numpy as np
 from PyQt5.QtCore import QEvent, QObject, QPoint, QRect
 from PyQt5.QtGui import QColor
-from PyQt5.QtWidgets import QWidget
+from PyQt5.QtWidgets import QApplication, QWidget
 
 from tests.test_screenshot_capture import make_config, new_player, player  # noqa: F401,E402 (픽스처)
 from yesoncheck import screenshot_rules as sr  # noqa: E402
@@ -366,3 +366,37 @@ def test_window_picture_raster_viewport_skips_readback(player, vp, qapp):
     image = screenshot_inwindow.window_picture(player, vp, rect, read=fail_read)
     local = sr.local_pixel_rect(player.geometry().getRect(), rect, 1.0)
     assert max_diff(image, truth.copy(QRect(*local))) <= 1
+
+
+# ------------------------------------------------------------------ 복사 길 (Mac 창 안 — 틀을 숨기지 않음)
+
+def test_in_window_copy_never_hides_the_frame(player, qapp, monkeypatch):
+    """Mac + 창 안: 앱이 그리므로 틀 창을 숨기지 않고 찍기 타이머 0 — 찍는 동안 틀 창은 한 번도 숨지 않고, 끝나면 그대로 열린 채."""
+    from PyQt5.QtCore import Qt
+    from tests.test_screenshot_capture import active_overlay, platform_sys, press_key, wait_until
+    monkeypatch.setattr(player_screenshot, "sys", platform_sys("darwin"))
+    player.start_screenshot()
+    frame = player._screenshot_frame
+    geo = player.geometry()
+    frame._rect = (geo.left() + 60, geo.top() + 60, 120, 90)
+    assert player._screenshot_in_window(frame.spec, frame.rect)
+    hidden = []
+    frame.hide_overlays = lambda: hidden.append("hide_overlays")
+    frame.fade_overlays = lambda: hidden.append("fade_overlays")
+    seen = []
+
+    def render(window, viewport, rect):
+        seen.append([o.isVisible() and o.windowOpacity() == 1.0 for o in frame.overlays])
+        image = QImage(rect[2], rect[3], QImage.Format_RGB32)
+        image.fill(0xFF1E78C8)
+        return image
+
+    player._screenshot_render = render
+    press_key(active_overlay(frame), Qt.Key_Return)
+    assert player._screenshot_timer.isActive() and player._screenshot_timer.interval() == 0
+    assert all(o.isVisible() for o in frame.overlays)
+    assert wait_until(lambda: player._screenshot_pending is None and not frame.is_busy)
+    assert seen == [[True] * len(frame.overlays)] and hidden == []
+    assert player._screenshot_frame is frame and not frame.is_away and active_overlay(frame).isVisible()
+    image = QApplication.clipboard().image()
+    assert (image.width(), image.height()) == (120, 90)

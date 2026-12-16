@@ -1,25 +1,34 @@
 # -*- coding: utf-8 -*-
-"""스크린샷 복사를 플레이어에 잇는 믹스인 (PlayerScreenshotMixin) — 틀 열기(늘 기본 자리)·도구 기억·틀을 숨긴 뒤 찍기·클립보드·복사됨 글·기록.
+"""스크린샷을 플레이어에 잇는 믹스인 (PlayerScreenshotMixin) — 틀 열기(늘 기본 자리)·도구 기억·목적별 찍기 길·클립보드·도구 줄 글·기록.
 
 잇기만 한다: 사각형 규칙은 screenshot_rules, 화면 위의 틀은 screenshot_frame(신호만 냄), Mac 창 안의 그림은 screenshot_inwindow,
-Mac 화면 기록 권한은 mac_screen_access의 몫.
+Mac 화면 기록 권한은 mac_screen_access, 파일 이름·캐시 폴더는 screenshot_files의 몫.
 VideoPlayerBase의 부모 클래스로 붙고(PlayerHoverThumbsMixin 바로 뒤), 상태는 VideoPlayerBase.__init__이 부르는 _init_screenshot이 만든다.
 이름은 모두 `screenshot`을 품어 다른 믹스인과 겹치지 않는다. player_base를 모듈 수준에서 import하지 말 것 (순환).
 
-차례: start_screenshot → 틀(ScreenshotFrame) → copyRequested면 도구·색·굵기를 기억하고 틀 창을 숨긴 뒤 CAPTURE_DELAY_MS 뒤 찍음(틀이 찍히지 않게 —
-같은 이벤트 차례에 찍으면 아직 화면에 남아 있음) → 그림을 장치 픽셀 그대로(배율 1) 클립보드에 → 영상 영역에 복사됨 글(video_widget.SCREENSHOT_NOTE_MS)
-+ 기록 줄. 찍는 법은 Enter를 누른 때 한 번 가름: Mac이고 영역이 이 창 안(배율도 같음)이면 앱이 그림(screenshot_inwindow —
-macOS 화면 찍기를 부르지 않아 macOS 물음이 없음, 사용자 12-16), 아니면 화면 찍기(grab_region — Mac 창 밖은 권한이 없으면 막음).
-앱 그림이 실패하면 화면 찍기로 넘어가지 않고 오류 창. cancelled면 도구·색·굵기를 기억하고 틀을 닫고 기록 줄. 틀을 열고 옮기는 동안 재생은 건드리지 않는다(재생 중에도 그대로 돎) —
-그리기 도구로 표시를 시작할 때만(markStarted) 재생을 멈춤(주석 펜슬과 같은 규칙).
+차례 (2026-12-16 — 틀은 복사 뒤에도 Esc까지 남음): start_screenshot → 틀(ScreenshotFrame) → 틀의 찍기 요청(copyRequested — 저장·끌기도
+같은 길: 틀은 요청을 낸 순간 바쁨) → _screenshot_requested(목적, spec, rect): 도구·색·굵기를 기억하고 찍는 법을 한 번 가름 — Mac이고
+영역이 이 창 안(배율도 같음)이면 앱이 그림(screenshot_inwindow — macOS 화면 찍기를 부르지 않아 macOS 물음이 없음, 사용자 12-16)이라 틀을
+숨기지 않고 타이머 0, 아니면 화면 찍기(grab_region)라 틀 창을 숨긴 뒤 CAPTURE_DELAY_MS 뒤(같은 이벤트 차례에 찍으면 틀이 아직 화면에 남아
+있음). Mac 창 밖인데 화면 기록 권한이 없으면 찍지 않고 틀을 비움(go_away("permission") — 표시 그대로, S로 되살림) 뒤 다음 차례에 안내·
+시스템 물음. → 찍기 타이머 _screenshot_capture: 찍고(_screenshot_take — 표시를 그려 넣음) 목적표(_screenshot_finishers)의 마무리로 —
+복사(_screenshot_finish_copy)는 그림을 장치 픽셀 그대로(배율 1) + 이번 찍기의 새 캐시 하위 폴더(screenshot_files.capture_folder)에 쓴
+PNG의 URL을 클립보드에 → 기록 줄 → 도구 줄에 복사됨 글(screenshot_toolbar.COPIED_NOTE_MS) → 틀을 다시 보임(show_again — 바쁨이 풀림;
+그사이 화면이 바뀌었으면 틀이 취소, 앱이 비활성이면 비움). 찍기·마무리가 실패하면 _screenshot_fail: 틀을 비운 뒤(go_away("error") —
+오류 창이 늘 위인 틀에 가리지 않게, 표시 그대로, S로 되살림) 오류 창(트레이스백째). 앱 그림이 실패하면 화면 찍기로 넘어가지 않고 오류.
+틀은 찍기 요청마다 바쁨이 되므로 이 믹스인은 그 바쁨을 반드시 show_again이나 go_away로 끝냄(아니면 틀이 Esc도 무시) — 오류 처리가 틀을
+닫는 길(슬롯 오류의 정리)은 예외. cancelled면 도구·색·굵기를 기억하고 틀을 닫고 기록 줄. 틀을 열고 옮기는 동안 재생은 건드리지 않는다
+(재생 중에도 그대로 돎) — 그리기 도구로 표시를 시작할 때만(markStarted) 재생을 멈춤(주석 펜슬과 같은 규칙).
 
-표시: 복사를 청한 순간의 표시(_screenshot_marks)를 찍은 그림에 그려 넣음(screenshot_markup.draw_marks_on_image) — 표시가 없으면
-그 함수를 부르지도 않아 그림은 찍은 그대로. 표시는 어디에도 저장하지 않고 틀을 닫으면 잊음. 도구·색·굵기(_screenshot_style)만
-창이 떠 있는 동안 기억(복사·취소 어느 쪽이든).
+표시: 찍기를 청한 순간의 표시(_screenshot_marks)를 찍은 그림에 그려 넣음(screenshot_markup.draw_marks_on_image) — 표시가 없으면
+그 함수를 부르지도 않아 그림은 찍은 그대로. 찍은 뒤에는 그 사본을 놓음(틀의 표시는 그대로 — 고쳐서 다시 찍을 수 있음). 표시는 어디에도
+저장하지 않고 틀을 닫으면 잊음. 도구·색·굵기(_screenshot_style)만 창이 떠 있는 동안 기억(찍기 요청·취소 어느 쪽이든).
+찍을 때마다 새 하위 폴더라 앞서 클립보드가 가리키던 파일은 다음 복사가 바꾸지 않음.
 
 틀은 주인(여기)이 닫는다: 틀의 신호 슬롯(_screenshot_cancelled·_screenshot_copy_requested는 틀 창의 이벤트 처리기 안에서 동기로 불림)과
 찍기 타이머에서는 미루는 close()(틀이 deleteLater로 스스로 지워짐) — sip.delete·모달 창 금지. close(immediate=True)는 창을 닫는 길에서만
-(_screenshot_close(immediate=True)). 찍기는 타이머 슬롯이라 PyQt 가상 함수가 아님 — 예외는 error_window.show_unexpected(트레이스백째).
+(_screenshot_close(immediate=True)). show_again·go_away는 cancelled("screens_changed")를 동기로 낼 수 있어 그 뒤 _screenshot_frame이 None일
+수 있음 — 그 뒤에는 틀을 만지지 않음. 찍기는 타이머 슬롯이라 PyQt 가상 함수가 아님 — 예외는 error_window.show_unexpected(트레이스백째).
 `sys`에서는 sys.platform만 부를 때 읽음(시험이 모듈의 sys를 바꿈).
 """
 
@@ -37,7 +46,7 @@ from PyQt5.QtWidgets import QApplication
 
 from yesoncheck import error_window, mac_screen_access, screenshot_files, ui_text
 from yesoncheck import screenshot_marks as sm
-from yesoncheck import screenshot_inwindow, screenshot_markup
+from yesoncheck import screenshot_inwindow, screenshot_markup, screenshot_toolbar
 from yesoncheck import screenshot_rules as sr
 from yesoncheck.screenshot_frame import ScreenshotFrame
 
@@ -46,6 +55,8 @@ LOG_PREFIX = "[스크린샷]"
 # Qt의 PNG 품질 90은 압축이 없어(zlib 단계 0) 파일이 원본 크기 — 75는 평평한 그림에서 더 빠르고 수십 분의 1 크기(2560×1440 73~75ms·0.2MB 대 90 88~120ms·11MB; 잡음 많은 그림은 75도 241ms·6.3MB)
 PNG_QUALITY = 75
 MAX_SAME_NAME = 9      # 같은 이름을 다른 프로그램이 열고 있을 때(Windows) 붙이는 _2 … _9까지
+METHOD_RENDER = "앱 그림"     # 찍는 법 (기록 줄) — Mac 창 안
+METHOD_GRAB = "화면 찍기"     # 그 밖
 
 
 class ScreenshotError(RuntimeError):
@@ -113,9 +124,11 @@ class PlayerScreenshotMixin:
     def _init_screenshot(self) -> None:
         """상태와 찍기 타이머 (VideoPlayerBase.__init__ — videoWidget을 만든 뒤)."""
         self._screenshot_frame = None     # 열린 틀 (없으면 None)
-        self._screenshot_pending = None   # (spec, rect) — 틀을 숨기고 찍기를 기다리는 동안
+        self._screenshot_pending = None   # (spec, rect) — 찍기 타이머를 기다리는 동안 (틀은 바쁨)
+        self._screenshot_pending_purpose = None   # 기다리는 찍기의 목적 — "copy"·"save"·"drag" (_screenshot_finishers의 열쇠)
+        self._screenshot_drawn = 0        # 마무리에 넘기는 찍은 그림에 그려 넣은 표시 수 (복사 기록 줄)
         self._screenshot_style: sm.Style = sm.DEFAULT_STYLE   # 표시 도구·색·굵기 — 다음 틀이 이것으로 열림
-        self._screenshot_marks: Tuple[sm.Mark, ...] = ()       # 복사를 청한 순간의 표시 — 찍은 그림에 그려 넣음, 닫으면 비움
+        self._screenshot_marks: Tuple[sm.Mark, ...] = ()       # 찍기를 청한 순간의 표시 — 찍은 그림에 그려 넣음, 찍은 뒤·닫으면 비움
         self._screenshot_grab = grab_region   # 인스턴스 속성 — 시험이 바꿈
         self._screenshot_render = screenshot_inwindow.window_picture   # Mac 창 안 — 인스턴스 속성, 시험이 바꿈
         self._screenshot_pending_in_window = False   # 기다리는 찍기가 앱 그림인지 (Enter를 누른 때 가름)
@@ -130,7 +143,8 @@ class PlayerScreenshotMixin:
         self._screenshot_notice_timer.timeout.connect(self._screenshot_show_permission_notice)
 
     def start_screenshot(self, _checked=False) -> None:
-        """틀을 엶 — 이미 열려 있으면 그 틀을 다시 활성화(새 틀 없음), 찍기를 기다리면 아무것도 안 함. 재생은 건드리지 않음.
+        """틀을 엶 — 이미 열려 있으면 그 틀을 다시 활성화(새 틀 없음 — 비운 틀이면 되살림), 찍기를 기다리면 아무것도 안 함.
+        재생은 건드리지 않음.
 
         틀은 늘 기본 자리(보이는 영상 그림)에서 열림 — 앞 틀에서 옮기거나 크기를 바꾼 자리는 복사·취소와 상관없이 기억하지 않음(사용자 12-16).
         틀을 만들거나 보이다가 예외면 정리(죽은 틀 참조가 남아 S가 막히지 않게)한 뒤 그 예외를 그대로 올림 — 부른 쪽이 알림."""
@@ -205,28 +219,45 @@ class PlayerScreenshotMixin:
             self._screenshot_cleanup_after_error()
 
     def _screenshot_copy_requested(self, spec: sr.ScreenSpec, rect: sr.Rect) -> None:
-        """틀의 copyRequested — 기억 → 복사됨 글 숨김 → 틀 창 숨김 → CAPTURE_DELAY_MS 뒤 찍기 (같은 차례에 찍으면 틀이 찍힘).
-        틀 창의 이벤트 처리기 안에서 불림 — 예외는 report_from_handler(모달 없음) 뒤 틀 정리."""
+        """틀의 copyRequested (Enter·S·ㄴ·복사 단추·더블클릭) — 복사 목적의 찍기 길."""
+        self._screenshot_requested("copy", spec, rect)
+
+    def _screenshot_finishers(self) -> dict:
+        """목적표 — 찍기의 목적 → 찍은 그림의 마무리 (image, spec, rect, method)."""
+        return {"copy": self._screenshot_finish_copy}
+
+    def _screenshot_requested(self, purpose: str, spec: sr.ScreenSpec, rect: sr.Rect) -> None:
+        """틀의 찍기 요청 (purpose "copy"·"save"·"drag" — 아니면 ValueError, 틀은 이미 바쁨). 도구·색·굵기 기억 → 찍는 법을 한 번 가름
+        (찍기 타이머 전에 창이 옮겨져도 다시 가르지 않음) → Mac 화면 찍기인데 권한이 없으면 틀을 비우고(permission — 표시 그대로) 안내는
+        다음 차례로 → 아니면 그 순간의 표시를 쥐고, 앱 그림(창 안)이면 틀을 숨기지 않고 타이머 0, 화면 찍기면 틀 창을 숨긴 뒤
+        CAPTURE_DELAY_MS (같은 차례에 찍으면 틀이 찍힘). 틀 창의 이벤트 처리기 안에서 불림 — 예외는 report_from_handler(모달 없음) 뒤 틀 정리."""
         try:
+            if purpose not in self._screenshot_finishers():
+                raise ValueError(f"모르는 찍기 목적: {purpose!r} (가능: {', '.join(self._screenshot_finishers())})")
             frame = self._screenshot_frame
             if frame is None:
                 return
             self._screenshot_remember_style(frame)
-            self.videoWidget.hide_screenshot_note()      # 앞 복사의 글이 이번 그림에 들어가지 않게
-            in_window = self._screenshot_in_window(spec, rect)   # 한 번만 — 찍기 타이머 전에 창이 옮겨져도 다시 가르지 않음
+            in_window = self._screenshot_in_window(spec, rect)
             if self._screenshot_permission_blocks(in_window):
-                self._screenshot_close()      # 틀의 슬롯 안 — 미루는 close (close가 blocked를 지우므로 그 뒤에 적음)
-                self._screenshot_blocked = (spec, rect)
                 print(f"{LOG_PREFIX} 화면 기록 권한이 없어 복사하지 않음 — 영역 ({rect[0]}, {rect[1]}) {rect[2]}×{rect[3]}", flush=True)
+                frame.go_away("permission")     # 안내·시스템 물음이 늘 위인 틀에 가리지 않게 — 표시 그대로, S로 되살림
+                if self._screenshot_frame is not frame:
+                    return      # go_away가 틀을 취소함(바쁜 동안 화면이 바뀜) — 그 틀의 안내는 띄우지 않음
+                self._screenshot_blocked = (spec, rect)
                 self._screenshot_notice_timer.start(0)
                 return
             self._screenshot_marks = tuple(frame.marks)
-            frame.hide_overlays()
             self._screenshot_pending = (spec, rect)
+            self._screenshot_pending_purpose = purpose
             self._screenshot_pending_in_window = in_window
-            self._screenshot_timer.start(CAPTURE_DELAY_MS)
+            if in_window:
+                self._screenshot_timer.start(0)      # 앱이 그림 — 틀 창이 그림에 들지 않으니 숨기지 않음
+            else:
+                frame.hide_overlays()
+                self._screenshot_timer.start(CAPTURE_DELAY_MS)
         except Exception:
-            error_window.report_from_handler(LOG_PREFIX, "스크린샷 복사를 시작하다가 오류가 났습니다")
+            error_window.report_from_handler(LOG_PREFIX, "스크린샷 찍기를 시작하다가 오류가 났습니다")
             self._screenshot_cleanup_after_error()
 
     def _screenshot_cleanup_after_error(self) -> None:
@@ -274,53 +305,93 @@ class PlayerScreenshotMixin:
             error_window.show_unexpected(LOG_PREFIX, "화면 기록 권한 안내를 띄우다가 오류가 났습니다")
 
     def _screenshot_capture(self) -> None:
-        """찍기 타이머 — 찍어 클립보드에(장치 픽셀, 배율 1), 복사됨 글·기록 줄. 실패는 오류 창(트레이스백째)이고 클립보드는 그대로."""
+        """찍기 타이머 — 기다림을 비우고 찍어(_screenshot_take) 목적표의 마무리에 넘김(마무리가 틀을 다시 보이거나 비움). 찍기가
+        실패하면 _screenshot_fail(틀을 비운 뒤 오류 창 — 트레이스백째, 클립보드 그대로). 기다림이 없으면(틀을 닫음) 아무것도 안 함."""
         pending = self._screenshot_pending
         if pending is None:
             return
         spec, rect = pending
+        purpose = self._screenshot_pending_purpose
         in_window = self._screenshot_pending_in_window
+        marks = self._screenshot_marks
+        self._screenshot_pending = None
+        self._screenshot_pending_purpose = None
+        self._screenshot_pending_in_window = False
+        self._screenshot_marks = ()
         try:
+            finish = self._screenshot_finishers()[purpose]
             self._screenshot_remove_old_once()
+            image, method, drawn = self._screenshot_take(spec, rect, in_window, marks)
+        except Exception:
+            self._screenshot_fail(f"스크린샷을 찍지 못했습니다 — {_where(spec, rect)}")
+            return
+        self._screenshot_drawn = drawn
+        finish(image, spec, rect, method)
+
+    def _screenshot_take(self, spec: sr.ScreenSpec, rect: sr.Rect, in_window: bool, marks) -> Tuple[QImage, str, int]:
+        """찍음 → (그림(장치 픽셀, 배율 1), 찍는 법, 그려 넣은 표시 수). 앱 그림(in_window)·화면 찍기 — 비었거나 전부 투명이면
+        ScreenshotError. 표시가 있으면 그려 넣음(없으면 draw_marks_on_image를 부르지 않음 — 그림은 찍은 그대로)."""
+        if in_window:
+            method = METHOD_RENDER
+            image = self._screenshot_render(self, self.videoWidget.viewport(), rect)
+            if image.isNull() or image.width() <= 0 or image.height() <= 0:
+                raise ScreenshotError(f"앱이 그린 그림이 비어 있습니다 — {_where(spec, rect)}")
+        else:
+            method = METHOD_GRAB
+            pixmap = self._screenshot_grab(spec, rect)
+            if pixmap.isNull() or pixmap.width() <= 0 or pixmap.height() <= 0:
+                raise ScreenshotError(f"찍은 그림이 비어 있습니다 — {_where(spec, rect)}")
+            image = pixmap.toImage()
+            if image.isNull():
+                raise ScreenshotError(f"찍은 그림을 이미지로 바꾸지 못했습니다 — {_where(spec, rect)}")
+        if _fully_transparent(image):
+            raise ScreenshotError(f"찍은 그림이 비어 있습니다(전부 투명) — {_where(spec, rect)}")
+        image.setDevicePixelRatio(1.0)
+        drawn = 0
+        if marks:
+            drawn = screenshot_markup.draw_marks_on_image(image, marks, rect)
+        return image, method, drawn
+
+    def _screenshot_finish_copy(self, image: QImage, spec: sr.ScreenSpec, rect: sr.Rect, method: str) -> None:
+        """복사의 마무리 — 그림 + 이번 찍기의 새 하위 폴더에 쓴 PNG의 URL을 클립보드에 → 기록 줄 → 도구 줄에 복사됨 글 → 틀을 다시
+        보임(글을 먼저 — 틀이 다시 보일 때 글이 있게). 클립보드에 넣지 못하면 찍기 실패(클립보드 그대로), 넣은 뒤의 일이 실패하면
+        '복사했지만' — 둘 다 _screenshot_fail. 파일만 못 쓰면 그림만 복사(_screenshot_to_clipboard가 틀을 비우고 알림)."""
+        w, h = image.width(), image.height()
+        drawn = self._screenshot_drawn
+        try:
+            file_name = self._screenshot_to_clipboard(image)
+        except Exception:
+            self._screenshot_fail(f"스크린샷을 찍지 못했습니다 — {_where(spec, rect)}")
+            return
+        try:      # 클립보드에 넣은 뒤의 일 — 실패해도 그림은 클립보드에 있음
+            print(f"{LOG_PREFIX} 복사함: {w}×{h}px ({method}) — 화면 {spec.name!r} 배율 {spec.dpr}, "
+                  f"영역 ({rect[0]}, {rect[1]}) {rect[2]}×{rect[3]} — 파일 {file_name or '없음(그림만)'}"
+                  f"{f' · 표시 {drawn}개' if drawn else ''}", flush=True)
+            if sys.platform == "darwin" and method == METHOD_GRAB:      # 앱 그림은 권한과 상관없음 — 묻지도 적지도 않음
+                access = mac_screen_access.preflight()
+                shown = {True: "있음", False: "없음"}.get(access, "알 수 없음")
+                print(f"{LOG_PREFIX} 화면 기록 권한(Mac): {shown}", flush=True)
+            frame = self._screenshot_frame
+            if frame is not None:
+                frame.show_note(ui_text.text("shot.copied", size=sr.size_text((w, h))), screenshot_toolbar.COPIED_NOTE_MS)
+                frame.show_again()      # 이 뒤 틀이 취소됐을 수 있음(screens_changed) — 더 만지지 않음
+        except Exception:
+            self._screenshot_fail("스크린샷은 복사했지만 표시·기록하다가 오류가 났습니다")
+
+    def _screenshot_fail(self, context: str) -> None:
+        """(except 블록 안에서) 찍기·마무리 실패 — 열린 틀을 비운 뒤(go_away("error"): 창을 숨기고 바쁨을 풂, 표시 그대로, S로 되살림 —
+        오류 창이 늘 위인 틀에 가리지 않게) 오류 창(error_window.show_unexpected — 지금 처리 중인 예외의 트레이스백째). 틀을 비우는 것까지
+        실패하면 틀을 닫고(바쁜 틀이 남아 Esc도 안 먹지 않게) 그 오류도 알림."""
+        frame = self._screenshot_frame
+        if frame is not None:
             try:
-                if in_window:
-                    method = "앱 그림"
-                    image = self._screenshot_render(self, self.videoWidget.viewport(), rect)
-                    if image.isNull() or image.width() <= 0 or image.height() <= 0:
-                        raise ScreenshotError(f"앱이 그린 그림이 비어 있습니다 — {_where(spec, rect)}")
-                else:
-                    method = "화면 찍기"
-                    pixmap = self._screenshot_grab(spec, rect)
-                    if pixmap.isNull() or pixmap.width() <= 0 or pixmap.height() <= 0:
-                        raise ScreenshotError(f"찍은 그림이 비어 있습니다 — {_where(spec, rect)}")
-                    image = pixmap.toImage()
-                    if image.isNull():
-                        raise ScreenshotError(f"찍은 그림을 이미지로 바꾸지 못했습니다 — {_where(spec, rect)}")
-                if _fully_transparent(image):
-                    raise ScreenshotError(f"찍은 그림이 비어 있습니다(전부 투명) — {_where(spec, rect)}")
-                image.setDevicePixelRatio(1.0)
-                w, h = image.width(), image.height()
-                drawn = 0
-                if self._screenshot_marks:     # 표시가 없으면 부르지 않음 — 그림은 찍은 그대로
-                    drawn = screenshot_markup.draw_marks_on_image(image, self._screenshot_marks, rect)
-                file_name = self._screenshot_to_clipboard(image)
+                frame.go_away("error")
             except Exception:
-                error_window.show_unexpected(LOG_PREFIX, f"스크린샷을 찍지 못했습니다 — {_where(spec, rect)}")
-                return
-            try:      # 클립보드에 넣은 뒤의 일 — 실패해도 그림은 클립보드에 있음
-                print(f"{LOG_PREFIX} 복사함: {w}×{h}px ({method}) — 화면 {spec.name!r} 배율 {spec.dpr}, "
-                      f"영역 ({rect[0]}, {rect[1]}) {rect[2]}×{rect[3]} — 파일 {file_name or '없음(그림만)'}"
-                      f"{f' · 표시 {drawn}개' if drawn else ''}", flush=True)
-                self.videoWidget.show_screenshot_note(ui_text.text("shot.copied", size=sr.size_text((w, h))))
-                if sys.platform == "darwin" and not in_window:      # 앱 그림은 권한과 상관없음 — 묻지도 적지도 않음
-                    access = mac_screen_access.preflight()
-                    shown = {True: "있음", False: "없음"}.get(access, "알 수 없음")
-                    print(f"{LOG_PREFIX} 화면 기록 권한(Mac): {shown}", flush=True)
-            except Exception:
-                error_window.show_unexpected(LOG_PREFIX, "스크린샷은 복사했지만 표시·기록하다가 오류가 났습니다")
-        finally:
-            self._screenshot_pending = None
-            self._screenshot_close()
+                try:
+                    self._screenshot_close()
+                finally:
+                    error_window.show_unexpected(LOG_PREFIX, "오류 뒤 스크린샷 틀을 비우다가 또 오류가 나 틀을 닫았습니다")
+        error_window.show_unexpected(LOG_PREFIX, context)
 
     def _screenshot_remove_old_once(self) -> None:
         """이 창의 첫 스크린샷 때 한 번 옛 파일 지우기 — 지우지 못한 것은 stderr 한 줄씩, 폴더를 읽는 것 자체가 실패하면 트레이스백만(찍기는 계속)."""
@@ -334,14 +405,16 @@ class PlayerScreenshotMixin:
             print(f"{LOG_PREFIX} 옛 스크린샷 파일을 지우다가 오류가 났습니다\n\n{traceback.format_exc()}", file=sys.stderr, flush=True)
 
     def _screenshot_to_clipboard(self, image: QImage):
-        """그림 + 이름 있는 PNG 파일의 URL을 클립보드에(붙여 넣으면 영상 이름 파일로 올라감). 파일을 쓰지 못하면 그림만 올리고
-        오류 창(트레이스백째) — 그 파일 이름 대신 None을 돌려줌."""
+        """그림 + 이름 있는 PNG 파일의 URL을 클립보드에(붙여 넣으면 영상 이름 파일로 올라감). 파일은 이번 찍기의 새 캐시 하위 폴더
+        (screenshot_files.capture_folder)에 — 앞서 클립보드가 가리키던 파일을 덮지 않게. 파일을 쓰지 못하면 그림만 올리고
+        _screenshot_fail(틀을 비운 뒤 오류 창, 트레이스백째) — 그 파일 이름 대신 None을 돌려줌."""
         try:
-            name = screenshot_files.file_name(self.filename_a, self.get_current_frame_index() + 1, datetime.now())
-            path = write_png(image, screenshot_files.folder(), name)
+            now = datetime.now()
+            name = screenshot_files.file_name(self.filename_a, self.get_current_frame_index() + 1, now)
+            path = write_png(image, screenshot_files.capture_folder(now), name)
         except Exception:
             QApplication.clipboard().setImage(image)
-            error_window.show_unexpected(LOG_PREFIX, ui_text.korean("shot.file.failed"))
+            self._screenshot_fail(ui_text.korean("shot.file.failed"))
             return None
         mime = QMimeData()
         mime.setImageData(image)
@@ -355,7 +428,9 @@ class PlayerScreenshotMixin:
         frame = self._screenshot_frame
         self._screenshot_frame = None
         self._screenshot_pending = None
+        self._screenshot_pending_purpose = None
         self._screenshot_pending_in_window = False
+        self._screenshot_drawn = 0
         self._screenshot_blocked = None
         self._screenshot_marks = ()
         self._screenshot_timer.stop()

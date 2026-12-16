@@ -11,8 +11,8 @@ from PyQt5.QtTest import QTest
 from PyQt5.QtWidgets import QApplication
 
 from tests.test_main_menus import key_event, open_menu, press
-from tests.test_screenshot_capture import (active_overlay, fake_grab, open_video, platform_sys, press_key, resize_to,
-                                          wait_until)
+from tests.test_screenshot_capture import (active_overlay, copy_and_wait, fake_grab, open_video, platform_sys, press_key,
+                                          resize_to, wait_until)
 from tests.test_work_paths_ui import make_config, new_player  # noqa: F401 (new_player: 픽스처)
 from yesoncheck import player_screenshot, screenshot_rules as sr
 
@@ -164,8 +164,10 @@ def test_transport_button_follows_language(player):
 
 
 def test_close_with_frame_open_closes_overlays(player):
+    player._screenshot_grab = fake_grab([], player)
     player.start_screenshot()
     overlays = list(player._screenshot_frame.overlays)
+    copy_and_wait(player)                           # 복사 뒤에도 틀이 남음 — 창을 닫으면 같이 닫힘
     player.close()
     assert player._screenshot_frame is None
     assert all(sip.isdeleted(o) for o in overlays)
@@ -217,14 +219,34 @@ def test_main_window_shortcut_does_not_fire_from_the_frame(shown):
     assert fired == ["F5"] and shown._screenshot_frame is frame and frame.is_open
 
 
-def test_focus_to_main_window_cancels_the_frame(shown, capsys):
-    """F4 — 틀이 뜬 채 메인 창이 활성이 되면 틀이 닫힘, 기록 '취소 (focus_left)'."""
+def test_focus_to_main_window_puts_the_frame_away(shown, capsys):
+    """F4 — 틀이 뜬 채 메인 창이 활성이 되면 틀이 비움(숨김 — 닫지 않음, 표시 그대로), 기록 '틀 비움 (focus_left)'."""
     shown.start_screenshot()
+    frame = shown._screenshot_frame
     overlay_with_focus(shown)
     capsys.readouterr()
     shown.activateWindow()
-    assert wait_until(lambda: shown._screenshot_frame is None)
-    assert "[스크린샷] 취소 (focus_left)" in capsys.readouterr().out
+    assert wait_until(lambda: frame.is_away)
+    assert shown._screenshot_frame is frame and frame.away_reason == "focus_left"
+    assert not any(o.isVisible() for o in frame.overlays)
+    out = capsys.readouterr().out
+    assert "[스크린샷] 틀 비움 (focus_left)" in out and "취소" not in out
+
+
+def test_main_window_esc_does_not_close_an_away_frame(shown):
+    """비운 틀은 메인 창의 Esc로 닫히지 않음(메인 창은 틀을 모름) — S로 되살린 뒤 Esc로 닫힘."""
+    shown.start_screenshot()
+    frame = shown._screenshot_frame
+    overlay_with_focus(shown)
+    shown.activateWindow()
+    assert wait_until(lambda: frame.is_away)
+    QTest.keyClick(shown, Qt.Key_Escape)
+    QTest.qWait(20)
+    assert shown._screenshot_frame is frame and frame.is_away and frame.is_open
+    shown.start_screenshot()                       # S — 되살림
+    assert shown._screenshot_frame is frame and not frame.is_away
+    press_key(active_overlay(frame), Qt.Key_Escape)
+    assert shown._screenshot_frame is None
 
 
 def test_opening_the_frame_does_not_cancel_itself(shown, capsys):
@@ -250,7 +272,11 @@ def test_start_while_open_reactivates_the_frame(player):
     press_key(active_overlay(frame), Qt.Key_Return)
     player.start_screenshot()
     assert calls == ["activate"]
-    assert wait_until(lambda: player._screenshot_frame is None)
+    assert wait_until(lambda: player._screenshot_pending is None and not frame.is_busy)
+    assert player._screenshot_frame is frame       # 복사 뒤에도 같은 틀 — S는 그 틀을 다시 활성화
+    calls.clear()
+    player.start_screenshot()
+    assert player._screenshot_frame is frame and calls == ["activate"]
 
 
 def test_close_order_screenshot_before_pencil_flush(player):
