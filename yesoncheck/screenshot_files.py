@@ -3,19 +3,22 @@
 
 이름은 영상 이름 + 프레임 번호(`EP101_SC001_TK1_f0042.png`)라 붙여 넣은 채팅에서 어떤 씬인지 바로 알 수 있다.
 폴더는 manual_open이 매뉴얼을 쓰는 사용자 폴더와 같은 뿌리(Mac ~/Library/Caches/YesonCheck, Windows %LOCALAPPDATA%\\YesonCheck).
+찍을 때마다 하위 폴더 — 복사 뒤 끈 그림이 클립보드의 파일을 바꾸지 않게.
 HOME·환경 변수는 부를 때마다 읽는다.
 """
 
-import glob
 import os
 import re
+import shutil
 import sys
 from datetime import datetime, timedelta
+from typing import Iterable, Optional
 
 from yesoncheck import sequence_scan
 
 KEEP_DAYS = 7          # 이보다 오래된 스크린샷 파일은 지움
 MAX_STEM = 120         # 파일 이름의 이름 부분(확장자 앞) 최대 글자 수
+OWN_DRAG_FORMAT = "application/x-yesoncheck-screenshot"  # 이 앱이 끈 그림에 붙이는 표지
 _BAD_CHARS = re.compile(r'[<>:"/\\|?*\x00-\x1f]')
 
 
@@ -41,16 +44,36 @@ def file_name(video_path, frame_number: int, now: datetime) -> str:
     return f"{_clean(stem)}_f{int(frame_number):04d}.png"
 
 
+def is_own_drag(formats: Iterable[str]) -> bool:
+    """끌어온 데이터 형식에 이 앱의 표지가 있으면 True — 이 앱 안에서 시작한 끌기는 받지 않기 위함."""
+    return OWN_DRAG_FORMAT in formats
+
+
+def capture_folder(now: datetime, base: Optional[str] = None, pid: Optional[int] = None) -> str:
+    """찍을 때마다 새 하위 폴더 `<날짜_시각_마이크로초>_<pid>`를 만들어 경로를 돌려줌. 같은 이름이 있으면 FileExistsError."""
+    base = folder() if base is None else base
+    pid = os.getpid() if pid is None else pid
+    path = os.path.join(base, f"{now:%Y%m%d_%H%M%S_%f}_{pid}")
+    os.makedirs(path, exist_ok=False)
+    return path
+
+
 def remove_old(dir_path: str, now: datetime, keep_days: int = KEEP_DAYS) -> list:
-    """폴더의 *.png 중 고친 때가 keep_days일보다 오래된 것을 지움. 지우지 못한 것은 `<경로>: <예외 종류>: <글>` 목록으로."""
+    """폴더의 *.png 파일과 하위 폴더 중 고친 때가 keep_days일보다 오래된 것을 지움. 지우지 못한 것은 `<경로>: <예외 종류>: <글>` 목록으로."""
     failures = []
     if not os.path.isdir(dir_path):
         return failures
     limit = (now - timedelta(days=keep_days)).timestamp()
-    for path in glob.glob(os.path.join(glob.escape(dir_path), "*.png")):
+    with os.scandir(dir_path) as entries:
+        found = list(entries)
+    for entry in found:
         try:
-            if os.path.getmtime(path) < limit:
-                os.remove(path)
+            if entry.is_dir(follow_symlinks=False):
+                if entry.stat(follow_symlinks=False).st_mtime < limit:
+                    shutil.rmtree(entry.path)
+            elif entry.name.endswith(".png") and entry.is_file():
+                if os.path.getmtime(entry.path) < limit:
+                    os.remove(entry.path)
         except OSError as exc:
-            failures.append(f"{path}: {type(exc).__name__}: {exc}")
+            failures.append(f"{entry.path}: {type(exc).__name__}: {exc}")
     return failures

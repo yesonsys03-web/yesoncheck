@@ -1,6 +1,7 @@
 """스크린샷 파일 규칙 (screenshot_files — Qt 없음): 이름·폴더·옛 파일 지우기."""
 
 import os
+import shutil
 import time
 from datetime import datetime, timedelta
 
@@ -86,3 +87,59 @@ def test_remove_old_reports_failures(tmp_path, monkeypatch):
     monkeypatch.setattr(sf.os, "remove", boom)
     out = sf.remove_old(str(tmp_path), datetime.now())
     assert len(out) == 1 and out[0].endswith("old.png: PermissionError: 잠김")
+
+
+def test_capture_folder_is_new_and_named_by_time_and_pid(tmp_path):
+    now = datetime(2026, 12, 16, 9, 8, 7, 654321)
+    path = sf.capture_folder(now, base=str(tmp_path), pid=4242)
+    assert path == str(tmp_path / "20261216_090807_654321_4242") and os.path.isdir(path)
+    with pytest.raises(FileExistsError):
+        sf.capture_folder(now, base=str(tmp_path), pid=4242)  # 같은 이름을 다시 쓰지 않음 — 덮지 않고 크게
+
+
+def test_capture_folder_default_base_is_the_cache_folder(tmp_path, monkeypatch):
+    monkeypatch.setattr(sf, "folder", lambda platform=None: str(tmp_path / "c"))
+    assert os.path.dirname(sf.capture_folder(datetime(2026, 1, 1))) == str(tmp_path / "c")
+
+
+def test_remove_old_removes_old_subfolders_and_loose_files_only(tmp_path):
+    now = datetime.now()
+    old_dir = tmp_path / "old_dir"
+    old_dir.mkdir()
+    _make(old_dir / "a.png", 8)
+    t = time.time() - 8 * 86400
+    os.utime(old_dir, (t, t))
+    fresh_dir = tmp_path / "fresh_dir"
+    fresh_dir.mkdir()
+    _make(fresh_dir / "a.png", 1)
+    _make(tmp_path / "old.png", 8)
+    _make(tmp_path / "fresh.png", 1)
+    _make(tmp_path / "note.txt", 30)
+    assert sf.remove_old(str(tmp_path), now) == []
+    assert sorted(os.listdir(tmp_path)) == ["fresh.png", "fresh_dir", "note.txt"]
+
+
+def test_remove_old_reports_a_subfolder_it_cannot_remove(tmp_path, monkeypatch):
+    now = datetime.now()
+    t = time.time() - 8 * 86400
+    for name in ("a_dir", "b_dir"):
+        d = tmp_path / name
+        d.mkdir()
+        os.utime(d, (t, t))
+    _make(tmp_path / "old.png", 8)
+    real = shutil.rmtree
+
+    def flaky(path, *args, **kwargs):
+        if os.path.basename(path) == "a_dir":
+            raise PermissionError("잠김")
+        return real(path, *args, **kwargs)
+
+    monkeypatch.setattr(sf.shutil, "rmtree", flaky)
+    out = sf.remove_old(str(tmp_path), now)
+    assert len(out) == 1 and out[0].endswith("a_dir: PermissionError: 잠김")
+    assert sorted(os.listdir(tmp_path)) == ["a_dir"]  # 다른 것은 계속 지움
+
+
+def test_is_own_drag():
+    assert sf.is_own_drag(["image/png", sf.OWN_DRAG_FORMAT])
+    assert not sf.is_own_drag(["text/uri-list", "image/png"])
