@@ -789,15 +789,17 @@ PAGES = (
                  "creates a **new region** there (also on another monitor); the frame moves within one screen only.",
                  "**{Enter}** or **{S}** (the same key on a Korean keyboard layout) copies (with the Move tool a double-click inside the frame copies too), **{Esc}** cancels (while you are drawing a mark it only drops that stroke), "
                  "a right click inside the frame opens the correction phrase menu (see 'Marking inside the frame' below), and **{R}** (or the {{shot.reset}} button on the tool bar) puts the frame back at its first position. Switching to another app, or connecting or disconnecting a monitor, also cancels.",
-                 "At first the frame fits the picture shown on screen exactly (the video area if you zoomed in so the picture goes past it, or if there is no video); a position you adjusted and then copied is remembered while the window stays open (it is not saved to disk — a frame you cancel with Esc and the like does not remember its position, so the next one fits the picture again).",
+                 "At first the frame fits the picture shown on screen exactly (the video area if you zoomed in so the picture goes past it, or if there is no video); it opens there every time — a position or size you set in an earlier frame is not remembered, whether you copied or cancelled.",
                  "The copied image is exactly what you see, in **device pixels** (twice the size on a 2x screen), and the frame is not in it. "
                  "Paste it in a chat window with **{Ctrl+V}** (⌘+V on Mac).",
                  "When it is copied, `Screenshot copied (width×height)` appears at the top right of the video for 1.5 seconds. Playback does not stop unless you start a mark.",
                  "The file name and frame number are not added to the image separately — turn on the B text in {{menu.view}} and they are visible, so they are captured too.",
              )),
-             ("note", "On Mac, to capture a region that reaches **outside** the app window, turn on YesonCheck in System Settings → Privacy & Security → "
-                      "Screen Recording (named 'Screen & System Audio Recording' from macOS 15). Without that permission nothing is copied and a notice tells you where to turn it on. "
-                      "Regions inside the app window, such as the video area, are copied without the permission."),
+             ("note", "On Mac, a region **inside** the app window (below the title bar) is drawn by the app itself, so it needs no permission and shows no macOS prompt — "
+                      "another app's window lying over the app window is not included. To capture a region that reaches **outside** the app window (other apps, the desktop), "
+                      "turn on YesonCheck in System Settings → Privacy & Security → Screen Recording (named 'Screen & System Audio Recording' from macOS 15). "
+                      "Without that permission nothing is copied and a notice tells you where to turn it on. If macOS does 'Quit & Reopen' when you turn it on, "
+                      "every open YesonCheck window closes, and even afterwards macOS asks again from time to time whether to keep allowing it (a macOS rule the app cannot turn off)."),
              ("h", "Marking inside the frame", "screenshot_marks"),
              ("p", "While the frame is up, use the **tool bar** below it to draw marks such as circles and arrows right away, then copy. "
                    "The marks go **only into the copied image** and are not saved as annotations on the shot — to keep them on the video so other PCs see them, use annotation mode (pencil)."),

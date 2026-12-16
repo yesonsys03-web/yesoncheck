@@ -65,14 +65,6 @@ def test_screen_of_and_default_rect():
     assert spec.name == "A" and rect == (0, 0, 100, 100)
 
 
-def test_restore_returns_none_for_missing_or_changed_screen():
-    screens = [sr.ScreenSpec("A", SCREEN, 1.0)]
-    assert sr.restore_rect(("A", SCREEN, (10, 10, 50, 50)), screens) == (screens[0], (10, 10, 50, 50))
-    assert sr.restore_rect(("B", RIGHT, (900, 0, 50, 50)), screens) is None
-    assert sr.restore_rect(("A", (0, 0, 1024, 768), (10, 10, 50, 50)), screens) is None
-    assert sr.restore_rect(None, screens) is None
-
-
 def test_pixel_size_and_text():
     assert sr.pixel_size((0, 0, 991, 689), 2.0) == (1982, 1378)
     assert sr.pixel_size((0, 0, 101, 81), 1.25) == (126, 101)
@@ -109,3 +101,17 @@ def test_picture_area_fits_the_visible_picture_rounded_inward():
     assert sr.picture_area((0, 0, 800, 600), (10.0000001, 20.0, 309.9999999, 220.0)) == (10, 20, 300, 200)  # 실수 오차는 정수로
     assert sr.picture_area((0, 0, 800, 600), (790.0, 0.0, 1600.0, 600.0)) == (0, 0, 800, 600)    # 보이는 폭 10 < MIN_SIZE
     assert sr.picture_area((0, 0, 800, 600), (900.0, 0.0, 1700.0, 600.0)) == (0, 0, 800, 600)    # 뷰포트 밖
+
+
+def test_in_window_needs_full_containment_and_same_dpr():
+    """Mac 창 안 그림(screenshot_inwindow)의 판정 — 창 안쪽(geometry)에 다 들고 창 배율 = 틀 화면 배율일 때만."""
+    client, a = (100, 50, 800, 600), sr.ScreenSpec("A", (0, 0, 1920, 1080), 2.0)
+    assert sr.in_window(client, 2.0, a, (100, 50, 800, 600))
+    assert not sr.in_window(client, 2.0, a, (99, 50, 10, 10))        # 1px 밖
+    assert not sr.in_window(client, 2.0, a, (100, 40, 10, 20))       # 제목 막대(창 안쪽 위)로 걸침
+    assert not sr.in_window(client, 1.0, a, (200, 100, 10, 10))      # 창 배율 ≠ 틀 화면 배율
+
+
+def test_local_pixel_rect_rounds_like_qt():
+    assert sr.local_pixel_rect((100, 50, 800, 600), (150, 70, 101, 81), 2.0) == (100, 40, 202, 162)
+    assert sr.local_pixel_rect((100, 50, 800, 600), (101, 51, 3, 3), 1.5) == (2, 2, 5, 5)   # 1.5→2(qRound), 4.5→5

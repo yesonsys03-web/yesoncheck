@@ -150,42 +150,42 @@ def test_drag_inside_moves(frame_for):
     f = frame_for([A], (A, (100, 100, 200, 100)))
     f.show()
     drag(f.overlays[0], (150, 150), (250, 170))
-    assert f.rect == (200, 120, 200, 100) and f.user_adjusted
+    assert f.rect == (200, 120, 200, 100)
 
 
 def test_drag_handle_resizes(frame_for):
     f = frame_for([A], (A, (100, 100, 200, 100)))
     f.show()
     drag(f.overlays[0], (300, 200), (350, 230))
-    assert f.rect == (100, 100, 250, 130) and f.user_adjusted
+    assert f.rect == (100, 100, 250, 130)
 
 
 def test_drag_outside_makes_new_region(frame_for):
     f = frame_for([A], (A, (100, 100, 200, 100)))
     f.show()
     drag(f.overlays[0], (500, 400), (600, 480))
-    assert f.rect == (500, 400, 100, 80) and f.spec == A and f.user_adjusted
+    assert f.rect == (500, 400, 100, 80) and f.spec == A
 
 
 def test_click_outside_without_moving_keeps_frame(frame_for):
     f = frame_for([A], (A, (100, 100, 200, 100)))
     f.show()
     drag(f.overlays[0], (500, 400), (502, 401))
-    assert f.rect == (100, 100, 200, 100) and not f.user_adjusted
+    assert f.rect == (100, 100, 200, 100)
 
 
 def test_drag_on_other_screen_starts_new_region_there(frame_for):
     f = frame_for([A, B], (A, (100, 100, 200, 100)))
     f.show()
     drag(f.overlays[1], (100, 50), (300, 200))        # 지역 좌표 → 전역 (900, 50)~(1100, 200)
-    assert f.spec == B and f.rect == (900, 50, 200, 150) and f.user_adjusted
+    assert f.spec == B and f.rect == (900, 50, 200, 150)
 
 
 def test_click_on_other_screen_without_moving_keeps_frame(frame_for):
     f = frame_for([A, B], (A, (100, 100, 200, 100)))
     f.show()
     drag(f.overlays[1], (100, 50), (101, 51))
-    assert f.spec == A and f.rect == (100, 100, 200, 100) and not f.user_adjusted
+    assert f.spec == A and f.rect == (100, 100, 200, 100)
 
 
 def test_drag_past_screen_edge_stops(frame_for):
@@ -272,13 +272,13 @@ def test_escape_cancels_but_right_click_does_not(frame_for):
 
 
 @pytest.mark.parametrize("k,text", [(Qt.Key_R, "r"), (0, "ㄱ")])
-def test_r_returns_to_default_and_forgets_adjustment(frame_for, k, text):
+def test_r_returns_to_default(frame_for, k, text):
     f = frame_for([A], (A, (100, 100, 200, 100)))
     f.show()
     drag(f.overlays[0], (150, 150), (250, 170))
-    assert f.user_adjusted
+    assert f.rect != DEFAULT_RECT
     key(f.overlays[0], k, text)
-    assert f.rect == DEFAULT_RECT and f.spec == A and not f.user_adjusted
+    assert f.rect == DEFAULT_RECT and f.spec == A
     assert frame_for.copied == [] and frame_for.cancelled == []
 
 
@@ -689,7 +689,6 @@ def test_pencil_drag_inside_makes_a_mark_and_does_not_move_the_frame(frame_for):
     assert f.rect == FRAME and len(f.marks) == 1
     assert f.marks[0].points[0] == (150, 150)            # 전역 좌표(화면 A는 지역 = 전역)
     assert f.marks[0].points[-1] == (220, 180) and f.marks[0].color == "#ff3333" and f.marks[0].width == 4
-    assert not f.user_adjusted
 
 
 def test_draw_tool_on_a_handle_still_resizes(frame_for):
@@ -1067,7 +1066,6 @@ def test_same_draw_tool_on_a_line_moves_the_mark(frame_for):
     assert f.selected_mark is None
     drag(f.overlays[0], (180, 120), (200, 130))                     # 위 변을 눌러 (20, 10)
     assert f.marks == (sm.move_mark(DRAWN, 20, 10),) and f.rect == FRAME and f.selected_mark == 0
-    assert not f.user_adjusted
 
 
 def test_move_tool_moves_a_mark_on_its_line_and_the_frame_elsewhere(frame_for):
@@ -2030,7 +2028,7 @@ def test_dragging_a_selected_text_corner_resizes_it_and_ctrl_z_brings_the_size_b
     target = (corner[0] + 40, corner[1] + 30)
     drag(f.overlays[0], corner, target)
     grown = sm.resize_mark(placed, "br", target)
-    assert f.marks == (grown,) and f.selected_mark == 0 and f.rect == FRAME and not f.user_adjusted
+    assert f.marks == (grown,) and f.selected_mark == 0 and f.rect == FRAME
     (gx0, gy0), (gx1, gy1) = grown.points
     (x0, y0), (x1, y1) = placed.points
     assert (gx0, gy0) == (x0, y0) and gy1 - gy0 > (y1 - y0) * 1.5 and gx1 - gx0 > (x1 - x0) * 1.5     # 왼쪽 위 고정·커짐

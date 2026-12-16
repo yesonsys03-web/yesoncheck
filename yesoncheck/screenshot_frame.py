@@ -185,7 +185,6 @@ class ScreenshotFrame(QObject):
     "app_inactive"(앱이 비활성)·"focus_left"(포커스가 틀 창이 아닌 이 앱의 창으로)·"error"(처리기 실패 — 알림 뒤)·
     "window_closed"(창 관리자가 틀의 창을 닫음 — 닫기는 받아들이고 알림: 앱 끝내기·로그아웃을 막지 않게).
 
-    adjusted: user_adjusted의 처음 값 — 기억한 자리에서 연 틀은 True(조정 없이 복사해도 기억이 남음 — R로 되돌리거나 취소하면 플레이어가 지움).
     style: 처음 도구·색·굵기 (sm.Style). 표시는 copyRequested를 받은 쪽이 frame.marks로 읽음(그리던 획은 그 전에 버림).
 
     show_phrase_menu(menu, 전역 점) — 문구 메뉴를 띄움(기본 menu.popup), ask_phrase_text(전역 점) → 글|None — 직접 입력 창(기본 QInputDialog).
@@ -200,7 +199,7 @@ class ScreenshotFrame(QObject):
     selectionChanged = pyqtSignal(object)   # 고른 표시의 번호(없으면 None)가 바뀔 때
 
     def __init__(self, screens: Sequence[sr.ScreenSpec], start: Tuple[sr.ScreenSpec, sr.Rect],
-                 default: Callable[[], Tuple[sr.ScreenSpec, sr.Rect]], parent: QWidget, adjusted: bool = False,
+                 default: Callable[[], Tuple[sr.ScreenSpec, sr.Rect]], parent: QWidget,
                  style: sm.Style = sm.DEFAULT_STYLE):
         super().__init__(parent)
         self._layer = markup.MarkLayer(style)
@@ -209,7 +208,6 @@ class ScreenshotFrame(QObject):
         self._spec, self._rect = start
         self._default = default
         self._parent = parent
-        self._adjusted = adjusted
         self._overlays: List[_FrameOverlay] = []
         self._open = False
         self._connected = False
@@ -236,10 +234,6 @@ class ScreenshotFrame(QObject):
     @property
     def rect(self) -> sr.Rect:
         return self._rect
-
-    @property
-    def user_adjusted(self) -> bool:
-        return self._adjusted
 
     @property
     def overlays(self) -> List[QWidget]:
@@ -511,7 +505,6 @@ class ScreenshotFrame(QObject):
             return
         self._discard_stroke()      # 틀이 다른 자리(다른 화면일 수도)로 가면 그리던 획이 어긋남 — 끝난 표시는 그대로
         self._spec, self._rect = known[0], rect
-        self._adjusted = False
         self._drag = None
         self._frame_changed()
 
@@ -785,7 +778,6 @@ class ScreenshotFrame(QObject):
             self._rect = sr.move_rect(drag["rect"], dx, dy, self._spec.geometry)
         else:
             self._rect = sr.resize_rect(drag["rect"], kind, dx, dy, self._spec.geometry)
-        self._adjusted = True
         self._frame_changed()
 
     def _release(self, point: Tuple[int, int], button) -> None:

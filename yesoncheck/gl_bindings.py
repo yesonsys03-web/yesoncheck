@@ -42,6 +42,10 @@ GL_BLEND = 0x0BE2
 GL_MAX_TEXTURE_SIZE = 0x0D33
 GL_NO_ERROR = 0
 GL_RENDERER = 0x1F01
+GL_FRAMEBUFFER = 0x8D40
+GL_READ_FRAMEBUFFER = 0x8CA8
+GL_DRAW_FRAMEBUFFER = 0x8CA9
+GL_COLOR_BUFFER_BIT = 0x4000
 BAD_PROC_ADDRESSES = (0, 1, 2, 3, -1, 0xFFFFFFFF, 0xFFFFFFFFFFFFFFFF)
 
 _UINT, _INT, _FLOAT, _DOUBLE = ctypes.c_uint, ctypes.c_int, ctypes.c_float, ctypes.c_double
@@ -92,6 +96,15 @@ SHADER_FUNCTIONS = {
     "glGetUniformLocation": (_INT, [_UINT, ctypes.c_char_p]),
     "glUniform1i": (None, [_INT, _INT]),
     "glUniform1f": (None, [_INT, _FLOAT]),  # H.264 배율(gl_color.set_gain)
+}
+
+
+# 스크린샷(Mac 창 안 — screenshot_inwindow.read_viewport)이 GL 뷰포트의 마지막 그림을 읽을 때만 묶는 함수 셋. 아이템의 FUNCTIONS·bind()와 섞지 않음.
+# 이름은 Qt가 푸는 차례처럼 코어 이름 → 없으면 EXT 이름(bind_readback).
+READBACK_FUNCTIONS = {
+    "glBindFramebuffer": (None, [_UINT, _UINT]),
+    "glBlitFramebuffer": (None, [_INT] * 8 + [_UINT, _UINT]),
+    "glGetError": (_UINT, []),
 }
 
 
@@ -188,6 +201,23 @@ def bind(context):
     fns = GLFunctions(functions, 0)  # 최대 크기는 glGetIntegerv가 묶인 뒤에야 읽을 수 있어 바로 아래에서 채운다
     fns.max_texture_size = _read_max_texture_size(fns)
     return fns
+
+
+def bind_readback(context):
+    """READBACK_FUNCTIONS를 컨텍스트에서 찾아 GLFunctions로 (max_texture_size는 쓰지 않아 0). 이름마다 코어 이름, 주소가 없으면 `이름EXT` —
+    둘 다 없으면 두 이름을 넣어 GLBindingError. 결과는 캐시하지 않음 (부를 때마다 그때 current인 컨텍스트에서)."""
+    functions = {}
+    for name, (restype, argtypes) in READBACK_FUNCTIONS.items():
+        address = 0
+        for candidate in (name, name + "EXT"):
+            proc = context.getProcAddress(candidate.encode())
+            address = int(proc) if proc is not None else 0
+            if address != 0:
+                break
+        if address == 0:
+            raise GLBindingError(f"GL 함수 {name}·{name}EXT를 찾지 못했습니다")
+        functions[name] = ctypes.CFUNCTYPE(restype, *argtypes)(address)
+    return GLFunctions(functions, 0)
 
 
 def bind_shader(context, fns):

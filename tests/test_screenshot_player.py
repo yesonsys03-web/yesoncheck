@@ -11,7 +11,8 @@ from PyQt5.QtTest import QTest
 from PyQt5.QtWidgets import QApplication
 
 from tests.test_main_menus import key_event, open_menu, press
-from tests.test_screenshot_capture import active_overlay, fake_grab, open_video, press_key, resize_to, wait_until
+from tests.test_screenshot_capture import (active_overlay, fake_grab, open_video, platform_sys, press_key, resize_to,
+                                          wait_until)
 from tests.test_work_paths_ui import make_config, new_player  # noqa: F401 (new_player: 픽스처)
 from yesoncheck import player_screenshot, screenshot_rules as sr
 
@@ -19,6 +20,8 @@ from yesoncheck import player_screenshot, screenshot_rules as sr
 @pytest.fixture
 def player(new_player, dialogs, tmp_path, qapp, monkeypatch):  # noqa: F811
     monkeypatch.setattr(player_screenshot, "CAPTURE_DELAY_MS", 20)
+    # 화면 찍기 길(대역 grab)을 보는 시험 — Mac 창 안은 앱 그림 길이라 플랫폼을 Windows로 고정; Mac 길은 test_screenshot_permission·test_screenshot_inwindow
+    monkeypatch.setattr(player_screenshot, "sys", platform_sys("win32"))
     p = new_player(make_config(str(tmp_path), {}))
     p.resize(1000, 700)
     p.show()
@@ -158,17 +161,6 @@ def test_transport_button_follows_language(player):
     assert player.menu_actions["menu.tools.screenshot"].text() == "Copy screenshot (S)"
     player.set_ui_language("ko")
     assert button.text() == "스크린샷"
-
-
-def test_remembered_rect_on_missing_screen_falls_back_to_video_area(player, monkeypatch):
-    screen = player_screenshot.screen_specs()[0]
-    ax, ay, aw, ah = screen.geometry
-    gone = (ax + aw, 0, 1000, 700)  # 지금은 없는 화면 B에서 맞춘 사각형
-    player._screenshot_memory = ("B", gone, (ax + aw + 100, 100, 300, 200))
-    monkeypatch.setattr(player_screenshot, "screen_specs", lambda: [screen])
-    player.start_screenshot()
-    frame = player._screenshot_frame
-    assert (frame.spec, frame.rect) == sr.default_rect(player._screenshot_video_area(), [screen])
 
 
 def test_close_with_frame_open_closes_overlays(player):
@@ -332,9 +324,9 @@ def test_r_key_returns_to_the_picture(player, tmp_path, qapp):
     fitted = frame.rect
     assert fitted != _viewport_rect(player)     # 처음 자리가 뷰포트 전체가 아니라 그림
     resize_to(frame, 60, 50)
-    assert frame.rect != fitted and frame.user_adjusted
+    assert frame.rect != fitted
     frame.request_reset()
-    assert frame.rect == fitted and not frame.user_adjusted
+    assert frame.rect == fitted
 
 
 def test_default_frame_after_the_video_is_released(player, tmp_path, qapp):
