@@ -169,7 +169,8 @@ def test_overlays_hidden_before_grab_and_grab_after_delay(player):
     assert player._screenshot_pending is not None
     assert wait_until(lambda: order)
     assert order[0]["overlays_visible"] == [False] * count and count >= 1
-    assert wait_until(lambda: player._screenshot_frame is None)
+    assert wait_until(lambda: player._screenshot_pending is None and not frame.is_busy)   # 복사 뒤 틀은 남음 — 다시 보임
+    assert player._screenshot_frame is frame and all(o.isVisible() for o in frame.overlays)
     assert QApplication.clipboard().image().width() > 0
 
 
@@ -306,7 +307,8 @@ def test_playback_untouched(player, tmp_path):
         assert player.timer.isActive()
         press_key(active_overlay(player._screenshot_frame), Qt.Key_Return)
         assert player.timer.isActive()
-        assert wait_until(lambda: order and player._screenshot_frame is None)
+        frame = player._screenshot_frame
+        assert wait_until(lambda: order and player._screenshot_pending is None and not frame.is_busy)   # 틀은 남음
         assert player.timer.isActive() and paused == []
     finally:
         player.timer.stop()
@@ -741,7 +743,7 @@ def test_clipboard_has_image_and_one_file_url(player, shots, tmp_path):
     mime = QApplication.clipboard().mimeData()
     assert mime.hasImage() and len(mime.urls()) == 1
     path = mime.urls()[0].toLocalFile()
-    assert pathlib.Path(path).parent == shots  # toLocalFile은 Windows에서도 '/' 경로라 글자가 아니라 경로로 견줌
+    assert pathlib.Path(path).parent.parent == shots  # 이번 찍기의 새 하위 폴더 — toLocalFile은 Windows에서도 '/' 경로라 경로로 견줌
     assert os.path.basename(path) == f"EP101_SC001_TK1_f{player.get_current_frame_index() + 1:04d}.png"
     saved = QImage(path)
     assert (saved.width(), saved.height()) == (40, 30)
@@ -753,16 +755,6 @@ def test_no_video_uses_date_name(player, shots):
     take(player)
     path = QApplication.clipboard().mimeData().urls()[0].toLocalFile()
     assert re.fullmatch(r"YesonCheck_\d{8}_\d{6}\.png", os.path.basename(path))
-
-
-def test_same_frame_twice_overwrites_same_name(player, shots, tmp_path):
-    open_video(player, tmp_path)
-    take(player)
-    first = QApplication.clipboard().mimeData().urls()[0].toLocalFile()
-    take(player, (50, 20))
-    second = QApplication.clipboard().mimeData().urls()[0].toLocalFile()
-    assert first == second and os.listdir(shots) == [os.path.basename(first)]
-    assert QImage(second).width() == 50
 
 
 def test_write_failure_copies_image_only_and_alerts(player, shots, dialogs, capsys):
@@ -867,7 +859,9 @@ def assert_image_only_with_alert(player, dialogs):
     mime = QApplication.clipboard().mimeData()
     assert mime.hasImage() and mime.urls() == []
     assert len(dialogs.criticals) == 1 and "이름 있는 파일을 만들지 못해" in dialogs.criticals[0]
-    assert player.videoWidget.screenshot_note_label.text() == "스크린샷 복사됨 (40×30)"
+    assert hint_text(player) == "스크린샷 복사됨 (40×30)"          # 글은 도구 줄에
+    frame = player._screenshot_frame
+    assert frame.is_away and frame.away_reason == "error" and not frame.is_busy   # 오류 창이 틀에 가리지 않게
 
 
 def test_name_error_copies_image_only_and_does_not_escape(player, shots, dialogs, monkeypatch):
@@ -1024,7 +1018,7 @@ def test_no_marks_means_the_picture_is_untouched_and_no_draw_call(player, shots,
     image = QApplication.clipboard().image()
     assert (image.width(), image.height()) == (40, 30)
     assert all_pixels_are(image, BLUE)
-    assert player.videoWidget.screenshot_note_label.text() == "스크린샷 복사됨 (40×30)"
+    assert hint_text(player) == "스크린샷 복사됨 (40×30)"
 
 
 def test_marks_outside_the_frame_are_not_in_the_picture_or_the_log(player, shots, capsys):
