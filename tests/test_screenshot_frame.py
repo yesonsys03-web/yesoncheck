@@ -2679,7 +2679,8 @@ SHORT_NOTE = "저장됨: clip_f0042.png"
 @pytest.mark.parametrize("spec, rect, text, clamped, side", [
     (B, (1650, 100, 150, 100), SHORT_NOTE, True, "left"),     # 화면 오른쪽 끝 — 도구 줄이 오른쪽 끝에 맞춰 놓임, 글은 같은 줄 왼쪽
     (A, (600, 100, 150, 100), LONG_NOTE, True, "below"),      # 좁은 화면 오른쪽 끝, 긴 글 — 양옆이 모자라 도구 줄 아래
-    (A, (0, 400, 150, 100), LONG_NOTE, False, "below"),       # 맞추지 않음 — 양옆이 모자라 글은 도구 줄 아래
+    (A, (300, 300, 150, 100), LONG_NOTE, False, "below"),     # 맞추지 않음 — 양옆이 모자라 글은 도구 줄 아래 (좁은 틀이라 도구 줄이 세 줄 —
+                                                              # 그 아래에 글이 들 만큼 위로; 예전 (0, 400)은 세 줄 도구 줄 아래 자리가 모자람)
     (B, (850, 100, 150, 100), SHORT_NOTE, False, "right"),    # 넓은 화면 — 맞추지 않음, 글은 같은 줄 오른쪽
     (A, (0, 0, 800, 600), LONG_NOTE, False, "above"),         # 화면 가득한 틀 — 도구 줄이 틀 안 아래 끝, 글은 그 위
 ])

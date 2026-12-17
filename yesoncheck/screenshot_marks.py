@@ -168,6 +168,86 @@ def toolbar_place(frame: Rect, bar: Tuple[int, int], screen: Tuple[int, int], ga
     return (max(0, min(x, screen[0] - bw)), ty)
 
 
+class BarLayout(NamedTuple):
+    """도구 줄 안의 자리 (wrap_toolbar) — rects: 항목마다 (x, y, w, h)(묶음 차례대로 펼친 차례, 내용 좌표 — 도구 줄 여백 안쪽; 높이는 그
+    줄의 높이), size: 내용 크기(가장 넓은 줄의 폭, 줄 높이의 합 + 줄 사이), rows: 줄 수."""
+    rects: Tuple[Rect, ...]
+    size: Tuple[int, int]
+    rows: int
+
+
+def wrap_toolbar(groups: Sequence[Sequence[Tuple[int, int]]], width: int, gap: int, spacing: int) -> BarLayout:
+    """도구 줄 항목(묶음마다 (폭, 높이) 목록 — 도구·색·굵기·동작·크기 글)을 width 안에 여러 줄로 (설계 §7.10). 묶음 사이에서 먼저 접고(같은
+    줄의 묶음 사이 gap), 한 묶음이 혼자 width보다 넓을 때만 그 묶음을 새 줄에서 시작해 항목 사이(spacing)에서 접음. 줄 사이는 spacing, 줄
+    높이는 그 줄에서 가장 높은 항목. 혼자 width보다 넓은 항목은 그 줄에 혼자(넘침 — 너비를 고르는 쪽이 피함). 폭은 필요한 만큼만(가장 넓은 줄)."""
+    lines: List[List[Tuple[int, int]]] = [[]]      # 줄마다 [(항목 번호, x)]
+    sizes = [size for group in groups for size in group]
+    line_width, index = 0, 0
+    for group in groups:
+        if not group:
+            continue
+        group_width = sum(w for w, _ in group) + spacing * (len(group) - 1)
+        start = line_width + gap if lines[-1] else 0
+        if start + group_width > width:
+            if lines[-1]:
+                lines.append([])
+            start = 0
+        if group_width <= width:
+            for w, _ in group:
+                lines[-1].append((index, start))
+                start += w + spacing
+                index += 1
+            line_width = start - spacing
+            continue
+        line_width = 0
+        for w, _ in group:                          # 혼자 넓은 묶음 — 항목 사이에서 접음
+            start = line_width + spacing if lines[-1] else 0
+            if lines[-1] and start + w > width:
+                lines.append([])
+                start = 0
+            lines[-1].append((index, start))
+            line_width = start + w
+            index += 1
+    rects: List[Rect] = [(0, 0, 0, 0)] * len(sizes)
+    top, widest = 0, 0
+    for line in lines:
+        height = max(sizes[i][1] for i, _ in line)
+        for i, x in line:
+            rects[i] = (x, top, sizes[i][0], height)
+            widest = max(widest, x + sizes[i][0])
+        top += height + spacing
+    return BarLayout(tuple(rects), (widest, top - spacing), len(lines))
+
+
+def toolbar_min_width(groups: Sequence[Sequence[Tuple[int, int]]], gap: int, spacing: int, max_rows: int) -> int:
+    """wrap_toolbar가 max_rows 줄 안에 드는 가장 좁은 너비. 줄 수가 바뀌는 너비는 이어진 항목들(사이에 gap·spacing)의 폭뿐이라 그 값만
+    작은 차례로 봄 — 너비가 넓어질수록 줄이 줄어든다고 기대지 않음(혼자 넓은 묶음을 접는 규칙은 그렇지 않을 수 있음)."""
+    items = [(w, first) for group in groups if group for first, (w, _) in zip([True] + [False] * (len(group) - 1), group)]
+    candidates = set()
+    for i in range(len(items)):
+        run = 0
+        for j in range(i, len(items)):
+            w, first = items[j]
+            run += w if j == i else w + (gap if first else spacing)
+            candidates.add(run)
+    for width in sorted(candidates):
+        if wrap_toolbar(groups, width, gap, spacing).rows <= max_rows:
+            return width
+    raise ValueError(f"도구 줄 항목이 없음: {groups!r}")
+
+
+TOOLBAR_MAX_ROWS = 3        # 도구 줄은 많아야 세 줄 (설계 §7.10 — 더 좁은 틀에서는 세 줄에 드는 가장 좁은 너비로, 틀보다 넓게)
+
+
+def toolbar_layout(groups: Sequence[Sequence[Tuple[int, int]]], width: int, gap: int, spacing: int, max_rows: int) -> BarLayout:
+    """틀 너비(width — 도구 줄의 내용 폭으로 쓸 수 있는 만큼)에 맞춘 도구 줄: width로 접어 max_rows 줄 안이면 그것(넉넉하면 지금처럼 한 줄,
+    틀보다 넓지 않음), 아니면 max_rows 줄에 드는 가장 좁은 너비(toolbar_min_width — 틀보다 넓을 수 있음)로."""
+    layout = wrap_toolbar(groups, width, gap, spacing)
+    if layout.rows <= max_rows:
+        return layout
+    return wrap_toolbar(groups, toolbar_min_width(groups, gap, spacing, max_rows), gap, spacing)
+
+
 def note_place(bar: Rect, note: Tuple[int, int], screen: Tuple[int, int], gap: int) -> Tuple[int, int]:
     """도구 줄 옆 잠깐 글(복사됨·저장됨·끌기 안내)의 왼쪽 위 (화면 지역 좌표). bar는 이미 놓인 도구 줄 (x, y, w, h).
 

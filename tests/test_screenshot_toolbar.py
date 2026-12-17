@@ -358,7 +358,8 @@ def test_reset_button_goes_back_like_r(frame_for):
 
 
 BUTTONS_PART_LIMIT = 580      # 라벨을 뺀 몫(아이콘 단추·간격·여백 — 글자가 없어 글꼴과 무관)의 한도. 잰 값은 이 Mac·글꼴 없는 Windows CI
-                              # 모두 521px(끌기·저장 단추 둘을 더해 571px, 위 9px 여유로 580) — 그 위 9px 여유라 단추 하나(이 Mac에서 25px)를 더하면 실패함 (판정 10: 단추가 늘어 도구 줄이
+                              # 모두 521px(끌기·저장 단추 둘을 더해 571px, 크기 글이 따로 된 묶음이 되어(여러 줄 접기 — 설계 §7.10) 그 앞 묶음 사이 5px를 더해 576px, 위 4px 여유로 580)
+                              # — 단추 하나(이 Mac에서 25px)를 더하면 실패함 (판정 10: 단추가 늘어 도구 줄이
                               # 틀보다 넓어지는 것을 알아챔). 예전 한도 '660 − 가장 넓은 크기 글'은 글꼴 없는 CI에서 라벨이 144px로 넓어 깨졌음
 
 
@@ -366,9 +367,10 @@ def test_toolbar_buttons_part_stays_narrow_in_both_languages(frame_for):
     widths = []
     for language in ("ko", "en"):
         ui_text.set_language(language)
-        f = shown(frame_for, [A], (A, FRAME))
+        f = shown(frame_for, [A], (A, (0, 100, 800, 100)))      # 화면 폭의 틀 — 한 줄 (좁은 틀은 여러 줄이라 폭을 재는 뜻이 없음)
         bar = bar_of(f)
         label = bar.findChild(QLabel, "shotHint")
+        assert len(bar_rows(bar)) == 1
         assert bar.width() - label.width() <= BUTTONS_PART_LIMIT, (language, bar.width(), label.width())
         assert label.width() >= label.fontMetrics().horizontalAdvance(label.text())     # 크기 글(숫자)은 그 글꼴에서 잘리지 않음 — 관계로만
         widths.append(bar.width())
@@ -691,3 +693,127 @@ def test_release_drag_button_unpresses_it(bar):
 
 def test_note_constants():
     assert (markup.COPIED_NOTE_MS, markup.SAVED_NOTE_MS, markup.DRAG_NOTE_MS) == (1500, 3000, 1500)
+
+
+# 도구 줄은 틀 너비에 맞춰 여러 줄 (설계 §7.10 — 사용자 결정 '틀 너비에 맞춰 여러 줄 (권장)') ---------------------------------
+
+def bar_items(bar):
+    """도구 줄의 항목 — 단추 22개와 크기 글."""
+    return bar.findChildren(QToolButton) + [bar.findChild(QLabel, "shotHint")]
+
+
+def bar_rows(bar):
+    """줄마다 항목 (같은 줄의 항목은 y가 같음)."""
+    items = bar_items(bar)
+    tops = sorted({w.y() for w in items})
+    return [[w for w in items if w.y() == top] for top in tops]
+
+
+def assert_tidy(bar):
+    """항목이 모두 보이고 도구 줄 안에서 서로 겹치지 않음, 줄은 많아야 3, 크기 글은 마지막 줄."""
+    items = bar_items(bar)
+    assert len(items) == 23 and all(w.isVisible() for w in items)
+    inside = QRect(0, 0, bar.width(), bar.height())
+    for i, a in enumerate(items):
+        assert inside.contains(a.geometry()), (a.objectName(), a.geometry(), inside)
+        for b in items[i + 1:]:
+            assert not a.geometry().intersects(b.geometry()), (a.objectName(), b.objectName())
+    rows = bar_rows(bar)
+    assert len(rows) <= sm.TOOLBAR_MAX_ROWS
+    assert bar.findChild(QLabel, "shotHint") in rows[-1]
+    return len(rows)
+
+
+def least_width(bar):
+    """이 도구 줄(지금 크기 글)의 최소 너비 — 세 줄에 드는 가장 좁은 너비 (sm.toolbar_min_width — 항목은 각자의 sizeHint, 묶음은 이름으로
+    도구·색·굵기·동작·크기 글) + 좌우 여백. 크기 글의 폭이 틀 크기 글에 따라 바뀌어 틀마다 셈."""
+    buttons = bar.findChildren(QToolButton)
+    groups = [[b for b in buttons if b.objectName().startswith(prefix)] for prefix in ("shotTool_", "shotColor_", "shotWidth_")]
+    groups.append([b for b in buttons if not b.objectName().startswith(("shotTool_", "shotColor_", "shotWidth_"))])
+    groups.append([bar.findChild(QLabel, "shotHint")])
+    assert [len(g) for g in groups] == [7, 5, 3, 7, 1]
+    sizes = [[(w.sizeHint().width(), w.sizeHint().height()) for w in g] for g in groups]
+    return (sm.toolbar_min_width(sizes, markup.GROUP_GAP, markup.ROW_SPACING, sm.TOOLBAR_MAX_ROWS)
+            + 2 * markup.BAR_MARGINS[0])
+
+
+def test_toolbar_is_one_row_on_a_wide_frame(frame_for):
+    f = shown(frame_for, [B], (B, (850, 100, 900, 100)))
+    bar = bar_of(f)
+    assert assert_tidy(bar) == 1 and bar.width() <= 900
+    assert bar.x() == 50
+
+
+@pytest.mark.parametrize("width", [400, 300, 250])
+def test_toolbar_wraps_to_a_narrow_frame_and_starts_at_its_left_edge(frame_for, width):
+    """도구 줄 너비 ≤ 틀 너비(최소 너비보다 좁은 틀이면 최소 너비), 왼쪽은 틀의 왼쪽, 단추 크기 그대로 여러 줄."""
+    f = shown(frame_for, [A], (A, (100, 100, width, 100)))
+    bar = bar_of(f)
+    rows = assert_tidy(bar)
+    assert bar.x() == 100 and bar.y() == 100 + 100 + screenshot_frame.HINT_GAP
+    assert bar.width() <= max(width, least_width(bar))
+    assert rows >= 2
+    assert all(b.size() == b.sizeHint() for b in bar.findChildren(QToolButton))
+
+
+@pytest.mark.parametrize("width", [16, 120, 200])
+def test_toolbar_on_a_frame_narrower_than_the_least_width_is_the_least_width(frame_for, width):
+    f = shown(frame_for, [A], (A, (100, 100, width, 100)))
+    bar = bar_of(f)
+    least = least_width(bar)
+    assert width < least
+    assert bar.width() == least and bar.x() == 100 and assert_tidy(bar) <= sm.TOOLBAR_MAX_ROWS
+
+
+def test_toolbar_width_around_the_least_width(frame_for):
+    """최소 너비 언저리의 틀 너비마다: 틀이 최소 너비보다 좁으면 도구 줄 = 최소 너비, 아니면 도구 줄 ≤ 틀 너비 (크기 글이 틀마다 달라
+    최소 너비도 틀마다 셈)."""
+    seen = set()
+    for width in range(230, 340, 3):
+        f = shown(frame_for, [A], (A, (100, 100, width, 100)))
+        bar = bar_of(f)
+        least = least_width(bar)
+        assert assert_tidy(bar) <= sm.TOOLBAR_MAX_ROWS and bar.x() == 100
+        assert bar.width() == least if width < least else bar.width() <= width, (width, least, bar.width())
+        seen.add(width < least)
+        f.close(immediate=True)
+    assert seen == {True, False}        # 두 경우를 다 지남
+
+
+def test_toolbar_rewraps_when_the_frame_is_resized_and_followed(frame_for):
+    f = shown(frame_for, [A], (A, (100, 100, 700, 100)))
+    bar = bar_of(f)
+    assert assert_tidy(bar) == 1
+    overlay = f.overlays[0]
+    mouse(overlay, QEvent.MouseButtonPress, (800 - 1, 200))                   # 오른쪽 아래 손잡이 → 틀을 좁힘
+    mouse(overlay, QEvent.MouseMove, (400, 200), Qt.NoButton, Qt.LeftButton)
+    mouse(overlay, QEvent.MouseButtonRelease, (400, 200))
+    assert f.rect[2] < 400
+    assert assert_tidy(bar) >= 2 and bar.width() <= f.rect[2] and bar.x() == f.rect[0]
+    x, _, w, _ = f.rect
+    f.follow_picture((float(x), 0.0, float(x + w), 300.0), (0.0, 0.0, 800.0, 300.0))   # 그림이 가로로 늘어 틀이 화면 폭 전체로
+    assert f.rect == (0, 100, 800, 100)
+    assert assert_tidy(bar) == 1 and bar.x() == 0
+
+
+def test_a_new_size_text_moves_no_button(bar):
+    """크기 글이 바뀌어도 단추는 제자리 — 크기 글이 마지막 줄 끝에 있고 그 줄에 자리가 남을 때 (틀 너비 400)."""
+    bar.fit_width(400)
+    before = {b.objectName(): b.geometry() for b in bar.findChildren(QToolButton)}
+    bar.set_hint("12345×67890")
+    assert {b.objectName(): b.geometry() for b in bar.findChildren(QToolButton)} == before
+    assert bar.width() <= 400 and bar.findChild(QLabel, "shotHint").width() >= \
+        bar.findChild(QLabel, "shotHint").fontMetrics().horizontalAdvance("12345×67890")
+
+
+def test_the_note_stays_beside_a_multi_row_toolbar_at_one_row_height(frame_for):
+    """여러 줄 도구 줄 옆의 잠깐 글은 한 줄 도구 줄의 높이(첫 줄 + 위아래 여백) — 같은 줄 옆이면 첫 줄과 한 줄처럼, 아래·위면 예전 크기."""
+    from tests.test_screenshot_frame import assert_note_beside_bar_inside_screen
+    f = shown(frame_for, [A], (A, (100, 100, 250, 100)))
+    bar = bar_of(f)
+    rows = bar_rows(bar)
+    assert len(rows) >= 2
+    f.show_note("저장됨: clip_f0042.png", 3000)
+    assert_note_beside_bar_inside_screen(f, bar, "저장됨: clip_f0042.png")
+    note = note_label(bar)
+    assert note.y() == bar.y() and note.height() == rows[0][0].height() + 2 * markup.BAR_MARGINS[1]

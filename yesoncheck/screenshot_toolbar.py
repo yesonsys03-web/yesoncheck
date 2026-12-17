@@ -1,5 +1,9 @@
-"""스크린샷 틀 안의 도구 줄 (MarkToolbar) — 도구 일곱·색 다섯·굵기 셋·되돌리기·지우기·영상에 맞춤·끌기·저장·복사·닫기 (Esc) + 오른쪽 끝의
+"""스크린샷 틀 안의 도구 줄 (MarkToolbar) — 도구 일곱·색 다섯·굵기 셋·되돌리기·지우기·영상에 맞춤·끌기·저장·복사·닫기 (Esc) + 끝의
 그림 크기, 그리고 도구 줄 옆에 잠깐 뜨는 글(복사됨·저장됨·끌기 안내 — 따로 된 라벨).
+
+틀 너비에 맞춰 여러 줄(설계 §7.10 — 사용자 결정 '틀 너비에 맞춰 여러 줄'): 단추 크기는 그대로, 묶음(도구·색·굵기·동작·크기 글) 사이에서
+먼저 접고 한 묶음이 혼자 더 넓을 때만 그 안에서 접음, 많아야 세 줄(sm.toolbar_layout). 자리는 레이아웃 없이 직접(_relayout — setGeometry),
+너비 한도는 틀이 놓을 때마다 fit_width(틀 너비)로 줌. 넉넉한 틀이면 예전처럼 한 줄이고, 틀보다 넓지 않음(세 줄에도 안 드는 좁은 틀만 예외).
 
 단추를 누르면 신호만 냄(틀이 잇음 — screenshot_frame). 테마를 따르지 않음(임의의 화면 위에 뜸): 어두운 반투명 바탕, 밝은 고정색 아이콘.
 잠깐 글은 도구 줄의 자식이 아니라 같은 틀 창의 자식(_NoteLabel) — 도구 줄의 폭·자리에 끼지 않아 글이 뜨고 지는 동안 단추가 화면 위
@@ -7,11 +11,12 @@
 place_note(sm.note_place — 같은 줄 오른쪽·왼쪽, 아래, 위), 화면보다 넓은 글은 여러 줄로.
 """
 
-from typing import Tuple
+import sys
+from typing import Optional, Tuple
 
 from PyQt5.QtCore import QPointF, QRectF, QSize, Qt, QTimer, pyqtSignal
 from PyQt5.QtGui import QColor, QFontMetrics, QIcon, QPainter, QPen, QPixmap
-from PyQt5.QtWidgets import QButtonGroup, QHBoxLayout, QLabel, QToolButton, QWidget
+from PyQt5.QtWidgets import QButtonGroup, QLabel, QToolButton, QWidget
 
 from yesoncheck import screenshot_marks as sm
 from yesoncheck import transport_icons
@@ -24,7 +29,9 @@ DISABLED_OPACITY = 0.35                 # 꺼진 단추 그림의 불투명도
 COPIED_NOTE_MS = 1500                   # 잠깐 글(복사됨·저장됨·끌기 안내)이 떠 있는 시간
 SAVED_NOTE_MS = 3000
 DRAG_NOTE_MS = 1500
-GROUP_GAP = 5                           # 도구·색·굵기·동작 묶음 사이
+GROUP_GAP = 5                           # 도구·색·굵기·동작·크기 글 묶음 사이 (같은 줄에서)
+ROW_SPACING = 0                         # 묶음 안 항목 사이·줄 사이
+BAR_MARGINS = (3, 2)                    # 도구 줄 안쪽 여백 (좌우, 위아래)
 NOTE_GAP = 0                            # 도구 줄과 잠깐 글 사이 — 같은 바탕이라 붙여 두면 한 줄처럼 보임
 TOOL_ICONS = {"move": "move", "pencil": "annotate", "rect": "rect", "ellipse": "ellipse", "line": "line", "arrow": "arrow",
               "eraser": "eraser"}
@@ -141,59 +148,51 @@ class MarkToolbar(QWidget):
         self.setObjectName("shotToolbar")
         self.setAttribute(Qt.WA_StyledBackground, True)     # 시트의 바탕을 이 위젯에도 칠함
         self.setStyleSheet(BAR_STYLE)
-        layout = QHBoxLayout(self)
-        layout.setContentsMargins(3, 2, 3, 2)
-        layout.setSpacing(0)
         self._tools = QButtonGroup(self)
         self._colors = QButtonGroup(self)
         self._widths = QButtonGroup(self)
+        tools, colors, widths = [], [], []
         for tool in sm.TOOLS:
             b = self._button(f"shotTool_{tool}", transport_icons.icon(TOOL_ICONS[tool], QColor(BAR_ICON_COLOR), BAR_ICON_SIZE),
                              ui_text.text(f"shot.tool.{tool}"), checkable=True)
             b.setProperty("shotValue", tool)
             self._tools.addButton(b)
-            layout.addWidget(b)
-        layout.addSpacing(GROUP_GAP)
+            tools.append(b)
         for i, color in enumerate(sm.COLORS):
             b = self._button(f"shotColor_{i}", _swatch_icon(color), ui_text.text(COLOR_TIPS[i]), checkable=True)
             b.setProperty("shotValue", color)
             self._colors.addButton(b)
-            layout.addWidget(b)
-        layout.addSpacing(GROUP_GAP)
+            colors.append(b)
         for width in sm.WIDTHS:
             b = self._button(f"shotWidth_{width}", _width_icon(width), ui_text.text("shot.width", width=width), checkable=True)
             b.setProperty("shotValue", width)
             self._widths.addButton(b)
-            layout.addWidget(b)
-        layout.addSpacing(GROUP_GAP)
+            widths.append(b)
         self._undo = self._button("shotUndo", self._icon("undo"), ui_text.text("shot.undo"))
         self._undo.setEnabled(False)
         self._undo.clicked.connect(self.undoRequested)
-        layout.addWidget(self._undo)
         self._delete = self._button("shotDelete", self._icon("trash"), ui_text.text("shot.delete"))
         self._delete.setEnabled(False)
         self._delete.clicked.connect(self.deleteRequested)
-        layout.addWidget(self._delete)
         reset = self._button("shotReset", self._icon("frame"), ui_text.text("shot.reset"))
         reset.clicked.connect(self.resetRequested)
-        layout.addWidget(reset)
         self._drag = self._button("shotDrag", self._icon("drag"), ui_text.text("shot.drag"))
         self._drag.pressed.connect(self.dragPressed)
-        layout.addWidget(self._drag)
         self._save = self._button("shotSave", self._icon("save"), "")
         self._save.clicked.connect(self.saveRequested)
-        layout.addWidget(self._save)
         self.set_save_folder("")
         copy = self._button("shotCopy", self._icon("check"), ui_text.text("shot.copy"))
         copy.clicked.connect(self.copyRequested)
-        layout.addWidget(copy)
         cancel = self._button("shotCancel", self._icon("close"), ui_text.text("shot.cancel"))
         cancel.clicked.connect(self.cancelRequested)
-        layout.addWidget(cancel)
         self._hint = QLabel(self)
         self._hint.setObjectName("shotHint")
         self._hint.setFocusPolicy(Qt.NoFocus)
-        layout.addWidget(self._hint)
+        actions = [self._undo, self._delete, reset, self._drag, self._save, copy, cancel]
+        self._groups = (tools, colors, widths, actions, [self._hint])     # 접는 묶음 — 이 차례로 놓음 (sm.toolbar_layout)
+        self._width_limit: Optional[int] = None     # fit_width로 받은 너비 — None이면 한 줄
+        self._size = QSize()
+        self._row_height = 0                        # 한 줄 도구 줄의 높이(첫 줄 + 위아래 여백) — 잠깐 글의 높이
         self._note = _NoteLabel(parent)     # 도구 줄의 자식이 아님 — 폭·자리에 끼지 않게 (모듈 설명)
         self._note.setObjectName("shotNote")
         self._note.setStyleSheet(NOTE_STYLE)
@@ -210,6 +209,7 @@ class MarkToolbar(QWidget):
         self._tools.buttonClicked.connect(self._tool_clicked)
         self._colors.buttonClicked.connect(self._color_clicked)
         self._widths.buttonClicked.connect(self._width_clicked)
+        self._relayout()
 
     @staticmethod
     def _icon(kind: str) -> QIcon:
@@ -267,8 +267,36 @@ class MarkToolbar(QWidget):
         self._delete.setEnabled(bool(selected))
 
     def set_hint(self, text: str) -> None:
-        """오른쪽 끝의 크기 글 — 잠깐 글이 떠 있어도 그대로 바꿈 (잠깐 글은 옆의 따로 된 라벨)."""
-        self._hint.setText(text)
+        """끝의 크기 글 — 잠깐 글이 떠 있어도 그대로 바꿈 (잠깐 글은 옆의 따로 된 라벨). 글이 바뀌면 자리를 다시 정함(글 폭이 바뀜)."""
+        if text != self._hint.text():
+            self._hint.setText(text)
+            self._relayout()
+
+    def fit_width(self, width: int) -> None:
+        """도구 줄 너비를 width(틀 너비) 안으로 접음 (sm.toolbar_layout — 한 줄에 들면 한 줄, 많아야 세 줄; 세 줄에도 안 들면 세 줄에 드는
+        가장 좁은 너비라 width보다 넓음). 틀이 도구 줄을 놓을 때마다 부름."""
+        self._width_limit = width
+        self._relayout()
+
+    def _relayout(self) -> None:
+        """항목을 sm.toolbar_layout 자리에(여백 BAR_MARGINS 안) 놓고 도구 줄 크기를 맞춤 — 항목 크기는 각자의 sizeHint(단추 크기 그대로)."""
+        mx, my = BAR_MARGINS
+        items = [w for group in self._groups for w in group]
+        sizes = [[(w.sizeHint().width(), w.sizeHint().height()) for w in group] for group in self._groups]
+        limit = sys.maxsize if self._width_limit is None else self._width_limit - 2 * mx
+        layout = sm.toolbar_layout(sizes, limit, GROUP_GAP, ROW_SPACING, sm.TOOLBAR_MAX_ROWS)
+        for widget, (x, y, w, h) in zip(items, layout.rects):
+            widget.setGeometry(mx + x, my + y, w, h)
+        self._size = QSize(layout.size[0] + 2 * mx, layout.size[1] + 2 * my)
+        self._row_height = layout.rects[0][3] + 2 * my
+        self.resize(self._size)
+
+    def sizeHint(self) -> QSize:
+        """_relayout이 정한 크기 (레이아웃이 없으므로 — adjustSize도 이 크기)."""
+        return QSize(self._size)
+
+    def minimumSizeHint(self) -> QSize:
+        return QSize(self._size)
 
     def set_save_folder(self, folder: str) -> None:
         """저장 단추의 툴팁에 저장 폴더를 보임 (틀을 열 때마다 새로 지어지므로 언어가 바뀌어도 다시 부름)."""
@@ -306,7 +334,7 @@ class MarkToolbar(QWidget):
             return
         note = self._note
         note.setText(self._note_text)
-        note.setMinimumHeight(self.height())        # 같은 줄이면 도구 줄과 같은 높이 — 한 줄처럼 보임
+        note.setMinimumHeight(self._row_height)     # 한 줄 도구 줄의 높이 — 같은 줄 옆이면 첫 줄과 한 줄처럼 보임 (여러 줄이어도)
         note.adjustSize()
         if note.width() > screen[0]:
             metrics = note.fontMetrics()

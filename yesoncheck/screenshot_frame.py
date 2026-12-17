@@ -1350,8 +1350,8 @@ class ScreenshotFrame(QObject):
 
 
     def _place_toolbar(self) -> None:
-        """크기 글을 맞추고 틀이 있는 화면의 창에 sm.toolbar_place 자리로 놓음 (다른 화면이면 잠깐 글과 함께 그 창으로 옮김) → 떠 있는
-        잠깐 글을 그 옆에(place_note — 도구 줄은 글 때문에 움직이지 않음)."""
+        """크기 글을 맞추고 틀 너비에 맞춰 접은 뒤(fit_width — 여러 줄, 설계 §7.10) 틀이 있는 화면의 창에 sm.toolbar_place 자리로 놓음
+        (다른 화면이면 잠깐 글과 함께 그 창으로 옮김) → 떠 있는 잠깐 글을 그 옆에(place_note — 도구 줄은 글 때문에 움직이지 않음)."""
         bar = self._toolbar
         if bar is None or sip.isdeleted(bar) or not self._overlays:
             return
@@ -1361,11 +1361,11 @@ class ScreenshotFrame(QObject):
         if bar.parent() is not overlay:
             bar.reparent(overlay)       # setParent는 숨기므로 다시 보임 (잠깐 글도 함께)
         bar.set_hint(self.hint_text())
-        bar.adjustSize()
         place = overlay.geometry()
         gx, gy = place.x(), place.y()
         sw, sh = self._spec.geometry[2:]
         x, y, w, h = self._rect
+        bar.fit_width(w)
         bar.move(*sm.toolbar_place((x - gx, y - gy, w, h), (bar.width(), bar.height()), (sw, sh), HINT_GAP))
         bar.place_note((sw, sh))
 
