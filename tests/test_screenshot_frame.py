@@ -3220,7 +3220,7 @@ def test_follow_picture_uses_the_current_screen_when_the_centre_is_in_a_gap(fram
 # 틀 창은 맨 위 표지 없이(높이는 Qt) — Mac은 영상 위의 틀을 플레이어 창에 붙임 (설계 §7.7) -----------------
 
 class LayerRecorder:
-    """screenshot_frame의 층 함수 대역(mac_window_layer와 같은 두 이름) — 부름을 (이름, 창…)으로 적음. fail에 이름을 넣으면 그 부름에서 RuntimeError."""
+    """screenshot_frame의 층 함수 대역(mac_window_layer와 같은 세 이름) — 부름을 (이름, 창…)으로 적음. fail에 이름을 넣으면 그 부름에서 RuntimeError."""
 
     def __init__(self):
         self.calls = []
@@ -3236,6 +3236,9 @@ class LayerRecorder:
 
     def detach_child(self, parent, child):
         self._record("detach", parent, child)
+
+    def restore_level(self, parent, child):
+        self._record("restore", parent, child)
 
 
 @pytest.fixture
@@ -3259,12 +3262,17 @@ def test_mac_window_layer_is_used_only_on_cocoa_mac():
     assert not screenshot_frame.uses_mac_window_layer()      # 이 시험 프로세스는 offscreen
 
 
-def test_show_leaves_the_level_to_qt_and_attaches_nothing_until_asked(frame_for, mac_layer):
-    """높이는 Qt가 정함(앱이 앞이면 뜨는 높이, 다른 앱으로 가면 보통 — Task 7 리뷰 Important 1) — 보일 때 층 함수를 부르지 않음."""
+def test_show_leaves_the_level_to_qt_and_attaches_nothing_until_asked(frame_for, mac_layer, qapp):
+    """높이는 Qt가 정함(앱이 앞이면 뜨는 높이, 다른 앱으로 가면 보통 — Task 7 리뷰 Important 1) — 한 번도 붙인 적 없는 틀은 보일 때도
+    되살릴 때도 층 함수를 부르지 않음(높이를 AppKit이 바꾼 적이 없음)."""
     f = frame_for([A, B], (A, (100, 100, 200, 100)))
     f.show()
     assert mac_layer.calls == []
     assert not f.attached
+    go_modal(f, qapp)
+    f.modal_open = lambda: False
+    qapp.focusWindowChanged.emit(None)
+    assert not f.is_away and mac_layer.calls == []
 
 
 def test_set_attached_attaches_and_detaches_every_overlay_once(frame_for, mac_layer):
@@ -3305,6 +3313,53 @@ def test_show_again_after_a_capture_reapplies_the_attachment(frame_for, mac_laye
     mac_layer.calls.clear()
     f.show_again()
     assert mac_layer.calls == attach_all(f_parent(frame_for, f), f.overlays)
+
+
+def test_shown_again_unattached_after_being_attached_restores_the_level(frame_for, mac_layer, qapp):
+    """붙인 채 숨기면 AppKit이 떼지만 높이(플레이어 창의 0)는 남고 Qt가 다시 보여도 그대로(이 Mac 실측) — 숨은 동안 영상 밖이 돼
+    붙이지 않은 채 다시 보이면 창마다 restore_level(Qt가 줄 높이 + 플레이어 창 바로 위), 떼기는 부르지 않음(이미 떨어짐)."""
+    f = frame_for([A, B], (A, (100, 100, 200, 100)))
+    f.show()
+    f.set_attached(True)
+    go_modal(f, qapp)
+    mac_layer.calls.clear()
+    f.set_attached(False)                                   # 숨은 동안 — 층 함수 없이 상태만
+    assert mac_layer.calls == []
+    f.modal_open = lambda: False
+    qapp.focusWindowChanged.emit(None)
+    assert not f.is_away and not f.attached
+    assert mac_layer.calls == [("restore", f_parent(frame_for, f), o) for o in f.overlays]
+
+
+def test_shown_again_after_a_detach_restores_the_level_again(frame_for, mac_layer):
+    """한 번 붙였던 틀은 떨어진 채 다시 보일 때마다 높이를 되돌림 — 숨은 동안 앱이 오가면 Qt가 숨은 창의 높이를 못 바꿨을 수 있음."""
+    f = frame_for([A, B], (A, (100, 100, 200, 100)))
+    f.show()
+    parent = f_parent(frame_for, f)
+    f.set_attached(True)
+    f.set_attached(False)
+    assert mac_layer.calls[-2:] == [("detach", parent, o) for o in f.overlays]
+    f.request_copy()
+    f.hide_overlays()
+    mac_layer.calls.clear()
+    f.show_again()
+    assert mac_layer.calls == [("restore", parent, o) for o in f.overlays]
+
+
+def test_a_restore_failure_is_reported_once(frame_for, mac_layer):
+    frame_for.expect_errors = True
+    f = frame_for([A, B], (A, (100, 100, 200, 100)))
+    f.show()
+    f.set_attached(True)
+    f.request_copy()
+    f.hide_overlays()
+    f.set_attached(False)
+    mac_layer.calls.clear()
+    mac_layer.fail.add("restore")
+    f.show_again()
+    assert mac_layer.calls == [("restore", f_parent(frame_for, f), f.overlays[0])]
+    assert len(frame_for.errors.reports) == 1 and "플레이어 창에 붙이거나 떼지 못했습니다" in frame_for.errors.reports[0][1]
+    assert f.is_open
 
 
 def test_hidden_overlays_are_not_attached_until_shown(frame_for, mac_layer, qapp):
