@@ -11,7 +11,7 @@ from PyQt5.QtTest import QTest
 from PyQt5.QtWidgets import QApplication
 
 from tests.test_main_menus import key_event, open_menu, press
-from tests.test_screenshot_capture import (active_overlay, copy_and_wait, drag, fake_grab, move_frame_to, open_video, platform_sys,
+from tests.test_screenshot_capture import (active_overlay, mouse, copy_and_wait, drag, fake_grab, move_frame_to, open_video, platform_sys,
                                           press_key, resize_to, two_screens, wait_until)  # noqa: F401 (two_screens: 픽스처)
 from tests.test_work_paths_ui import make_config, new_player  # noqa: F401 (new_player: 픽스처)
 from yesoncheck import player_screenshot, screenshot_frame, screenshot_rules as sr
@@ -233,20 +233,138 @@ def test_focus_to_main_window_keeps_the_frame_shown(shown, capsys):
     assert "틀 비움" not in out and "취소" not in out
 
 
-def test_main_window_esc_does_not_close_the_frame(shown):
-    """메인 창이 활성일 때의 Esc는 틀을 닫지 않음(메인 창은 틀을 모름) — 틀을 활성으로 되돌린 뒤 Esc로 닫힘."""
+def test_main_window_esc_closes_the_frame_in_one_press(shown, capsys):
+    """설계 §7.8 — 플레이어 창이 활성일 때(제목 막대를 끌거나 눌러 키보드가 플레이어로 간 뒤)의 Esc도 틀을 한 번에 닫음."""
     shown.start_screenshot()
     frame = shown._screenshot_frame
     overlay_with_focus(shown)
     shown.activateWindow()
     assert wait_until(shown.isActiveWindow)
+    capsys.readouterr()
     QTest.keyClick(shown, Qt.Key_Escape)
     QTest.qWait(20)
-    assert shown._screenshot_frame is frame and not frame.is_away and frame.is_open
-    shown.start_screenshot()                       # S — 틀을 다시 활성으로
-    assert shown._screenshot_frame is frame and not frame.is_away
-    press_key(active_overlay(frame), Qt.Key_Escape)
+    assert shown._screenshot_frame is None and not frame.is_open
+    assert "[스크린샷] 취소 (esc)" in capsys.readouterr().out
+
+
+def test_esc_from_a_focused_sidebar_list_closes_the_frame(shown, capsys):
+    shown.start_screenshot()
+    overlay_with_focus(shown)
+    shown.activateWindow()
+    assert wait_until(shown.isActiveWindow)
+    shown.sidebar.setFocus()
+    capsys.readouterr()
+    QTest.keyClick(shown.sidebar, Qt.Key_Escape)       # 필터 길 — 목록이 받는 키도 플레이어 필터를 지남
+    QTest.qWait(20)
     assert shown._screenshot_frame is None
+    assert "[스크린샷] 취소 (esc)" in capsys.readouterr().out
+
+
+def test_player_esc_while_drawing_discards_only_the_stroke(shown, capsys):
+    shown.start_screenshot()
+    frame = shown._screenshot_frame
+    frame.set_tool("pencil")
+    x, y = frame.rect[:2]
+    overlay = active_overlay(frame)
+    gx, gy = frame.spec.geometry[:2]
+    mouse(overlay, QEvent.MouseButtonPress, (x + 20 - gx, y + 20 - gy))
+    mouse(overlay, QEvent.MouseMove, (x + 60 - gx, y + 50 - gy), Qt.LeftButton)
+    assert frame._layer.drawing
+    capsys.readouterr()
+    assert shown.handle_screenshot_escape_key(key_event(Qt.Key_Escape)) is True
+    assert shown._screenshot_frame is frame and frame.is_open and not frame._layer.drawing
+    assert "취소" not in capsys.readouterr().out
+    mouse(overlay, QEvent.MouseButtonRelease, (x + 60 - gx, y + 50 - gy))
+    assert shown.handle_screenshot_escape_key(key_event(Qt.Key_Escape)) is True     # 두 번째 Esc가 틀을 닫음
+    assert shown._screenshot_frame is None
+
+
+def test_key_press_event_path_also_closes_the_frame(player, capsys):
+    """eventFilter를 거치지 않고 keyPressEvent로 바로 온 Esc도 (두 번째 호출 자리)."""
+    player.start_screenshot()
+    capsys.readouterr()
+    event = key_event(Qt.Key_Escape)
+    player.keyPressEvent(event)
+    assert player._screenshot_frame is None and event.isAccepted()
+    assert "[스크린샷] 취소 (esc)" in capsys.readouterr().out
+
+
+def test_player_esc_in_a_text_field_goes_to_the_field(shown):
+    shown.start_screenshot()
+    frame = shown._screenshot_frame
+    overlay_with_focus(shown)
+    shown.activateWindow()
+    assert wait_until(shown.isActiveWindow)
+    field = shown.transportBar.frameField
+    field.setFocus()
+    assert QApplication.focusWidget() is field
+    assert shown.handle_screenshot_escape_key(key_event(Qt.Key_Escape)) is False
+    QTest.keyClick(field, Qt.Key_Escape)
+    QTest.qWait(20)
+    assert shown._screenshot_frame is frame and frame.is_open
+
+
+def test_the_frame_takes_the_escape_before_annotation_mode(shown, tmp_path):
+    open_video(shown, tmp_path)
+    shown.annotationModeButton.setChecked(True)
+    assert shown.annotationModeButton.isChecked()
+    shown.start_screenshot()
+    overlay_with_focus(shown)
+    shown.activateWindow()
+    assert wait_until(shown.isActiveWindow)
+    QTest.keyClick(shown, Qt.Key_Escape)
+    QTest.qWait(20)
+    assert shown._screenshot_frame is None and shown.annotationModeButton.isChecked()   # 첫 Esc는 틀만
+    QTest.keyClick(shown, Qt.Key_Escape)
+    QTest.qWait(20)
+    assert not shown.annotationModeButton.isChecked()                                    # 둘째 Esc가 주석 모드를 끔
+
+
+@pytest.mark.parametrize("modifier", [Qt.ControlModifier, Qt.AltModifier, Qt.MetaModifier])
+def test_player_esc_with_ctrl_alt_meta_is_not_handled(player, modifier):
+    player.start_screenshot()
+    frame = player._screenshot_frame
+    assert player.handle_screenshot_escape_key(key_event(Qt.Key_Escape, "", modifier)) is False
+    assert player._screenshot_frame is frame and frame.is_open
+
+
+def test_player_esc_auto_repeat_is_swallowed(player, capsys):
+    player.start_screenshot()
+    frame = player._screenshot_frame
+    capsys.readouterr()
+    assert player.handle_screenshot_escape_key(key_event(Qt.Key_Escape, "", repeat=True)) is True
+    assert player._screenshot_frame is frame and frame.is_open and "취소" not in capsys.readouterr().out
+
+
+def test_player_esc_with_no_frame_is_the_old_annotation_behaviour(shown, tmp_path):
+    open_video(shown, tmp_path)
+    assert shown._screenshot_frame is None
+    assert shown.handle_screenshot_escape_key(key_event(Qt.Key_Escape)) is False
+    shown.annotationModeButton.setChecked(True)
+    assert shown.annotationModeButton.isChecked()
+    QTest.keyClick(shown, Qt.Key_Escape)
+    assert not shown.annotationModeButton.isChecked()
+
+
+def test_player_esc_is_ignored_by_a_busy_frame_and_other_keys_are_not_taken(player):
+    player.start_screenshot()
+    frame = player._screenshot_frame
+    assert player.handle_screenshot_escape_key(key_event(Qt.Key_A, "a")) is False
+    frame._busy = True
+    try:
+        assert player.handle_screenshot_escape_key(key_event(Qt.Key_Escape)) is True
+        assert player._screenshot_frame is frame and frame.is_open
+    finally:
+        frame._busy = False
+
+
+def test_player_esc_failure_is_reported_not_swallowed(player, monkeypatch):
+    player.start_screenshot()
+    reports = []
+    monkeypatch.setattr(player_screenshot.error_window, "report_from_handler", lambda *a, **k: reports.append(a))
+    monkeypatch.setattr(player._screenshot_frame, "handle_key", lambda event: 1 / 0)
+    assert player.handle_screenshot_escape_key(key_event(Qt.Key_Escape)) is True
+    assert len(reports) == 1
 
 
 def test_opening_the_frame_does_not_cancel_itself(shown, capsys):

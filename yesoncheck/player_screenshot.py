@@ -55,9 +55,9 @@ from typing import List, Tuple
 import numpy as np
 
 from PyQt5 import sip
-from PyQt5.QtCore import QEvent, QMimeData, QObject, QPoint, QRect, QTimer, QUrl
+from PyQt5.QtCore import QEvent, QMimeData, QObject, QPoint, QRect, Qt, QTimer, QUrl
 from PyQt5.QtGui import QDrag, QGuiApplication, QImage, QPixmap
-from PyQt5.QtWidgets import QApplication
+from PyQt5.QtWidgets import QAbstractSpinBox, QApplication, QComboBox, QLineEdit
 
 from yesoncheck import error_window, mac_screen_access, screenshot_files, ui_text
 from yesoncheck import screenshot_marks as sm
@@ -354,6 +354,28 @@ class PlayerScreenshotMixin:
                 self.pause_video()
         except Exception:
             error_window.report_from_handler(LOG_PREFIX, "표시를 시작할 때 재생을 멈추다가 오류가 났습니다")
+
+    def handle_screenshot_escape_key(self, event) -> bool:
+        """플레이어 창의 Esc (설계 §7.8) — 틀이 열려 있으면 받고 True, 아니면(또는 Esc가 아니거나 Ctrl·Alt·Meta와 함께면) 받지 않고 False.
+        틀 창이 아니라 플레이어 창이 키보드를 가졌을 때(제목 막대를 끌거나 플레이어를 누른 뒤)도 틀이 한 번에 닫히게 틀의 키 처리와 같은 길
+        (frame.handle_key — 긋는 중인 획이면 그 획만 버림, 아니면 취소 'esc'; 바쁜 틀은 무시). 차례: 글자를 치는 칸·콤보(그 칸의 Esc) → 틀 →
+        주석 모드(player_annotations). 누르고 있을 때의 자동 반복은 삼킴. 플레이어의 키 처리 두 곳(eventFilter·keyPressEvent)이 부름 —
+        가상 함수 안이라 예외를 내보내지 않고 알림."""
+        try:
+            frame = self._screenshot_frame
+            if frame is None or event.key() != Qt.Key_Escape:
+                return False
+            if event.modifiers() & (Qt.ControlModifier | Qt.AltModifier | Qt.MetaModifier):
+                return False
+            if isinstance(QApplication.focusWidget(), (QLineEdit, QAbstractSpinBox, QComboBox)):
+                return False
+            if event.isAutoRepeat():
+                return True
+            frame.handle_key(event)
+            return True
+        except BaseException:
+            error_window.report_from_handler(LOG_PREFIX, "플레이어 창의 Esc로 스크린샷 틀을 닫다가 오류가 났습니다")
+            return True
 
     def _screenshot_cancelled(self, reason: str) -> None:
         """틀의 cancelled (틀 창의 이벤트 처리기 안에서 불림 — 미루는 close만, 예외는 report_from_handler 뒤 틀 정리)."""

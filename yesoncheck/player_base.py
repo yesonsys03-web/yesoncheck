@@ -717,6 +717,8 @@ class VideoPlayerBase(PlayerHoverThumbsMixin, PlayerScreenshotMixin, PlayerScree
                     return True
             if self.handle_pencil_undo_key(event):  # ⌘Z/Ctrl+Z 펜슬 획 되돌리기 (player_annotations)
                 return True
+            if self.handle_screenshot_escape_key(event):  # Esc 스크린샷 틀 닫기 — 주석 모드보다 먼저 (player_screenshot)
+                return True
             if self.handle_annotation_escape_key(event):  # Esc 주석 모드 끄기 (player_annotations)
                 return True
 

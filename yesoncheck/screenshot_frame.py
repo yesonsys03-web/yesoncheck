@@ -1118,6 +1118,10 @@ class ScreenshotFrame(QObject):
         self._press(index, point, button)
 
     # 키 --------------------------------------------------------------------
+    def handle_key(self, event) -> None:
+        """플레이어 창이 받은 키(Esc)를 틀의 키 처리로 보냄 — 틀 창이 받은 키와 같은 길(_key: 끝난·바쁜 틀·자동 반복은 무시)."""
+        self._key(event)
+
     def _key(self, event) -> None:
         if self._finished or self._busy or event.isAutoRepeat():
             return
