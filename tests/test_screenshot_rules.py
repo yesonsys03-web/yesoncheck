@@ -184,3 +184,13 @@ def test_map_with_an_empty_old_picture_raises(old):
         sr.map_point((1, 1), old, (0, 0, 10, 10))
     with pytest.raises(ValueError):
         sr.map_rect((1, 1, 2, 2), old, (0, 0, 10, 10))
+
+
+def test_same_size_ignores_a_move_and_float_noise_but_not_a_resize():
+    """따라가기가 '그림 크기가 바뀜'을 가르는 규칙(설계 §7.10) — 옮김만이면 같음(가장자리를 더하고 빼며 생긴 실수 오차도), 폭·높이가 바뀌면 다름."""
+    w = 1000.7
+    assert sr.same_size((13.37, 0.0, 13.37 + w, 500.0), (113.37, 40.0, 113.37 + w, 540.0))     # 폭이 1000.7 대 1000.7000000000002
+    assert sr.same_size((0.0, 0.0, 400.0, 300.0), (30.0, -20.0, 430.0, 280.0))
+    assert not sr.same_size((0.0, 0.0, 400.0, 300.0), (0.0, 0.0, 401.0, 300.0))
+    assert not sr.same_size((0.0, 0.0, 400.0, 300.0), (0.0, 0.0, 400.0, 299.5))
+    assert not sr.same_size((0.0, 0.0, 400.0, 300.0), (0.0, 0.0, 400.0 + 10 * sr.EDGE_EPS, 300.0))

@@ -118,6 +118,12 @@ def map_rect(rect: Rect, old: Edges, new: Edges) -> Rect:
     return (x0, y0, x1 - x0, y1 - y0)
 
 
+def same_size(old: Edges, new: Edges) -> bool:
+    """두 그림의 폭·높이가 같은가 — 옮기기만 한 그림(가장자리를 더하고 빼며 생긴 실수 오차는 EDGE_EPS까지 같다고 봄)."""
+    return (abs((new[2] - new[0]) - (old[2] - old[0])) <= EDGE_EPS
+            and abs((new[3] - new[1]) - (old[3] - old[1])) <= EDGE_EPS)
+
+
 def screen_of(point: Tuple[int, int], screens: Sequence[ScreenSpec]) -> Optional[ScreenSpec]:
     for spec in screens:
         if _inside(spec.geometry, point):

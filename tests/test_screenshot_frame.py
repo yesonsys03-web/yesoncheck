@@ -3219,16 +3219,37 @@ def test_follow_picture_uses_the_current_screen_when_the_centre_is_in_a_gap(fram
 
 # 틀 창은 맨 위 표지 없이(높이는 Qt) — Mac은 영상 위의 틀을 플레이어 창에 붙임 (설계 §7.7) -----------------
 
+class FakeScreen:
+    """QScreen 대역 — 이름·geometry만(틀은 플레이어 창의 화면을 틀 창의 제 화면 ScreenSpec과 이름·geometry로 견줌), 같음은 그 화면(spec)."""
+
+    def __init__(self, spec):
+        self.spec = spec
+
+    def name(self):
+        return self.spec.name
+
+    def geometry(self):
+        return QRect(*self.spec.geometry)
+
+    def __eq__(self, other):
+        return isinstance(other, FakeScreen) and other.spec == self.spec
+
+    def __hash__(self):
+        return hash(self.spec)
+
+
 class LayerRecorder:
     """screenshot_frame의 층 함수 대역(mac_window_layer와 같은 이름) — 부름을 (이름, 창…)으로 적음. fail에 이름을 넣으면 그 부름에서 RuntimeError.
 
-    screen_of는 screenshot_frame.window_screen 대역(offscreen에는 화면이 하나뿐): 틀 창은 제 화면 번호(_index), 그 밖(플레이어 창)은
-    player_screen(None이면 '모름')."""
+    screen_of는 screenshot_frame.window_screen 대역(offscreen에는 화면이 하나뿐) — 화면 번호는 specs(A, B)의 차례: 틀 창은
+    overlay_screen[번호](없으면 제 화면 번호 _index), 그 밖(플레이어 창)은 player_screen(None이면 '모름')."""
 
     def __init__(self):
         self.calls = []
         self.fail = set()
         self.player_screen = 0
+        self.specs = (A, B)
+        self.overlay_screen = {}
 
     def _record(self, name, *widgets):
         self.calls.append((name,) + widgets)
@@ -3249,8 +3270,8 @@ class LayerRecorder:
 
     def screen_of(self, widget):
         if isinstance(widget, screenshot_frame._FrameOverlay):
-            return ("screen", widget._index)
-        return None if self.player_screen is None else ("screen", self.player_screen)
+            return FakeScreen(self.specs[self.overlay_screen.get(widget._index, widget._index)])
+        return None if self.player_screen is None else FakeScreen(self.specs[self.player_screen])
 
 
 @pytest.fixture
@@ -3370,6 +3391,21 @@ def test_a_faded_frame_shown_again_detaches_an_overlay_that_is_no_longer_the_tar
     mac_layer.calls.clear()
     f.show_again()
     assert mac_layer.calls == [("detach", f_parent(frame_for, f), f.overlays[0])] and f.attached_overlay is None
+
+
+def test_the_attach_target_is_the_overlay_home_screen_not_where_the_window_was_dragged(frame_for, mac_layer):
+    """붙일지는 틀 창의 제 화면(screens — settle이 창을 되돌리는 자리)과 플레이어 창의 지금 화면으로 가름 — 틀 창의 지금 화면(QWindow.screen())이
+    아님: 두 디스플레이에 걸친 플레이어 창이 붙인 틀 창을 끌고 가면 그 창의 지금 화면이 다른 디스플레이가 될 수 있음."""
+    f = frame_for([A, B], (A, (100, 100, 200, 100)))
+    f.show()
+    parent = f_parent(frame_for, f)
+    mac_layer.overlay_screen[0] = 1                         # A 화면의 틀 창이 B 디스플레이로 끌려가 있음 (settle 전)
+    f.set_attached(True)
+    assert f.attached_overlay is f.overlays[0]              # 제 화면 A = 플레이어 창의 화면 A → 붙임
+    mac_layer.player_screen = 1                             # 플레이어 창이 B로 — 틀 창의 지금 화면과는 같지만 제 화면(A)이 아님
+    f.set_attached(True)
+    assert f.attached_overlay is None
+    assert mac_layer.calls == [("attach", parent, f.overlays[0]), ("detach", parent, f.overlays[0])]
 
 
 def test_window_screen_is_the_screen_of_the_native_window(qapp):
@@ -3720,3 +3756,132 @@ def test_settle_leaves_overlays_in_place_alone(frame_for):
         o.setGeometry = (lambda w: lambda *args: placed.append(w))(o)
     f.settle()
     assert placed == []
+
+
+# 따라가기의 다시 그리기 — 그림 크기가 바뀌었거나 틀이 든 창이 플레이어 창에 붙어 있지 않으면 같은 차례에 (설계 §7.10) -----------
+
+def spy_paints(f):
+    """창마다 repaint(같은 차례 — 동기)·update(다음 차례) 부름을 적음 → (painted, updated)."""
+    painted, updated = [], []
+    for o in f.overlays:
+        o.repaint = (lambda w: lambda *args: painted.append(w))(o)
+        o.update = (lambda w: lambda *args: updated.append(w))(o)
+    return painted, updated
+
+
+def test_follow_with_a_new_picture_size_repaints_the_frame_overlay_at_once(frame_for, mac_layer):
+    """창 크기 바꾸기 동안 Mac은 틀 창에 그리기를 주지 않음(따라가기 33·66번에 그리기 1번) — 그림 크기가 바뀐 따라가기는 붙인 창이어도 바로 그림."""
+    f = open_following(frame_for)
+    f.set_attached(True)
+    assert f.attached_overlay is f.overlays[0]
+    painted, _ = spy_paints(f)
+    f.follow_picture(PIC, (0.0, 0.0, 800.0, 600.0))
+    assert painted == [f.overlays[0]]
+
+
+def test_follow_of_an_attached_frame_by_a_plain_move_waits_for_the_next_paint(frame_for, mac_layer):
+    """붙인 창이 크기 그대로 옮겨지기만 하면 지금처럼 다음 차례(update) — 창 서버가 함께 옮기는 창을 바로 그리면 끄는 동안 6~11pt 엇갈림(실측)."""
+    f = open_following(frame_for)
+    f.set_attached(True)
+    painted, updated = spy_paints(f)
+    f.follow_picture(PIC, (30.0, -20.0, 430.0, 280.0))
+    f.follow_picture(PIC, (13.37, 0.0, 413.37, 300.0))      # 실수 오차가 있는 같은 크기
+    assert painted == [] and f.overlays[0] in updated
+
+
+@pytest.mark.parametrize("on_mac", [False, True])
+def test_follow_of_an_unattached_frame_repaints_at_once(frame_for, monkeypatch, on_mac):
+    """붙어 있지 않은 틀 창(Windows·Mac의 떨어진 창)은 창 서버가 옮겨 주지 않음 — 옮기기만이어도 같은 차례에 다시 그림."""
+    if on_mac:
+        rec = LayerRecorder()
+        monkeypatch.setattr(screenshot_frame, "uses_mac_window_layer", lambda: True)
+        monkeypatch.setattr(screenshot_frame, "mac_window_layer", rec)
+        monkeypatch.setattr(screenshot_frame, "window_screen", rec.screen_of)
+    f = open_following(frame_for)
+    assert f.attached_overlay is None
+    painted, _ = spy_paints(f)
+    f.follow_picture(PIC, (30.0, -20.0, 430.0, 280.0))
+    assert painted == [f.overlays[0]]
+
+
+def test_follow_to_another_screen_repaints_the_overlay_it_left_and_the_new_one(frame_for, mac_layer):
+    f = open_following(frame_for)
+    f.set_attached(True)
+    painted, _ = spy_paints(f)
+    f.follow_picture(PIC, (800.0, 0.0, 1200.0, 300.0))      # 같은 크기 — 가운데가 B로
+    assert f.spec == B
+    assert sorted(o._index for o in painted) == [0, 1]
+
+
+def test_other_frame_changes_keep_the_next_paint(frame_for):
+    """사용자가 틀을 끌 때 등 따라가기가 아닌 바뀜은 그대로 다음 차례(update)."""
+    f = frame_for([A, B], (A, (100, 100, 200, 100)))
+    f.show()
+    painted, updated = spy_paints(f)
+    drag(f.overlays[0], (150, 150), (170, 160))
+    assert f.rect == (120, 110, 200, 100)
+    assert painted == [] and f.overlays[0] in updated
+
+
+# 붙인 창이 바뀔 때 기록 한 줄 (설계 §7.10 — 옮길 때 시차 보고가 다시 오면 그때 붙어 있었는지 가름) ---------------------
+
+ATTACH_LINE = "[스크린샷] 틀 창을 플레이어 창에 붙임 (화면 {})"
+DETACH_LINE = "[스크린샷] 틀 창을 플레이어 창에서 뗌 (화면 {})"
+
+
+def attach_lines(capsys):
+    return [line for line in capsys.readouterr().out.splitlines() if "틀 창을 플레이어 창" in line]
+
+
+def test_attach_detach_and_retarget_each_print_one_line(frame_for, mac_layer, capsys):
+    f = frame_for([A, B], (A, (700, 100, 80, 60)))
+    f.show()
+    capsys.readouterr()
+    f.set_attached(True)
+    f.set_attached(True)                                    # 같은 창 — 줄 없음 (틱마다 아님)
+    assert attach_lines(capsys) == [ATTACH_LINE.format(1)]
+    drag(f.overlays[0], (740, 130), (940, 130))             # 틀이 B로
+    mac_layer.player_screen = 1
+    f.set_attached(True)                                    # 옮겨 붙임 — 뗌 뒤 붙임
+    assert attach_lines(capsys) == [DETACH_LINE.format(1), ATTACH_LINE.format(2)]
+    f.set_attached(False)
+    f.set_attached(False)
+    assert attach_lines(capsys) == [DETACH_LINE.format(2)]
+
+
+def test_showing_again_prints_the_re_attach_and_a_detach_of_a_faded_overlay(frame_for, mac_layer, capsys):
+    """다시 보일 때(_apply_attachment) 붙인 창이 바뀌면 같은 줄 — 숨기면 AppKit이 떼므로 다시 붙임은 한 줄, 흐리게만 한 창이 이제 붙일
+    창이 아니면 뗌 한 줄. 붙인 창이 그대로면(다시 붙여도) 줄 없음."""
+    f = frame_for([A, B], (A, (100, 100, 200, 100)))
+    f.show()
+    f.set_attached(True)
+    f.request_copy()
+    f.hide_overlays()
+    capsys.readouterr()
+    f.show_again()
+    assert attach_lines(capsys) == [ATTACH_LINE.format(1)]
+    f.request_drag()
+    f.fade_overlays()
+    f.show_again()                                          # 흐리게만 — 붙인 창 그대로
+    assert attach_lines(capsys) == []
+    f.request_drag()
+    f.fade_overlays()
+    mac_layer.player_screen = 1
+    f.show_again()
+    assert attach_lines(capsys) == [DETACH_LINE.format(1)]
+
+
+def test_no_attach_lines_off_mac_or_after_a_layer_failure(frame_for, mac_layer, monkeypatch, capsys):
+    frame_for.expect_errors = True
+    f = frame_for([A, B], (A, (100, 100, 200, 100)))
+    f.show()
+    mac_layer.fail.add("attach")
+    capsys.readouterr()
+    f.set_attached(True)
+    assert attach_lines(capsys) == [] and f.attached_overlay is None
+    monkeypatch.setattr(screenshot_frame, "uses_mac_window_layer", lambda: False)
+    g = frame_for([A, B], (A, (100, 100, 200, 100)))
+    g.show()
+    g.set_attached(True)
+    g.set_attached(False)
+    assert attach_lines(capsys) == []

@@ -13,6 +13,7 @@ from PyQt5.QtTest import QTest
 from PyQt5.QtWidgets import QApplication
 
 from tests.test_main_menus import key_event, open_menu, press
+from tests.test_screenshot_frame import FakeScreen
 from tests.test_screenshot_capture import (active_overlay, mouse, copy_and_wait, drag, fake_grab, move_frame_to, open_video, platform_sys,
                                           press_key, resize_to, two_screens, wait_until)  # noqa: F401 (two_screens: 픽스처)
 from tests.test_work_paths_ui import make_config, new_player  # noqa: F401 (new_player: 픽스처)
@@ -645,7 +646,9 @@ def test_the_follow_tick_detaches_when_the_player_goes_to_another_screen(player,
     frame = _open_over_video(player, tmp_path, qapp)
     a_overlay = active_overlay(frame)
     where = {"player": "A"}
-    monkeypatch.setattr(screenshot_frame, "window_screen", lambda w: where["player"] if w is player else "A")
+    real = screenshot_frame.window_screen
+    other = FakeScreen(sr.ScreenSpec("B", (100000, 0, 1000, 700), 2.0))          # 틀의 어느 화면도 아닌 디스플레이
+    monkeypatch.setattr(screenshot_frame, "window_screen", lambda w: other if w is player and where["player"] == "B" else real(w))
     where["player"] = "B"
     assert wait_until(lambda: frame.attached_overlay is None)
     assert frame.attached and _attaches(mac_layer)[-1:] == [("detach", player, a_overlay)]

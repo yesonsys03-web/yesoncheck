@@ -33,7 +33,8 @@
   끌기(QDrag.exec_의 중첩 루프) 동안에는 shut만(지우지 않음) — 그 루프 안에서 낸 deleteLater는 그 루프가 실행해 끌기 단추·QDrag가 지워짐.
 - 지역 좌표 → 전역 = 지역 + 그 창의 지금 자리(geometry()의 x, y — 2026-12-17부터; mapToGlobal에 기대지 않음). 창은 그 화면 geometry에
   놓지만, Mac에서 플레이어 창에 붙인 창은 창을 끌면 창 서버가 함께 옮겨 화면 자리와 달라짐 — 그래도 좌표는 창의 지금 자리라 보이는 틀 = 찍을
-  사각형이고, 부른 쪽이 창 움직임이 멎은 뒤 settle()로 제자리에 되돌림(옛 F13 '자리가 다름' 경보는 지움).
+  사각형이고, 부른 쪽이 창 움직임이 멎은 뒤 settle()로 제자리에 되돌림(옛 F13 '자리가 다름' 경보는 지움). 영상 그림 따라가기(follow_picture)는
+  그림 크기가 바뀌었거나 틀이 든 창이 붙어 있지 않으면 그 창을 같은 차례에 바로 다시 그림, 붙인 창이 옮겨지기만 하면 다음 차례(설계 §7.10).
 - 창 높이 (설계 §7.7, 2026-12-17): 틀 창은 맨 위 표지(WindowStaysOnTopHint) 없이 — 떨어진 창의 높이는 Qt에 맡김(mac_window_layer 설명).
   Mac: 다른 앱으로 가면 Qt가 보통 높이(0)로 내려 그 앱이 덮고, 앱이 다시 앞에 오면 Tool 창의 뜨는 높이(3)로 되돌리고 앞으로 놓음(Qt cocoa의
   applicationActivationChanged:). 붙인 창은 늘 플레이어 창의 높이 — Qt가 활성 때 붙인 창도 3으로 올리므로 그 뒤에 오는
@@ -42,9 +43,10 @@
   (mac_window_layer.detach_child)가 Qt가 줄 높이(앱이 앞이면 3, 아니면 0)로 되돌리고 플레이어 창 바로 위에 놓음 — 붙인 채 숨겼다가
   붙이지 않은 채 다시 보이면(AppKit이 이미 뗌) restore_level로 같은 일(한 번이라도 붙였던 창만 — 창마다 _borrowed).
   Windows: Qt 부모(플레이어 창)가 소유한 창이라 늘 그 창 위, 다른 앱의 창은 덮음. Mac은 부른 쪽이 set_attached(True)면 틀이 든 화면의
-  창 **하나만** 플레이어 창의 자식 창으로 붙임(영상 위의 틀 — 창을 끌 때 함께 움직임) — 그 화면이 플레이어 창의 지금 화면(window_screen)일
-  때만(설계 §7.7 바로잡음 ①: 플레이어 창과 다른 디스플레이의 창을 붙였다 떼면 그 창은 그 뒤 화면에 합성되지 않음 — 이 Mac 실측). 붙일 창은
-  set_attached마다(같은 값이어도) 다시 정해 바뀌었으면 옛 창을 떼고 새 창을 붙임. 숨기면 AppKit이 떼므로 보일 때마다(show·되살림·
+  창 **하나만** 플레이어 창의 자식 창으로 붙임(영상 위의 틀 — 창을 끌 때 함께 움직임) — 그 창의 제 화면(screens — settle이 되돌리는 자리)이
+  플레이어 창의 지금 화면(window_screen)일 때만(설계 §7.7 바로잡음 ①: 플레이어 창과 다른 디스플레이의 창을 붙였다 떼면 그 창은 그 뒤 화면에
+  합성되지 않음 — 이 Mac 실측). 붙일 창은 set_attached마다(같은 값이어도) 다시 정해 바뀌었으면 옛 창을 떼고 새 창을 붙임(붙인 창이 바뀔 때마다
+  기록 한 줄 `[스크린샷] 틀 창을 플레이어 창에 붙임 (화면 n)`·`… 플레이어 창에서 뗌 (화면 n)` — 설계 §7.10). 숨기면 AppKit이 떼므로 보일 때마다(show·되살림·
   show_again) 다시 붙이고, 숨은 창은 붙이지 않음(붙이면 AppKit이 보이게 함). 층 함수는 Mac의 진짜 화면(uses_mac_window_layer — cocoa)에서만
   부르고, 실패하면 그 틀에서 한 번 알린 뒤(report_from_handler — 틀은 닫지 않음) 다시 부르지 않음(그 뒤로는 붙이지도 높이를 되돌리지도 않음).
 - 끌기는 누름~놓음 사이만: 마우스 추적이 꺼진 창(지우개가 아닌 도구)에서는 움직임 이벤트의 buttons()를 보지 않음(펜·타블렛은 버튼 상태 없이
@@ -84,7 +86,7 @@
 """
 
 import sys
-from typing import Callable, List, Optional, Sequence, Tuple
+from typing import Callable, Collection, List, Optional, Sequence, Tuple
 
 from PyQt5 import sip
 from PyQt5.QtCore import QEvent, QObject, QPoint, QRect, Qt, QTimer, pyqtSignal
@@ -335,8 +337,9 @@ class ScreenshotFrame(QObject):
 
     @property
     def attached(self) -> bool:
-        """틀 창이 플레이어 창의 자식 창인가 — Mac(cocoa)에서 set_attached(True)였고 층 함수가 실패하지 않았을 때만 (숨은 동안에는
-        AppKit이 떼지만 다시 보일 때 붙이므로 '붙이려는 상태'로 셈)."""
+        """붙이려는 상태(_attach_wanted — 부른 쪽의 set_attached 값)인가 — Mac(cocoa)에서 set_attached(True)였고 층 함수가 실패하지 않았을
+        때만. 실제로 붙어 있는 창이 아님: 틀의 화면이 플레이어 창의 화면이 아니거나 숨은 동안에는 붙인 창이 없어도 True — 실제로 붙인 창은
+        attached_overlay."""
         return self._attach_wanted and not self._layer_failed and uses_mac_window_layer()
 
     @property
@@ -528,18 +531,18 @@ class ScreenshotFrame(QObject):
             return False
 
     def _attach_target(self) -> Optional[int]:
-        """붙일 틀 창의 번호 — 붙이려는 중이고, 틀이 든 화면의 창이 보이고, 그 창의 화면이 플레이어 창의 지금 화면(window_screen —
-        플레이어 창을 다른 디스플레이로 끌면 바뀜)일 때만. 다른 화면의 틀 창은 붙이지 않음: 플레이어 창과 다른 디스플레이의 창을 붙였다
-        떼면 그 창은 그 뒤 화면에 합성되지 않음(이 Mac 실측 — 설계 §7.7 바로잡음 ①). 둘 중 하나의 화면을 모르면(네이티브 창이 아직
-        없음) 붙이지 않음. 없으면 None."""
+        """붙일 틀 창의 번호 — 붙이려는 중이고, 틀이 든 화면의 창이 보이고, 그 창의 제 화면(screens[번호] — settle이 창을 되돌리는 자리)이
+        플레이어 창의 지금 화면(window_screen — 플레이어 창을 다른 디스플레이로 끌면 바뀜; 이름·geometry로 견줌)일 때만. 틀 창의 지금
+        화면(QWindow.screen())은 보지 않음 — 두 디스플레이에 걸친 플레이어 창이 붙인 틀 창을 끌고 가면 잠깐 다른 디스플레이가 됨. 다른 화면의
+        틀 창은 붙이지 않음: 플레이어 창과 다른 디스플레이의 창을 붙였다 떼면 그 창은 그 뒤 화면에 합성되지 않음(이 Mac 실측 — 설계 §7.7
+        바로잡음 ①). 플레이어 창의 화면을 모르면(네이티브 창이 아직 없음) 붙이지 않음. 없으면 None."""
         if not self._attach_wanted or not self._overlays:
             return None
         index = self._screen_index(self._spec)
-        overlay = self._shown(index)
-        if overlay is None:
+        if self._shown(index) is None:
             return None
-        player, own = window_screen(self._parent), window_screen(overlay)
-        if player is None or own is None or player != own:
+        player, home = window_screen(self._parent), self.screens[index]
+        if player is None or (player.name(), player.geometry().getRect()) != (home.name, tuple(home.geometry)):
             return None
         return index
 
@@ -547,7 +550,7 @@ class ScreenshotFrame(QObject):
         """창을 (다시) 보인 뒤 — 붙일 창(_attach_target)을 붙이고, 아직 붙어 있는 다른 창(흐리게만 해 AppKit이 떼지 않은 창)은 떼고,
         한 번이라도 붙였던 다른 보이는 창은 높이를 되돌림(숨기면 AppKit이 떼지만 붙일 때 맞춘 플레이어 창의 높이가 남고 Qt가 다시 보여도
         그대로 — mac_window_layer.restore_level). Mac(cocoa)만; 숨은 창은 건드리지 않음(숨은 창을 붙이면 AppKit이 그 창을 보이게 함 —
-        mac_window_layer 설명)."""
+        mac_window_layer 설명). 붙인 창이 바뀌면 기록 한 줄(_log_attachment — 그대로 다시 붙이면 줄 없음)."""
         if not uses_mac_window_layer():
             return
         target, still = self._attach_target(), self._attached
@@ -561,8 +564,12 @@ class ScreenshotFrame(QObject):
                 if ok:
                     self._attached = index
                     self._borrowed.add(index)
+                    if still != index:
+                        self._log_attachment(True, index)
             elif index == still:
                 ok = self._layer_call("플레이어 창에서 떼기", mac_window_layer.detach_child, self._parent, overlay)
+                if ok:
+                    self._log_attachment(False, index)
             elif index in self._borrowed:
                 ok = self._layer_call("떨어진 틀 창의 높이 되돌리기", mac_window_layer.restore_level, self._parent, overlay)
             else:
@@ -574,7 +581,8 @@ class ScreenshotFrame(QObject):
         """플레이어 창에 붙일지(부른 쪽이 정함 — 영상 위의 틀은 붙여 창을 끌 때 함께 움직이고, 영상 밖으로 옮기면 뗌). 같은 값이어도 붙일
         창을 다시 정함(_attach_target — 틀이 다른 화면으로 갔거나 플레이어 창이 다른 디스플레이로 가면 바뀜; 따라가기 틱이 늘 부름): 바뀌었으면
         옛 창을 떼고(높이를 Qt가 줄 높이로 되돌리고 플레이어 창 바로 위에 놓음 — mac_window_layer.detach_child) 새 창을 붙임, 같으면 층
-        함수를 부르지 않음. Mac(cocoa)에서 보이는 창만 — 숨은 창은 다시 보일 때(_apply_attachment). 그 밖의 OS에서는 값만 적음."""
+        함수를 부르지 않음. Mac(cocoa)에서 보이는 창만 — 숨은 창은 다시 보일 때(_apply_attachment). 그 밖의 OS에서는 값만 적음.
+        붙이고 뗄 때마다 기록 한 줄(_log_attachment — 붙인 창이 바뀔 때만, 틱마다 아님)."""
         self._attach_wanted = bool(value)
         if not uses_mac_window_layer():
             return
@@ -584,12 +592,20 @@ class ScreenshotFrame(QObject):
         if current is not None:
             self._attached = None
             old = self._shown(current)
-            if old is not None and not self._layer_call("플레이어 창에서 떼기", mac_window_layer.detach_child, self._parent, old):
-                return
+            if old is not None:
+                if not self._layer_call("플레이어 창에서 떼기", mac_window_layer.detach_child, self._parent, old):
+                    return
+                self._log_attachment(False, current)
         if target is not None and self._layer_call("플레이어 창에 붙이기", mac_window_layer.attach_child, self._parent,
                                                    self._overlays[target]):
             self._attached = target
             self._borrowed.add(target)
+            self._log_attachment(True, target)
+
+    def _log_attachment(self, attached: bool, index: int) -> None:
+        """붙인 틀 창이 바뀐 기록 한 줄 (설계 §7.10 — 옮길 때 시차 보고가 다시 오면 그때 붙어 있었는지 가름). 화면 번호는 1부터."""
+        what = "플레이어 창에 붙임" if attached else "플레이어 창에서 뗌"
+        print(f"{LOG_PREFIX} 틀 창을 {what} (화면 {index + 1})", flush=True)
 
     def settle(self) -> None:
         """자리를 벗어난 틀 창을 자기 화면 자리로 되돌림 → 되돌린 것이 있으면 도구 줄을 다시 놓고 되돌린 창을 같은 차례에 바로 다시
@@ -696,7 +712,8 @@ class ScreenshotFrame(QObject):
 
     def _on_app_state(self, state) -> None:
         """앱이 활성이 됨 — 붙인 틀 창의 높이를 플레이어 창의 높이로(mac_window_layer.match_parent_level). Qt cocoa는 앱이 활성이 될 때
-        붙인 창까지 Tool 창의 뜨는 높이(3)로 올려 플레이어 창 위의 다른 창(이 앱의 대화 상자 등)보다 위에 남김 — 설계 §7.7 바로잡음 ③.
+        붙인 창까지 Tool 창의 뜨는 높이(3)로 올려, 그 뒤 다른 앱으로 갈 때 앞에 오는 그 앱의 창이 플레이어 창 위로 올라와도 틀은 Qt가 비활성
+        처리에서 내릴 때까지 그 창 위에 한 프레임 넘게 남음(깜빡임) — 설계 §7.7 바로잡음 ③.
         이 신호는 Qt의 그 처리 뒤에 옴(진짜 활성화 프로브 4번 모두 이 슬롯에서 읽은 높이가 이미 3 — 미루지 않음). 떨어진 창·숨은 틀·
         비활성·숨김 신호는 아무것도 안 함(Qt의 높이 모델 그대로). Mac(cocoa)만, 층 함수가 실패한 틀은 부르지 않음(_layer_call)."""
         try:
@@ -1388,6 +1405,12 @@ class ScreenshotFrame(QObject):
         """보이는 영상 그림이 old → new로 바뀜 — 틀(map_rect 뒤 move_across)과 모든 표시 점을 같은 사상으로 따라가게 함(굵기·글자 크기 그대로).
         닻: 따라가기를 시작할 때(또는 사용자가 틀·표시를 바꾼 뒤)의 그림 old·틀·표시를 잡고, 이어지는 바뀜은 늘 닻에서 계산. 진행 중인 획·편집·끌기는
         마지막 자리에서 먼저 끝내고 떠 있는 문구 메뉴는 닫음. 끝난 틀·바쁜 틀은 아무것도 안 함. 숨은(away) 틀도 자리는 바뀜.
+        다시 그리기(설계 §7.10): 그림 크기가 바뀌었거나(old·new의 폭·높이 — 창 크기 바꾸기·전체 화면·다른 파일) 틀이 든 창이 지금 플레이어 창에
+        붙은 창(attached_overlay)이 아니면(Windows·떨어진 창) 틀이 든 창과 — 화면이 바뀌었으면 — 틀이 떠난 창을 같은 차례에 바로 그림(동기 repaint):
+        Mac은 창 크기를 바꾸는 동안 틀 창에 그리기를 주지 않아(따라가기 33·66번에 그리기 1번) 다음 차례로 미루면 틀이 13~20pt 넘게 늦음.
+        붙인 창이 크기 그대로 옮겨지기만 하면 다음 차례(update) — 창 서버가 창과 함께 옮기는 창을 바로 그리면 끄는 동안 6~11pt 엇갈림(실측).
+        붙었는지는 그리는 때의 상태 — 부른 쪽(player_screenshot)은 이 뒤에 set_attached를 부르므로 이번에 플레이어 화면으로 넘어온 틀은 아직
+        안 붙은 창이라 바로 그림(떨어진 창과 같음).
         이벤트 처리기(타이머)에서 불리므로 예외는 _handler_failed."""
         if self._finished or self._busy:
             return
@@ -1398,21 +1421,32 @@ class ScreenshotFrame(QObject):
             if anchor is None or not self._follow_still_valid(anchor):
                 marks, history = self._layer.snapshot()
                 anchor = self._follow = {"old": old, "rect": self._rect, "snapshot": (marks, history)}
+            left = self._screen_index(self._spec)
             self._layer.restore_mapped(anchor["snapshot"], lambda x, y: sr.map_point((x, y), anchor["old"], new))
             self._spec, self._rect = sr.move_across(sr.map_rect(anchor["rect"], anchor["old"], new), 0, 0, self._spec, self.screens)
             anchor["result"] = (self._spec, self._rect)
             anchor["result_snapshot"] = self._layer.snapshot()
             self._emit_layer_state()
-            self._frame_changed()
+            holder = self._screen_index(self._spec)
+            if not sr.same_size(old, new) or self.attached_overlay is not self._overlays[holder]:
+                self._frame_changed(now={left, holder})
+            else:
+                self._frame_changed()
         except Exception:
             self._handler_failed("영상 그림을 따라 틀을 옮기다가 오류가 났습니다")
 
-    def _frame_changed(self) -> None:
-        """틀의 자리·크기·화면이 바뀜 — 도구 줄을 다시 놓고, 새 틀 밖이 된 지우개 동그라미는 거두고, 모든 창을 다시 그림."""
+    def _frame_changed(self, now: Collection[int] = ()) -> None:
+        """틀의 자리·크기·화면이 바뀜 — 도구 줄을 다시 놓고, 새 틀 밖이 된 지우개 동그라미는 거두고, 모든 창을 다시 그림: now에 든 번호의
+        창은 같은 차례에 바로(동기 repaint — 도구 줄도 같은 그림에), 나머지는 다음 차례(update)."""
         self._place_toolbar()
         if self._ring is not None and self._ring_at(self._ring) is None:
             self._ring = None
-        self._repaint()
+        for index, overlay in enumerate(self._overlays):
+            if not sip.isdeleted(overlay):
+                if index in now:
+                    overlay.repaint()
+                else:
+                    overlay.update()
 
     # 도구 줄의 신호 — 신호 슬롯이라 예외를 내보내지 않음(_handler_failed: 알리고 취소)
     def _bar_tool(self, tool: str) -> None:
