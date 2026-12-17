@@ -3220,11 +3220,15 @@ def test_follow_picture_uses_the_current_screen_when_the_centre_is_in_a_gap(fram
 # 틀 창은 맨 위 표지 없이(높이는 Qt) — Mac은 영상 위의 틀을 플레이어 창에 붙임 (설계 §7.7) -----------------
 
 class LayerRecorder:
-    """screenshot_frame의 층 함수 대역(mac_window_layer와 같은 세 이름) — 부름을 (이름, 창…)으로 적음. fail에 이름을 넣으면 그 부름에서 RuntimeError."""
+    """screenshot_frame의 층 함수 대역(mac_window_layer와 같은 이름) — 부름을 (이름, 창…)으로 적음. fail에 이름을 넣으면 그 부름에서 RuntimeError.
+
+    screen_of는 screenshot_frame.window_screen 대역(offscreen에는 화면이 하나뿐): 틀 창은 제 화면 번호(_index), 그 밖(플레이어 창)은
+    player_screen(None이면 '모름')."""
 
     def __init__(self):
         self.calls = []
         self.fail = set()
+        self.player_screen = 0
 
     def _record(self, name, *widgets):
         self.calls.append((name,) + widgets)
@@ -3240,18 +3244,23 @@ class LayerRecorder:
     def restore_level(self, parent, child):
         self._record("restore", parent, child)
 
+    def match_parent_level(self, parent, child):
+        self._record("match", parent, child)
+
+    def screen_of(self, widget):
+        if isinstance(widget, screenshot_frame._FrameOverlay):
+            return ("screen", widget._index)
+        return None if self.player_screen is None else ("screen", self.player_screen)
+
 
 @pytest.fixture
 def mac_layer(monkeypatch):
-    """Mac(cocoa)인 것으로 — 층 함수는 기록 대역 (offscreen에는 NSWindow가 없음)."""
+    """Mac(cocoa)인 것으로 — 층 함수는 기록 대역 (offscreen에는 NSWindow가 없음), 창의 화면은 rec.screen_of (플레이어 창은 처음에 화면 A)."""
     rec = LayerRecorder()
     monkeypatch.setattr(screenshot_frame, "uses_mac_window_layer", lambda: True)
     monkeypatch.setattr(screenshot_frame, "mac_window_layer", rec)
+    monkeypatch.setattr(screenshot_frame, "window_screen", rec.screen_of)
     return rec
-
-
-def attach_all(parent, overlays):
-    return [("attach", parent, o) for o in overlays]
 
 
 def test_mac_window_layer_is_used_only_on_cocoa_mac():
@@ -3275,19 +3284,124 @@ def test_show_leaves_the_level_to_qt_and_attaches_nothing_until_asked(frame_for,
     assert not f.is_away and mac_layer.calls == []
 
 
-def test_set_attached_attaches_and_detaches_every_overlay_once(frame_for, mac_layer):
+def test_set_attached_attaches_and_detaches_only_the_overlay_of_the_frame_screen(frame_for, mac_layer):
+    """붙이는 창은 틀이 든 화면의 창 하나(설계 §7.7 바로잡음 ① — 다른 디스플레이의 창을 붙였다 떼면 그 뒤 화면에 합성되지 않음)."""
     f = frame_for([A, B], (A, (100, 100, 200, 100)))
     f.show()
     parent = f_parent(frame_for, f)
     mac_layer.calls.clear()
     f.set_attached(True)
-    assert mac_layer.calls == [("attach", parent, o) for o in f.overlays] and f.attached
-    f.set_attached(True)                                    # 같은 값 — 층 함수를 부르지 않음
+    assert mac_layer.calls == [("attach", parent, f.overlays[0])] and f.attached
+    assert f.attached_overlay is f.overlays[0]
+    f.set_attached(True)                                    # 같은 값·같은 창 — 층 함수를 부르지 않음
+    assert len(mac_layer.calls) == 1
+    f.set_attached(False)
+    assert mac_layer.calls[1:] == [("detach", parent, f.overlays[0])] and not f.attached
+    assert f.attached_overlay is None
+    f.set_attached(False)
     assert len(mac_layer.calls) == 2
+
+
+def test_the_frame_on_the_player_screen_attaches_that_screen_overlay(frame_for, mac_layer):
+    mac_layer.player_screen = 1
+    f = frame_for([A, B], (B, (900, 100, 200, 100)))
+    f.show()
+    f.set_attached(True)
+    assert mac_layer.calls == [("attach", f_parent(frame_for, f), f.overlays[1])]
+    assert f.attached_overlay is f.overlays[1]
+
+
+def test_a_frame_on_another_screen_than_the_player_attaches_nothing(frame_for, mac_layer):
+    """틀의 화면이 플레이어 창의 화면이 아니면 아무 창도 붙이지 않음 — 다른 화면의 틀 창은 붙이지 않음."""
+    f = frame_for([A, B], (B, (900, 100, 200, 100)))
+    f.show()
+    f.set_attached(True)
+    assert mac_layer.calls == [] and f.attached_overlay is None
+
+
+def test_unknown_screens_attach_nothing(frame_for, mac_layer):
+    """플레이어 창(또는 틀 창)의 화면을 모르면(네이티브 창이 아직 없음) 붙이지 않음."""
+    mac_layer.player_screen = None
+    f = frame_for([A, B], (A, (100, 100, 200, 100)))
+    f.show()
+    f.set_attached(True)
+    assert mac_layer.calls == [] and f.attached_overlay is None
+
+
+def test_the_same_value_re_decides_and_moves_the_attachment_with_the_frame(frame_for, mac_layer):
+    """따라가기 틱은 같은 값으로도 set_attached를 부름 — 붙일 창이 바뀌었으면(틀이 다른 화면으로 감) 옛 창을 떼고(높이·차례 되돌림) 새 창을 붙임."""
+    f = frame_for([A, B], (A, (700, 100, 80, 60)))
+    f.show()
+    parent = f_parent(frame_for, f)
+    f.set_attached(True)
+    mac_layer.calls.clear()
+    drag(f.overlays[0], (740, 130), (940, 130))             # 가운데가 B로 — 틀이 B로 넘어감
+    assert f.spec == B
+    mac_layer.player_screen = 1                             # 플레이어 창도 B로 (그림을 따라감)
+    f.set_attached(True)
+    assert mac_layer.calls == [("detach", parent, f.overlays[0]), ("attach", parent, f.overlays[1])]
+    assert f.attached_overlay is f.overlays[1]
+
+
+def test_the_player_moving_to_another_screen_detaches_and_coming_back_reattaches(frame_for, mac_layer):
+    f = frame_for([A, B], (A, (100, 100, 200, 100)))
+    f.show()
+    parent = f_parent(frame_for, f)
+    f.set_attached(True)
+    mac_layer.calls.clear()
+    mac_layer.player_screen = 1
+    f.set_attached(True)
+    assert mac_layer.calls == [("detach", parent, f.overlays[0])] and f.attached_overlay is None
+    f.set_attached(True)
+    assert len(mac_layer.calls) == 1                         # 붙일 창이 없는 채 그대로 — 다시 부르지 않음
+    mac_layer.player_screen = 0
+    f.set_attached(True)
+    assert mac_layer.calls[1:] == [("attach", parent, f.overlays[0])]
+
+
+def test_a_faded_frame_shown_again_detaches_an_overlay_that_is_no_longer_the_target(frame_for, mac_layer):
+    """끄는 동안(불투명도 0 — 숨기지 않으므로 AppKit이 떼지 않음) 플레이어 창이 다른 화면으로 가면 다시 보일 때 붙은 창을 뗌(높이 되돌리기만이 아님)."""
+    f = frame_for([A, B], (A, (100, 100, 200, 100)))
+    f.show()
+    f.set_attached(True)
+    f.request_drag()
+    f.fade_overlays()
+    mac_layer.player_screen = 1
+    mac_layer.calls.clear()
+    f.show_again()
+    assert mac_layer.calls == [("detach", f_parent(frame_for, f), f.overlays[0])] and f.attached_overlay is None
+
+
+def test_window_screen_is_the_screen_of_the_native_window(qapp):
+    w = QWidget()
+    assert screenshot_frame.window_screen(w) is None            # 네이티브 창이 아직 없음
+    w.show()
+    assert screenshot_frame.window_screen(w) is w.windowHandle().screen() is not None
+    sip.delete(w)
+
+
+def test_level_restoring_is_kept_per_overlay(frame_for, mac_layer):
+    """높이 되돌리기는 한 번이라도 붙였던 창마다 — 붙인 적 없는 창은 건드리지 않음."""
+    f = frame_for([A, B], (A, (100, 100, 200, 100)))
+    f.show()
+    parent = f_parent(frame_for, f)
+    f.set_attached(True)                                    # A 창만 붙임
+    f.request_copy()
+    f.hide_overlays()
     f.set_attached(False)
-    assert mac_layer.calls[2:] == [("detach", parent, o) for o in f.overlays] and not f.attached
+    mac_layer.calls.clear()
+    f.show_again()
+    assert mac_layer.calls == [("restore", parent, f.overlays[0])]
+    f.set_attached(True)
+    mac_layer.player_screen = 1
+    drag(f.overlays[0], (200, 150), (1000, 150))            # B로 옮기고 B 창을 붙임 → 둘 다 한 번씩 붙였음
+    f.set_attached(True)
+    f.request_copy()
+    f.hide_overlays()
     f.set_attached(False)
-    assert len(mac_layer.calls) == 4
+    mac_layer.calls.clear()
+    f.show_again()
+    assert mac_layer.calls == [("restore", parent, o) for o in f.overlays]
 
 
 def test_revive_after_away_reapplies_the_attachment(frame_for, mac_layer, qapp):
@@ -3301,7 +3415,7 @@ def test_revive_after_away_reapplies_the_attachment(frame_for, mac_layer, qapp):
     f.modal_open = lambda: False
     qapp.focusWindowChanged.emit(None)
     assert not f.is_away
-    assert mac_layer.calls == attach_all(f_parent(frame_for, f), f.overlays)
+    assert mac_layer.calls == [("attach", f_parent(frame_for, f), f.overlays[0])]
 
 
 def test_show_again_after_a_capture_reapplies_the_attachment(frame_for, mac_layer):
@@ -3312,12 +3426,12 @@ def test_show_again_after_a_capture_reapplies_the_attachment(frame_for, mac_laye
     f.hide_overlays()
     mac_layer.calls.clear()
     f.show_again()
-    assert mac_layer.calls == attach_all(f_parent(frame_for, f), f.overlays)
+    assert mac_layer.calls == [("attach", f_parent(frame_for, f), f.overlays[0])]
 
 
 def test_shown_again_unattached_after_being_attached_restores_the_level(frame_for, mac_layer, qapp):
     """붙인 채 숨기면 AppKit이 떼지만 높이(플레이어 창의 0)는 남고 Qt가 다시 보여도 그대로(이 Mac 실측) — 숨은 동안 영상 밖이 돼
-    붙이지 않은 채 다시 보이면 창마다 restore_level(Qt가 줄 높이 + 플레이어 창 바로 위), 떼기는 부르지 않음(이미 떨어짐)."""
+    붙이지 않은 채 다시 보이면 붙였던 창마다 restore_level(Qt가 줄 높이 + 플레이어 창 바로 위), 떼기는 부르지 않음(이미 떨어짐)."""
     f = frame_for([A, B], (A, (100, 100, 200, 100)))
     f.show()
     f.set_attached(True)
@@ -3328,7 +3442,7 @@ def test_shown_again_unattached_after_being_attached_restores_the_level(frame_fo
     f.modal_open = lambda: False
     qapp.focusWindowChanged.emit(None)
     assert not f.is_away and not f.attached
-    assert mac_layer.calls == [("restore", f_parent(frame_for, f), o) for o in f.overlays]
+    assert mac_layer.calls == [("restore", f_parent(frame_for, f), f.overlays[0])]       # 붙인 적 없는 B 창은 건드리지 않음
 
 
 def test_shown_again_after_a_detach_restores_the_level_again(frame_for, mac_layer):
@@ -3338,12 +3452,12 @@ def test_shown_again_after_a_detach_restores_the_level_again(frame_for, mac_laye
     parent = f_parent(frame_for, f)
     f.set_attached(True)
     f.set_attached(False)
-    assert mac_layer.calls[-2:] == [("detach", parent, o) for o in f.overlays]
+    assert mac_layer.calls[-1:] == [("detach", parent, f.overlays[0])]
     f.request_copy()
     f.hide_overlays()
     mac_layer.calls.clear()
     f.show_again()
-    assert mac_layer.calls == [("restore", parent, o) for o in f.overlays]
+    assert mac_layer.calls == [("restore", parent, f.overlays[0])]
 
 
 def test_a_restore_failure_is_reported_once(frame_for, mac_layer):
@@ -3371,7 +3485,7 @@ def test_hidden_overlays_are_not_attached_until_shown(frame_for, mac_layer, qapp
     f.set_attached(True)
     assert mac_layer.calls == [] and f.attached
     f.activate()                                            # S — 되살림
-    assert mac_layer.calls == attach_all(f_parent(frame_for, f), f.overlays)
+    assert mac_layer.calls == [("attach", f_parent(frame_for, f), f.overlays[0])]
 
 
 def test_off_mac_the_layer_functions_are_never_called(frame_for, monkeypatch, qapp):
@@ -3406,7 +3520,7 @@ def test_a_layer_failure_is_reported_once_and_the_frame_stays_usable(frame_for, 
 
 
 def test_an_attach_failure_when_shown_again_is_reported_once(frame_for, mac_layer, qapp):
-    """되살릴 때 다시 붙이다 실패 — 첫 실패 뒤 둘째 창에는 부르지 않고 한 번만 알림, 틀은 열린 채."""
+    """되살릴 때 다시 붙이다 실패 — 한 번만 알리고 그 뒤 층 함수를 부르지 않음, 틀은 열린 채."""
     frame_for.expect_errors = True
     f = frame_for([A, B], (A, (100, 100, 200, 100)))
     f.show()

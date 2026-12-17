@@ -617,23 +617,39 @@ def _open_over_video(player, tmp_path, qapp):
 
 
 def test_a_frame_opened_over_the_video_is_attached_to_the_player(player, tmp_path, qapp, mac_layer):
+    """틀이 든 화면의 창 하나만 붙임(설계 §7.7 바로잡음 ①) — 화면은 진짜 window_screen(offscreen은 화면 하나라 같은 화면)."""
     frame = _open_over_video(player, tmp_path, qapp)
-    assert frame.attached
-    assert mac_layer.calls == [("attach", player, o) for o in frame.overlays]      # 높이는 건드리지 않음 — Qt가 정함
+    assert frame.attached and frame.attached_overlay is active_overlay(frame)
+    assert mac_layer.calls == [("attach", player, active_overlay(frame))]      # 높이는 건드리지 않음 — Qt가 정함
 
 
 def test_a_frame_dragged_off_the_video_detaches_in_one_tick_and_reattaches_when_back(player, tmp_path, qapp, two_screens,
                                                                                     mac_layer):
     frame = _open_over_video(player, tmp_path, qapp)
     home = frame.rect
+    a_overlay = active_overlay(frame)
     move_frame_to(frame, two_screens.b.geometry[0] + 700, 50)      # 다른 모니터 — 플레이어 창이 닿지 않는 곳
-    QTest.qWait(player_screenshot.FOLLOW_MS * 2)                   # 그림이 그대로여도 틱마다 다시 정함
-    assert not frame.attached and not frame.following
-    assert _attaches(mac_layer)[-2:] == [("detach", player, o) for o in frame.overlays]
+    assert wait_until(lambda: not frame.attached)                  # 그림이 그대로여도 틱마다 다시 정함
+    assert not frame.following
+    assert _attaches(mac_layer)[-1:] == [("detach", player, a_overlay)]     # 붙어 있던 A 창만 — B 창은 붙인 적 없음
     move_frame_to(frame, home[0], home[1])
-    QTest.qWait(player_screenshot.FOLLOW_MS * 2)
-    assert frame.attached
-    assert _attaches(mac_layer)[-2:] == [("attach", player, o) for o in frame.overlays]
+    assert wait_until(lambda: frame.attached)
+    assert _attaches(mac_layer)[-1:] == [("attach", player, a_overlay)]
+    assert all(c[2] is a_overlay for c in _attaches(mac_layer))
+
+
+def test_the_follow_tick_detaches_when_the_player_goes_to_another_screen(player, tmp_path, qapp, mac_layer, monkeypatch):
+    """붙이려는 값이 그대로(True)여도 틱마다 붙일 창을 다시 정함 — 플레이어 창이 다른 디스플레이로 가면 뗌, 돌아오면 다시 붙임 (설계 §7.7 바로잡음 ①)."""
+    frame = _open_over_video(player, tmp_path, qapp)
+    a_overlay = active_overlay(frame)
+    where = {"player": "A"}
+    monkeypatch.setattr(screenshot_frame, "window_screen", lambda w: where["player"] if w is player else "A")
+    where["player"] = "B"
+    assert wait_until(lambda: frame.attached_overlay is None)
+    assert frame.attached and _attaches(mac_layer)[-1:] == [("detach", player, a_overlay)]
+    where["player"] = "A"
+    assert wait_until(lambda: frame.attached_overlay is a_overlay)
+    assert _attaches(mac_layer)[-1:] == [("attach", player, a_overlay)]
 
 
 def test_the_same_attachment_is_not_sent_again_on_every_tick(player, tmp_path, qapp, mac_layer):
