@@ -3,6 +3,8 @@
 틀 자체(자리·키·찍기)는 test_screenshot_frame·test_screenshot_capture가 봄 — 여기는 주인 창과의 이음만.
 """
 
+import time
+
 import pytest
 from PyQt5 import sip
 from PyQt5.QtCore import QEvent, QPoint, QRect, Qt
@@ -739,11 +741,13 @@ def test_settle_puts_a_moved_overlay_back_200ms_after_the_last_window_event(play
     rect, target = frame.rect, frame.spec.geometry
     overlay.setGeometry(QRect(*target).translated(30, 20))         # 붙인 창을 창 서버가 옮긴 것처럼
     qapp.processEvents()
-    watch = player._screenshot_watch
+    watch, settle = player._screenshot_watch, player._screenshot_settle_timer
     watch.eventFilter(player, QEvent(QEvent.Move))
-    QTest.qWait(120)
+    assert settle.isActive() and settle.interval() == player_screenshot.SETTLE_MS
+    time.sleep(0.06)        # 이벤트를 돌리지 않고 시간만 — 타이머는 이벤트 루프에서만 터지므로 느린 기계에서도 그사이 settle이 돌지 않음
+    before = settle.remainingTime()
     watch.eventFilter(player, QEvent(QEvent.Move))                  # 다시 — 마지막 이벤트에서 새로 셈
-    QTest.qWait(120)
+    assert settle.isActive() and settle.remainingTime() > before
     assert overlay.geometry().getRect() != tuple(target)
     assert wait_until(lambda: overlay.geometry().getRect() == tuple(target), timeout=1.0)
     assert frame.rect == rect
