@@ -91,6 +91,12 @@ def _inside(geometry: Rect, point: Tuple[int, int]) -> bool:
     return x <= point[0] < x + w and y <= point[1] < y + h
 
 
+def centre_inside(rect: Rect, area: Rect) -> bool:
+    """틀의 가운데 (x + w//2, y + h//2)가 area 안인가 — 왼쪽·위 끝은 안, 오른쪽·아래 끝은 밖(화면 판정 _inside와 같은 규칙)."""
+    x, y, w, h = rect
+    return _inside(area, (x + w // 2, y + h // 2))
+
+
 def screen_of(point: Tuple[int, int], screens: Sequence[ScreenSpec]) -> Optional[ScreenSpec]:
     for spec in screens:
         if _inside(spec.geometry, point):

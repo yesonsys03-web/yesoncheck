@@ -777,7 +777,7 @@ PAGES = (
              ("p", "Captures a region of the screen as an image, exactly as it looks, and copies it to the clipboard, drags it into a chat window, or saves it as a file. Take a shot of the spot to fix and paste it "
                    "straight into a chat window. You can pick not only the video area of the app but also another monitor or regions outside the app. "
                    "When pasted or dropped it arrives as a file named `video-name_f<frame number>.png` (for example `EP101_SC001_TK1_f0042.png`), so you can tell "
-                   "which scene it is at a glance (with no video open the name is a date). Programs that only accept images get the image. "
+                   "which scene it is at a glance. That name is used only while the centre of the frame is over the video picture; if you moved the frame to another monitor or over another app, the window is minimised, or no video is open, the file is named `YesonCheck_<date>_<time>.png`. Programs that only accept images get the image. "
                    "The files used for copying and dragging are kept briefly in a user folder on this PC, and files older than 7 days are removed automatically — saved files are never removed."),
              ("list", (
                  "**Three ways to start** — press **{S}** (the same key on a Korean keyboard layout), the {{transport.screenshot}} button on the "
@@ -803,7 +803,7 @@ PAGES = (
                  "What you drag is the same image as a copy plus a named PNG file; depending on the receiving program it arrives as a file or as an image. "
                  "Dropping on a YesonCheck window (the video area or the lists) does nothing. Dragging does not change the clipboard.",
                  "**Save** — the save button on the tool bar (a down arrow over a base line) or **{Ctrl+S}** (⌘+S on Mac) saves the captured image as a PNG in the save folder. "
-                 "The name is the same as for a copy (`video-name_f<frame number>.png`, or `YesonCheck_<date>_<time>.png` with no video), and if a file with that name already exists it is not overwritten — `_2`, `_3`… is added. "
+                 "The name is the same as for a copy (`video-name_f<frame number>.png` when the centre of the frame is over the video picture, otherwise `YesonCheck_<date>_<time>.png`), and if a file with that name already exists it is not overwritten — `_2`, `_3`… is added. "
                  "Once saved, `Saved: <file name>` shows next to the tool bar for 3 seconds and the frame stays. Saving does not change the clipboard. Hover the save button to see the current save folder.",
                  "**Save folder** — by default `Downloads\\yesoncheck_screenshot` on Windows and `Pictures/yesoncheck_screenshot` on Mac, created on the first save. "
                  "Open it, change it or go back to the default folder in Settings → {{settings.shot_folder}} (saved on this PC only — [[settings]]). "

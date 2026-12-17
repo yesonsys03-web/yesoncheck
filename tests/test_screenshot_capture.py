@@ -18,7 +18,7 @@ from PyQt5 import sip
 from PyQt5.QtCore import QEvent, QPoint, QRect, Qt
 from PyQt5.QtGui import QColor, QGuiApplication, QImage, QKeyEvent, QMouseEvent, QPixmap
 from PyQt5.QtTest import QTest
-from PyQt5.QtWidgets import QApplication, QLabel
+from PyQt5.QtWidgets import QApplication, QLabel, QToolButton, QWidget
 
 from tests.conftest import write_test_video
 from tests.test_work_paths_ui import make_config, new_player  # noqa: F401 (픽스처)
@@ -1471,3 +1471,80 @@ def test_rewidthed_shape_goes_into_the_copied_picture_with_its_new_width(player,
     assert 7 <= red_rows(image, 100, (30, 50)) <= 9                           # 윗변(y 40)이 8픽셀 두께
     assert 7 <= red_columns(image, 80, (10, 30)) <= 9                          # 왼변(x 20)도
     assert 1 <= red_rows(image, 100, (134, 146)) <= 3                          # 고르지 않은 선은 2픽셀 그대로
+
+
+# --- 저장 이름: 틀의 가운데가 영상 그림 위일 때만 영상 이름 (저장·복사·끌기 같은 규칙) ---
+
+DATE_NAME = re.compile(r"^YesonCheck_\d{8}_\d{6}\.png$")
+
+
+def named_by_all_three_ways(player, monkeypatch, tmp_path):
+    """같은 틀로 복사·저장·끌기를 차례로 하고 (클립보드 파일·저장 파일·끌기 파일)의 이름을 돌려줌 — 끌기는 대역(_screenshot_exec_drag)."""
+    from yesoncheck import screenshot_save
+    monkeypatch.setattr(screenshot_save, "prefs_path", lambda: str(tmp_path / "prefs.json"))
+    frame = player._screenshot_frame
+    settled = lambda: player._screenshot_pending is None and not frame.is_busy and player._screenshot_drag_frame is None
+    copy_and_wait(player)
+    copied = os.path.basename(clipboard_file())
+    QApplication.sendEvent(active_overlay(frame), QKeyEvent(QEvent.KeyPress, Qt.Key_S, Qt.ControlModifier, "s"))
+    assert wait_until(settled)
+    folder, _ = screenshot_save.current_folder()
+    [saved] = os.listdir(folder)
+    dragged = []
+    player._screenshot_button_down = lambda: True
+    player._screenshot_exec_drag = lambda d: dragged.append(os.path.basename(d.mimeData().urls()[0].toLocalFile())) or Qt.IgnoreAction
+    QTest.mousePress(active_overlay(frame).findChild(QToolButton, "shotDrag"), Qt.LeftButton)
+    assert wait_until(lambda: settled() and dragged)
+    QTest.mouseRelease(QWidget(), Qt.LeftButton)
+    return copied, saved, dragged[0]
+
+
+def test_frame_over_the_video_is_named_after_the_video_in_all_three_ways(player, shots, tmp_path, monkeypatch):
+    open_video(player, tmp_path, "A_SHOT.mp4")
+    player._screenshot_grab = fake_grab([], player)
+    player.start_screenshot()
+    resize_to(player._screenshot_frame, 40, 30)
+    assert sr.centre_inside(player._screenshot_frame.rect, player._screenshot_video_area())
+    names = named_by_all_three_ways(player, monkeypatch, tmp_path)
+    assert all(re.fullmatch(r"A_SHOT_f\d+(_\d+)?\.png", n) for n in names), names
+
+
+def test_frame_dragged_off_the_video_picture_gets_the_date_name_in_all_three_ways(player, shots, tmp_path, monkeypatch):
+    open_video(player, tmp_path, "A_SHOT.mp4")
+    player._screenshot_grab = fake_grab([], player)
+    player.start_screenshot()
+    frame = player._screenshot_frame
+    area = player._screenshot_video_area()
+    move_frame_to(frame, 0, 0)                                      # 같은 화면의 왼쪽 위 끝 — 영상 그림(뷰포트) 밖
+    assert not sr.centre_inside(frame.rect, area)
+    names = named_by_all_three_ways(player, monkeypatch, tmp_path)
+    assert all(DATE_NAME.match(re.sub(r"_\d+\.png$", ".png", n)) or DATE_NAME.match(n) for n in names), names
+    assert not any("A_SHOT" in n for n in names)
+
+
+def test_frame_dragged_to_another_screen_gets_the_date_name(player, shots, tmp_path, two_screens):
+    open_video(player, tmp_path, "A_SHOT.mp4")
+    player._screenshot_grab = fake_grab([], player)
+    player.start_screenshot()
+    move_frame_to(player._screenshot_frame, two_screens.b.geometry[0] + 800, 50)       # 플레이어 창(1000 너비)이 B로 삐져나온 곳보다 먼 쪽
+    assert player._screenshot_frame.spec == two_screens.b
+    assert not sr.centre_inside(player._screenshot_frame.rect, player._screenshot_video_area())
+    copy_and_wait(player)
+    assert DATE_NAME.match(os.path.basename(clipboard_file()))
+
+
+def test_minimised_player_gets_the_date_name(player, shots, tmp_path):
+    open_video(player, tmp_path, "A_SHOT.mp4")
+    player._screenshot_grab = fake_grab([], player)
+    player.start_screenshot()
+    resize_to(player._screenshot_frame, 40, 30)
+    player.setWindowState(player.windowState() | Qt.WindowMinimized)
+    assert player.isMinimized()
+    copy_and_wait(player)
+    assert DATE_NAME.match(os.path.basename(clipboard_file()))
+
+
+def test_no_video_gets_the_date_name(player, shots):
+    assert not player.filename_a
+    take(player)
+    assert DATE_NAME.match(os.path.basename(clipboard_file()))

@@ -201,6 +201,13 @@ class PlayerScreenshotMixin:
         viewport = QRect(vp.mapToGlobal(QPoint(0, 0)), vp.size()).getRect()
         return sr.picture_area(viewport, self._screenshot_picture_edges())
 
+    def _screenshot_name(self, rect: sr.Rect, now: datetime) -> str:
+        """저장·복사·끌기 파일의 이름 — 틀의 가운데가 보이는 영상 그림 위일 때만 '<영상>_f<번호>.png', 아니면(다른 화면·다른 앱 위·
+        창이 최소화됐거나 안 보임·A 없음) 'YesonCheck_<날짜_시각>.png'."""
+        on_video = bool(self.filename_a) and self.isVisible() and not self.isMinimized() \
+            and sr.centre_inside(rect, self._screenshot_video_area())
+        return screenshot_files.file_name(self.filename_a if on_video else None, self.get_current_frame_index() + 1, now)
+
     def _screenshot_default(self):
         """틀의 R 키 — 그때의 화면들과 보이는 영상 그림으로 처음 자리."""
         return sr.default_rect(self._screenshot_video_area(), screen_specs())
@@ -398,7 +405,7 @@ class PlayerScreenshotMixin:
         w, h = image.width(), image.height()
         drawn = self._screenshot_drawn
         try:
-            file_name = self._screenshot_to_clipboard(image)
+            file_name = self._screenshot_to_clipboard(image, rect)
         except Exception:
             self._screenshot_fail(f"스크린샷을 찍지 못했습니다 — {_where(spec, rect)}")
             return
@@ -425,7 +432,7 @@ class PlayerScreenshotMixin:
         written = None
         context = screenshot_save.SAVE_FAILED.format(path=_where(spec, rect))
         try:
-            name = screenshot_files.file_name(self.filename_a, self.get_current_frame_index() + 1, datetime.now())
+            name = self._screenshot_name(rect, datetime.now())
             try:
                 folder, is_default = screenshot_save.current_folder()
             except Exception:
@@ -462,7 +469,7 @@ class PlayerScreenshotMixin:
                 frame.show_again()      # 이 뒤 틀이 취소됐을 수 있음(screens_changed) — 더 만지지 않음
                 return
             now = datetime.now()
-            name = screenshot_files.file_name(self.filename_a, self.get_current_frame_index() + 1, now)
+            name = self._screenshot_name(rect, now)
             path = write_png(image, screenshot_files.capture_folder(now), name)
             drag = QDrag(frame.drag_source())
             drag.setMimeData(screenshot_drag.drag_mime(image, path))
@@ -521,13 +528,13 @@ class PlayerScreenshotMixin:
         except Exception:
             print(f"{LOG_PREFIX} 옛 스크린샷 파일을 지우다가 오류가 났습니다\n\n{traceback.format_exc()}", file=sys.stderr, flush=True)
 
-    def _screenshot_to_clipboard(self, image: QImage):
+    def _screenshot_to_clipboard(self, image: QImage, rect: sr.Rect):
         """그림 + 이름 있는 PNG 파일의 URL을 클립보드에(붙여 넣으면 영상 이름 파일로 올라감). 파일은 이번 찍기의 새 캐시 하위 폴더
         (screenshot_files.capture_folder)에 — 앞서 클립보드가 가리키던 파일을 덮지 않게. 파일을 쓰지 못하면 그림만 올리고
         _screenshot_fail(틀을 비운 뒤 오류 창, 트레이스백째) — 그 파일 이름 대신 None을 돌려줌."""
         try:
             now = datetime.now()
-            name = screenshot_files.file_name(self.filename_a, self.get_current_frame_index() + 1, now)
+            name = self._screenshot_name(rect, now)
             path = write_png(image, screenshot_files.capture_folder(now), name)
         except Exception:
             QApplication.clipboard().setImage(image)

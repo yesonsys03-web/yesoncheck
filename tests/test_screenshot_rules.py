@@ -144,3 +144,16 @@ def test_in_window_needs_full_containment_and_same_dpr():
 def test_local_pixel_rect_rounds_like_qt():
     assert sr.local_pixel_rect((100, 50, 800, 600), (150, 70, 101, 81), 2.0) == (100, 40, 202, 162)
     assert sr.local_pixel_rect((100, 50, 800, 600), (101, 51, 3, 3), 1.5) == (2, 2, 5, 5)   # 1.5→2(qRound), 4.5→5
+
+
+def test_centre_inside_uses_the_same_edges_as_the_screen_rule():
+    area = (0, 0, 200, 200)
+    assert sr.centre_inside((0, 0, 100, 100), area)                  # 가운데 (50, 50)
+    assert sr.centre_inside((-100, -100, 200, 200), area)            # 가운데 (0, 0) — 왼쪽·위 끝은 안
+    assert not sr.centre_inside((100, 0, 200, 100), area)            # 가운데 x = 200 — 오른쪽 끝은 밖
+    assert not sr.centre_inside((0, 100, 100, 200), area)            # 가운데 y = 200 — 아래 끝은 밖
+    assert sr.centre_inside((199, 199, 1, 1), area) and not sr.centre_inside((300, 300, 50, 50), area)
+    assert sr.centre_inside((-10, 5, 21, 11), area)                  # 정수 나눗셈: x + 21//2 = 0
+    assert not sr.centre_inside((-11, 5, 21, 11), area)              # 가운데 x = -1
+    negative = (-1000, -100, 1000, 700)                              # 원점이 음수인 화면의 영상 그림
+    assert sr.centre_inside((-900, 0, 100, 100), negative) and not sr.centre_inside((-50, 0, 100, 100), negative)
