@@ -33,8 +33,13 @@
   끌기(QDrag.exec_의 중첩 루프) 동안에는 shut만(지우지 않음) — 그 루프 안에서 낸 deleteLater는 그 루프가 실행해 끌기 단추·QDrag가 지워짐.
 - 지역 좌표 → 전역 = 지역 + 그 창의 지금 자리(geometry()의 x, y — 2026-12-17부터; mapToGlobal에 기대지 않음). 창은 그 화면 geometry에
   놓지만, Mac에서 플레이어 창에 붙인 창은 창을 끌면 창 서버가 함께 옮겨 화면 자리와 달라짐 — 그래도 좌표는 창의 지금 자리라 보이는 틀 = 찍을
-  사각형이고, 부른 쪽이 창 움직임이 멎은 뒤 settle()로 제자리에 되돌림(옛 F13 '자리가 다름' 경보는 지움). 영상 그림 따라가기(follow_picture)는
-  그림 크기가 바뀌었거나 틀이 든 창이 붙어 있지 않으면 그 창을 같은 차례에 바로 다시 그림, 붙인 창이 옮겨지기만 하면 다음 차례(설계 §7.10).
+  사각형이고, 부른 쪽이 창 움직임이 멎은 뒤 settle()로 제자리에 되돌림(옛 F13 '자리가 다름' 경보는 지움).
+- 창 안의 틀 자리(전역 틀 − 창의 지금 자리, 크기)가 그 창이 마지막으로 그린 자리(painted_frame — 창 전체를 그릴 때 적음)와 다르면 같은
+  차례에 바로 다시 그림(동기 repaint, 설계 §7.10 — 바로잡음): 영상 그림 따라가기(follow_picture) 끝, 창이 저절로 옮겨지거나 크기가 바뀐
+  다음 차례(_overlay_moved — 같은 차례의 플레이어 창 옮김 → 따라가기가 먼저 반영되게 QTimer.singleShot(0)), settle. Mac은 창 크기를 바꾸는
+  동안 틀 창에 그리기를 주지 않고, 빠르게 위로 끈 붙인 창은 창 서버가 창만 화면 자리로 되돌린 뒤 아무것도 그리지 않음(진짜 끌기 실측 — 틀이
+  100pt 아래에 남았음). 붙인 창이 플레이어 창과 함께 옮겨지기만 하면 창 안 자리는 그대로라 다음 차례(update) — 그때 바로 그리면 끄는 동안
+  6~11pt 엇갈림(실측). 사용자가 틀을 끌 때 등 다른 바뀜은 다음 차례(update) 그대로.
 - 창 높이 (설계 §7.7, 2026-12-17): 틀 창은 맨 위 표지(WindowStaysOnTopHint) 없이 — 떨어진 창의 높이는 Qt에 맡김(mac_window_layer 설명).
   Mac: 다른 앱으로 가면 Qt가 보통 높이(0)로 내려 그 앱이 덮고, 앱이 다시 앞에 오면 Tool 창의 뜨는 높이(3)로 되돌리고 앞으로 놓음(Qt cocoa의
   applicationActivationChanged:). 붙인 창은 늘 플레이어 창의 높이 — Qt가 활성 때 붙인 창도 3으로 올리므로 그 뒤에 오는
@@ -86,7 +91,7 @@
 """
 
 import sys
-from typing import Callable, Collection, List, Optional, Sequence, Tuple
+from typing import Callable, List, Optional, Sequence, Set, Tuple
 
 from PyQt5 import sip
 from PyQt5.QtCore import QEvent, QObject, QPoint, QRect, Qt, QTimer, pyqtSignal
@@ -168,6 +173,7 @@ class _FrameOverlay(QWidget):
         self.setAttribute(Qt.WA_ShowWithoutActivating)      # 저절로 되살아날 때 show()가 키를 가져가지 않음 — 처음 띄우기(S)·activate()·눌림만 명시적으로 활성화
         self.setAttribute(Qt.WA_MacAlwaysShowToolWindow)    # 앱이 비활성이어도 Mac이 Tool 창을 숨기지 않음 — 다른 앱이 덮을 뿐(그때 Qt가 보통 높이로 내림), 그 앱을 옮기면 보임
         self.setFocusPolicy(Qt.StrongFocus)
+        self.painted_frame: Optional[sr.Rect] = None    # 창 전체를 마지막으로 그릴 때 그린 틀의 창 안 자리 — 틀이 없는 화면의 창이면 None
         self.setGeometry(QRect(*frame.screens[index].geometry))
 
     def _global(self, event) -> Tuple[int, int]:
@@ -245,11 +251,26 @@ class _FrameOverlay(QWidget):
                 place = self.geometry()
                 gx, gy = place.x(), place.y()
                 area = (r.x() + gx, r.y() + gy, r.width(), r.height())   # 다시 그릴 사각형(전역) — 닿는 표시만 그림
-                self._frame._paint(self._index, painter, self.width(), self.height(), area)
+                drawn = self._frame._paint(self._index, painter, self.width(), self.height(), area)
+                if r.contains(self.rect()):
+                    self.painted_frame = drawn      # 일부만 그리면 적지 않음 — 그 밖에는 옛 틀이 남아 있을 수 있음
             finally:
                 painter.end()
         except BaseException:
             self._frame._handler_failed("틀의 그리기를 처리하다가 오류가 났습니다")
+
+    def moveEvent(self, event):
+        self._moved()
+
+    def resizeEvent(self, event):
+        self._moved()
+
+    def _moved(self) -> None:
+        """창이 옮겨지거나 크기가 바뀜(settle·창 서버) — 다음 차례에 틀이 창 안 자리를 다시 봄(ScreenshotFrame._overlay_moved)."""
+        try:
+            QTimer.singleShot(0, self._frame._overlay_moved)
+        except BaseException:
+            self._frame._handler_failed("틀 창의 옮김을 처리하다가 오류가 났습니다")
 
 
 class ScreenshotFrame(QObject):
@@ -608,20 +629,51 @@ class ScreenshotFrame(QObject):
         print(f"{LOG_PREFIX} 틀 창을 {what} (화면 {index + 1})", flush=True)
 
     def settle(self) -> None:
-        """자리를 벗어난 틀 창을 자기 화면 자리로 되돌림 → 되돌린 것이 있으면 도구 줄을 다시 놓고 되돌린 창을 같은 차례에 바로 다시
-        그림(동기 repaint). 다시 그리기를 다음 차례(update)로 미루면 그사이 창 서버가 옛 그림을 새 자리에 한 프레임 보임(진짜 화면 녹화 6번 중 5번 —
+        """자리를 벗어난 틀 창을 자기 화면 자리로 되돌림 → 되돌린 창과, 자리에 있어도 마지막 그림의 틀 자리가 창 안 자리와 다른 창(_stale —
+        창 서버가 창만 되돌린 뒤 그리지 않은 창, 모듈 설명)이 있으면 도구 줄을 다시 놓고 그 창들을 같은 차례에 바로 다시 그림(동기 repaint).
+        다시 그리기를 다음 차례(update)로 미루면 그사이 창 서버가 옛 그림을 새 자리에 한 프레임 보임(진짜 화면 녹화 6번 중 5번 —
         설계 §7.7 바로잡음 ②). 붙인 창은 플레이어 창을 끌면 창 서버가 함께 옮김 — 지역 좌표는 늘 창의 지금 자리라 틀은 화면의 같은 곳에
         보이지만 창이 화면을 다 덮지 않게 되므로, 부른 쪽이 창 움직임이 멎은 뒤(SETTLE_MS) 부름. 화면의 틀·표시·도구 줄 자리는 그대로."""
-        moved = []
-        for overlay, spec in zip(self._overlays, self.screens):
+        moved = set()
+        for index, (overlay, spec) in enumerate(zip(self._overlays, self.screens)):
             if sip.isdeleted(overlay) or overlay.geometry().getRect() == tuple(spec.geometry):
                 continue
             overlay.setGeometry(QRect(*spec.geometry))
-            moved.append(overlay)
-        if moved:
-            self._place_toolbar()       # 다시 그리기 전에 — 도구 줄(틀 창의 자식)도 같은 그림에 제자리로
-            for overlay in moved:
-                overlay.repaint()
+            moved.add(index)
+        self._repaint_now(moved | self._stale())
+
+    def _local_frame(self, index: int) -> Optional[sr.Rect]:
+        """그 번호의 창이 지금 그릴 틀의 창 안 자리(전역 틀 − 창의 지금 자리, 크기) — 틀이 다른 화면이면 None (_paint와 같은 규칙)."""
+        if self.screens[index] != self._spec:
+            return None
+        place = self._overlays[index].geometry()
+        x, y, w, h = self._rect
+        return (x - place.x(), y - place.y(), w, h)
+
+    def _stale(self) -> Set[int]:
+        """보이는 창 중 마지막으로 그린 틀 자리(painted_frame)가 지금 창 안 자리(_local_frame)와 다른 창의 번호."""
+        return {index for index in range(len(self._overlays))
+                if self._shown(index) is not None and self._overlays[index].painted_frame != self._local_frame(index)}
+
+    def _repaint_now(self, indexes) -> None:
+        """그 번호의 창들을 같은 차례에 바로 다시 그림 — 먼저 도구 줄을 다시 놓음(틀 창의 자식이라 같은 그림에 제자리로). 없으면 아무것도 안 함."""
+        if not indexes:
+            return
+        self._place_toolbar()
+        for index in sorted(indexes):
+            if not sip.isdeleted(self._overlays[index]):
+                self._overlays[index].repaint()
+
+    def _overlay_moved(self) -> None:
+        """(틀 창이 옮겨지거나 크기가 바뀐 다음 차례 — _FrameOverlay._moved) 창 안의 틀 자리가 마지막 그림과 다른 창을 바로 다시 그림(모듈 설명).
+        붙인 창이 플레이어 창과 함께 옮겨지기만 했으면 따라가기가 틀도 같은 만큼 옮겨 아무것도 안 함. 닫힌·끝난·바쁜 틀은 아무것도 안 함.
+        타이머 슬롯이라 예외는 _handler_failed."""
+        if sip.isdeleted(self) or not self._open or self._finished or self._busy:
+            return
+        try:
+            self._repaint_now(self._stale())
+        except Exception:
+            self._handler_failed("틀 창이 옮겨진 뒤 다시 그리다가 오류가 났습니다")
 
     def shut(self) -> None:
         """닫기의 앞 절반 — 닫힘 표지·앱 신호 끊기·문구 메뉴/입력 창 닫기·창 숨김. 창은 지우지 않음(뒤의 close가 지움): 끌기
@@ -1274,12 +1326,13 @@ class ScreenshotFrame(QObject):
             self._seen_selected = selected
             self.selectionChanged.emit(selected)
 
-    def _paint(self, index: int, painter: QPainter, width: int, height: int, area: Optional[sr.Rect] = None) -> None:
-        """area = 다시 그릴 전역 사각형(없으면 전부) — 표시는 거기 닿는 것만 그림(덮개·틀·손잡이·동그라미는 그대로)."""
+    def _paint(self, index: int, painter: QPainter, width: int, height: int, area: Optional[sr.Rect] = None) -> Optional[sr.Rect]:
+        """area = 다시 그릴 전역 사각형(없으면 전부) — 표시는 거기 닿는 것만 그림(덮개·틀·손잡이·동그라미는 그대로). 그린 틀의 창 안 자리를
+        돌려줌(_local_frame — 틀이 다른 화면이면 None)."""
         painter.setCompositionMode(QPainter.CompositionMode_Source)
         painter.fillRect(0, 0, width, height, Qt.transparent)
         if self.screens[index] != self._spec:
-            return
+            return None
         place = self._overlays[index].geometry()     # 지역 → 전역은 이 창의 지금 자리 (모듈 설명)
         gx, gy = place.x(), place.y()
         x, y, w, h = self._rect
@@ -1308,6 +1361,7 @@ class ScreenshotFrame(QObject):
         for cx, cy in _handle_points((lx, ly, w, h)):
             painter.fillRect(cx - dark_half, cy - dark_half, HANDLE_SIZE + 2, HANDLE_SIZE + 2, EDGE_DARK)
             painter.fillRect(cx - half, cy - half, HANDLE_SIZE, HANDLE_SIZE, QColor(255, 255, 255))
+        return (lx, ly, w, h)
 
     # 도구 줄 ---------------------------------------------------------------
     def _make_toolbar(self) -> None:
@@ -1405,12 +1459,13 @@ class ScreenshotFrame(QObject):
         """보이는 영상 그림이 old → new로 바뀜 — 틀(map_rect 뒤 move_across)과 모든 표시 점을 같은 사상으로 따라가게 함(굵기·글자 크기 그대로).
         닻: 따라가기를 시작할 때(또는 사용자가 틀·표시를 바꾼 뒤)의 그림 old·틀·표시를 잡고, 이어지는 바뀜은 늘 닻에서 계산. 진행 중인 획·편집·끌기는
         마지막 자리에서 먼저 끝내고 떠 있는 문구 메뉴는 닫음. 끝난 틀·바쁜 틀은 아무것도 안 함. 숨은(away) 틀도 자리는 바뀜.
-        다시 그리기(설계 §7.10): 그림 크기가 바뀌었거나(old·new의 폭·높이 — 창 크기 바꾸기·전체 화면·다른 파일) 틀이 든 창이 지금 플레이어 창에
-        붙은 창(attached_overlay)이 아니면(Windows·떨어진 창) 틀이 든 창과 — 화면이 바뀌었으면 — 틀이 떠난 창을 같은 차례에 바로 그림(동기 repaint):
-        Mac은 창 크기를 바꾸는 동안 틀 창에 그리기를 주지 않아(따라가기 33·66번에 그리기 1번) 다음 차례로 미루면 틀이 13~20pt 넘게 늦음.
-        붙인 창이 크기 그대로 옮겨지기만 하면 다음 차례(update) — 창 서버가 창과 함께 옮기는 창을 바로 그리면 끄는 동안 6~11pt 엇갈림(실측).
-        붙었는지는 그리는 때의 상태 — 부른 쪽(player_screenshot)은 이 뒤에 set_attached를 부르므로 이번에 플레이어 화면으로 넘어온 틀은 아직
-        안 붙은 창이라 바로 그림(떨어진 창과 같음).
+        다시 그리기(설계 §7.10 — 모듈 설명): 창 안의 틀 자리가 마지막 그림과 다른 창(틀이 든 창, 화면이 바뀌었으면 틀이 떠난 창도)은 같은
+        차례에 바로 그림(동기 repaint), 나머지는 다음 차례(update). Mac은 창 크기를 바꾸는 동안 틀 창에 그리기를 주지 않아(따라가기 33·66번에
+        그리기 1번) 다음 차례로 미루면 틀이 13~20pt 넘게 늦음. 단 붙인 창(attached_overlay)에 든 틀이 그 창에 머문 채 옮겨지기만 하면(그림 크기
+        그대로 — sr.same_size) 다음 차례: 플레이어 창의 옮김(→ 여기)이 먼저 오고 창 서버가 붙인 창을 그 뒤에 함께 옮기므로 지금 그리면 그
+        그림이 옮긴 만큼 밀려 보임(진짜 빠른 끌기 실측 — 아래로 87pt 세 프레임; 끄는 동안 6~11pt 엇갈림). 창 서버가 창을 옮기지 않거나(화면
+        위로) 되돌리면 창의 옮김 다음 차례 확인(_overlay_moved)·settle이 바로 그림. 붙었는지는 그리는 때의 상태 — 부른 쪽(player_screenshot)은
+        이 뒤에 set_attached를 부르므로 이번에 플레이어 화면으로 넘어온 틀은 아직 안 붙은 창이라 바로 그림.
         이벤트 처리기(타이머)에서 불리므로 예외는 _handler_failed."""
         if self._finished or self._busy:
             return
@@ -1428,22 +1483,21 @@ class ScreenshotFrame(QObject):
             anchor["result_snapshot"] = self._layer.snapshot()
             self._emit_layer_state()
             holder = self._screen_index(self._spec)
-            if not sr.same_size(old, new) or self.attached_overlay is not self._overlays[holder]:
-                self._frame_changed(now={left, holder})
-            else:
-                self._frame_changed()
+            carried = holder == left and sr.same_size(old, new) and self.attached_overlay is self._overlays[holder]
+            self._frame_changed(now=not carried)
         except Exception:
             self._handler_failed("영상 그림을 따라 틀을 옮기다가 오류가 났습니다")
 
-    def _frame_changed(self, now: Collection[int] = ()) -> None:
-        """틀의 자리·크기·화면이 바뀜 — 도구 줄을 다시 놓고, 새 틀 밖이 된 지우개 동그라미는 거두고, 모든 창을 다시 그림: now에 든 번호의
-        창은 같은 차례에 바로(동기 repaint — 도구 줄도 같은 그림에), 나머지는 다음 차례(update)."""
+    def _frame_changed(self, now: bool = False) -> None:
+        """틀의 자리·크기·화면이 바뀜 — 도구 줄을 다시 놓고, 새 틀 밖이 된 지우개 동그라미는 거두고, 모든 창을 다시 그림: now면 창 안의 틀
+        자리가 마지막 그림과 다른 창(_stale)은 같은 차례에 바로(동기 repaint — 도구 줄도 같은 그림에), 나머지는 다음 차례(update)."""
         self._place_toolbar()
         if self._ring is not None and self._ring_at(self._ring) is None:
             self._ring = None
+        stale = self._stale() if now else set()
         for index, overlay in enumerate(self._overlays):
             if not sip.isdeleted(overlay):
-                if index in now:
+                if index in stale:
                     overlay.repaint()
                 else:
                     overlay.update()

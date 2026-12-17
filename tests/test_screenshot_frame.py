@@ -3759,10 +3759,10 @@ def test_settle_leaves_overlays_in_place_alone(frame_for):
     assert placed == []
 
 
-# 따라가기의 다시 그리기 — 그림 크기가 바뀌었거나 틀이 든 창이 플레이어 창에 붙어 있지 않으면 같은 차례에 (설계 §7.10) -----------
+# 다시 그리기 — 창 안의 틀 자리가 그 창이 마지막으로 그린 자리와 다르면 같은 차례에 (설계 §7.10 — 바로잡음: 창 서버가 저절로 옮긴 창) ------
 
 def spy_paints(f):
-    """창마다 repaint(같은 차례 — 동기)·update(다음 차례) 부름을 적음 → (painted, updated)."""
+    """창마다 repaint(같은 차례 — 동기)·update(다음 차례) 부름을 적음 → (painted, updated). 가짜라 실제로 그리지 않음(painted_frame 그대로)."""
     painted, updated = [], []
     for o in f.overlays:
         o.repaint = (lambda w: lambda *args: painted.append(w))(o)
@@ -3770,24 +3770,73 @@ def spy_paints(f):
     return painted, updated
 
 
+def drawn_now(f):
+    """모든 창을 지금 자리에 그려 둠 (그린 틀 자리 = 지금 자리) — offscreen은 repaint가 paintEvent를 부르지 않아 grab()으로."""
+    for o in f.overlays:
+        o.grab()
+    assert f.overlays[0].painted_frame == local_frame_of(f, 0)
+
+
+def local_frame_of(f, index):
+    place = f.overlays[index].geometry()
+    x, y, w, h = f.rect
+    return (x - place.x(), y - place.y(), w, h)
+
+
+def test_a_full_paint_remembers_where_it_drew_the_frame(frame_for):
+    """창 전체를 그리면 그 창 안의 틀 자리를 적음 — 틀이 없는 화면의 창은 None, 일부만 그린 것은 적지 않음."""
+    f = frame_for([A, B], (A, (100, 100, 200, 100)))
+    f.show()
+    drawn_now(f)
+    assert f.overlays[0].painted_frame == (100, 100, 200, 100) and f.overlays[1].painted_frame is None
+    f.overlays[0].setGeometry(QRect(0, -40, 800, 600))
+    f.overlays[0].grab(QRect(0, 0, 10, 10))
+    assert f.overlays[0].painted_frame == (100, 100, 200, 100)
+    f.overlays[0].grab()
+    assert f.overlays[0].painted_frame == (100, 140, 200, 100)
+
+
 def test_follow_with_a_new_picture_size_repaints_the_frame_overlay_at_once(frame_for, mac_layer):
-    """창 크기 바꾸기 동안 Mac은 틀 창에 그리기를 주지 않음(따라가기 33·66번에 그리기 1번) — 그림 크기가 바뀐 따라가기는 붙인 창이어도 바로 그림."""
+    """창 크기 바꾸기 동안 Mac은 틀 창에 그리기를 주지 않음(따라가기 33·66번에 그리기 1번) — 창 안의 틀 크기가 바뀐 따라가기는 붙인 창이어도 바로 그림."""
     f = open_following(frame_for)
     f.set_attached(True)
     assert f.attached_overlay is f.overlays[0]
+    drawn_now(f)
     painted, _ = spy_paints(f)
     f.follow_picture(PIC, (0.0, 0.0, 800.0, 600.0))
     assert painted == [f.overlays[0]]
 
 
-def test_follow_of_an_attached_frame_by_a_plain_move_waits_for_the_next_paint(frame_for, mac_layer):
-    """붙인 창이 크기 그대로 옮겨지기만 하면 지금처럼 다음 차례(update) — 창 서버가 함께 옮기는 창을 바로 그리면 끄는 동안 6~11pt 엇갈림(실측)."""
+def test_follow_of_a_frame_carried_with_its_window_waits_for_the_next_paint(frame_for, mac_layer):
+    """붙인 창을 창 서버가 플레이어 창과 함께 옮기면(창 자리와 틀이 같은 만큼) 창 안의 틀 자리는 그대로 — 다음 차례(update). 바로 그리면
+    끄는 동안 6~11pt 엇갈림(실측). 창이 옮겨진 뒤의 다음 차례 확인(_overlay_moved)도 아무것도 안 함."""
     f = open_following(frame_for)
     f.set_attached(True)
+    drawn_now(f)
+    o = f.overlays[0]
+    painted, updated = spy_paints(f)
+    o.setGeometry(o.geometry().translated(30, -20))         # 창 서버가 옮김 (흉내)
+    f.follow_picture(PIC, (30.0, -20.0, 430.0, 280.0))
+    QApplication.processEvents()
+    assert local_frame_of(f, 0) == o.painted_frame
+    assert painted == [] and o in updated
+
+
+def test_follow_of_an_attached_frame_by_a_plain_move_waits_for_the_window_server(frame_for, mac_layer):
+    """붙인 창의 옮기기만(크기 그대로)인 따라가기는 창 서버가 아직 창을 옮기지 않았어도 다음 차례(update) — 플레이어 창의 옮김이 먼저
+    오고 창 서버가 붙인 창을 그 뒤에 옮기므로, 바로 그리면 그 그림이 옮긴 만큼 밀려 보임(진짜 빠른 아래로 끌기: 87pt 아래로 세 프레임).
+    창 서버가 창을 옮기지 않거나 되돌리면 창의 옮김 다음 차례 확인·settle이 바로 그림 (아래 시험들)."""
+    f = open_following(frame_for)
+    f.set_attached(True)
+    drawn_now(f)
     painted, updated = spy_paints(f)
     f.follow_picture(PIC, (30.0, -20.0, 430.0, 280.0))
     f.follow_picture(PIC, (13.37, 0.0, 413.37, 300.0))      # 실수 오차가 있는 같은 크기
     assert painted == [] and f.overlays[0] in updated
+    o = f.overlays[0]
+    o.setGeometry(o.geometry().translated(13, 0))           # 창 서버가 그 뒤에 함께 옮김 (흉내) — 창 안 자리는 그림과 같아짐
+    QApplication.processEvents()
+    assert painted == []
 
 
 @pytest.mark.parametrize("on_mac", [False, True])
@@ -3800,6 +3849,7 @@ def test_follow_of_an_unattached_frame_repaints_at_once(frame_for, monkeypatch, 
         monkeypatch.setattr(screenshot_frame, "window_screen", rec.screen_of)
     f = open_following(frame_for)
     assert f.attached_overlay is None
+    drawn_now(f)
     painted, _ = spy_paints(f)
     f.follow_picture(PIC, (30.0, -20.0, 430.0, 280.0))
     assert painted == [f.overlays[0]]
@@ -3808,10 +3858,42 @@ def test_follow_of_an_unattached_frame_repaints_at_once(frame_for, monkeypatch, 
 def test_follow_to_another_screen_repaints_the_overlay_it_left_and_the_new_one(frame_for, mac_layer):
     f = open_following(frame_for)
     f.set_attached(True)
+    drawn_now(f)
     painted, _ = spy_paints(f)
     f.follow_picture(PIC, (800.0, 0.0, 1200.0, 300.0))      # 같은 크기 — 가운데가 B로
     assert f.spec == B
     assert sorted(o._index for o in painted) == [0, 1]
+
+
+def test_a_window_moved_by_the_system_repaints_on_the_next_turn(frame_for, mac_layer):
+    """창 서버가 틀 창만 저절로 옮김(빠르게 위로 끈 뒤 화면 자리로 되돌림 — 진짜 끌기 실측, 그 뒤 아무것도 그리지 않아 틀이 100pt 아래에
+    남았음) — 창이 옮겨진 다음 차례에 창 안의 틀 자리가 마지막 그림과 다르면 도구 줄을 다시 놓고 바로 그림."""
+    f = open_following(frame_for)
+    f.set_attached(True)
+    o = f.overlays[0]
+    o.setGeometry(o.geometry().translated(0, -100))         # 플레이어 창과 함께 위로 (흉내)
+    f.follow_picture(PIC, (0.0, -100.0, 400.0, 200.0))
+    drawn_now(f)
+    painted, _ = spy_paints(f)
+    o.setGeometry(QRect(*A.geometry))                       # 창 서버가 창만 화면 자리로 되돌림
+    assert painted == []                                    # 같은 차례의 플레이어 창 옮김이 먼저 반영되게 다음 차례로
+    assert wait_until(lambda: painted), painted
+    assert set(painted) == {o}, painted
+    bar = toolbar_of(f)
+    assert (bar.x(), bar.y()) == sm.toolbar_place(local_frame_of(f, 0), (bar.width(), bar.height()), (800, 600), screenshot_frame.HINT_GAP)
+
+
+def test_settle_also_repaints_a_window_at_home_that_drew_the_frame_elsewhere(frame_for, mac_layer):
+    """settle은 자리를 벗어난 창을 되돌려 그리고, 자리에 있어도 마지막 그림의 틀 자리가 지금과 다른 창도 바로 그림."""
+    f = open_following(frame_for)
+    f.set_attached(True)
+    o = f.overlays[0]
+    o.setGeometry(o.geometry().translated(0, -100))
+    drawn_now(f)
+    painted, _ = spy_paints(f)
+    o.setGeometry(QRect(*A.geometry))                       # 창 서버가 되돌림 — 다음 차례 확인보다 settle이 먼저
+    f.settle()
+    assert painted == [o]
 
 
 def test_other_frame_changes_keep_the_next_paint(frame_for):
