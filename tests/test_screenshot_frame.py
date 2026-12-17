@@ -3783,6 +3783,25 @@ def local_frame_of(f, index):
     return (x - place.x(), y - place.y(), w, h)
 
 
+def move_player(frame_for, f, dx, dy):
+    """플레이어 창(틀의 부모)을 옮김 — 붙인 틀 창은 창 서버가 그 뒤에 함께 옮김(시험은 따로 흉내)."""
+    parent = frame_for.parent_of[id(f)]
+    parent.move(parent.pos() + QPoint(dx, dy))
+
+
+def bar_from_frame(f):
+    """도구 줄이 틀에서 떨어진 자리 (틀이 든 창 안 — 화면에 보이는 것)."""
+    bar = toolbar_of(f)
+    lx, ly, _, _ = local_frame_of(f, 0)
+    return (bar.x() - lx, bar.y() - ly)
+
+
+def bar_in_place(f):
+    bar = toolbar_of(f)
+    return (bar.x(), bar.y()) == sm.toolbar_place(local_frame_of(f, 0), (bar.width(), bar.height()), (800, 600),
+                                                  screenshot_frame.HINT_GAP)
+
+
 def test_a_full_paint_remembers_where_it_drew_the_frame(frame_for):
     """창 전체를 그리면 그 창 안의 틀 자리를 적음 — 틀이 없는 화면의 창은 None, 일부만 그린 것은 적지 않음."""
     f = frame_for([A, B], (A, (100, 100, 200, 100)))
@@ -3815,6 +3834,7 @@ def test_follow_of_a_frame_carried_with_its_window_waits_for_the_next_paint(fram
     drawn_now(f)
     o = f.overlays[0]
     painted, updated = spy_paints(f)
+    move_player(frame_for, f, 30, -20)
     o.setGeometry(o.geometry().translated(30, -20))         # 창 서버가 옮김 (흉내)
     f.follow_picture(PIC, (30.0, -20.0, 430.0, 280.0))
     QApplication.processEvents()
@@ -3830,13 +3850,64 @@ def test_follow_of_an_attached_frame_by_a_plain_move_waits_for_the_window_server
     f.set_attached(True)
     drawn_now(f)
     painted, updated = spy_paints(f)
+    move_player(frame_for, f, 30, -20)
     f.follow_picture(PIC, (30.0, -20.0, 430.0, 280.0))
+    move_player(frame_for, f, -17, 20)
     f.follow_picture(PIC, (13.37, 0.0, 413.37, 300.0))      # 실수 오차가 있는 같은 크기
     assert painted == [] and f.overlays[0] in updated
     o = f.overlays[0]
     o.setGeometry(o.geometry().translated(13, 0))           # 창 서버가 그 뒤에 함께 옮김 (흉내) — 창 안 자리는 그림과 같아짐
     QApplication.processEvents()
     assert painted == []
+
+
+def test_a_same_size_shift_without_the_player_window_moving_repaints_at_once(frame_for, mac_layer):
+    """플레이어 창은 그대로인데 그림만 같은 크기로 옮겨짐(높이에 맞춘 그림에서 창 오른쪽 가장자리를 끌면 그림이 가운데로 dw/2 옮겨짐) —
+    창 서버가 붙인 창을 옮기지 않아 창의 옮김 다음 차례 확인도 없고 Mac은 크기를 바꾸는 동안 틀 창에 그리기를 주지 않으므로 같은 차례에
+    바로 그리고 도구 줄도 놓음 (검토 I-2)."""
+    f = open_following(frame_for)
+    f.set_attached(True)
+    assert f.attached_overlay is f.overlays[0]
+    QTest.qWait(50)
+    drawn_now(f)
+    painted, _ = spy_paints(f)
+    f.follow_picture(PIC, (-40.0, 0.0, 360.0, 300.0))
+    assert painted == [f.overlays[0]]
+    assert bar_in_place(f)
+
+
+def test_a_carried_follow_leaves_the_toolbar_for_the_window_server_to_carry(frame_for, mac_layer):
+    """플레이어 창을 옮긴 따라가기(붙인 창 — 창 서버가 그 뒤에 틀 창을 함께 옮김)는 도구 줄을 옮기지 않음: 옮기기 전의 창 자리로 놓으면
+    창 서버가 옮긴 뒤 도구 줄이 옮긴 만큼 틀에서 떨어짐 (검토 I-1 — 끄는 동안 한 걸음 앞서고 settle까지 그대로였음)."""
+    f = open_following(frame_for)
+    f.set_attached(True)
+    QTest.qWait(50)
+    drawn_now(f)
+    before = bar_from_frame(f)
+    o = f.overlays[0]
+    move_player(frame_for, f, 30, 40)
+    f.follow_picture(PIC, (30.0, 40.0, 430.0, 340.0))       # 플레이어 창의 옮김이 먼저 (실측 차례)
+    o.setGeometry(o.geometry().translated(30, 40))          # 창 서버가 그 뒤에 함께 옮김 (흉내)
+    o.grab()                                                # 다음 차례의 그림 — 옮긴 뒤라 창 안 자리 그대로
+    QTest.qWait(50)
+    assert bar_from_frame(f) == before
+    assert bar_in_place(f)
+
+
+def test_after_a_carry_the_toolbar_follows_a_frame_that_moved_inside_its_window(frame_for, mac_layer):
+    """창 서버가 옮긴 만큼과 그림이 옮긴 만큼이 다르면(창 왼쪽 가장자리를 끌면 창은 dx, 높이에 맞춘 그림은 dx/2) 창 안의 틀 자리가 바뀜 —
+    창이 옮겨진 다음 차례 확인이 그 사이 그림이 이미 새 자리에 그려졌어도 도구 줄을 새 자리에 놓음."""
+    f = open_following(frame_for)
+    f.set_attached(True)
+    QTest.qWait(50)
+    drawn_now(f)
+    o = f.overlays[0]
+    move_player(frame_for, f, 30, 40)
+    f.follow_picture(PIC, (20.0, 40.0, 420.0, 340.0))
+    o.setGeometry(o.geometry().translated(30, 40))
+    o.grab()
+    assert o.painted_frame == local_frame_of(f, 0)          # 그림은 이미 맞음 — 도구 줄만 남음
+    assert wait_until(lambda: bar_in_place(f)), (toolbar_of(f).pos(), local_frame_of(f, 0))
 
 
 @pytest.mark.parametrize("on_mac", [False, True])
@@ -3894,6 +3965,22 @@ def test_settle_also_repaints_a_window_at_home_that_drew_the_frame_elsewhere(fra
     o.setGeometry(QRect(*A.geometry))                       # 창 서버가 되돌림 — 다음 차례 확인보다 settle이 먼저
     f.settle()
     assert painted == [o]
+
+
+def test_settle_places_a_toolbar_the_window_server_did_not_carry(frame_for, mac_layer):
+    """플레이어 창을 옮긴 따라가기는 도구 줄을 창 서버의 함께 옮김에 맡기는데, 창 서버가 틀 창을 옮기지 않으면(창의 옮김도 다음 차례
+    확인도 없음) 그림은 다음 차례에 새 자리로 그려져도 도구 줄은 옛 자리 — settle이 놓음."""
+    f = open_following(frame_for)
+    f.set_attached(True)
+    QTest.qWait(50)
+    drawn_now(f)
+    move_player(frame_for, f, 30, 40)
+    f.follow_picture(PIC, (30.0, 40.0, 430.0, 340.0))
+    f.overlays[0].grab()
+    QTest.qWait(50)
+    assert not bar_in_place(f)
+    f.settle()
+    assert bar_in_place(f)
 
 
 def test_other_frame_changes_keep_the_next_paint(frame_for):
