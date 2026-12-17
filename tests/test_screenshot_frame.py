@@ -3141,3 +3141,63 @@ def test_follow_picture_with_an_empty_old_picture_is_reported(frame_for):
     f.follow_picture((5.0, 5.0, 5.0, 5.0), (0.0, 0.0, 10.0, 10.0))
     assert len(frame_for.errors.reports) == 1 and "따라" in frame_for.errors.reports[0][1]
     assert frame_for.cancelled == ["error"]
+
+
+def place_phrase(frame_for, f, phrase, at):
+    right_click(f.overlays[0], at)
+    phrase_action(frame_for.menus[-1][0], phrase).trigger()
+
+
+@pytest.mark.parametrize("new", [(0.0, 0.0, 800.0, 600.0), (37.0, 11.0, 437.0, 311.0)])
+def test_follow_picture_keeps_a_text_mark_box_size_and_maps_its_top_left(frame_for, new):
+    f = frame_for([A], (A, (100, 100, 200, 150)))
+    f.show()
+    place_phrase(frame_for, f, "하이라이트 빠짐", (150, 140))
+    (mark,) = f.marks
+    (x0, y0), (x1, y1) = mark.points
+    f.follow_picture(PIC, new)
+    (after,) = f.marks
+    (nx0, ny0), (nx1, ny1) = after.points
+    assert (nx1 - nx0, ny1 - ny0) == pytest.approx((x1 - x0, y1 - y0))      # 글자 크기(상자)는 그대로
+    assert (nx0, ny0) == sr.map_point((x0, y0), PIC, new)                    # 왼쪽 위만 사상
+    assert after.text == mark.text and after.width == mark.width
+
+
+def test_follow_picture_after_delete_keeps_the_deleted_mark_in_undo(frame_for):
+    f = open_following(frame_for)
+    e1, e2 = (10.0, 10.0, 410.0, 310.0), (30.0, 10.0, 430.0, 310.0)
+    f.follow_picture(PIC, e1)
+    f.set_tool("rect")
+    x, y = f.rect[0] + 20, f.rect[1] + 10
+    drag(f.overlays[0], (x, y), (x + 40, y + 30))
+    assert len(f.marks) == 2
+    f.set_tool("move")
+    press(f.overlays[0], (x, y + 15)); release(f.overlays[0], (x, y + 15))       # 선을 눌러 고름
+    assert f.selected_mark == 1 and f.delete_selected() is True
+    assert len(f.marks) == 1
+    f.follow_picture(e1, e2)
+    assert f.undo() is True                                                     # 지운 사각형이 돌아옴
+    assert len(f.marks) == 2 and f.marks[1].tool == "rect"
+
+
+def test_follow_picture_keeps_the_undo_signal_right(frame_for):
+    f = frame_for([A], (A, (100, 100, 200, 100)))
+    f.show()
+    undos = []
+    f.undoChanged.connect(undos.append)
+    f.follow_picture(PIC, (10.0, 10.0, 410.0, 310.0))
+    assert undos == []                                  # 되돌릴 것이 없는 채로
+    f.set_tool("pencil")
+    drag(f.overlays[0], (150, 150), (220, 180))
+    f.follow_picture(PIC, (20.0, 10.0, 420.0, 310.0))
+    assert f.undo() is True and undos == [True, False]
+
+
+def test_follow_picture_uses_the_current_screen_when_the_centre_is_in_a_gap(frame_for):
+    gap = sr.ScreenSpec("", (900, 0, 1000, 700), 1.0)           # A(0..800)와 사이에 빈 곳 800..900
+    f = frame_for([A, gap], (A, (100, 100, 200, 100)))
+    f.show()
+    f.follow_picture(PIC, (850.0, 0.0, 1250.0, 300.0))          # 가운데 1050 → 화면 gap
+    assert f.spec == gap
+    f.follow_picture(PIC, (600.0, 0.0, 1000.0, 300.0))          # 사상한 가운데 800 = 빈 곳 — 지금 화면(gap)에 머묾 (닻의 화면 A로 돌아가지 않음)
+    assert f.spec == gap and f.rect[0] >= 900

@@ -1211,8 +1211,8 @@ class ScreenshotFrame(QObject):
         return anchor is not None and self._follow_still_valid(anchor)
 
     def _follow_still_valid(self, anchor: dict) -> bool:
-        """닻을 잡은 뒤 따라가기가 놓은 그대로인가 — 틀·화면·표시가 다르면 사용자가 바꾼 것(그리기·지우기·고치기·옮기기·크기·R·되돌리기 …)."""
-        return (self._spec, self._rect) == anchor["result"] and tuple(self._layer.marks) == anchor["result_marks"]
+        """닻을 잡은 뒤 따라가기가 놓은 그대로인가 — 틀·화면·표시·되돌리기 기록이 다르면 사용자가 바꾼 것(그리기·지우기·고치기·옮기기·크기·R·되돌리기 …)."""
+        return (self._spec, self._rect) == anchor["result"] and self._layer.snapshot() == anchor["result_snapshot"]
 
     def follow_picture(self, old: sr.Edges, new: sr.Edges) -> None:
         """보이는 영상 그림이 old → new로 바뀜 — 틀(map_rect 뒤 move_across)과 모든 표시 점을 같은 사상으로 따라가게 함(굵기·글자 크기 그대로).
@@ -1227,11 +1227,12 @@ class ScreenshotFrame(QObject):
             anchor = self._follow
             if anchor is None or not self._follow_still_valid(anchor):
                 marks, history = self._layer.snapshot()
-                anchor = self._follow = {"old": old, "spec": self._spec, "rect": self._rect, "snapshot": (marks, history)}
+                anchor = self._follow = {"old": old, "rect": self._rect, "snapshot": (marks, history)}
             self._layer.restore_mapped(anchor["snapshot"], lambda x, y: sr.map_point((x, y), anchor["old"], new))
-            self._spec, self._rect = sr.move_across(sr.map_rect(anchor["rect"], anchor["old"], new), 0, 0, anchor["spec"], self.screens)
+            self._spec, self._rect = sr.move_across(sr.map_rect(anchor["rect"], anchor["old"], new), 0, 0, self._spec, self.screens)
             anchor["result"] = (self._spec, self._rect)
-            anchor["result_marks"] = tuple(self._layer.marks)
+            anchor["result_snapshot"] = self._layer.snapshot()
+            self._emit_layer_state()
             self._frame_changed()
         except Exception:
             self._handler_failed("영상 그림을 따라 틀을 옮기다가 오류가 났습니다")

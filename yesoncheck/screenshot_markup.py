@@ -529,13 +529,20 @@ class MarkLayer:
 
     def restore_mapped(self, snapshot, fn) -> None:
         """snapshot의 모든 표시 점(되돌리기 기록 안의 것까지)을 fn(x, y) -> (x, y)로 옮겨 놓음 — 굵기·글자 크기·글은 그대로(영상 위 표시가
-        그림을 따라갈 때, 늘 닻에서 계산해 반올림이 쌓이지 않음). 그리는 중·편집·지우는 중이면 ValueError (부른 쪽이 먼저 끝내야 함).
+        그림을 따라갈 때, 늘 닻에서 계산해 반올림이 쌓이지 않음 — 글자 표시는 왼쪽 위만 옮기고 상자 크기는 그대로). 그리는 중·편집·지우는 중이면 ValueError (부른 쪽이 먼저 끝내야 함).
         고른 표시는 번호 그대로 고른 채."""
         if self.drawing or self._edit is not None or self._erase is not None:
             raise ValueError("진행 중인 획·편집·지우기가 있는데 표시를 옮김 (부른 쪽의 오류)")
         marks, history = snapshot
 
         def moved(mark: sm.Mark) -> sm.Mark:
+            if mark.tool == "text":
+                # 글자 표시의 점은 글자 상자의 두 모서리이고 그려지는 크기가 상자 높이로 정해짐 — 왼쪽 위만 옮기고 상자 크기(실수)는 그대로
+                # (두 모서리를 각각 반올림하면 상자가 조금씩 바뀌어 글자가 커지거나 작아짐)
+                x0, y0 = min(p[0] for p in mark.points), min(p[1] for p in mark.points)
+                w, h = max(p[0] for p in mark.points) - x0, max(p[1] for p in mark.points) - y0
+                nx, ny = fn(x0, y0)
+                return mark._replace(points=((nx, ny), (nx + w, ny + h)))
             return mark._replace(points=tuple(fn(x, y) for x, y in mark.points))
 
         self.marks = [moved(m) for m in marks]
