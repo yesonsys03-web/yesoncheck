@@ -11,8 +11,8 @@ from PyQt5.QtTest import QTest
 from PyQt5.QtWidgets import QApplication
 
 from tests.test_main_menus import key_event, open_menu, press
-from tests.test_screenshot_capture import (active_overlay, copy_and_wait, fake_grab, open_video, platform_sys, press_key,
-                                          resize_to, wait_until)
+from tests.test_screenshot_capture import (active_overlay, copy_and_wait, drag, fake_grab, move_frame_to, open_video, platform_sys,
+                                          press_key, resize_to, two_screens, wait_until)  # noqa: F401 (two_screens: 픽스처)
 from tests.test_work_paths_ui import make_config, new_player  # noqa: F401 (new_player: 픽스처)
 from yesoncheck import player_screenshot, screenshot_rules as sr
 
@@ -368,3 +368,109 @@ def test_default_frame_after_the_video_is_released(player, tmp_path, qapp):
     x, y, w, h = shown_area
     assert l - 1e-3 <= x <= l + 1 and t - 1e-3 <= y <= t + 1
     assert r - 1 <= x + w <= r + 1e-3 and b - 1 <= y + h <= b + 1e-3
+
+
+# 영상 그림이 움직이거나 커지면 틀과 표시가 따라감 (FOLLOW_MS 타이머) --------------------------
+
+def _relative(player, frame):
+    """틀의 사각형이 보이는 영상 그림 안에서 차지하는 상대 자리 (왼쪽, 위, 폭, 높이 — 그림 크기에 대한 비율)."""
+    left, top, right, bottom = player._screenshot_picture_edges()
+    x, y, w, h = frame.rect
+    pw, ph = right - left, bottom - top
+    return ((x - left) / pw, (y - top) / ph, w / pw, h / ph)
+
+
+def _settle(frame, before_rect, qapp):
+    """타이머가 틀을 옮길 때까지 기다린 뒤 한 틱 더 (그림이 다 자리 잡은 뒤)."""
+    assert wait_until(lambda: frame.rect != before_rect), "틀이 영상 그림을 따라가지 않음"
+    QTest.qWait(player_screenshot.FOLLOW_MS * 4)
+    qapp.processEvents()
+
+
+def _near(a, b, tol):
+    return all(abs(p - q) <= tol for p, q in zip(a, b))
+
+
+def _open_framed_with_a_mark(player, tmp_path, qapp):
+    _open_with_margin(player, tmp_path, qapp)
+    player.start_screenshot()
+    frame = player._screenshot_frame
+    left, top, right, bottom = player._screenshot_picture_edges()     # 화면 가장자리에 눌리지 않게 그림 가운데에 작게 (눌리면 사상한 자리와 달라짐)
+    move_frame_to(frame, int((left + right) / 2) - 50, int((top + bottom) / 2) - 40)
+    frame.set_tool("rect")
+    x, y = frame.rect[:2]
+    drag(active_overlay(frame), frame.spec, (x + 20, y + 20), (x + 70, y + 60))
+    assert len(frame.marks) == 1
+    return frame
+
+
+def test_moving_the_window_moves_the_frame_and_marks_with_the_picture(player, tmp_path, qapp):
+    frame = _open_framed_with_a_mark(player, tmp_path, qapp)
+    rect, marks, relative = frame.rect, frame.marks, _relative(player, frame)
+    pos = player.pos()
+    player.move(pos.x() + 40, pos.y() + 30)
+    QTest.qWait(5)
+    dx, dy = player.pos().x() - pos.x(), player.pos().y() - pos.y()
+    _settle(frame, rect, qapp)
+    assert player.pos() != pos, "offscreen이 창 옮기기를 반영하지 않음"
+    assert frame.rect == (rect[0] + dx, rect[1] + dy, rect[2], rect[3])
+    assert frame.marks[0].points == tuple((px + dx, py + dy) for px, py in marks[0].points)
+    assert _near(_relative(player, frame), relative, 0.01)
+
+
+def test_resizing_the_window_scales_the_frame_with_the_picture(player, tmp_path, qapp):
+    frame = _open_framed_with_a_mark(player, tmp_path, qapp)
+    rect, relative = frame.rect, _relative(player, frame)
+    player.resize(1200, 800)
+    _settle(frame, rect, qapp)
+    assert frame.rect[2] > rect[2]
+    assert _near(_relative(player, frame), relative, 0.02)
+
+
+def test_zooming_the_video_scales_the_frame_and_marks_with_the_picture(player, tmp_path, qapp):
+    frame = _open_framed_with_a_mark(player, tmp_path, qapp)
+    rect, marks, relative = frame.rect, frame.marks, _relative(player, frame)
+    view = player.videoWidget
+    for _ in range(3):
+        view.zoom_in(view.viewport().rect().center())
+    _settle(frame, rect, qapp)
+    assert frame.rect[2] > rect[2]
+    assert frame.marks[0].width == marks[0].width
+    assert _near(_relative(player, frame), relative, 0.03)
+
+
+def test_a_frame_dragged_off_the_video_stays_when_the_window_moves(player, tmp_path, qapp, two_screens):
+    _open_with_margin(player, tmp_path, qapp)
+    player.start_screenshot()
+    frame = player._screenshot_frame
+    move_frame_to(frame, two_screens.b.geometry[0] + 700, 50)      # 플레이어 창(1000 폭)이 닿지 않는 곳
+    assert frame.spec == two_screens.b
+    before, pos = (frame.spec, frame.rect), player.pos()
+    player.move(pos.x() + 40, pos.y() + 30)
+    QTest.qWait(player_screenshot.FOLLOW_MS * 5)
+    assert player.pos() != pos
+    assert (frame.spec, frame.rect) == before
+    assert not frame.following
+
+
+def test_the_follow_timer_runs_only_while_the_frame_is_open(player):
+    assert not player._screenshot_follow_timer.isActive()
+    player.start_screenshot()
+    assert player._screenshot_follow_timer.isActive()
+    player._screenshot_close()
+    assert not player._screenshot_follow_timer.isActive()
+
+
+def test_a_follow_tick_failure_is_reported_once_and_stops_the_timer(player, monkeypatch):
+    player.start_screenshot()
+    reports = []
+    monkeypatch.setattr(player_screenshot.error_window, "report_from_handler", lambda prefix, context: reports.append(context))
+
+    def boom():
+        raise RuntimeError("시험용 실패")
+
+    monkeypatch.setattr(player, "_screenshot_follow_now", boom)
+    assert wait_until(lambda: reports)
+    QTest.qWait(player_screenshot.FOLLOW_MS * 4)
+    assert len(reports) == 1 and not player._screenshot_follow_timer.isActive()
+    assert player.isVisible()

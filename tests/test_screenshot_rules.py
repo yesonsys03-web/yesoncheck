@@ -157,3 +157,30 @@ def test_centre_inside_uses_the_same_edges_as_the_screen_rule():
     assert not sr.centre_inside((-11, 5, 21, 11), area)              # 가운데 x = -1
     negative = (-1000, -100, 1000, 700)                              # 원점이 음수인 화면의 영상 그림
     assert sr.centre_inside((-900, 0, 100, 100), negative) and not sr.centre_inside((-50, 0, 100, 100), negative)
+
+
+# 영상 그림을 따라가는 사상 (map_point·map_rect) -----------------------------------------
+
+@pytest.mark.parametrize("point, old, new, expected", [
+    ((50, 50), (0, 0, 100, 100), (30, -20, 130, 80), (80, 30)),          # 옮김만
+    ((50, 40), (0, 0, 100, 100), (0, 0, 200, 200), (100, 80)),           # 2배
+    ((50, 40), (0, 0, 100, 100), (0, 0, 50, 50), (25, 20)),              # 반
+    ((50, 40), (0, 0, 100, 100), (0, 0, 200, 50), (100, 20)),            # 가로·세로 비율 다름
+    ((-40, -30), (-100, -50, 100, 150), (10, 10, 110, 110), (40, 20)),   # 음수 원점
+    ((1, 1), (0, 0, 3, 3), (0, 0, 5, 5), (2, 2)),                        # 반올림 (1.67)
+])
+def test_map_point_table(point, old, new, expected):
+    assert sr.map_point(point, old, new) == expected
+
+
+def test_map_rect_maps_both_corners():
+    assert sr.map_rect((10, 20, 30, 40), (0, 0, 100, 100), (0, 0, 200, 200)) == (20, 40, 60, 80)
+    assert sr.map_rect((10, 20, 30, 40), (0, 0, 100, 100), (5, 5, 105, 105)) == (15, 25, 30, 40)
+
+
+@pytest.mark.parametrize("old", [(0, 0, 0, 100), (0, 0, 100, 0), (5, 5, 5, 5)])
+def test_map_with_an_empty_old_picture_raises(old):
+    with pytest.raises(ValueError):
+        sr.map_point((1, 1), old, (0, 0, 10, 10))
+    with pytest.raises(ValueError):
+        sr.map_rect((1, 1, 2, 2), old, (0, 0, 10, 10))

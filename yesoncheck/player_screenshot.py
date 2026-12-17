@@ -125,6 +125,9 @@ def _where(spec: sr.ScreenSpec, rect: sr.Rect) -> str:
     return f"화면 {spec.name!r} {spec.geometry} 배율 {spec.dpr}, 영역 {rect}"
 
 
+FOLLOW_MS = 30      # 틀이 열린 동안 보이는 영상 그림이 바뀌었는지 보는 간격 (창 옮기기·크기·전체 화면·확대·이동을 한 길로 받음)
+
+
 class PlayerScreenshotMixin:
     """S 키·재생 줄의 스크린샷 단추·Tools 메뉴가 부르는 start_screenshot과 그 뒤의 찍기."""
 
@@ -147,6 +150,10 @@ class PlayerScreenshotMixin:
         self._screenshot_timer.timeout.connect(self._screenshot_capture)
         self._screenshot_old_removed = False   # 이 창에서 옛 스크린샷 파일을 이미 지웠는지(첫 스크린샷 때 한 번)
         self._screenshot_asked = False    # 이 창에서 시스템 권한 물음(request)을 이미 띄웠는지
+        self._screenshot_follow_timer = QTimer(self)     # 열린 틀이 영상 그림을 따라가게 보는 타이머 (틀을 열 때 시작·닫을 때 멈춤)
+        self._screenshot_follow_timer.setInterval(FOLLOW_MS)
+        self._screenshot_follow_timer.timeout.connect(self._screenshot_follow_tick)
+        self._screenshot_follow_last = None      # (그림 가장자리, 보이는 영역) — 지난 틱의 값, 그림이 없으면 None
         self._screenshot_blocked = None   # (spec, rect) — 권한이 없어 막은 뒤 안내를 기다리는 동안
         self._screenshot_notice_timer = QTimer(self)   # 안내·물음은 틀의 슬롯 밖(다음 이벤트 차례)에서
         self._screenshot_notice_timer.setSingleShot(True)
@@ -176,6 +183,8 @@ class PlayerScreenshotMixin:
             self._screenshot_frame = frame
             self._screenshot_refresh_save_folder()
             frame.show()
+            self._screenshot_follow_last = self._screenshot_follow_now()
+            self._screenshot_follow_timer.start()
         except Exception:
             try:
                 self._screenshot_close()
@@ -200,6 +209,30 @@ class PlayerScreenshotMixin:
         vp = self.videoWidget.viewport()
         viewport = QRect(vp.mapToGlobal(QPoint(0, 0)), vp.size()).getRect()
         return sr.picture_area(viewport, self._screenshot_picture_edges())
+
+    def _screenshot_follow_now(self):
+        """(그림 가장자리, 보이는 영역) — 보이는 그림이 없으면 None."""
+        edges = self._screenshot_picture_edges()
+        return None if edges is None else (edges, self._screenshot_video_area())
+
+    def _screenshot_follow_tick(self) -> None:
+        """FOLLOW_MS마다 — 보이는 영상 그림이 바뀌었으면, 따라가는 중이거나 틀의 가운데가 (바뀌기 전) 보이는 영역 안이었을 때 틀과 표시가
+        그 그림을 따라감(frame.follow_picture). 틀이 바쁘면 틀이 무시하되 지난 값은 갱신. 타이머 슬롯이라 예외는 report_from_handler 뒤
+        타이머를 멈춤(같은 오류로 창이 쌓이지 않게)."""
+        try:
+            frame = self._screenshot_frame
+            if frame is None:
+                self._screenshot_follow_timer.stop()
+                return
+            now, last = self._screenshot_follow_now(), self._screenshot_follow_last
+            if now == last:
+                return
+            self._screenshot_follow_last = now
+            if now is not None and last is not None and (frame.following or sr.centre_inside(frame.rect, last[1])):
+                frame.follow_picture(last[0], now[0])
+        except Exception:
+            self._screenshot_follow_timer.stop()
+            error_window.report_from_handler(LOG_PREFIX, "영상 그림을 따라가는 타이머가 오류를 냈습니다")
 
     def _screenshot_name(self, rect: sr.Rect, now: datetime) -> str:
         """저장·복사·끌기 파일의 이름 — 틀의 가운데가 보이는 영상 그림 위일 때만 '<영상>_f<번호>.png', 아니면(다른 화면·다른 앱 위·
@@ -551,6 +584,8 @@ class PlayerScreenshotMixin:
         (_screenshot_drag_frame — QDrag.exec_의 중첩 루프 안에서 창이 닫힘)이면 지우지 않고 shut만(숨김·신호 끊기·잊기): 그 루프 안에서 낸
         deleteLater는 그 루프가 실행해 끌기 단추와 QDrag(그 자식)가 끌기 도중에 지워짐 — 지우기는 끌기 마무리가 exec_ 뒤에(결정 E).
         참조를 먼저 비움 — 틀의 close가 실패해도 죽은 틀이 남지 않게."""
+        self._screenshot_follow_timer.stop()
+        self._screenshot_follow_last = None
         frame = self._screenshot_frame
         self._screenshot_frame = None
         self._screenshot_pending = None

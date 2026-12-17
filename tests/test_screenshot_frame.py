@@ -2994,3 +2994,150 @@ def test_recheck_after_close_does_nothing(frame_for, qapp):
     f.close(immediate=True)
     QTest.qWait(50)                                          # 지운 틀에 남은 0ms 타이머가 오류를 내지 않음
     assert frame_for.cancelled == []
+
+
+# 영상 그림을 따라감 (follow_picture) -------------------------------------------------
+
+PIC = (0.0, 0.0, 400.0, 300.0)
+
+
+def mapped(marks, old, new):
+    return tuple(m._replace(points=tuple(sr.map_point(p, old, new) for p in m.points)) for m in marks)
+
+
+def open_following(frame_for, specs=None, rect=(100, 100, 200, 100)):
+    specs = specs or [A, B]
+    f = frame_for(specs, (A, rect))
+    f.show()
+    f.set_tool("pencil")
+    drag(f.overlays[0], (150, 150), (220, 180))             # 펜 한 획
+    assert len(f.marks) == 1
+    return f
+
+
+def test_follow_picture_moves_frame_marks_and_toolbar(frame_for):
+    f = open_following(frame_for)
+    before, bar_before, width = f.marks, toolbar_of(f).pos(), f.marks[0].width
+    new = (30.0, -20.0, 430.0, 280.0)
+    f.follow_picture(PIC, new)
+    assert f.spec == A and f.rect == (130, 80, 200, 100)
+    assert f.marks == mapped(before, PIC, new) and f.marks[0].width == width
+    assert toolbar_of(f).pos() != bar_before
+    assert f.following and frame_for.cancelled == []
+
+
+def test_follow_picture_scales_frame_and_marks_but_not_the_stroke_width(frame_for):
+    f = open_following(frame_for)
+    before = f.marks
+    new = (0.0, 0.0, 800.0, 600.0)
+    f.follow_picture(PIC, new)
+    assert f.rect == (200, 200, 400, 200)
+    assert f.marks == mapped(before, PIC, new) and f.marks[0].width == before[0].width
+
+
+def test_follow_picture_pushes_only_the_frame_when_it_leaves_the_screen(frame_for):
+    f = open_following(frame_for, specs=[A])
+    before = f.marks
+    new = (600.0, 0.0, 1000.0, 300.0)
+    f.follow_picture(PIC, new)
+    assert f.rect == (600, 100, 200, 100)                   # 화면 안으로 눌림
+    assert f.marks == mapped(before, PIC, new)              # 표시는 내용 자리 그대로
+
+
+def test_follow_picture_crosses_to_the_other_screen_by_the_centre(frame_for):
+    f = open_following(frame_for)
+    new = (600.0, 0.0, 1000.0, 300.0)
+    f.follow_picture(PIC, new)
+    assert f.spec == B and toolbar_of(f).window() is f.overlays[1]
+    assert (f.spec, f.rect) == sr.move_across(sr.map_rect((100, 100, 200, 100), PIC, new), 0, 0, A, [A, B])
+
+
+def test_follow_picture_computes_from_the_anchor_so_rounding_does_not_pile_up(frame_for):
+    f = open_following(frame_for)
+    g = open_following(frame_for)
+    last = PIC
+    for _ in range(50):
+        nxt = tuple(v * 1.01 for v in last)
+        f.follow_picture(last, nxt)
+        last = nxt
+        assert f.following
+    g.follow_picture(PIC, last)
+    assert f.rect == g.rect and f.marks == g.marks
+    assert abs(f.rect[2] - 200 * 1.01 ** 50) <= 1
+
+
+def test_drawing_drops_the_anchor_and_the_next_follow_anchors_again(frame_for):
+    f = open_following(frame_for)
+    e1 = (10.0, 10.0, 410.0, 310.0)
+    f.follow_picture(PIC, e1)
+    assert f.following
+    x, y = f.rect[0] + 20, f.rect[1] + 10
+    drag(f.overlays[0], (x, y), (x + 40, y + 10))           # 사용자가 그림
+    assert not f.following and len(f.marks) == 2
+    before, rect = f.marks, f.rect
+    e2 = (30.0, 10.0, 430.0, 310.0)
+    f.follow_picture(e1, e2)                                # 닻은 지금(그린 뒤) 것에서
+    assert f.rect == sr.map_rect(rect, e1, e2) and f.marks == mapped(before, e1, e2)
+
+
+def test_undo_after_following_restores_marks_at_the_followed_places(frame_for):
+    f = open_following(frame_for)
+    first = f.marks
+    drag(f.overlays[0], (150, 120), (220, 130))
+    new = (25.0, 10.0, 425.0, 310.0)
+    f.follow_picture(PIC, new)
+    assert f.undo() is True
+    assert f.marks == mapped(first, PIC, new)
+    assert not f.following
+
+
+def test_reset_drops_the_anchor(frame_for):
+    f = open_following(frame_for)
+    f.follow_picture(PIC, (10.0, 10.0, 410.0, 310.0))
+    assert f.following
+    f.request_reset()
+    assert not f.following
+
+
+def test_follow_picture_finishes_a_stroke_in_progress_first(frame_for):
+    f = frame_for([A], (A, (100, 100, 200, 100)))
+    f.show()
+    f.set_tool("pencil")
+    press(f.overlays[0], (150, 150))
+    move(f.overlays[0], (220, 180))                         # 놓지 않음
+    f.follow_picture(PIC, (10.0, 10.0, 410.0, 310.0))
+    assert len(f.marks) == 1 and f.marks[0].points[-1] == (230, 190)
+    assert f.rect == (110, 110, 200, 100)
+
+
+def test_follow_picture_updates_an_away_frame(frame_for, qapp):
+    f = frame_for([A], (A, (100, 100, 200, 100)))
+    f.show()
+    go_modal(f, qapp)
+    assert f.is_away
+    f.follow_picture(PIC, (5.0, 6.0, 405.0, 306.0))
+    assert f.rect == (105, 106, 200, 100)
+
+
+def test_follow_picture_does_nothing_when_busy_or_finished(frame_for):
+    f = open_following(frame_for)
+    f.request_copy()
+    assert f.is_busy
+    before = (f.rect, f.marks)
+    f.follow_picture(PIC, (30.0, 30.0, 430.0, 330.0))
+    assert (f.rect, f.marks) == before and not f.following
+    g = frame_for([A], (A, (100, 100, 200, 100)))
+    g.show()
+    g.request_cancel()
+    assert frame_for.cancelled == ["button"]
+    g.follow_picture(PIC, (30.0, 30.0, 430.0, 330.0))
+    assert g.rect == (100, 100, 200, 100)
+
+
+def test_follow_picture_with_an_empty_old_picture_is_reported(frame_for):
+    frame_for.expect_errors = True
+    f = frame_for([A], (A, (100, 100, 200, 100)))
+    f.show()
+    f.follow_picture((5.0, 5.0, 5.0, 5.0), (0.0, 0.0, 10.0, 10.0))
+    assert len(frame_for.errors.reports) == 1 and "따라" in frame_for.errors.reports[0][1]
+    assert frame_for.cancelled == ["error"]

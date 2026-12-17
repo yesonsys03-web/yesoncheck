@@ -253,6 +253,7 @@ class ScreenshotFrame(QObject):
         self._open = False
         self._connected = False
         self._finished = False      # cancelled를 냈음 — 그 뒤 입력 무시
+        self._follow: Optional[dict] = None     # 영상 그림을 따라가는 닻 (follow_picture)
         self._busy = False          # 복사·저장·끌기를 청한 뒤 show_again·go_away까지 (찍는 동안) — 입력·포커스(비움 판단) 무시
         self._away: Optional[str] = None     # 비움의 사유 (비우지 않았으면 None)
         self._screens_dirty = False     # 바쁜 동안 화면이 바뀜 — 바쁨이 끝날 때 취소
@@ -690,6 +691,7 @@ class ScreenshotFrame(QObject):
         if not known:
             self._cancel("screens_changed")      # 그 화면을 그릴 창이 없음
             return
+        self._follow = None         # 사용자가 처음 자리로 — 영상 따라가기 닻을 버림
         self._discard_stroke()      # 틀이 다른 자리(다른 화면일 수도)로 가면 그리던 획이 어긋남 — 끝난 표시는 그대로
         self._spec, self._rect = known[0], rect
         self._drag = None
@@ -1201,6 +1203,38 @@ class ScreenshotFrame(QObject):
         if source is None:
             raise RuntimeError("스크린샷 틀에 끌기 단추가 없습니다 (도구 줄이 아직 없거나 이미 닫힘)")
         return source
+
+    @property
+    def following(self) -> bool:
+        """영상 그림을 따라가는 중인지 — 닻이 있고 그 뒤 사용자가 틀이나 표시를 바꾸지 않았음(바꿨다면 닻은 낡음)."""
+        anchor = self._follow
+        return anchor is not None and self._follow_still_valid(anchor)
+
+    def _follow_still_valid(self, anchor: dict) -> bool:
+        """닻을 잡은 뒤 따라가기가 놓은 그대로인가 — 틀·화면·표시가 다르면 사용자가 바꾼 것(그리기·지우기·고치기·옮기기·크기·R·되돌리기 …)."""
+        return (self._spec, self._rect) == anchor["result"] and tuple(self._layer.marks) == anchor["result_marks"]
+
+    def follow_picture(self, old: sr.Edges, new: sr.Edges) -> None:
+        """보이는 영상 그림이 old → new로 바뀜 — 틀(map_rect 뒤 move_across)과 모든 표시 점을 같은 사상으로 따라가게 함(굵기·글자 크기 그대로).
+        닻: 따라가기를 시작할 때(또는 사용자가 틀·표시를 바꾼 뒤)의 그림 old·틀·표시를 잡고, 이어지는 바뀜은 늘 닻에서 계산. 진행 중인 획·편집·끌기는
+        마지막 자리에서 먼저 끝내고 떠 있는 문구 메뉴는 닫음. 끝난 틀·바쁜 틀은 아무것도 안 함. 숨은(away) 틀도 자리는 바뀜.
+        이벤트 처리기(타이머)에서 불리므로 예외는 _handler_failed."""
+        if self._finished or self._busy:
+            return
+        try:
+            self._finish_missed_release()
+            self._close_phrase_ui()
+            anchor = self._follow
+            if anchor is None or not self._follow_still_valid(anchor):
+                marks, history = self._layer.snapshot()
+                anchor = self._follow = {"old": old, "spec": self._spec, "rect": self._rect, "snapshot": (marks, history)}
+            self._layer.restore_mapped(anchor["snapshot"], lambda x, y: sr.map_point((x, y), anchor["old"], new))
+            self._spec, self._rect = sr.move_across(sr.map_rect(anchor["rect"], anchor["old"], new), 0, 0, anchor["spec"], self.screens)
+            anchor["result"] = (self._spec, self._rect)
+            anchor["result_marks"] = tuple(self._layer.marks)
+            self._frame_changed()
+        except Exception:
+            self._handler_failed("영상 그림을 따라 틀을 옮기다가 오류가 났습니다")
 
     def _frame_changed(self) -> None:
         """틀의 자리·크기·화면이 바뀜 — 도구 줄을 다시 놓고, 새 틀 밖이 된 지우개 동그라미는 거두고, 모든 창을 다시 그림."""

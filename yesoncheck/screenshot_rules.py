@@ -8,6 +8,7 @@ import math
 from typing import NamedTuple, Optional, Sequence, Tuple
 
 Rect = Tuple[int, int, int, int]
+Edges = Tuple[float, float, float, float]     # 영상 그림의 가장자리 (left, top, right, bottom), 전역 실수 — player_screenshot의 _screenshot_picture_edges
 
 MIN_SIZE = 16      # 틀의 가장 작은 한 변 (화면 좌표)
 HANDLE_HIT = 6     # 손잡이 중심에서 가로·세로 이 거리 안이면 손잡이를 집은 것
@@ -95,6 +96,26 @@ def centre_inside(rect: Rect, area: Rect) -> bool:
     """틀의 가운데 (x + w//2, y + h//2)가 area 안인가 — 왼쪽·위 끝은 안, 오른쪽·아래 끝은 밖(화면 판정 _inside와 같은 규칙)."""
     x, y, w, h = rect
     return _inside(area, (x + w // 2, y + h // 2))
+
+
+def map_point(point: Tuple[float, float], old: Edges, new: Edges) -> Tuple[int, int]:
+    """old 그림 위의 점을 new 그림 위의 같은 상대 자리로 (가로·세로 따로 늘리고 옮김), 가까운 정수로 반올림. old의 폭·높이가 0이면 ValueError."""
+    ol, ot, orr, ob = old
+    nl, nt, nr, nb = new
+    ow, oh = orr - ol, ob - ot
+    if ow <= 0 or oh <= 0:
+        raise ValueError(f"그림 크기가 0 이하임: {old!r} (부른 쪽의 오류)")
+    x = nl + (point[0] - ol) * (nr - nl) / ow
+    y = nt + (point[1] - ot) * (nb - nt) / oh
+    return (math.floor(x + 0.5), math.floor(y + 0.5))
+
+
+def map_rect(rect: Rect, old: Edges, new: Edges) -> Rect:
+    """사각형의 네 모서리(왼쪽 위·오른쪽 아래)를 map_point로 보낸 사각형."""
+    x, y, w, h = rect
+    x0, y0 = map_point((x, y), old, new)
+    x1, y1 = map_point((x + w, y + h), old, new)
+    return (x0, y0, x1 - x0, y1 - y0)
 
 
 def screen_of(point: Tuple[int, int], screens: Sequence[ScreenSpec]) -> Optional[ScreenSpec]:
