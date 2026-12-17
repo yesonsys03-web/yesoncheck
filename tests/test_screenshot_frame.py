@@ -24,6 +24,16 @@ B = sr.ScreenSpec("", (800, 0, 1000, 700), 2.0)     # offscreen에서도 이 자
 DEFAULT_RECT = (10, 10, 100, 80)
 
 
+class platform_sys:
+    """screenshot_frame의 `sys` 대역 — platform만 바꾸고 나머지(stderr 등)는 그때의 진짜 sys로."""
+
+    def __init__(self, platform):
+        self.platform = platform
+
+    def __getattr__(self, name):
+        return getattr(sys, name)
+
+
 def wait_until(condition, timeout=3.0):
     end = time.monotonic() + timeout
     while not condition():
@@ -133,14 +143,19 @@ def go_modal(f, qapp):
     qapp.focusWindowChanged.emit(None)
 
 
-def test_one_overlay_per_screen_with_flags(frame_for):
+@pytest.mark.parametrize("platform", ["darwin", "win32"])
+def test_one_overlay_per_screen_with_flags(frame_for, monkeypatch, platform):
+    """틀 창은 YesonCheck 창 높이(설계 §7.7) — 두 OS 모두 맨 위 표지가 없고, 플레이어 창(부모)이 가진 Tool 창
+    (Windows는 소유한 창 — 늘 주인 위, Mac은 층 함수가 높이를 보통으로)."""
+    monkeypatch.setattr(screenshot_frame, "sys", platform_sys(platform))
     f = frame_for([A, B], (A, (100, 100, 200, 100)))
     f.show()
     assert [o.geometry().getRect() for o in f.overlays] == [A.geometry, B.geometry]
     for o in f.overlays:
         assert o.isWindow() and o.parent() is f_parent(frame_for, f)
         flags = o.windowFlags()
-        assert flags & Qt.Tool and flags & Qt.FramelessWindowHint and flags & Qt.WindowStaysOnTopHint
+        assert flags & Qt.Tool and flags & Qt.FramelessWindowHint and flags & Qt.NoDropShadowWindowHint
+        assert not flags & Qt.WindowStaysOnTopHint
         assert o.testAttribute(Qt.WA_TranslucentBackground)
         assert o.testAttribute(Qt.WA_MacAlwaysShowToolWindow)
         assert o.focusPolicy() == Qt.StrongFocus
@@ -646,17 +661,16 @@ def test_r_with_known_screen_by_name_and_geometry(frame_for):
     assert frame_for.cancelled == [] and f.spec == B and f.rect == (900, 50, 100, 80)
 
 
-def test_overlay_out_of_place_logs_once_on_copy(frame_for, capsys):
-    """F13 — 복사를 청할 때 틀 창의 자리가 화면 geometry와 다르면 stderr 한 줄, 복사는 그대로."""
+def test_overlay_out_of_place_copies_the_frame_without_a_warning(frame_for, capsys):
+    """F13은 '틀 창이 화면 geometry에 놓였다'는 가정의 경보였음 — §7.7부터 좌표는 틀 창의 지금 자리라(붙인 창은 창 서버가 옮김)
+    자리가 달라도 보이는 틀 = 찍을 사각형: 경보 없이 복사는 그대로."""
     f = frame_for([A], (A, (100, 100, 200, 100)))
     f.show()
     overlay = f.overlays[0]
     overlay.setGeometry(10, 10, 800, 600)
     QApplication.processEvents()
     key(overlay, Qt.Key_Return, "\r")
-    err = capsys.readouterr().err
-    assert err.count("[스크린샷] 틀 창의 자리가 화면과 다름") == 1
-    assert "(10, 10, 800, 600)" in err and "(0, 0, 800, 600)" in err
+    assert "틀 창의 자리" not in capsys.readouterr().err
     assert frame_for.copied == [(A, (100, 100, 200, 100))]
 
 
@@ -3201,3 +3215,251 @@ def test_follow_picture_uses_the_current_screen_when_the_centre_is_in_a_gap(fram
     assert f.spec == gap
     f.follow_picture(PIC, (600.0, 0.0, 1000.0, 300.0))          # 사상한 가운데 800 = 빈 곳 — 지금 화면(gap)에 머묾 (닻의 화면 A로 돌아가지 않음)
     assert f.spec == gap and f.rect[0] >= 900
+
+
+# 틀 창은 YesonCheck 창 높이 — Mac은 플레이어 창에 붙임 (설계 §7.7) ---------------------------------
+
+class LayerRecorder:
+    """screenshot_frame의 층 함수 대역(mac_window_layer와 같은 세 이름) — 부름을 (이름, 창…)으로 적음. fail에 이름을 넣으면 그 부름에서 RuntimeError."""
+
+    def __init__(self):
+        self.calls = []
+        self.fail = set()
+
+    def _record(self, name, *widgets):
+        self.calls.append((name,) + widgets)
+        if name in self.fail:
+            raise RuntimeError(f"시험용 {name} 실패")
+
+    def set_normal_level(self, widget):
+        self._record("level", widget)
+
+    def attach_child(self, parent, child):
+        self._record("attach", parent, child)
+
+    def detach_child(self, parent, child):
+        self._record("detach", parent, child)
+
+
+@pytest.fixture
+def mac_layer(monkeypatch):
+    """Mac(cocoa)인 것으로 — 층 함수는 기록 대역 (offscreen에는 NSWindow가 없음)."""
+    rec = LayerRecorder()
+    monkeypatch.setattr(screenshot_frame, "uses_mac_window_layer", lambda: True)
+    monkeypatch.setattr(screenshot_frame, "mac_window_layer", rec)
+    return rec
+
+
+def level_and_attach(parent, overlays):
+    return [c for o in overlays for c in (("level", o), ("attach", parent, o))]
+
+
+def test_mac_window_layer_is_used_only_on_cocoa_mac():
+    assert screenshot_frame.uses_mac_window_layer("darwin", "cocoa")
+    assert not screenshot_frame.uses_mac_window_layer("darwin", "offscreen")     # 시험 — NSWindow 없음
+    assert not screenshot_frame.uses_mac_window_layer("win32", "windows")
+    assert not screenshot_frame.uses_mac_window_layer("linux", "xcb")
+    assert not screenshot_frame.uses_mac_window_layer()      # 이 시험 프로세스는 offscreen
+
+
+def test_show_puts_every_overlay_at_the_normal_level_before_attaching(frame_for, mac_layer):
+    f = frame_for([A, B], (A, (100, 100, 200, 100)))
+    f.show()
+    assert mac_layer.calls == [("level", o) for o in f.overlays]
+    assert not f.attached
+
+
+def test_set_attached_attaches_and_detaches_every_overlay_once(frame_for, mac_layer):
+    f = frame_for([A, B], (A, (100, 100, 200, 100)))
+    f.show()
+    parent = f_parent(frame_for, f)
+    mac_layer.calls.clear()
+    f.set_attached(True)
+    assert mac_layer.calls == [("attach", parent, o) for o in f.overlays] and f.attached
+    f.set_attached(True)                                    # 같은 값 — 층 함수를 부르지 않음
+    assert len(mac_layer.calls) == 2
+    f.set_attached(False)
+    assert mac_layer.calls[2:] == [("detach", parent, o) for o in f.overlays] and not f.attached
+    f.set_attached(False)
+    assert len(mac_layer.calls) == 4
+
+
+def test_revive_after_away_reapplies_level_and_attachment(frame_for, mac_layer, qapp):
+    """숨기면(orderOut) AppKit이 자식 창을 뗌 — 다시 보일 때마다 높이·붙임을 다시."""
+    f = frame_for([A, B], (A, (100, 100, 200, 100)))
+    f.show()
+    f.set_attached(True)
+    mac_layer.calls.clear()
+    go_modal(f, qapp)
+    assert f.is_away and mac_layer.calls == []              # 숨기기는 층 함수 없이 (AppKit이 뗌)
+    f.modal_open = lambda: False
+    qapp.focusWindowChanged.emit(None)
+    assert not f.is_away
+    assert mac_layer.calls == level_and_attach(f_parent(frame_for, f), f.overlays)
+
+
+def test_show_again_after_a_capture_reapplies_level_and_attachment(frame_for, mac_layer):
+    f = frame_for([A, B], (A, (100, 100, 200, 100)))
+    f.show()
+    f.set_attached(True)
+    f.request_copy()
+    f.hide_overlays()
+    mac_layer.calls.clear()
+    f.show_again()
+    assert mac_layer.calls == level_and_attach(f_parent(frame_for, f), f.overlays)
+
+
+def test_hidden_overlays_are_not_attached_until_shown(frame_for, mac_layer, qapp):
+    """숨은 창을 addChildWindow하면 AppKit이 그 창을 보이게 함(이 Mac에서 확인) — 숨은 동안은 상태만 적고 보일 때 붙임."""
+    f = frame_for([A, B], (A, (100, 100, 200, 100)))
+    f.show()
+    go_modal(f, qapp)
+    mac_layer.calls.clear()
+    f.set_attached(True)
+    assert mac_layer.calls == [] and f.attached
+    f.activate()                                            # S — 되살림
+    assert mac_layer.calls == level_and_attach(f_parent(frame_for, f), f.overlays)
+
+
+def test_off_mac_the_layer_functions_are_never_called(frame_for, monkeypatch, qapp):
+    rec = LayerRecorder()
+    monkeypatch.setattr(screenshot_frame, "mac_window_layer", rec)
+    monkeypatch.setattr(screenshot_frame, "sys", platform_sys("win32"))
+    f = frame_for([A, B], (A, (100, 100, 200, 100)))
+    f.show()
+    f.set_attached(True)
+    go_modal(f, qapp)
+    f.activate()
+    f.set_attached(False)
+    f.raise_overlays()
+    assert rec.calls == [] and not f.attached
+
+
+def test_a_layer_failure_is_reported_once_and_the_frame_stays_usable(frame_for, mac_layer, qapp):
+    """층 함수 실패 — 트레이스백 + 오류 창 1회(report_from_handler), 그 뒤 층 함수를 다시 부르지 않음(Qt 기본 높이로 남음), 틀은 그대로."""
+    frame_for.expect_errors = True
+    mac_layer.fail.add("attach")
+    f = frame_for([A, B], (A, (100, 100, 200, 100)))
+    f.show()
+    f.set_attached(True)
+    assert len(frame_for.errors.reports) == 1 and "YesonCheck 창" in frame_for.errors.reports[0][1]
+    assert not f.attached
+    calls = len(mac_layer.calls)
+    f.set_attached(False); f.set_attached(True)
+    go_modal(f, qapp); f.activate()
+    assert len(mac_layer.calls) == calls and len(frame_for.errors.reports) == 1
+    assert f.is_open and frame_for.cancelled == []
+    drag(f.overlays[0], (150, 150), (170, 160))             # 틀은 계속 씀
+    assert f.rect == (120, 110, 200, 100)
+
+
+def test_a_level_failure_at_show_is_reported_once(frame_for, mac_layer):
+    frame_for.expect_errors = True
+    mac_layer.fail.add("level")
+    f = frame_for([A, B], (A, (100, 100, 200, 100)))
+    f.show()
+    assert mac_layer.calls == [("level", f.overlays[0])]   # 첫 실패 뒤 둘째 창에는 부르지 않음
+    assert len(frame_for.errors.reports) == 1 and f.is_open
+
+
+def test_raise_overlays_raises_every_shown_overlay(frame_for, qapp):
+    f = frame_for([A, B], (A, (100, 100, 200, 100)))
+    f.show()
+    raised = []
+    for o in f.overlays:
+        o.raise_ = (lambda w: lambda: raised.append(w))(o)
+    f.raise_overlays()
+    assert raised == f.overlays
+    raised.clear()
+    go_modal(f, qapp)                                       # 숨은 틀은 올리지 않음
+    f.raise_overlays()
+    assert raised == []
+
+
+# 좌표는 틀 창의 지금 자리 — 붙인 창은 창 서버가 옮김 (설계 §7.7) ----------------------------------
+
+D = (30, 20)                                               # 창 서버가 틀 창을 옮긴 만큼 (플레이어 창을 끈 것처럼)
+
+
+def shift_overlay(overlay, d=D):
+    g = overlay.geometry()
+    overlay.setGeometry(g.translated(*d))
+    QApplication.processEvents()
+    assert overlay.geometry().topLeft() == g.topLeft() + QPoint(*d)
+
+
+def test_mouse_on_a_moved_overlay_uses_its_current_place(frame_for):
+    f = frame_for([A, B], (A, (100, 100, 200, 100)))
+    f.show()
+    o = f.overlays[0]
+    shift_overlay(o)
+    press(o, (150 - D[0], 115 - D[1]))                      # 지역 (120, 95) = 전역 (150, 115) — 틀 안 (화면 원점으로 읽으면 틀 위의 빈 곳)
+    move(o, (170 - D[0], 125 - D[1]))
+    release(o, (170 - D[0], 125 - D[1]))
+    assert f.rect == (120, 110, 200, 100)
+    f.set_tool("pencil")
+    drag(o, (150 - D[0], 150 - D[1]), (180 - D[0], 160 - D[1]))
+    assert f.marks[0].points[0] == (150, 150) and f.marks[0].points[-1] == (180, 160)    # 표시는 전역 좌표
+
+
+def test_paint_on_a_moved_overlay_keeps_the_frame_at_its_global_place(frame_for):
+    f = frame_for([A, B], (A, (100, 100, 200, 100)))
+    f.show()
+    o = f.overlays[0]
+    shift_overlay(o)
+    img = o.grab().toImage()
+    lx, ly = 100 - D[0], 100 - D[1]                         # 전역 (100, 100) = 이 창의 지역 (70, 80)
+    assert QColor.fromRgba(img.pixel(lx, ly + 20)).name() == "#ffffff"     # 왼쪽 테두리 — 흰 줄
+    assert alpha(img, lx + 100, ly + 50) == 1 and alpha(img, lx - 1, ly + 20) == 0
+    assert QColor.fromRgba(img.pixel(100, 120)).name() != "#ffffff"     # 화면 원점으로 계산한 테두리 자리 — 테두리가 아님(틀 안)
+
+
+def test_partial_repaint_on_a_moved_overlay_uses_its_current_place(frame_for):
+    f = frame_for([A], (A, (100, 100, 200, 100)))
+    f.show()
+    o = f.overlays[0]
+    shift_overlay(o)
+    updates = []
+    o.update = lambda *args: updates.append(args)
+    f._repaint((150, 120, 10, 10))
+    assert updates == [(QRect(150 - D[0], 120 - D[1], 10, 10),)]
+
+
+def test_toolbar_on_a_moved_overlay_stays_at_its_global_place(frame_for):
+    f = frame_for([A, B], (A, (100, 100, 200, 100)))
+    f.show()
+    bar = toolbar_of(f)
+    before = bar.mapToGlobal(QPoint(0, 0))
+    shift_overlay(f.overlays[0])
+    f._place_toolbar()                                      # 틀이 바뀔 때마다 부르는 자리 — 창의 지금 자리로
+    assert bar.mapToGlobal(QPoint(0, 0)) == before
+
+
+def test_settle_puts_moved_overlays_back_and_keeps_the_frame_on_screen(frame_for):
+    """SETTLE — 자리를 벗어난 틀 창만 자기 화면 자리로 되돌리고 같은 차례에 다시 그림: 화면의 틀·도구 줄 자리는 그대로."""
+    f = frame_for([A, B], (A, (100, 100, 200, 100)))
+    f.show()
+    bar = toolbar_of(f)
+    for o in f.overlays:
+        shift_overlay(o)
+    f._place_toolbar()
+    before_bar = bar.mapToGlobal(QPoint(0, 0))
+    placed = []
+    f.overlays[1].setGeometry = lambda *args: placed.append(args)     # 둘째 창은 지켜보기만 — 자리를 벗어남
+    f.settle()
+    assert f.overlays[0].geometry().getRect() == A.geometry
+    assert len(placed) == 1                                 # 벗어난 창만 다시 놓음
+    assert f.rect == (100, 100, 200, 100) and f.spec == A
+    assert bar.mapToGlobal(QPoint(0, 0)) == before_bar
+    img = f.overlays[0].grab().toImage()
+    assert QColor.fromRgba(img.pixel(100, 120)).name() == "#ffffff"
+
+
+def test_settle_leaves_overlays_in_place_alone(frame_for):
+    f = frame_for([A, B], (A, (100, 100, 200, 100)))
+    f.show()
+    placed = []
+    for o in f.overlays:
+        o.setGeometry = (lambda w: lambda *args: placed.append(w))(o)
+    f.settle()
+    assert placed == []

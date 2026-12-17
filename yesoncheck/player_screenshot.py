@@ -18,7 +18,7 @@ PNG의 URL을 클립보드에 → 기록 줄 → 도구 줄에 복사됨 글(scr
 끌기 단추를 누르는 순간 찍음; Mac 창 밖은 틀을 숨기지 않고 불투명도 0만)는 찍은 뒤 단추가 아직 눌려 있으면 새 하위 폴더의 PNG로 QDrag
 (screenshot_drag — 이 앱의 표지를 실어 이 앱 창의 놓기 처리가 무시) → exec_ 동안 틀 창을 숨김 → 끝나면 다시 보임; 일찍 놓았으면 끌지
 않고 도구 줄 글. 끌기·저장은 클립보드를 건드리지 않음. 찍기·마무리가 실패하면 _screenshot_fail: 틀을 비운 뒤(go_away("error") —
-오류 창이 늘 위인 틀에 가리지 않게, 표시 그대로, S로 되살림) 오류 창(트레이스백째). 앱 그림이 실패하면 화면 찍기로 넘어가지 않고 오류.
+오류 창이 틀에 가리지 않게, 표시 그대로, S로 되살림) 오류 창(트레이스백째). 앱 그림이 실패하면 화면 찍기로 넘어가지 않고 오류.
 틀은 찍기 요청마다 바쁨이 되므로 이 믹스인은 그 바쁨을 반드시 show_again이나 go_away로 끝냄(아니면 틀이 Esc도 무시) — 오류 처리가 틀을
 닫는 길(슬롯 오류의 정리)은 예외. cancelled면 도구·색·굵기를 기억하고 틀을 닫고 기록 줄. 틀을 열고 옮기는 동안 재생은 건드리지 않는다
 (재생 중에도 그대로 돎) — 그리기 도구로 표시를 시작할 때만(markStarted) 재생을 멈춤(주석 펜슬과 같은 규칙).
@@ -35,6 +35,14 @@ PNG의 URL을 클립보드에 → 기록 줄 → 도구 줄에 복사됨 글(scr
 마무리가(다시 보이지 않음). show_again·go_away는 cancelled("screens_changed")를 동기로
 낼 수 있어 그 뒤 _screenshot_frame이 None일 수 있음 — 그 뒤에는 틀을 만지지 않음. 찍기는 타이머 슬롯이라 PyQt 가상 함수가 아님 —
 예외는 error_window.show_unexpected(트레이스백째).
+따라가기·붙이기 (설계 §7.7, 2026-12-17): 틀이 열린 동안 _ScreenshotWindowWatch(따로 된 QObject 필터 — VideoPlayerBase가 eventFilter를
+이미 가짐)가 플레이어 창(옮김·크기·상태 — WINDOW_EVENTS)과 영상 뷰포트(크기)에서 틱을 기다리지 않고 바로 따라감(_screenshot_follow_check —
+FOLLOW_MS 틱은 그물로 남음). 따라가기마다 그림이 그대로여도 붙일지 다시 정함 — 따라가는 중이거나 틀의 가운데가 지금 보이는 영역 안이면
+frame.set_attached(True)(Mac은 플레이어 창의 자식 창: 창을 끄는 동안 함께 움직임), 아니면 False(영상 밖으로 옮긴 틀은 다음 틱에 떨어짐).
+플레이어 창 이벤트마다 SETTLE_MS 단발 타이머를 다시 세어 끝나면 frame.settle()(창 서버가 옮긴 틀 창을 화면 자리로 — 보이는 틀은 그대로).
+Mac에서 플레이어 창이 활성이 되면 다음 이벤트 차례에 떨어진 틀을 raise_overlays(보통 창 높이라 누른 창이 그 위로 오므로 — 이벤트 안에서
+올리면 AppKit이 플레이어 창을 다시 위로 놓음; Windows는 소유한 창이 늘 위).
+따라가기의 첫 오류는 한 번 알리고 그 틀에서는 다시 따라가지 않음(_screenshot_follow_broken — 틀을 새로 열면 풂).
 `sys`에서는 sys.platform만 부를 때 읽음(시험이 모듈의 sys를 바꿈).
 """
 
@@ -46,7 +54,8 @@ from typing import List, Tuple
 
 import numpy as np
 
-from PyQt5.QtCore import QMimeData, QPoint, QRect, QTimer, QUrl
+from PyQt5 import sip
+from PyQt5.QtCore import QEvent, QMimeData, QObject, QPoint, QRect, QTimer, QUrl
 from PyQt5.QtGui import QDrag, QGuiApplication, QImage, QPixmap
 from PyQt5.QtWidgets import QApplication
 
@@ -125,7 +134,50 @@ def _where(spec: sr.ScreenSpec, rect: sr.Rect) -> str:
     return f"화면 {spec.name!r} {spec.geometry} 배율 {spec.dpr}, 영역 {rect}"
 
 
-FOLLOW_MS = 30      # 틀이 열린 동안 보이는 영상 그림이 바뀌었는지 보는 간격 (창 옮기기·크기·전체 화면·확대·이동을 한 길로 받음)
+FOLLOW_MS = 30      # 틀이 열린 동안 보이는 영상 그림이 바뀌었는지 보는 간격 (창 옮기기·크기·전체 화면·확대·이동을 한 길로 받음) — 창 이벤트는 바로(_ScreenshotWindowWatch), 이것은 그물
+SETTLE_MS = 200     # 플레이어 창의 마지막 옮김·크기·상태 바뀜 뒤 틀 창을 화면 자리로 되돌리기까지 (ScreenshotFrame.settle — 붙인 창은 창 서버가 함께 옮김)
+WINDOW_EVENTS = (QEvent.Move, QEvent.Resize, QEvent.WindowStateChange)     # 플레이어 창의 이 이벤트 — 바로 따라감 + settle 다시 셈
+
+
+class _ScreenshotWindowWatch(QObject):
+    """틀이 열린 동안 플레이어 창과 영상 뷰포트에 거는 이벤트 필터 (설계 §7.7) — 플레이어 창의 옮김·크기·상태(WINDOW_EVENTS)는 바로
+    따라가고 settle을 다시 셈, 뷰포트 크기는 바로 따라가기만, 플레이어 창이 활성이 되면 Mac에서 떨어진 틀을 올림. VideoPlayerBase가
+    eventFilter를 이미 가지므로(같은 이름을 믹스인에 두지 않음 — CLAUDE.md) 따로 된 작은 객체. 이벤트는 늘 그대로 보냄(False).
+    PyQt5 가상 함수라 예외를 내보내지 않음 — 처음 한 번 report_from_handler 뒤 스스로 떨어짐(같은 오류로 창이 쌓이지 않게)."""
+
+    def __init__(self, player, viewport):
+        super().__init__(player)
+        self._player = player
+        self._targets = [player, viewport]
+        self._failed = False
+        for target in self._targets:
+            target.installEventFilter(self)
+
+    def detach(self) -> None:
+        """두 필터를 뗌 — 여러 번 불러도 됨 (그 뒤 eventFilter는 아무것도 안 함)."""
+        targets, self._targets = self._targets, []
+        for target in targets:
+            if not sip.isdeleted(target):
+                target.removeEventFilter(self)
+
+    def eventFilter(self, watched, event):  # noqa: N802 (Qt 가상 함수 이름)
+        try:
+            if not self._targets:
+                return False
+            kind = event.type()
+            if watched is self._player:
+                if kind in WINDOW_EVENTS:
+                    self._player._screenshot_window_event(settle=True)
+                elif kind == QEvent.WindowActivate:
+                    self._player._screenshot_player_activated()
+            elif kind == QEvent.Resize:
+                self._player._screenshot_window_event(settle=False)
+        except BaseException:
+            if not self._failed:
+                self._failed = True
+                error_window.report_from_handler(LOG_PREFIX, "플레이어 창을 따라 스크린샷 틀을 옮기다가 오류가 났습니다")
+            self.detach()
+        return False
 
 
 class PlayerScreenshotMixin:
@@ -154,6 +206,12 @@ class PlayerScreenshotMixin:
         self._screenshot_follow_timer.setInterval(FOLLOW_MS)
         self._screenshot_follow_timer.timeout.connect(self._screenshot_follow_tick)
         self._screenshot_follow_last = None      # (그림 가장자리, 보이는 영역) — 지난 틱의 값, 그림이 없으면 None
+        self._screenshot_follow_broken = False   # 따라가기가 오류를 냄 — 알렸고 이 틀에서는 다시 따라가지 않음 (틀을 새로 열면 풂)
+        self._screenshot_watch = None     # _ScreenshotWindowWatch — 틀이 열린 동안만
+        self._screenshot_settle_timer = QTimer(self)     # 플레이어 창의 마지막 창 이벤트 뒤 SETTLE_MS — 틀 창을 화면 자리로 (frame.settle)
+        self._screenshot_settle_timer.setSingleShot(True)
+        self._screenshot_settle_timer.setInterval(SETTLE_MS)
+        self._screenshot_settle_timer.timeout.connect(self._screenshot_settle)
         self._screenshot_blocked = None   # (spec, rect) — 권한이 없어 막은 뒤 안내를 기다리는 동안
         self._screenshot_notice_timer = QTimer(self)   # 안내·물음은 틀의 슬롯 밖(다음 이벤트 차례)에서
         self._screenshot_notice_timer.setSingleShot(True)
@@ -184,6 +242,9 @@ class PlayerScreenshotMixin:
             self._screenshot_refresh_save_folder()
             frame.show()
             self._screenshot_follow_last = self._screenshot_follow_now()
+            self._screenshot_follow_broken = False
+            self._screenshot_watch = _ScreenshotWindowWatch(self, self.videoWidget.viewport())
+            self._screenshot_follow_check()     # 처음 붙이기 — 영상 위에서 열리므로 Mac은 플레이어 창에 붙임
             self._screenshot_follow_timer.start()
         except Exception:
             try:
@@ -215,24 +276,80 @@ class PlayerScreenshotMixin:
         edges = self._screenshot_picture_edges()
         return None if edges is None else (edges, self._screenshot_video_area())
 
-    def _screenshot_follow_tick(self) -> None:
-        """FOLLOW_MS마다 — 보이는 영상 그림이 바뀌었으면, 따라가는 중이거나 틀의 가운데가 (바뀌기 전) 보이는 영역 안이었을 때 틀과 표시가
-        그 그림을 따라감(frame.follow_picture). 틀이 바쁘면 틀이 무시하되 지난 값은 갱신. 타이머 슬롯이라 예외는 report_from_handler 뒤
-        타이머를 멈춤(같은 오류로 창이 쌓이지 않게)."""
-        try:
-            frame = self._screenshot_frame
-            if frame is None:
-                self._screenshot_follow_timer.stop()
-                return
-            now, last = self._screenshot_follow_now(), self._screenshot_follow_last
-            if now == last:
-                return
+    def _screenshot_follow_check(self) -> None:
+        """따라가기 한 번 (틱·창 이벤트가 함께 씀) — 보이는 영상 그림이 바뀌었으면, 따라가는 중이거나 틀의 가운데가 (바뀌기 전) 보이는 영역
+        안이었을 때 틀과 표시가 그 그림을 따라감(frame.follow_picture — 틀이 바쁘면 틀이 무시하되 지난 값은 갱신). 그다음 그림이 그대로여도
+        늘 붙일지 다시 정함(설계 §7.7): 따라가는 중이거나 틀의 가운데가 지금 보이는 영역 안이면 붙임 — 영상 밖으로 옮긴 틀은 다음 틱에 떨어짐
+        (frame.set_attached — 같은 값이면 아무것도 안 함, 층 함수는 Mac에서만). 예외는 그대로 올림(부른 쪽이 _screenshot_follow_guarded)."""
+        frame = self._screenshot_frame
+        if frame is None:
+            return
+        now, last = self._screenshot_follow_now(), self._screenshot_follow_last
+        if now != last:
             self._screenshot_follow_last = now
             if now is not None and last is not None and (frame.following or sr.centre_inside(frame.rect, last[1])):
                 frame.follow_picture(last[0], now[0])
+        if self._screenshot_frame is not frame:       # 따라가다 틀이 취소·닫힘
+            return
+        area = now[1] if now is not None else self._screenshot_video_area()
+        frame.set_attached(frame.following or sr.centre_inside(frame.rect, area))
+
+    def _screenshot_follow_guarded(self, context: str) -> None:
+        """(타이머·이벤트 필터에서) 따라가기 한 번 — 처음 오류면 틱 타이머를 멈추고 report_from_handler(context) 뒤 이 틀에서는 다시 따라가지
+        않음(같은 오류로 창이 쌓이지 않게 — 틀은 그대로)."""
+        if self._screenshot_follow_broken:
+            return
+        try:
+            self._screenshot_follow_check()
         except Exception:
+            self._screenshot_follow_broken = True
             self._screenshot_follow_timer.stop()
-            error_window.report_from_handler(LOG_PREFIX, "영상 그림을 따라가는 타이머가 오류를 냈습니다")
+            error_window.report_from_handler(LOG_PREFIX, context)
+
+    def _screenshot_follow_tick(self) -> None:
+        """FOLLOW_MS마다 (창 이벤트를 놓친 바뀜 — 확대·이동·영상 바뀜 — 의 그물) — 따라가기 한 번. 타이머 슬롯이라 예외는 report_from_handler 뒤
+        타이머를 멈춤."""
+        if self._screenshot_frame is None:
+            self._screenshot_follow_timer.stop()
+            return
+        self._screenshot_follow_guarded("영상 그림을 따라가는 타이머가 오류를 냈습니다")
+
+    def _screenshot_window_event(self, settle: bool) -> None:
+        """(_ScreenshotWindowWatch) 플레이어 창의 옮김·크기·상태 바뀜(settle=True)·영상 뷰포트 크기(settle=False) — 틱을 기다리지 않고 바로
+        따라감, 창 이벤트면 settle 타이머를 다시 셈(마지막 이벤트 뒤 SETTLE_MS)."""
+        if self._screenshot_frame is None:
+            return
+        self._screenshot_follow_guarded("플레이어 창을 따라 스크린샷 틀을 옮기다가 오류가 났습니다")
+        if settle:
+            self._screenshot_settle_timer.start()
+
+    def _screenshot_settle(self) -> None:
+        """settle 타이머 — 자리를 벗어난 틀 창을 화면 자리로 (frame.settle). 타이머 슬롯이라 예외는 report_from_handler."""
+        try:
+            frame = self._screenshot_frame
+            if frame is not None:
+                frame.settle()
+        except Exception:
+            error_window.report_from_handler(LOG_PREFIX, "스크린샷 틀 창을 화면 자리로 되돌리다가 오류가 났습니다")
+
+    def _screenshot_player_activated(self) -> None:
+        """(_ScreenshotWindowWatch) 플레이어 창이 활성이 됨 — Mac에서 떨어진 틀(영상 밖)을 플레이어 창 위로 올림(활성은 뺏지 않음): 보통 창
+        높이라 누른 플레이어 창이 그 위로 오기 때문. Windows는 소유한 창이 늘 주인 위라 아무것도 안 함. 올리기는 다음 이벤트 차례에
+        (_screenshot_raise_detached) — Cocoa는 WindowActivate를 창을 앞으로 놓기 전에 동기로 보내, 그 안에서 올리면 AppKit이 플레이어 창을
+        다시 위로 놓음(Task 7 cocoa 프로브 — makeKeyAndOrderFront:)."""
+        if sys.platform != "darwin" or self._screenshot_frame is None:
+            return
+        QTimer.singleShot(0, self._screenshot_raise_detached)
+
+    def _screenshot_raise_detached(self) -> None:
+        """(0ms 타이머) 그때도 틀이 열려 있고 떨어져 있으며 보이고 바쁘지 않으면 raise_overlays. 타이머 슬롯이라 예외는 report_from_handler."""
+        try:
+            frame = self._screenshot_frame
+            if frame is None or frame.attached or frame.is_away or frame.is_busy:
+                return
+            frame.raise_overlays()
+        except Exception:
+            error_window.report_from_handler(LOG_PREFIX, "떨어진 스크린샷 틀을 플레이어 창 위로 올리다가 오류가 났습니다")
 
     def _screenshot_name(self, rect: sr.Rect, now: datetime) -> str:
         """저장·복사·끌기 파일의 이름 — 틀의 가운데가 보이는 영상 그림 위일 때만 '<영상>_f<번호>.png', 아니면(다른 화면·다른 앱 위·
@@ -317,7 +434,7 @@ class PlayerScreenshotMixin:
             in_window = self._screenshot_in_window(spec, rect)
             if self._screenshot_permission_blocks(in_window):
                 print(f"{LOG_PREFIX} 화면 기록 권한이 없어 복사하지 않음 — 영역 ({rect[0]}, {rect[1]}) {rect[2]}×{rect[3]}", flush=True)
-                frame.go_away("permission")     # 안내·시스템 물음이 늘 위인 틀에 가리지 않게 — 표시 그대로, S로 되살림
+                frame.go_away("permission")     # 안내·시스템 물음이 틀에 가리지 않게 — 표시 그대로, S로 되살림
                 if self._screenshot_frame is not frame:
                     return      # go_away가 틀을 취소함(바쁜 동안 화면이 바뀜) — 그 틀의 안내는 띄우지 않음
                 self._screenshot_blocked = (spec, rect)
@@ -537,7 +654,7 @@ class PlayerScreenshotMixin:
 
     def _screenshot_fail(self, context: str) -> None:
         """(except 블록 안에서) 찍기·마무리 실패 — 열린 틀을 비운 뒤(go_away("error"): 창을 숨기고 바쁨을 풂, 표시 그대로, S로 되살림 —
-        오류 창이 늘 위인 틀에 가리지 않게) 오류 창(error_window.show_unexpected — 지금 처리 중인 예외의 트레이스백째). 틀을 비우는 것까지
+        오류 창이 틀에 가리지 않게) 오류 창(error_window.show_unexpected — 지금 처리 중인 예외의 트레이스백째). 틀을 비우는 것까지
         실패하면 틀을 닫고(바쁜 틀이 남아 Esc도 안 먹지 않게) 그 오류도 알림."""
         frame = self._screenshot_frame
         if frame is not None:
@@ -586,6 +703,11 @@ class PlayerScreenshotMixin:
         참조를 먼저 비움 — 틀의 close가 실패해도 죽은 틀이 남지 않게."""
         self._screenshot_follow_timer.stop()
         self._screenshot_follow_last = None
+        self._screenshot_settle_timer.stop()
+        watch, self._screenshot_watch = self._screenshot_watch, None
+        if watch is not None:       # 이 필터 안에서 불릴 수 있음(따라가다 취소) — 떼기만 하고 지우기는 미룸
+            watch.detach()
+            watch.deleteLater()
         frame = self._screenshot_frame
         self._screenshot_frame = None
         self._screenshot_pending = None

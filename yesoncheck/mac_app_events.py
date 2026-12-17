@@ -74,12 +74,12 @@ import os
 import sys
 import traceback
 import unicodedata
-from ctypes import CFUNCTYPE, c_bool, c_char_p, c_int32, c_size_t, c_uint32, c_void_p
+from ctypes import CFUNCTYPE, c_void_p
 from typing import Callable
 
 from PyQt5.QtCore import QEvent, QObject, QTimer
 
-from yesoncheck import error_window
+from yesoncheck import error_window, objc_runtime
 
 LOG_PREFIX = "[앱 이벤트]"  # 기록 줄의 머리 (_report_error)
 REOPEN_FAILED_TEXT = "앱 다시 열기로 새 YesonCheck 창을 띄우지 못했습니다."
@@ -94,8 +94,6 @@ K_AE_REOPEN_APPLICATION = int.from_bytes(b"rapp", "big")  # kAEReopenApplication
 K_SENDER_PID_ATTR = int.from_bytes(b"spid", "big")  # keySenderPIDAttr — 이벤트를 보낸 프로세스의 pid (AEKeyword)
 DOCK_EXECUTABLE = "/System/Library/CoreServices/Dock.app/Contents/MacOS/Dock"  # macOS의 Dock (rapp를 보낸 쪽이 이것이면 Dock 클릭)
 
-_LIBOBJC = "/usr/lib/libobjc.A.dylib"
-_FOUNDATION = "/System/Library/Frameworks/Foundation.framework/Foundation"  # NSAppleEventManager
 _HANDLER_CLASS_NAME = b"YesonCheckReopenHandler"
 _REOPEN_SELECTOR = b"handleReopen:withReplyEvent:"
 # IMP: -(void)handleReopen:(NSAppleEventDescriptor *)event withReplyEvent:(NSAppleEventDescriptor *)reply  ("v@:@@")
@@ -254,52 +252,11 @@ def sent_by_dock(pid, process_exe: Callable[[int], str] = None) -> bool:
         return False
 
 
-class _ObjCRuntime:
-    """Objective-C 런타임 함수 (Mac에서 처음 쓸 때 한 번 불러옴 — 다른 플랫폼에서는 불러오지 않음).
-
-    objc_msgSend는 가변 인자로 부르지 않는다(arm64에서 인자가 깨짐): 호출 모양마다 인자·반환 형을 정한 함수 포인터를
-    그 주소로 만든다."""
-
-    def __init__(self):
-        self.lib = ctypes.CDLL(_LIBOBJC)
-        ctypes.CDLL(_FOUNDATION)
-        lib = self.lib
-        lib.objc_getClass.restype = c_void_p
-        lib.objc_getClass.argtypes = [c_char_p]
-        lib.sel_registerName.restype = c_void_p
-        lib.sel_registerName.argtypes = [c_char_p]
-        lib.objc_allocateClassPair.restype = c_void_p
-        lib.objc_allocateClassPair.argtypes = [c_void_p, c_char_p, c_size_t]
-        lib.objc_registerClassPair.restype = None
-        lib.objc_registerClassPair.argtypes = [c_void_p]
-        lib.class_addMethod.restype = c_bool
-        lib.class_addMethod.argtypes = [c_void_p, c_void_p, c_void_p, c_char_p]
-        self.msg_send = ctypes.cast(lib.objc_msgSend, c_void_p).value
-        # -(id)selector · +(id)selector
-        self.send_id = CFUNCTYPE(c_void_p, c_void_p, c_void_p)(self.msg_send)
-        # -(void)setEventHandler:(id)h andSelector:(SEL)s forEventClass:(AEEventClass)c andEventID:(AEEventID)i
-        self.send_set_handler = CFUNCTYPE(None, c_void_p, c_void_p, c_void_p, c_void_p, c_uint32, c_uint32)(
-            self.msg_send)
-        # -(NSAppleEventDescriptor *)attributeDescriptorForKeyword:(AEKeyword)k
-        self.send_attribute = CFUNCTYPE(c_void_p, c_void_p, c_void_p, c_uint32)(self.msg_send)
-        # -(SInt32)int32Value
-        self.send_int32 = CFUNCTYPE(c_int32, c_void_p, c_void_p)(self.msg_send)
-
-    def cls(self, name: bytes) -> int:
-        found = self.lib.objc_getClass(name)
-        if not found:
-            raise RuntimeError(f"Objective-C 클래스 {name.decode()}를 찾지 못했습니다")
-        return found
-
-    def sel(self, name: bytes) -> int:
-        return self.lib.sel_registerName(name)
-
-
 class _ReopenHandler:
     """'rapp'를 받는 Objective-C 객체 (NSObject 하위 클래스 하나에 IMP 하나). 프로세스에 하나 — 클래스는 이름당 한 번만
     만들 수 있고, NSAppleEventManager는 처리기를 붙잡아 주지 않으므로 객체와 IMP(CFUNCTYPE)는 끝까지 둔다."""
 
-    def __init__(self, runtime: _ObjCRuntime):
+    def __init__(self, runtime: objc_runtime.ObjCRuntime):
         self.runtime = runtime
         self.on_reopen = None
         self.on_dock_click = None
@@ -354,15 +311,12 @@ class _ReopenHandler:
             _report_error(DOCK_CLICK_FAILED_TEXT if from_dock else REOPEN_FAILED_TEXT)
 
 
-_objc = None  # _ObjCRuntime (Mac에서 처음 쓸 때)
 _reopen_handler = None  # _ReopenHandler (프로세스에 하나, 놓지 않음)
 
 
-def _objc_runtime() -> _ObjCRuntime:
-    global _objc
-    if _objc is None:
-        _objc = _ObjCRuntime()
-    return _objc
+def _objc_runtime() -> objc_runtime.ObjCRuntime:
+    """Objective-C 런타임 — 2026-12-17부터 `objc_runtime`(창 높이 `mac_window_layer`와 함께 씀, 동작 그대로)."""
+    return objc_runtime.runtime()
 
 
 def register_reopen_handler(on_reopen: Callable[[], None], on_dock_click: Callable[[], None]) -> None:

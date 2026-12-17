@@ -14,7 +14,7 @@ from tests.test_main_menus import key_event, open_menu, press
 from tests.test_screenshot_capture import (active_overlay, copy_and_wait, drag, fake_grab, move_frame_to, open_video, platform_sys,
                                           press_key, resize_to, two_screens, wait_until)  # noqa: F401 (two_screens: 픽스처)
 from tests.test_work_paths_ui import make_config, new_player  # noqa: F401 (new_player: 픽스처)
-from yesoncheck import player_screenshot, screenshot_rules as sr
+from yesoncheck import player_screenshot, screenshot_frame, screenshot_rules as sr
 
 
 @pytest.fixture
@@ -474,3 +474,176 @@ def test_a_follow_tick_failure_is_reported_once_and_stops_the_timer(player, monk
     QTest.qWait(player_screenshot.FOLLOW_MS * 4)
     assert len(reports) == 1 and not player._screenshot_follow_timer.isActive()
     assert player.isVisible()
+
+
+# 틀은 YesonCheck 창 높이 — Mac은 플레이어 창에 붙이고, 창 이벤트에서 바로 따라감 (설계 §7.7) ---------------
+
+@pytest.fixture
+def mac_layer(monkeypatch):
+    """틀이 Mac(cocoa) 층을 쓰는 것으로 — 층 함수는 기록 대역(offscreen에는 NSWindow가 없음)."""
+    from tests.test_screenshot_frame import LayerRecorder
+    rec = LayerRecorder()
+    monkeypatch.setattr(screenshot_frame, "uses_mac_window_layer", lambda: True)
+    monkeypatch.setattr(screenshot_frame, "mac_window_layer", rec)
+    return rec
+
+
+def _attaches(rec):
+    return [c for c in rec.calls if c[0] in ("attach", "detach")]
+
+
+def _open_over_video(player, tmp_path, qapp):
+    _open_with_margin(player, tmp_path, qapp)
+    player.start_screenshot()
+    return player._screenshot_frame
+
+
+def test_a_frame_opened_over_the_video_is_attached_to_the_player(player, tmp_path, qapp, mac_layer):
+    frame = _open_over_video(player, tmp_path, qapp)
+    assert frame.attached
+    assert _attaches(mac_layer) == [("attach", player, o) for o in frame.overlays]
+    assert mac_layer.calls.index(("level", frame.overlays[0])) < mac_layer.calls.index(("attach", player, frame.overlays[0]))
+
+
+def test_a_frame_dragged_off_the_video_detaches_in_one_tick_and_reattaches_when_back(player, tmp_path, qapp, two_screens,
+                                                                                    mac_layer):
+    frame = _open_over_video(player, tmp_path, qapp)
+    home = frame.rect
+    move_frame_to(frame, two_screens.b.geometry[0] + 700, 50)      # 다른 모니터 — 플레이어 창이 닿지 않는 곳
+    QTest.qWait(player_screenshot.FOLLOW_MS * 2)                   # 그림이 그대로여도 틱마다 다시 정함
+    assert not frame.attached and not frame.following
+    assert _attaches(mac_layer)[-2:] == [("detach", player, o) for o in frame.overlays]
+    move_frame_to(frame, home[0], home[1])
+    QTest.qWait(player_screenshot.FOLLOW_MS * 2)
+    assert frame.attached
+    assert _attaches(mac_layer)[-2:] == [("attach", player, o) for o in frame.overlays]
+
+
+def test_the_same_attachment_is_not_sent_again_on_every_tick(player, tmp_path, qapp, mac_layer):
+    _open_over_video(player, tmp_path, qapp)
+    calls = len(mac_layer.calls)
+    QTest.qWait(player_screenshot.FOLLOW_MS * 5)
+    assert len(mac_layer.calls) == calls
+
+
+def test_moving_the_player_follows_at_once_without_waiting_for_the_timer(player, tmp_path, qapp):
+    frame = _open_framed_with_a_mark(player, tmp_path, qapp)
+    player._screenshot_follow_timer.stop()                         # 그물(30ms 틱) 없이 — 창 이벤트만으로
+    rect, pos = frame.rect, player.pos()
+    player.move(pos.x() + 40, pos.y() + 30)
+    qapp.processEvents()
+    dx, dy = player.pos().x() - pos.x(), player.pos().y() - pos.y()
+    assert (dx, dy) != (0, 0), "offscreen이 창 옮기기를 반영하지 않음"
+    assert frame.rect == (rect[0] + dx, rect[1] + dy, rect[2], rect[3])
+    assert not player._screenshot_follow_timer.isActive()
+
+
+def test_window_and_viewport_events_call_the_follow_check_and_window_events_restart_settle(player, monkeypatch, qapp):
+    from PyQt5.QtCore import QSize
+    from PyQt5.QtGui import QResizeEvent
+    player.start_screenshot()
+    checks = []
+    monkeypatch.setattr(player, "_screenshot_follow_check", lambda: checks.append("check"))
+    settle = player._screenshot_settle_timer
+    assert settle.isSingleShot() and settle.interval() == player_screenshot.SETTLE_MS == 200
+    viewport = player.videoWidget.viewport()
+    QApplication.sendEvent(viewport, QResizeEvent(viewport.size(), QSize(10, 10)))
+    assert checks == ["check"] and not settle.isActive()           # 뷰포트 크기 — 바로 따라감만
+    watch = player._screenshot_watch
+    for kind in (QEvent.Move, QEvent.Resize, QEvent.WindowStateChange):
+        settle.stop()
+        assert watch.eventFilter(player, QEvent(kind)) is False     # 이벤트는 늘 그대로 보냄
+        assert settle.isActive(), kind
+    assert checks == ["check"] * 4
+
+
+def test_settle_puts_a_moved_overlay_back_200ms_after_the_last_window_event(player, tmp_path, qapp):
+    frame = _open_over_video(player, tmp_path, qapp)
+    overlay = active_overlay(frame)
+    rect, target = frame.rect, frame.spec.geometry
+    overlay.setGeometry(QRect(*target).translated(30, 20))         # 붙인 창을 창 서버가 옮긴 것처럼
+    qapp.processEvents()
+    watch = player._screenshot_watch
+    watch.eventFilter(player, QEvent(QEvent.Move))
+    QTest.qWait(120)
+    watch.eventFilter(player, QEvent(QEvent.Move))                  # 다시 — 마지막 이벤트에서 새로 셈
+    QTest.qWait(120)
+    assert overlay.geometry().getRect() != tuple(target)
+    assert wait_until(lambda: overlay.geometry().getRect() == tuple(target), timeout=1.0)
+    assert frame.rect == rect
+
+
+def test_activating_the_player_raises_a_detached_frame_on_mac_only(player, tmp_path, qapp, two_screens, mac_layer,
+                                                                    monkeypatch):
+    """올리기는 다음 이벤트 차례에 — 진짜 Cocoa에서 WindowActivate는 AppKit이 그 창을 앞으로 놓기 전에 동기로 와서, 그 안에서 올리면
+    AppKit이 플레이어 창을 다시 위로 놓음(Task 7 cocoa 프로브 5b). 불릴 때 조건을 다시 봄."""
+    frame = _open_over_video(player, tmp_path, qapp)
+    raised = []
+    monkeypatch.setattr(frame, "raise_overlays", lambda: raised.append("raise"))
+    monkeypatch.setattr(player_screenshot, "sys", platform_sys("darwin"))
+    QApplication.sendEvent(player, QEvent(QEvent.WindowActivate))
+    qapp.processEvents()
+    assert frame.attached and raised == []                          # 붙인 틀은 이미 플레이어 위
+    move_frame_to(frame, two_screens.b.geometry[0] + 700, 50)
+    assert wait_until(lambda: not frame.attached)
+    QApplication.sendEvent(player, QEvent(QEvent.WindowActivate))
+    assert raised == []                                             # 이벤트 안에서는 올리지 않음
+    qapp.processEvents()
+    assert raised == ["raise"]
+    QApplication.sendEvent(player, QEvent(QEvent.WindowActivate))
+    frame.go_away("error")                                          # 올리기 전에 숨음 — 불릴 때 다시 봄
+    qapp.processEvents()
+    assert raised == ["raise"]
+    frame.activate()
+    monkeypatch.setattr(player_screenshot, "sys", platform_sys("win32"))    # Windows는 소유한 창이 늘 주인 위
+    QApplication.sendEvent(player, QEvent(QEvent.WindowActivate))
+    qapp.processEvents()
+    assert raised == ["raise"]
+
+
+def test_a_layer_failure_shows_one_window_and_the_frame_keeps_following(player, tmp_path, qapp, mac_layer, monkeypatch):
+    from yesoncheck import error_window
+    reports = []
+    monkeypatch.setattr(error_window, "report_from_handler", lambda prefix, context: reports.append(context))
+    mac_layer.fail.add("attach")
+    frame = _open_framed_with_a_mark(player, tmp_path, qapp)      # 화면 가장자리에 눌리지 않게 작게 — 따라가기가 보이도록
+    calls = len(mac_layer.calls)
+    QTest.qWait(player_screenshot.FOLLOW_MS * 4)
+    assert len(reports) == 1 and len(mac_layer.calls) == calls and not frame.attached
+    rect, pos = frame.rect, player.pos()
+    player.move(pos.x() + 40, pos.y() + 30)
+    assert wait_until(lambda: frame.rect != rect)                   # 따라가기는 그대로
+    assert len(reports) == 1 and frame.is_open and player._screenshot_frame is frame
+
+
+def test_an_event_follow_failure_is_reported_once(player, monkeypatch, qapp):
+    player.start_screenshot()
+    reports = []
+    monkeypatch.setattr(player_screenshot.error_window, "report_from_handler", lambda prefix, context: reports.append(context))
+    player._screenshot_follow_timer.stop()
+
+    def boom():
+        raise RuntimeError("시험용 실패")
+
+    monkeypatch.setattr(player, "_screenshot_follow_now", boom)
+    for step in range(3):
+        pos = player.pos()
+        player.move(pos.x() + 10, pos.y() + 10)
+        qapp.processEvents()
+    QTest.qWait(player_screenshot.FOLLOW_MS * 3)
+    assert len(reports) == 1 and not player._screenshot_follow_timer.isActive()
+    assert player._screenshot_frame is not None and player.isVisible()
+
+
+def test_the_window_watch_lives_only_while_the_frame_is_open(player, monkeypatch, qapp):
+    assert player._screenshot_watch is None
+    player.start_screenshot()
+    assert player._screenshot_watch is not None
+    player._screenshot_close()
+    assert player._screenshot_watch is None and not player._screenshot_settle_timer.isActive()
+    checks = []
+    monkeypatch.setattr(player, "_screenshot_follow_check", lambda: checks.append("check"))
+    pos = player.pos()
+    player.move(pos.x() + 10, pos.y() + 10)
+    qapp.processEvents()
+    assert checks == []
