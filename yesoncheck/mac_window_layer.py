@@ -4,11 +4,13 @@
 (`attach_child` — NSWindowAbove) 창을 끌면 AppKit이 함께 옮기게 함; 틀을 영상 밖으로 옮기면 뗌(`detach_child`). 붙이고 뗄지는
 부른 쪽(`player_screenshot`)이 정함.
 
-**창 높이(level)는 Qt에 맡김**(Task 7 리뷰 Important 1): Qt cocoa(5.12+, 번들 5.15.14 — qnswindow.mm의
-applicationActivationChanged:)는 앱이 비활성이 돼도 숨지 않는 창(틀 창은 `WA_MacAlwaysShowToolWindow`)을 앱이 다른 앱에 밀리면
-보통 높이(NSNormalWindowLevel 0)로 내리고, 앱이 다시 앞에 오면 `windowLevel(flags)` — Tool 창은 뜨는 높이(NSFloatingWindowLevel 3) —
-로 되돌리며 orderFront: 함 — 그래서 다른 앱으로 가면 그 앱이 틀을 덮음(맨 위 표지 `WindowStaysOnTopHint`를 뺀 것만으로). 이 모듈은
-그 높이를 붙잡아 두지 않음(Qt의 처리 뒤에 다시 바꾸는 것은 때에 기댐).
+**창 높이(level) — 떨어진 창은 Qt의 모델, 붙인 창은 플레이어 창의 높이**(Task 7 리뷰 Important 1, 설계 §7.7 바로잡음 ③):
+Qt cocoa(5.12+, 번들 5.15.14 — qnswindow.mm의 applicationActivationChanged:)는 앱이 비활성이 돼도 숨지 않는 창(틀 창은
+`WA_MacAlwaysShowToolWindow`)을 앱이 다른 앱에 밀리면 보통 높이(NSNormalWindowLevel 0)로 내리고, 앱이 다시 앞에 오면
+`windowLevel(flags)` — Tool 창은 뜨는 높이(NSFloatingWindowLevel 3) — 로 되돌리며 orderFront: 함 — 그래서 다른 앱으로 가면 그 앱이
+틀을 덮음(맨 위 표지 `WindowStaysOnTopHint`를 뺀 것만으로). 떨어진 틀 창은 이 모델 그대로(이 모듈은 그 높이를 붙잡아 두지 않음).
+붙인 틀 창도 Qt가 활성 때 3으로 올리므로, 부른 쪽이 그 뒤(applicationStateChanged(Active) — 진짜 활성화 프로브 4번 모두 Qt의 처리
+뒤에 옴)에 `match_parent_level`로 플레이어 창의 높이로 되돌림 — 붙인 창은 늘 플레이어 창과 같은 높이로 그 바로 위.
 
 **AppKit이 높이를 바꾸는 곳 — 뗄 때 되돌림**(이 Mac 실측, Fix round 1 (b)): `addChildWindow:ordered:`는 자식 창의 높이를 부모의 높이로
 맞추고 `removeChildWindow:`는 되돌리지 않음(같은 표지의 Tool 창: 보일 때 3 → 붙이면 0(플레이어 창) → 떼도 0), Qt가 숨겼다 다시 보여도
@@ -126,6 +128,20 @@ def detach_child(parent_widget, child_widget) -> None:
         raise RuntimeError(f"틀 창(NSWindow {_hex(child)})을 플레이어 창({_hex(parent)})의 자식 창에서 뗐는데 "
                            f"아직 그 창의 자식 창입니다")
     _restore(rt, parent, child)
+
+
+def match_parent_level(parent_widget, child_widget) -> None:
+    """붙인 child 창의 높이를 parent 창의 높이로 — Qt가 앱 활성 때 Tool 창을 뜨는 높이(3)로 올리므로 그 뒤에 부름(모듈 설명). 부모의
+    높이를 읽어 자식에 쓰고 다시 읽어 확인. 떼기·붙이기·놓기는 보내지 않음(AppKit이 자식 창을 부모 바로 위에 둠)."""
+    _require_mac("match_parent_level")
+    rt = _runtime()
+    parent = _ns_window(rt, parent_widget, "플레이어 창")
+    child = _ns_window(rt, child_widget, "틀 창")
+    want = rt.send(c_long, (), parent, b"level")
+    rt.send(None, (c_long,), child, b"setLevel:", want)
+    got = rt.send(c_long, (), child, b"level")
+    if got != want:
+        raise RuntimeError(f"틀 창(NSWindow {_hex(child)})의 높이를 {want}(플레이어 창)으로 맞췄는데 다시 읽은 높이가 {got}입니다")
 
 
 def restore_level(parent_widget, child_widget) -> None:

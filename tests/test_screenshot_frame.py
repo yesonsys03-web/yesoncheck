@@ -355,7 +355,7 @@ def test_app_inactive_keeps_the_frame_shown(frame_for, qapp, capsys):
     """앱이 비활성이어도 틀은 그대로 보임(2026-12-17) — 취소도 비움도 아님."""
     f = frame_for([A], (A, (100, 100, 200, 100)))
     f.show()
-    qapp.applicationStateChanged.emit(Qt.ApplicationInactive)      # 앱 상태는 틀이 듣지 않음 — 보이는 그대로
+    qapp.applicationStateChanged.emit(Qt.ApplicationInactive)      # 비활성·숨김에는 틀이 아무것도 안 함 — 보이는 그대로
     qapp.applicationStateChanged.emit(Qt.ApplicationHidden)
     assert frame_for.cancelled == [] and not f.is_away and f.is_open
     assert all(o.isVisible() for o in f.overlays)
@@ -3531,6 +3531,87 @@ def test_an_attach_failure_when_shown_again_is_reported_once(frame_for, mac_laye
     f.activate()
     assert mac_layer.calls == [("attach", f_parent(frame_for, f), f.overlays[0])]
     assert len(frame_for.errors.reports) == 1 and f.is_open and not f.attached
+
+
+# 붙인 틀 창은 늘 플레이어 창의 높이 — 앱이 활성이 된 뒤 Qt가 올린 높이를 되돌림 (설계 §7.7 바로잡음 ③) -----------------
+
+def test_app_activation_gives_the_attached_overlay_the_player_level(frame_for, mac_layer, qapp):
+    """Qt cocoa는 앱이 활성이 될 때 붙인 틀 창도 Tool 창의 뜨는 높이(3)로 올림 — 그 처리 뒤에 오는 applicationStateChanged(Active)에서
+    붙인 창의 높이를 플레이어 창의 높이로(차례는 진짜 활성화 프로브로 확인 — 슬롯에서 읽은 높이가 이미 3). 비활성·숨김 신호는 아무것도 안 함."""
+    f = frame_for([A, B], (A, (100, 100, 200, 100)))
+    f.show()
+    f.set_attached(True)
+    mac_layer.calls.clear()
+    qapp.applicationStateChanged.emit(Qt.ApplicationInactive)
+    qapp.applicationStateChanged.emit(Qt.ApplicationHidden)
+    assert mac_layer.calls == []
+    qapp.applicationStateChanged.emit(Qt.ApplicationActive)
+    assert mac_layer.calls == [("match", f_parent(frame_for, f), f.overlays[0])]
+
+
+def test_app_activation_leaves_unattached_overlays_to_qt(frame_for, mac_layer, qapp):
+    """떨어진 틀 창·숨은(비운) 틀은 Qt의 높이 모델 그대로 — 붙인 창이 없으면 층 함수를 부르지 않음."""
+    f = frame_for([A, B], (A, (100, 100, 200, 100)))
+    f.show()
+    qapp.applicationStateChanged.emit(Qt.ApplicationActive)     # 한 번도 붙이지 않음
+    f.set_attached(True)
+    f.set_attached(False)
+    mac_layer.calls.clear()
+    qapp.applicationStateChanged.emit(Qt.ApplicationActive)     # 뗀 뒤
+    f.set_attached(True)
+    go_modal(f, qapp)
+    mac_layer.calls.clear()
+    qapp.applicationStateChanged.emit(Qt.ApplicationActive)     # 붙이려는 중이지만 숨김 (AppKit이 뗌)
+    assert mac_layer.calls == []
+
+
+def test_app_activation_does_nothing_off_mac(frame_for, monkeypatch, qapp):
+    rec = LayerRecorder()
+    monkeypatch.setattr(screenshot_frame, "mac_window_layer", rec)
+    monkeypatch.setattr(screenshot_frame, "sys", platform_sys("win32"))
+    f = frame_for([A, B], (A, (100, 100, 200, 100)))
+    f.show()
+    f.set_attached(True)
+    qapp.applicationStateChanged.emit(Qt.ApplicationActive)
+    assert rec.calls == []
+
+
+def test_app_activation_is_not_heard_after_close(frame_for, mac_layer, qapp):
+    f = frame_for([A, B], (A, (100, 100, 200, 100)))
+    f.show()
+    f.set_attached(True)
+    f.close(immediate=True)
+    mac_layer.calls.clear()
+    qapp.applicationStateChanged.emit(Qt.ApplicationActive)
+    assert mac_layer.calls == []
+
+
+def test_a_level_match_failure_is_reported_once_and_the_frame_stays_open(frame_for, mac_layer, qapp):
+    frame_for.expect_errors = True
+    f = frame_for([A, B], (A, (100, 100, 200, 100)))
+    f.show()
+    f.set_attached(True)
+    mac_layer.fail.add("match")
+    qapp.applicationStateChanged.emit(Qt.ApplicationActive)
+    qapp.applicationStateChanged.emit(Qt.ApplicationActive)
+    assert [c[0] for c in mac_layer.calls].count("match") == 1
+    assert len(frame_for.errors.reports) == 1 and "플레이어 창에 붙이거나 떼지 못했습니다" in frame_for.errors.reports[0][1]
+    assert f.is_open and frame_for.cancelled == []
+
+
+def test_an_app_state_slot_failure_is_reported_and_cancels(frame_for, mac_layer, qapp, monkeypatch):
+    """신호 슬롯이라 예외를 내보내지 않음 — _handler_failed(알림 + cancelled("error"))."""
+    frame_for.expect_errors = True
+    f = frame_for([A, B], (A, (100, 100, 200, 100)))
+    f.show()
+    f.set_attached(True)
+
+    def boom():
+        raise RuntimeError("시험용 실패")
+
+    monkeypatch.setattr(screenshot_frame, "uses_mac_window_layer", boom)
+    qapp.applicationStateChanged.emit(Qt.ApplicationActive)
+    assert len(frame_for.errors.reports) == 1 and frame_for.cancelled == ["error"]
 
 
 # 좌표는 틀 창의 지금 자리 — 붙인 창은 창 서버가 옮김 (설계 §7.7) ----------------------------------

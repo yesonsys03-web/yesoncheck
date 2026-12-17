@@ -34,9 +34,11 @@
 - 지역 좌표 → 전역 = 지역 + 그 창의 지금 자리(geometry()의 x, y — 2026-12-17부터; mapToGlobal에 기대지 않음). 창은 그 화면 geometry에
   놓지만, Mac에서 플레이어 창에 붙인 창은 창을 끌면 창 서버가 함께 옮겨 화면 자리와 달라짐 — 그래도 좌표는 창의 지금 자리라 보이는 틀 = 찍을
   사각형이고, 부른 쪽이 창 움직임이 멎은 뒤 settle()로 제자리에 되돌림(옛 F13 '자리가 다름' 경보는 지움).
-- 창 높이 (설계 §7.7, 2026-12-17): 틀 창은 맨 위 표지(WindowStaysOnTopHint) 없이 — 높이는 Qt에 맡김(mac_window_layer 설명). Mac: 다른
-  앱으로 가면 Qt가 보통 높이(0)로 내려 그 앱이 덮고, 앱이 다시 앞에 오면 Tool 창의 뜨는 높이(3)로 되돌리고 앞으로 놓음(Qt cocoa의
-  applicationActivationChanged:). 붙이면 AppKit이 자식 창의 높이를 플레이어 창(0)에 맞추고 떼도 되돌리지 않으므로(이 Mac 실측), 떼기
+- 창 높이 (설계 §7.7, 2026-12-17): 틀 창은 맨 위 표지(WindowStaysOnTopHint) 없이 — 떨어진 창의 높이는 Qt에 맡김(mac_window_layer 설명).
+  Mac: 다른 앱으로 가면 Qt가 보통 높이(0)로 내려 그 앱이 덮고, 앱이 다시 앞에 오면 Tool 창의 뜨는 높이(3)로 되돌리고 앞으로 놓음(Qt cocoa의
+  applicationActivationChanged:). 붙인 창은 늘 플레이어 창의 높이 — Qt가 활성 때 붙인 창도 3으로 올리므로 그 뒤에 오는
+  applicationStateChanged(Active)에서 플레이어 창의 높이로 되돌림(_on_app_state → mac_window_layer.match_parent_level, 바로잡음 ③ —
+  Qt의 처리가 먼저임은 진짜 활성화 프로브로 확인). 붙이면 AppKit이 자식 창의 높이를 플레이어 창(0)에 맞추고 떼도 되돌리지 않으므로(이 Mac 실측), 떼기
   (mac_window_layer.detach_child)가 Qt가 줄 높이(앱이 앞이면 3, 아니면 0)로 되돌리고 플레이어 창 바로 위에 놓음 — 붙인 채 숨겼다가
   붙이지 않은 채 다시 보이면(AppKit이 이미 뗌) restore_level로 같은 일(한 번이라도 붙였던 창만 — 창마다 _borrowed).
   Windows: Qt 부모(플레이어 창)가 소유한 창이라 늘 그 창 위, 다른 앱의 창은 덮음. Mac은 부른 쪽이 set_attached(True)면 틀이 든 화면의
@@ -50,8 +52,8 @@
 - 키는 모두 받아 삼킴(메인 창으로 새지 않게), 자동 반복은 아무것도 안 함. 한글 자판은 key()가 0이거나 다른 값이고 text()가 ㄴ·ㄱ.
   Ctrl과 함께인 키는 Ctrl+Z(되돌리기)·Ctrl+S(저장)만 — 그 밖의 Ctrl·Alt·Meta 키는 아무것도 안 함.
 - cancelled를 낸 뒤·바쁜 동안은 입력을 무시(닫는 것은 부른 쪽). cancelled는 틀마다 한 번.
-- QGuiApplication 신호는 바운드 메서드로 잇고 shut(close가 먼저 부름 — 끌기 중에 창이 닫히면 shut만)에서만 끊음(숨기기는 끊지 않음 —
-  바쁨·비움이 막음). 그 슬롯도 _handler_failed 가드.
+- QGuiApplication 신호(screenAdded·screenRemoved·focusWindowChanged·applicationStateChanged)는 바운드 메서드로 잇고 shut(close가 먼저
+  부름 — 끌기 중에 창이 닫히면 shut만)에서만 끊음(숨기기는 끊지 않음 — 바쁨·비움이 막음). 그 슬롯도 _handler_failed 가드.
 - PyQt5 가상 함수에서 예외를 내보내지 않음(qFatal) — 모든 처리기 가드가 ScreenshotFrame._handler_failed를 거침: 그 틀에서 처음이면
   error_window.report_from_handler("[스크린샷]", …) 뒤 cancelled("error")(틀이 오류 창을 가리지 않게), 그 뒤는 stderr 한 줄씩.
 - 부모 창(플레이어)의 단축키(QShortcut·메뉴 단축키·니모닉)는 틀 창에서 돌지 않음 — 틀 창이 ShortcutOverride를 받아들여 그 키가
@@ -409,6 +411,7 @@ class ScreenshotFrame(QObject):
         app.screenAdded.connect(self._on_screens_changed)
         app.screenRemoved.connect(self._on_screens_changed)
         app.focusWindowChanged.connect(self._on_focus_window)
+        app.applicationStateChanged.connect(self._on_app_state)
         self._connected = True
         self._open = True
 
@@ -651,6 +654,7 @@ class ScreenshotFrame(QObject):
         app.screenAdded.disconnect(self._on_screens_changed)
         app.screenRemoved.disconnect(self._on_screens_changed)
         app.focusWindowChanged.disconnect(self._on_focus_window)
+        app.applicationStateChanged.disconnect(self._on_app_state)
 
     # 앱 신호 (신호 슬롯 — 예외는 _handler_failed) ----------------------------------------
     def _on_screens_changed(self, _screen) -> None:
@@ -689,6 +693,20 @@ class ScreenshotFrame(QObject):
             self._schedule_modal_recheck()
         except BaseException:
             self._handler_failed("포커스가 옮긴 것을 처리하다가 오류가 났습니다")
+
+    def _on_app_state(self, state) -> None:
+        """앱이 활성이 됨 — 붙인 틀 창의 높이를 플레이어 창의 높이로(mac_window_layer.match_parent_level). Qt cocoa는 앱이 활성이 될 때
+        붙인 창까지 Tool 창의 뜨는 높이(3)로 올려 플레이어 창 위의 다른 창(이 앱의 대화 상자 등)보다 위에 남김 — 설계 §7.7 바로잡음 ③.
+        이 신호는 Qt의 그 처리 뒤에 옴(진짜 활성화 프로브 4번 모두 이 슬롯에서 읽은 높이가 이미 3 — 미루지 않음). 떨어진 창·숨은 틀·
+        비활성·숨김 신호는 아무것도 안 함(Qt의 높이 모델 그대로). Mac(cocoa)만, 층 함수가 실패한 틀은 부르지 않음(_layer_call)."""
+        try:
+            if state != Qt.ApplicationActive or not uses_mac_window_layer():
+                return
+            overlay = self._shown(self._attached)
+            if overlay is not None:
+                self._layer_call("붙인 틀 창의 높이를 플레이어 창에 맞추기", mac_window_layer.match_parent_level, self._parent, overlay)
+        except BaseException:
+            self._handler_failed("앱 활성 상태가 바뀐 것을 처리하다가 오류가 났습니다")
 
     def _schedule_modal_recheck(self) -> None:
         """모달 비움 중이면 0ms 뒤 한 번 더 봄 — 닫히는 대화 상자의 마지막 포커스 신호가 모달이 아직 있다고 볼 때(그 뒤 신호가 안 올 수 있음) 되살리려고."""

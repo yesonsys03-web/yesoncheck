@@ -1,6 +1,7 @@
 """(Mac) 틀 창을 플레이어 창의 자식 창으로 (mac_window_layer — 설계 §7.7) — 가짜 Objective-C 런타임으로 셀렉터·인자·형을 봄.
-창 높이(level)는 Qt에 맡김(Task 7 리뷰 Important 1) — 단 붙이면 AppKit이 자식 창의 높이를 부모에 맞추고 떼도 되돌리지 않으므로(이 Mac
-실측) 뗄 때는 Qt가 줄 높이로 되돌리고 플레이어 창 바로 위에 놓음(Fix round 1 (b)).
+떨어진 창의 높이(level)는 Qt에 맡김(Task 7 리뷰 Important 1) — 단 붙이면 AppKit이 자식 창의 높이를 부모에 맞추고 떼도 되돌리지 않으므로
+(이 Mac 실측) 뗄 때는 Qt가 줄 높이로 되돌리고 플레이어 창 바로 위에 놓음(Fix round 1 (b)). 붙인 창은 앱이 활성이 된 뒤 부른 쪽이
+match_parent_level로 플레이어 창의 높이로 되돌림(설계 §7.7 바로잡음 ③).
 
 진짜 NSWindow는 offscreen 시험에 없으므로 진짜 창은 Step 5의 cocoa 프로브(보고서)가 봄. 여기서 진짜로 부르는 것은 공유 런타임
 (objc_runtime)의 `send`뿐(Mac에서만 — NSObject 클래스 메시지).
@@ -122,7 +123,8 @@ def test_off_mac_every_call_is_a_caller_bug(monkeypatch, platform):
     monkeypatch.setattr(mac_window_layer, "_runtime", lambda: used.append("runtime"))
     for call in (lambda: mac_window_layer.attach_child(widget(1), widget(2)),
                  lambda: mac_window_layer.detach_child(widget(1), widget(2)),
-                 lambda: mac_window_layer.restore_level(widget(1), widget(2))):
+                 lambda: mac_window_layer.restore_level(widget(1), widget(2)),
+                 lambda: mac_window_layer.match_parent_level(widget(1), widget(2))):
         with pytest.raises(RuntimeError, match="macOS"):
             call()
     assert used == []       # 런타임(objc 라이브러리)을 불러오지도 않음
@@ -219,6 +221,29 @@ def test_the_order_is_not_judged_when_a_window_is_not_in_this_space_list(rt):
     rt.order = [child]
     mac_window_layer.restore_level(widget(0x5000), widget(0x7000))
     assert rt.sent(b"orderWindow:relativeTo:") == [(child, (1, parent + 1))]
+
+
+@pytest.mark.parametrize("parent_level", [0, 8])
+def test_match_parent_level_gives_the_child_the_parent_level(rt, parent_level):
+    """붙인 틀 창은 늘 플레이어 창과 같은 높이(설계 §7.7 바로잡음 ③) — Qt가 앱 활성 때 Tool 창을 뜨는 높이(3)로 올린 것을 플레이어 창의
+    높이로 되돌림(부모를 읽어 자식에 씀, 다시 읽어 확인). 떼기·붙이기·놓기는 보내지 않음(AppKit이 자식 창을 부모 바로 위에 둠)."""
+    parent, child = 0x6000, 0x8000
+    rt.levels[parent], rt.levels[child] = parent_level, 3
+    mac_window_layer.match_parent_level(widget(0x5000), widget(0x7000))
+    assert rt.levels[child] == parent_level
+    assert rt.sent(b"setLevel:") == [(child, (parent_level,))]
+    assert rt.sent(b"level") == [(parent, ()), (child, ())]
+    assert not {b"addChildWindow:ordered:", b"removeChildWindow:", b"orderWindow:relativeTo:", b"orderFront:",
+                b"orderFrontRegardless", b"makeKeyAndOrderFront:"} & set(rt.selectors())
+    shapes = {c[0]: (c[3], c[4]) for c in rt.calls}
+    assert shapes[b"setLevel:"] == (None, (c_long,)) and shapes[b"level"] == (c_long, ())
+
+
+def test_a_matched_level_that_did_not_take_is_reported_with_the_values(rt):
+    rt.levels[0x6000], rt.levels[0x8000] = 0, 3
+    rt.ignore.add(b"setLevel:")
+    with pytest.raises(RuntimeError, match=r"높이를 0\(플레이어 창\)으로 맞췄는데 다시 읽은 높이가 3"):
+        mac_window_layer.match_parent_level(widget(0x5000), widget(0x7000))
 
 
 def test_attach_child_adds_the_child_window_above(rt):
