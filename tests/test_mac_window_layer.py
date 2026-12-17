@@ -1,4 +1,5 @@
-"""(Mac) 창 높이·자식 창 (mac_window_layer — 설계 §7.7) — 가짜 Objective-C 런타임으로 셀렉터·인자·형을 봄.
+"""(Mac) 틀 창을 플레이어 창의 자식 창으로 (mac_window_layer — 설계 §7.7) — 가짜 Objective-C 런타임으로 셀렉터·인자·형을 봄.
+창 높이(level)는 Qt에 맡김 — 이 모듈은 높이를 바꾸지 않음(Task 7 리뷰 Important 1).
 
 진짜 NSWindow는 offscreen 시험에 없으므로 진짜 창은 Step 5의 cocoa 프로브(보고서)가 봄. 여기서 진짜로 부르는 것은 공유 런타임
 (objc_runtime)의 `send`뿐(Mac에서만 — NSObject 클래스 메시지).
@@ -26,12 +27,11 @@ class platform_sys:
 class FakeRuntime:
     """objc_runtime.ObjCRuntime 대역 — send(restype, argtypes, receiver, selector, *args)를 적고 작은 NSWindow 모형으로 답함.
 
-    view(정수) → window(view + 0x1000), setLevel:은 level을 바꾸고 addChildWindow:ordered:/removeChildWindow:는 parentWindow를 바꿈."""
+    view(정수) → window(view + 0x1000), addChildWindow:ordered:/removeChildWindow:는 parentWindow를 바꿈."""
 
     def __init__(self):
         self.calls = []
         self.windows = {}          # view → window (없으면 view + 0x1000)
-        self.level = {}            # window → level
         self.parent = {}           # child window → parent window
         self.ignore = set()        # 받아도 아무것도 바꾸지 않을 셀렉터 (확인이 거짓을 잡는지)
 
@@ -39,15 +39,11 @@ class FakeRuntime:
         self.calls.append((selector, receiver, args, restype, tuple(argtypes)))
         if selector == b"window":
             return self.windows.get(receiver, receiver + 0x1000)
-        if selector == b"level":
-            return self.level.get(receiver, 3)
         if selector == b"parentWindow":
             return self.parent.get(receiver)
         if selector in self.ignore:
             return None
-        if selector == b"setLevel:":
-            self.level[receiver] = args[0]
-        elif selector == b"addChildWindow:ordered:":
+        if selector == b"addChildWindow:ordered:":
             self.parent[args[0]] = receiver
         elif selector == b"removeChildWindow:":
             if self.parent.get(args[0]) == receiver:
@@ -75,8 +71,7 @@ def test_off_mac_every_call_is_a_caller_bug(monkeypatch, platform):
     used = []
     monkeypatch.setattr(mac_window_layer, "sys", platform_sys(platform))
     monkeypatch.setattr(mac_window_layer, "_runtime", lambda: used.append("runtime"))
-    for call in (lambda: mac_window_layer.set_normal_level(widget(1)),
-                 lambda: mac_window_layer.attach_child(widget(1), widget(2)),
+    for call in (lambda: mac_window_layer.attach_child(widget(1), widget(2)),
                  lambda: mac_window_layer.detach_child(widget(1), widget(2))):
         with pytest.raises(RuntimeError, match="macOS"):
             call()
@@ -84,19 +79,18 @@ def test_off_mac_every_call_is_a_caller_bug(monkeypatch, platform):
 
 
 def test_constants_are_appkit_values():
-    assert mac_window_layer.NS_NORMAL_WINDOW_LEVEL == 0     # NSNormalWindowLevel
     assert mac_window_layer.NS_WINDOW_ABOVE == 1            # NSWindowAbove
 
 
-def test_set_normal_level_sends_level_zero_to_the_views_window(rt):
-    mac_window_layer.set_normal_level(widget(0x5000))
-    window = 0x6000
-    assert rt.calls == [
-        (b"window", 0x5000, (), c_void_p, ()),
-        (b"setLevel:", window, (0,), None, (c_long,)),
-        (b"level", window, (), c_long, ()),
-    ]
-    assert rt.level[window] == 0
+def test_the_module_leaves_the_window_level_to_qt(rt):
+    """창 높이는 Qt·AppKit이 정함 — Qt cocoa는 앱이 앞에 오면 Tool 창을 뜨는 높이(3)로, 다른 앱으로 가면 보통 높이(0)로 둠(qnswindow.mm
+    applicationActivationChanged:), 붙이면 AppKit이 자식 창의 높이를 부모에 맞춤(이 Mac 실측). 그 뒤에 높이를 다시 바꾸는 것은 때에
+    기대므로 이 모듈은 높이를 건드리지 않음(Task 7 리뷰 Important 1)."""
+    assert not hasattr(mac_window_layer, "set_normal_level")
+    assert not hasattr(mac_window_layer, "NS_NORMAL_WINDOW_LEVEL")
+    mac_window_layer.attach_child(widget(0x5000), widget(0x7000))
+    mac_window_layer.detach_child(widget(0x5000), widget(0x7000))
+    assert not {b"setLevel:", b"level", b"orderFront:", b"orderWindow:relativeTo:"} & set(rt.selectors())
 
 
 def test_attach_child_adds_the_child_window_above(rt):
@@ -134,24 +128,19 @@ def test_detach_of_a_window_that_is_not_a_child_is_fine(rt):
 def test_a_view_without_a_window_raises_before_sending_anything_else(rt):
     rt.windows[0x5000] = None
     with pytest.raises(RuntimeError, match="NSWindow"):
-        mac_window_layer.set_normal_level(widget(0x5000))
+        mac_window_layer.attach_child(widget(0x5000), widget(0x7000))
     assert rt.selectors() == [b"window"]
     with pytest.raises(RuntimeError, match="NSWindow"):
-        mac_window_layer.attach_child(widget(0x7000), widget(0x5000))
-    assert b"addChildWindow:ordered:" not in rt.selectors()
+        mac_window_layer.detach_child(widget(0x7000), widget(0x5000))
+    assert b"addChildWindow:ordered:" not in rt.selectors() and b"removeChildWindow:" not in rt.selectors()
 
 
 def test_a_widget_without_a_native_view_raises(rt):
     with pytest.raises(RuntimeError, match="NSView"):
-        mac_window_layer.set_normal_level(widget(0))
-    assert rt.calls == []
-
-
-def test_a_level_that_did_not_take_is_reported(rt):
-    """조용한 성공 없음 — setLevel: 뒤 다시 읽은 높이가 0이 아니면 RuntimeError (받은 값과 함께)."""
-    rt.ignore.add(b"setLevel:")
-    with pytest.raises(RuntimeError, match="높이 3"):
-        mac_window_layer.set_normal_level(widget(0x5000))
+        mac_window_layer.attach_child(widget(0), widget(0x7000))
+    with pytest.raises(RuntimeError, match="NSView"):
+        mac_window_layer.detach_child(widget(0x5000), widget(0))
+    assert rt.selectors() == [b"window"]        # 둘째는 부모 창을 읽은 뒤 자식에서 멈춤 — 붙이기·떼기는 보내지 않음
 
 
 def test_an_attach_that_did_not_take_is_reported(rt):

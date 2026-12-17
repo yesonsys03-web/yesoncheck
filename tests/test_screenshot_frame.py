@@ -145,8 +145,8 @@ def go_modal(f, qapp):
 
 @pytest.mark.parametrize("platform", ["darwin", "win32"])
 def test_one_overlay_per_screen_with_flags(frame_for, monkeypatch, platform):
-    """틀 창은 YesonCheck 창 높이(설계 §7.7) — 두 OS 모두 맨 위 표지가 없고, 플레이어 창(부모)이 가진 Tool 창
-    (Windows는 소유한 창 — 늘 주인 위, Mac은 층 함수가 높이를 보통으로)."""
+    """틀 창은 맨 위 표지 없는 Tool 창(설계 §7.7)이고 플레이어 창(부모)이 가짐 — Windows는 소유한 창(늘 주인 위), Mac은 Qt가
+    앱이 앞에 있는 동안 뜨는 높이, 다른 앱으로 가면 보통 높이로 둠(그 앱이 덮음). 플랫폼으로 갈리는 길은 없음 — 두 값은 그 확인."""
     monkeypatch.setattr(screenshot_frame, "sys", platform_sys(platform))
     f = frame_for([A, B], (A, (100, 100, 200, 100)))
     f.show()
@@ -3217,10 +3217,10 @@ def test_follow_picture_uses_the_current_screen_when_the_centre_is_in_a_gap(fram
     assert f.spec == gap and f.rect[0] >= 900
 
 
-# 틀 창은 YesonCheck 창 높이 — Mac은 플레이어 창에 붙임 (설계 §7.7) ---------------------------------
+# 틀 창은 맨 위 표지 없이(높이는 Qt) — Mac은 영상 위의 틀을 플레이어 창에 붙임 (설계 §7.7) -----------------
 
 class LayerRecorder:
-    """screenshot_frame의 층 함수 대역(mac_window_layer와 같은 세 이름) — 부름을 (이름, 창…)으로 적음. fail에 이름을 넣으면 그 부름에서 RuntimeError."""
+    """screenshot_frame의 층 함수 대역(mac_window_layer와 같은 두 이름) — 부름을 (이름, 창…)으로 적음. fail에 이름을 넣으면 그 부름에서 RuntimeError."""
 
     def __init__(self):
         self.calls = []
@@ -3230,9 +3230,6 @@ class LayerRecorder:
         self.calls.append((name,) + widgets)
         if name in self.fail:
             raise RuntimeError(f"시험용 {name} 실패")
-
-    def set_normal_level(self, widget):
-        self._record("level", widget)
 
     def attach_child(self, parent, child):
         self._record("attach", parent, child)
@@ -3250,8 +3247,8 @@ def mac_layer(monkeypatch):
     return rec
 
 
-def level_and_attach(parent, overlays):
-    return [c for o in overlays for c in (("level", o), ("attach", parent, o))]
+def attach_all(parent, overlays):
+    return [("attach", parent, o) for o in overlays]
 
 
 def test_mac_window_layer_is_used_only_on_cocoa_mac():
@@ -3262,10 +3259,11 @@ def test_mac_window_layer_is_used_only_on_cocoa_mac():
     assert not screenshot_frame.uses_mac_window_layer()      # 이 시험 프로세스는 offscreen
 
 
-def test_show_puts_every_overlay_at_the_normal_level_before_attaching(frame_for, mac_layer):
+def test_show_leaves_the_level_to_qt_and_attaches_nothing_until_asked(frame_for, mac_layer):
+    """높이는 Qt가 정함(앱이 앞이면 뜨는 높이, 다른 앱으로 가면 보통 — Task 7 리뷰 Important 1) — 보일 때 층 함수를 부르지 않음."""
     f = frame_for([A, B], (A, (100, 100, 200, 100)))
     f.show()
-    assert mac_layer.calls == [("level", o) for o in f.overlays]
+    assert mac_layer.calls == []
     assert not f.attached
 
 
@@ -3284,8 +3282,8 @@ def test_set_attached_attaches_and_detaches_every_overlay_once(frame_for, mac_la
     assert len(mac_layer.calls) == 4
 
 
-def test_revive_after_away_reapplies_level_and_attachment(frame_for, mac_layer, qapp):
-    """숨기면(orderOut) AppKit이 자식 창을 뗌 — 다시 보일 때마다 높이·붙임을 다시."""
+def test_revive_after_away_reapplies_the_attachment(frame_for, mac_layer, qapp):
+    """숨기면(orderOut) AppKit이 자식 창을 뗌 — 다시 보일 때마다 다시 붙임."""
     f = frame_for([A, B], (A, (100, 100, 200, 100)))
     f.show()
     f.set_attached(True)
@@ -3295,10 +3293,10 @@ def test_revive_after_away_reapplies_level_and_attachment(frame_for, mac_layer, 
     f.modal_open = lambda: False
     qapp.focusWindowChanged.emit(None)
     assert not f.is_away
-    assert mac_layer.calls == level_and_attach(f_parent(frame_for, f), f.overlays)
+    assert mac_layer.calls == attach_all(f_parent(frame_for, f), f.overlays)
 
 
-def test_show_again_after_a_capture_reapplies_level_and_attachment(frame_for, mac_layer):
+def test_show_again_after_a_capture_reapplies_the_attachment(frame_for, mac_layer):
     f = frame_for([A, B], (A, (100, 100, 200, 100)))
     f.show()
     f.set_attached(True)
@@ -3306,7 +3304,7 @@ def test_show_again_after_a_capture_reapplies_level_and_attachment(frame_for, ma
     f.hide_overlays()
     mac_layer.calls.clear()
     f.show_again()
-    assert mac_layer.calls == level_and_attach(f_parent(frame_for, f), f.overlays)
+    assert mac_layer.calls == attach_all(f_parent(frame_for, f), f.overlays)
 
 
 def test_hidden_overlays_are_not_attached_until_shown(frame_for, mac_layer, qapp):
@@ -3318,7 +3316,7 @@ def test_hidden_overlays_are_not_attached_until_shown(frame_for, mac_layer, qapp
     f.set_attached(True)
     assert mac_layer.calls == [] and f.attached
     f.activate()                                            # S — 되살림
-    assert mac_layer.calls == level_and_attach(f_parent(frame_for, f), f.overlays)
+    assert mac_layer.calls == attach_all(f_parent(frame_for, f), f.overlays)
 
 
 def test_off_mac_the_layer_functions_are_never_called(frame_for, monkeypatch, qapp):
@@ -3331,18 +3329,17 @@ def test_off_mac_the_layer_functions_are_never_called(frame_for, monkeypatch, qa
     go_modal(f, qapp)
     f.activate()
     f.set_attached(False)
-    f.raise_overlays()
     assert rec.calls == [] and not f.attached
 
 
 def test_a_layer_failure_is_reported_once_and_the_frame_stays_usable(frame_for, mac_layer, qapp):
-    """층 함수 실패 — 트레이스백 + 오류 창 1회(report_from_handler), 그 뒤 층 함수를 다시 부르지 않음(Qt 기본 높이로 남음), 틀은 그대로."""
+    """층 함수 실패 — 트레이스백 + 오류 창 1회(report_from_handler), 그 뒤 층 함수를 다시 부르지 않음(붙이지 않은 채 남음), 틀은 그대로."""
     frame_for.expect_errors = True
     mac_layer.fail.add("attach")
     f = frame_for([A, B], (A, (100, 100, 200, 100)))
     f.show()
     f.set_attached(True)
-    assert len(frame_for.errors.reports) == 1 and "YesonCheck 창" in frame_for.errors.reports[0][1]
+    assert len(frame_for.errors.reports) == 1 and "플레이어 창에 붙이거나 떼지 못했습니다" in frame_for.errors.reports[0][1]
     assert not f.attached
     calls = len(mac_layer.calls)
     f.set_attached(False); f.set_attached(True)
@@ -3353,27 +3350,18 @@ def test_a_layer_failure_is_reported_once_and_the_frame_stays_usable(frame_for, 
     assert f.rect == (120, 110, 200, 100)
 
 
-def test_a_level_failure_at_show_is_reported_once(frame_for, mac_layer):
+def test_an_attach_failure_when_shown_again_is_reported_once(frame_for, mac_layer, qapp):
+    """되살릴 때 다시 붙이다 실패 — 첫 실패 뒤 둘째 창에는 부르지 않고 한 번만 알림, 틀은 열린 채."""
     frame_for.expect_errors = True
-    mac_layer.fail.add("level")
     f = frame_for([A, B], (A, (100, 100, 200, 100)))
     f.show()
-    assert mac_layer.calls == [("level", f.overlays[0])]   # 첫 실패 뒤 둘째 창에는 부르지 않음
-    assert len(frame_for.errors.reports) == 1 and f.is_open
-
-
-def test_raise_overlays_raises_every_shown_overlay(frame_for, qapp):
-    f = frame_for([A, B], (A, (100, 100, 200, 100)))
-    f.show()
-    raised = []
-    for o in f.overlays:
-        o.raise_ = (lambda w: lambda: raised.append(w))(o)
-    f.raise_overlays()
-    assert raised == f.overlays
-    raised.clear()
-    go_modal(f, qapp)                                       # 숨은 틀은 올리지 않음
-    f.raise_overlays()
-    assert raised == []
+    f.set_attached(True)
+    go_modal(f, qapp)
+    mac_layer.calls.clear()
+    mac_layer.fail.add("attach")
+    f.activate()
+    assert mac_layer.calls == [("attach", f_parent(frame_for, f), f.overlays[0])]
+    assert len(frame_for.errors.reports) == 1 and f.is_open and not f.attached
 
 
 # 좌표는 틀 창의 지금 자리 — 붙인 창은 창 서버가 옮김 (설계 §7.7) ----------------------------------

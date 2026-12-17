@@ -315,7 +315,7 @@ _reopen_handler = None  # _ReopenHandler (프로세스에 하나, 놓지 않음)
 
 
 def _objc_runtime() -> objc_runtime.ObjCRuntime:
-    """Objective-C 런타임 — 2026-12-17부터 `objc_runtime`(창 높이 `mac_window_layer`와 함께 씀, 동작 그대로)."""
+    """Objective-C 런타임 — 2026-12-17부터 `objc_runtime`(스크린샷 틀의 자식 창 `mac_window_layer`와 함께 씀, 동작 그대로)."""
     return objc_runtime.runtime()
 
 

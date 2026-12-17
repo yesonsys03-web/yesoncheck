@@ -20,7 +20,7 @@
 - 비움(is_away·away_reason — 창을 숨기기만, 표시·되돌리기 이력·도구·자리 그대로): go_away(사유)가 진행 중인 것을 놓은 것으로 끝내고
   문구 창을 닫고 숨김(기록 `[스크린샷] 틀 비움 (<사유>)`). 사유 셋: "modal"(이 앱의 모달 창 — 오류 창·물음 창 — 이 떠 있는 동안)·
   "error"(찍기 실패 — 오류 창이 틀에 가리지 않게)·"permission"(Mac 화면 기록 권한 안내). 다른 앱이나 이 앱의 다른 창(플레이어 창)을 써도
-  틀은 Esc까지 그대로 남음(2026-12-17 — 다른 앱의 창은 틀을 덮음: 아래 '창 높이'). 저절로 되살아나는 것은 "modal"뿐 — 포커스 신호가 올 때 모달이 없으면 _revive()(창만 다시 보임, 활성·
+  틀은 Esc까지 그대로 남음(2026-12-17 — 다른 앱으로 가면 그 앱의 창이 틀을 덮음: 아래 '창 높이'). 저절로 되살아나는 것은 "modal"뿐 — 포커스 신호가 올 때 모달이 없으면 _revive()(창만 다시 보임, 활성·
   포커스는 뺏지 않음). 그 밖의 비움은 activate()(S)로만. 비움에서 되살아날 때마다 기록 `[스크린샷] 틀 되살림`. 모달이 닫힐 때 마지막 포커스 신호가 모달이
   아직 있다고 보이면 0ms 뒤 한 번 더 봄(_recheck_modal). 틀을 누르면 그 창이 활성이 되어 Esc·Enter·⌘S가 틀로 옴 — 틀이 키를 받는 중이 아니었으면
   (포커스가 틀 밖으로 갔다 옴) 그 누름은 그림 도구면 깨우기만 하고 버림(첫 누름은 깨우기만 — 점·지움·편집 없음), 손잡이·옮기기 도구는 깨우며 바로 동작.
@@ -34,12 +34,14 @@
 - 지역 좌표 → 전역 = 지역 + 그 창의 지금 자리(geometry()의 x, y — 2026-12-17부터; mapToGlobal에 기대지 않음). 창은 그 화면 geometry에
   놓지만, Mac에서 플레이어 창에 붙인 창은 창을 끌면 창 서버가 함께 옮겨 화면 자리와 달라짐 — 그래도 좌표는 창의 지금 자리라 보이는 틀 = 찍을
   사각형이고, 부른 쪽이 창 움직임이 멎은 뒤 settle()로 제자리에 되돌림(옛 F13 '자리가 다름' 경보는 지움).
-- 창 높이 (설계 §7.7, 2026-12-17): 틀 창은 맨 위 표지(WindowStaysOnTopHint) 없이 YesonCheck 창 높이 — 다른 앱을 앞으로 가져오면 덮이고
-  돌아오면 보임. Windows는 Qt 부모(플레이어 창)가 소유한 창이라 늘 그 창 위. Mac은 Qt가 Tool 창을 떠 있는 높이(3)에 두므로 보일 때마다
-  mac_window_layer로 보통 높이(0)로 내리고, 부른 쪽이 set_attached(True)면 플레이어 창의 자식 창으로 붙임(창을 끌 때 함께 움직임) —
-  숨기면 AppKit이 떼므로 보일 때마다(show·되살림·show_again) 다시 붙이고, 숨은 창은 붙이지 않음(붙이면 AppKit이 보이게 함). 층 함수는
-  Mac의 진짜 화면(uses_mac_window_layer — cocoa)에서만 부르고, 실패하면 그 틀에서 한 번 알린 뒤(report_from_handler — 틀은 닫지 않음)
-  다시 부르지 않음(Qt 기본 높이로 남음). 떨어진 틀이 플레이어 창 뒤로 가지 않게 부른 쪽이 raise_overlays().
+- 창 높이 (설계 §7.7, 2026-12-17): 틀 창은 맨 위 표지(WindowStaysOnTopHint) 없이 — 높이는 Qt·AppKit에 맡김(이 틀은 높이를 바꾸지 않음 —
+  mac_window_layer 설명). Mac: 다른 앱으로 가면 Qt가 보통 높이(0)로 내려 그 앱이 덮고, 앱이 다시 앞에 오면 Tool 창의 뜨는 높이(3)로
+  되돌리고 앞으로 놓음(Qt cocoa의 applicationActivationChanged:). 붙이면 AppKit이 자식 창의 높이를 플레이어 창(0)에 맞추고 떼도 되돌리지
+  않음 — 그래서 앱을 한 번 오가기 전에는 뗀 틀도 0(플레이어 창을 누르면 겹친 곳은 플레이어 창이 덮을 수 있음).
+  Windows: Qt 부모(플레이어 창)가 소유한 창이라 늘 그 창 위, 다른 앱의 창은 덮음. Mac은 부른 쪽이 set_attached(True)면 플레이어 창의
+  자식 창으로 붙임(영상 위의 틀 — 창을 끌 때 함께 움직임) — 숨기면 AppKit이 떼므로 보일 때마다(show·되살림·show_again) 다시 붙이고,
+  숨은 창은 붙이지 않음(붙이면 AppKit이 보이게 함). 층 함수는 Mac의 진짜 화면(uses_mac_window_layer — cocoa)에서만 부르고, 실패하면 그
+  틀에서 한 번 알린 뒤(report_from_handler — 틀은 닫지 않음) 다시 부르지 않음(붙이지 않은 채 남음).
 - 끌기는 누름~놓음 사이만: 마우스 추적이 꺼진 창(지우개가 아닌 도구)에서는 움직임 이벤트의 buttons()를 보지 않음(펜·타블렛은 버튼 상태 없이
   움직임이 올 수 있음). 지우개 도구는 추적을 켜고, 그때 왼쪽 단추 없는 움직임은 동그라미만 옮김(_hover — 끌기를 잇지 않음, Ruling 15).
 - 키는 모두 받아 삼킴(메인 창으로 새지 않게), 자동 반복은 아무것도 안 함. 한글 자판은 key()가 0이거나 다른 값이고 text()가 ㄴ·ㄱ.
@@ -51,7 +53,7 @@
   error_window.report_from_handler("[스크린샷]", …) 뒤 cancelled("error")(틀이 오류 창을 가리지 않게), 그 뒤는 stderr 한 줄씩.
 - 부모 창(플레이어)의 단축키(QShortcut·메뉴 단축키·니모닉)는 틀 창에서 돌지 않음 — 틀 창이 ShortcutOverride를 받아들여 그 키가
   보통 키 누름으로 틀에 옴(삼켜짐).
-- 포커스가 다른 앱이나 이 앱의 다른 창으로 가도 틀은 그대로 있음(앱이 비활성이 돼도 WA_MacAlwaysShowToolWindow로 Mac이 숨기지 않음 — 다른 앱의 창은 위 '창 높이'대로 틀을 덮음).
+- 포커스가 다른 앱이나 이 앱의 다른 창으로 가도 틀은 그대로 있음(앱이 비활성이 돼도 WA_MacAlwaysShowToolWindow로 Mac이 숨기지 않음 — 다른 앱으로 가면 위 '창 높이'대로 그 앱이 틀을 덮음).
   모달 창이 떠 있을 때만 비우고("modal" — 틀이 모달을 가리지 않게), 모달이 없어지면 포커스를 뺏지 않고 되살림. 틀을 누르면 활성.
 - 오른쪽 클릭은 놓을 때 처리(수정 문구 메뉴 — 아래) — 누를 때 숨기면 놓음이 밑의 영상으로 가서 Windows의 우클릭 메뉴가 뜰 수 있음.
 - 창을 숨길 때는 불투명도 0 뒤 hide(_hide_overlay) + 그림자 없음 — 사라지는 애니메이션이 찍기에 섞이지 않게(진짜 화면에서 확인 전).
@@ -110,8 +112,8 @@ TOOL_KEYS = {Qt.Key_1 + i: tool for i, tool in enumerate(sm.TOOLS)}     # 1~7 �
 CUSTOM_PHRASE = "shotPhraseCustom"      # 문구 메뉴의 '직접 입력…' 항목 objectName
 AWAY_REASONS = ("modal", "error", "permission")    # 비움의 사유 — 저절로 되살리는 것은 modal뿐
 DRAG_BUTTON = "shotDrag"                # 도구 줄의 끌기 단추 objectName — 끌기의 출발 위젯
-LAYER_FAILED_TEXT = ("스크린샷 틀을 YesonCheck 창 높이에 두지 못했습니다(Mac) — 틀은 그대로 쓸 수 있지만, 이 틀은 다른 앱 위에 남거나 "
-                     "YesonCheck 창을 끌 때 따라오지 않을 수 있습니다")
+LAYER_FAILED_TEXT = ("스크린샷 틀을 플레이어 창에 붙이거나 떼지 못했습니다(Mac) — 틀은 그대로 쓸 수 있지만, 이 틀은 YesonCheck 창을 "
+                     "끌 때 함께 움직이지 않거나, 영상 밖으로 옮긴 뒤에도 창을 따라 움직일 수 있습니다")
 
 
 def uses_mac_window_layer(platform: Optional[str] = None, qpa: Optional[str] = None) -> bool:
@@ -146,12 +148,12 @@ class _FrameOverlay(QWidget):
     """한 화면을 덮는 창 — 이벤트를 틀에 넘기고 그리기를 틀에 맡길 뿐."""
 
     def __init__(self, frame: "ScreenshotFrame", index: int, parent: QWidget):
-        super().__init__(parent, Qt.Tool | Qt.FramelessWindowHint | Qt.NoDropShadowWindowHint)     # 맨 위 표지 없음 — YesonCheck 창 높이 (설계 §7.7)
+        super().__init__(parent, Qt.Tool | Qt.FramelessWindowHint | Qt.NoDropShadowWindowHint)     # 맨 위 표지 없음 — 다른 앱으로 가면 그 앱이 덮음 (설계 §7.7)
         self._frame = frame
         self._index = index
         self.setAttribute(Qt.WA_TranslucentBackground)
         self.setAttribute(Qt.WA_ShowWithoutActivating)      # 저절로 되살아날 때 show()가 키를 가져가지 않음 — 처음 띄우기(S)·activate()·눌림만 명시적으로 활성화
-        self.setAttribute(Qt.WA_MacAlwaysShowToolWindow)    # 앱이 비활성이어도 Mac이 Tool 창을 숨기지 않음 — 다른 앱이 덮을 뿐(보통 창 높이), 그 앱을 옮기면 보임
+        self.setAttribute(Qt.WA_MacAlwaysShowToolWindow)    # 앱이 비활성이어도 Mac이 Tool 창을 숨기지 않음 — 다른 앱이 덮을 뿐(그때 Qt가 보통 높이로 내림), 그 앱을 옮기면 보임
         self.setFocusPolicy(Qt.StrongFocus)
         self.setGeometry(QRect(*frame.screens[index].geometry))
 
@@ -280,7 +282,7 @@ class ScreenshotFrame(QObject):
         self._away: Optional[str] = None     # 비움의 사유 (비우지 않았으면 None)
         self._screens_dirty = False     # 바쁜 동안 화면이 바뀜 — 바쁨이 끝날 때 취소
         self._attach_wanted = False     # 플레이어 창에 붙일지 (부른 쪽이 set_attached로 정함 — Mac에서만 실제로 붙임)
-        self._layer_failed = False      # 층 함수(mac_window_layer)가 실패했음 — 알렸고 그 뒤로 부르지 않음 (Qt 기본 높이로 남음)
+        self._layer_failed = False      # 층 함수(mac_window_layer)가 실패했음 — 알렸고 그 뒤로 부르지 않음 (붙이지 않은 채 남음)
         self._save_folder: Optional[str] = None     # 도구 줄의 저장 단추 툴팁에 보일 폴더 (도구 줄을 만들 때도 넘김)
         self._drag: Optional[dict] = None
         self._last: Optional[Tuple[int, int]] = None     # 마지막으로 받은 누름·움직임 자리 (놓음을 놓친 뒤의 누름)
@@ -382,7 +384,7 @@ class ScreenshotFrame(QObject):
             overlay.setMouseTracking(self._layer.style.tool == "eraser")   # 누르지 않은 움직임은 지우개 동그라미에만 필요
             self._overlays.append(overlay)
             overlay.show()
-        self._apply_window_layer()
+        self._apply_attachment()
         self._make_toolbar()
         self.activate()
         app = QGuiApplication.instance()
@@ -473,15 +475,15 @@ class ScreenshotFrame(QObject):
         return False
 
     def _show_overlays(self) -> None:
-        """숨긴·흐리게 한 창을 다시 보임 (불투명도 1) → 높이·붙임을 다시(숨기면 AppKit이 뗌) → 도구 줄은 다시 놓음 (그사이 글·폭이 바뀌었을 수 있음)."""
+        """숨긴·흐리게 한 창을 다시 보임 (불투명도 1) → 붙임을 다시(숨기면 AppKit이 뗌) → 도구 줄은 다시 놓음 (그사이 글·폭이 바뀌었을 수 있음)."""
         for overlay in self._overlays:
             if not sip.isdeleted(overlay):
                 overlay.setWindowOpacity(1.0)
                 overlay.show()
-        self._apply_window_layer()
+        self._apply_attachment()
         self._place_toolbar()
 
-    # 창 높이·붙이기 (설계 §7.7 — Mac만, 층 함수는 mac_window_layer) -------------------------------------------
+    # 플레이어 창에 붙이기 (설계 §7.7 — Mac만, 층 함수는 mac_window_layer; 높이는 Qt) ------------------------------
     def _shown_overlays(self) -> List[_FrameOverlay]:
         return [o for o in self._overlays if not sip.isdeleted(o) and o.isVisible()]
 
@@ -498,21 +500,18 @@ class ScreenshotFrame(QObject):
             error_window.report_from_handler(LOG_PREFIX, f"{LAYER_FAILED_TEXT} ({what})")
             return False
 
-    def _apply_window_layer(self) -> None:
-        """창을 (다시) 보인 뒤 — 보이는 창마다 보통 높이, 붙이려는 중이면 플레이어 창에 붙임. Mac(cocoa)만; 숨은 창은 건드리지 않음
-        (숨은 창을 붙이면 AppKit이 그 창을 보이게 함 — mac_window_layer 설명)."""
-        if not uses_mac_window_layer():
+    def _apply_attachment(self) -> None:
+        """창을 (다시) 보인 뒤 — 붙이려는 중이면 보이는 창마다 플레이어 창에 붙임. Mac(cocoa)만; 숨은 창은 건드리지 않음(숨은 창을
+        붙이면 AppKit이 그 창을 보이게 함 — mac_window_layer 설명). 높이는 건드리지 않음(Qt — 모듈 설명 '창 높이')."""
+        if not uses_mac_window_layer() or not self._attach_wanted:
             return
         for overlay in self._shown_overlays():
-            if not self._layer_call("보통 창 높이로 내리기", mac_window_layer.set_normal_level, overlay):
-                return
-            if self._attach_wanted and not self._layer_call("플레이어 창에 붙이기", mac_window_layer.attach_child,
-                                                            self._parent, overlay):
+            if not self._layer_call("플레이어 창에 붙이기", mac_window_layer.attach_child, self._parent, overlay):
                 return
 
     def set_attached(self, value: bool) -> None:
         """플레이어 창에 붙일지(부른 쪽이 정함 — 영상 위의 틀은 붙여 창을 끌 때 함께 움직이고, 영상 밖으로 옮기면 뗌). 같은 값이면 아무것도
-        안 함. Mac(cocoa)에서 보이는 창만 바로 붙이거나 떼고, 숨은 창은 다시 보일 때(_apply_window_layer). 그 밖의 OS에서는 값만 적음."""
+        안 함. Mac(cocoa)에서 보이는 창만 바로 붙이거나 떼고, 숨은 창은 다시 보일 때(_apply_attachment). 그 밖의 OS에서는 값만 적음."""
         value = bool(value)
         if value == self._attach_wanted:
             return
@@ -526,12 +525,6 @@ class ScreenshotFrame(QObject):
                 ok = self._layer_call("플레이어 창에서 떼기", mac_window_layer.detach_child, self._parent, overlay)
             if not ok:
                 return
-
-    def raise_overlays(self) -> None:
-        """보이는 틀 창을 앞으로(raise_ — 활성·포커스는 뺏지 않음). 붙이지 않은 틀(Mac — 영상 밖)이 플레이어 창을 누를 때 그 뒤로 가지 않게
-        부른 쪽(플레이어)이 부름."""
-        for overlay in self._shown_overlays():
-            overlay.raise_()
 
     def settle(self) -> None:
         """자리를 벗어난 틀 창을 자기 화면 자리로 되돌림 → 되돌린 것이 있으면 도구 줄을 다시 놓고 다시 그림. 붙인 창은 플레이어 창을

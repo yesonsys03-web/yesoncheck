@@ -476,7 +476,7 @@ def test_a_follow_tick_failure_is_reported_once_and_stops_the_timer(player, monk
     assert player.isVisible()
 
 
-# 틀은 YesonCheck 창 높이 — Mac은 플레이어 창에 붙이고, 창 이벤트에서 바로 따라감 (설계 §7.7) ---------------
+# 틀은 맨 위 표지 없이(높이는 Qt) — Mac은 영상 위의 틀을 플레이어 창에 붙이고, 창 이벤트에서 바로 따라감 (설계 §7.7) ---
 
 @pytest.fixture
 def mac_layer(monkeypatch):
@@ -501,8 +501,7 @@ def _open_over_video(player, tmp_path, qapp):
 def test_a_frame_opened_over_the_video_is_attached_to_the_player(player, tmp_path, qapp, mac_layer):
     frame = _open_over_video(player, tmp_path, qapp)
     assert frame.attached
-    assert _attaches(mac_layer) == [("attach", player, o) for o in frame.overlays]
-    assert mac_layer.calls.index(("level", frame.overlays[0])) < mac_layer.calls.index(("attach", player, frame.overlays[0]))
+    assert mac_layer.calls == [("attach", player, o) for o in frame.overlays]      # 높이는 건드리지 않음 — Qt가 정함
 
 
 def test_a_frame_dragged_off_the_video_detaches_in_one_tick_and_reattaches_when_back(player, tmp_path, qapp, two_screens,
@@ -573,32 +572,28 @@ def test_settle_puts_a_moved_overlay_back_200ms_after_the_last_window_event(play
     assert frame.rect == rect
 
 
-def test_activating_the_player_raises_a_detached_frame_on_mac_only(player, tmp_path, qapp, two_screens, mac_layer,
-                                                                    monkeypatch):
-    """올리기는 다음 이벤트 차례에 — 진짜 Cocoa에서 WindowActivate는 AppKit이 그 창을 앞으로 놓기 전에 동기로 와서, 그 안에서 올리면
-    AppKit이 플레이어 창을 다시 위로 놓음(Task 7 cocoa 프로브 5b). 불릴 때 조건을 다시 봄."""
+def test_activating_the_player_leaves_the_frame_alone(player, tmp_path, qapp, two_screens, mac_layer, monkeypatch):
+    """플레이어 창이 활성이 돼도 틀에는 아무것도 안 함(따라가기·settle·층 함수·올리기 없음) — 높이는 Qt·AppKit에 맡김(Task 7 리뷰
+    Important 1 판정: 예전의 '활성 때 떨어진 틀 올리기'는 뺌; Windows는 소유한 창이 늘 주인 위)."""
     frame = _open_over_video(player, tmp_path, qapp)
-    raised = []
-    monkeypatch.setattr(frame, "raise_overlays", lambda: raised.append("raise"))
-    monkeypatch.setattr(player_screenshot, "sys", platform_sys("darwin"))
-    QApplication.sendEvent(player, QEvent(QEvent.WindowActivate))
-    qapp.processEvents()
-    assert frame.attached and raised == []                          # 붙인 틀은 이미 플레이어 위
     move_frame_to(frame, two_screens.b.geometry[0] + 700, 50)
     assert wait_until(lambda: not frame.attached)
-    QApplication.sendEvent(player, QEvent(QEvent.WindowActivate))
-    assert raised == []                                             # 이벤트 안에서는 올리지 않음
-    qapp.processEvents()
-    assert raised == ["raise"]
-    QApplication.sendEvent(player, QEvent(QEvent.WindowActivate))
-    frame.go_away("error")                                          # 올리기 전에 숨음 — 불릴 때 다시 봄
-    qapp.processEvents()
-    assert raised == ["raise"]
-    frame.activate()
-    monkeypatch.setattr(player_screenshot, "sys", platform_sys("win32"))    # Windows는 소유한 창이 늘 주인 위
-    QApplication.sendEvent(player, QEvent(QEvent.WindowActivate))
-    qapp.processEvents()
-    assert raised == ["raise"]
+    player._screenshot_follow_timer.stop()
+    settle = player._screenshot_settle_timer
+    settle.stop()
+    raised = []
+    for o in frame.overlays:
+        monkeypatch.setattr(o, "raise_", (lambda w: lambda: raised.append(w))(o))
+    checks = []
+    monkeypatch.setattr(player, "_screenshot_follow_check", lambda: checks.append("check"))
+    calls = list(mac_layer.calls)
+    for platform in ("darwin", "win32"):
+        monkeypatch.setattr(player_screenshot, "sys", platform_sys(platform))
+        assert player._screenshot_watch.eventFilter(player, QEvent(QEvent.WindowActivate)) is False
+        QApplication.sendEvent(player, QEvent(QEvent.WindowActivate))
+        qapp.processEvents()
+    assert raised == [] and checks == [] and mac_layer.calls == calls and not settle.isActive()
+    assert not hasattr(frame, "raise_overlays")
 
 
 def test_a_layer_failure_shows_one_window_and_the_frame_keeps_following(player, tmp_path, qapp, mac_layer, monkeypatch):

@@ -40,8 +40,8 @@ PNG의 URL을 클립보드에 → 기록 줄 → 도구 줄에 복사됨 글(scr
 FOLLOW_MS 틱은 그물로 남음). 따라가기마다 그림이 그대로여도 붙일지 다시 정함 — 따라가는 중이거나 틀의 가운데가 지금 보이는 영역 안이면
 frame.set_attached(True)(Mac은 플레이어 창의 자식 창: 창을 끄는 동안 함께 움직임), 아니면 False(영상 밖으로 옮긴 틀은 다음 틱에 떨어짐).
 플레이어 창 이벤트마다 SETTLE_MS 단발 타이머를 다시 세어 끝나면 frame.settle()(창 서버가 옮긴 틀 창을 화면 자리로 — 보이는 틀은 그대로).
-Mac에서 플레이어 창이 활성이 되면 다음 이벤트 차례에 떨어진 틀을 raise_overlays(보통 창 높이라 누른 창이 그 위로 오므로 — 이벤트 안에서
-올리면 AppKit이 플레이어 창을 다시 위로 놓음; Windows는 소유한 창이 늘 위).
+틀 창의 높이는 Qt·AppKit이 정함(Mac은 다른 앱으로 가면 보통 높이, 돌아오면 뜨는 높이 — 붙이면 플레이어 창의 높이; Windows는
+소유한 창이 늘 주인 위) — 이 믹스인은 플레이어 창이 활성이 될 때 아무것도 하지 않음(screenshot_frame 설명 '창 높이').
 따라가기의 첫 오류는 한 번 알리고 그 틀에서는 다시 따라가지 않음(_screenshot_follow_broken — 틀을 새로 열면 풂).
 `sys`에서는 sys.platform만 부를 때 읽음(시험이 모듈의 sys를 바꿈).
 """
@@ -141,7 +141,7 @@ WINDOW_EVENTS = (QEvent.Move, QEvent.Resize, QEvent.WindowStateChange)     # 플
 
 class _ScreenshotWindowWatch(QObject):
     """틀이 열린 동안 플레이어 창과 영상 뷰포트에 거는 이벤트 필터 (설계 §7.7) — 플레이어 창의 옮김·크기·상태(WINDOW_EVENTS)는 바로
-    따라가고 settle을 다시 셈, 뷰포트 크기는 바로 따라가기만, 플레이어 창이 활성이 되면 Mac에서 떨어진 틀을 올림. VideoPlayerBase가
+    따라가고 settle을 다시 셈, 뷰포트 크기는 바로 따라가기만. VideoPlayerBase가
     eventFilter를 이미 가지므로(같은 이름을 믹스인에 두지 않음 — CLAUDE.md) 따로 된 작은 객체. 이벤트는 늘 그대로 보냄(False).
     PyQt5 가상 함수라 예외를 내보내지 않음 — 처음 한 번 report_from_handler 뒤 스스로 떨어짐(같은 오류로 창이 쌓이지 않게)."""
 
@@ -168,8 +168,6 @@ class _ScreenshotWindowWatch(QObject):
             if watched is self._player:
                 if kind in WINDOW_EVENTS:
                     self._player._screenshot_window_event(settle=True)
-                elif kind == QEvent.WindowActivate:
-                    self._player._screenshot_player_activated()
             elif kind == QEvent.Resize:
                 self._player._screenshot_window_event(settle=False)
         except BaseException:
@@ -331,25 +329,6 @@ class PlayerScreenshotMixin:
                 frame.settle()
         except Exception:
             error_window.report_from_handler(LOG_PREFIX, "스크린샷 틀 창을 화면 자리로 되돌리다가 오류가 났습니다")
-
-    def _screenshot_player_activated(self) -> None:
-        """(_ScreenshotWindowWatch) 플레이어 창이 활성이 됨 — Mac에서 떨어진 틀(영상 밖)을 플레이어 창 위로 올림(활성은 뺏지 않음): 보통 창
-        높이라 누른 플레이어 창이 그 위로 오기 때문. Windows는 소유한 창이 늘 주인 위라 아무것도 안 함. 올리기는 다음 이벤트 차례에
-        (_screenshot_raise_detached) — Cocoa는 WindowActivate를 창을 앞으로 놓기 전에 동기로 보내, 그 안에서 올리면 AppKit이 플레이어 창을
-        다시 위로 놓음(Task 7 cocoa 프로브 — makeKeyAndOrderFront:)."""
-        if sys.platform != "darwin" or self._screenshot_frame is None:
-            return
-        QTimer.singleShot(0, self._screenshot_raise_detached)
-
-    def _screenshot_raise_detached(self) -> None:
-        """(0ms 타이머) 그때도 틀이 열려 있고 떨어져 있으며 보이고 바쁘지 않으면 raise_overlays. 타이머 슬롯이라 예외는 report_from_handler."""
-        try:
-            frame = self._screenshot_frame
-            if frame is None or frame.attached or frame.is_away or frame.is_busy:
-                return
-            frame.raise_overlays()
-        except Exception:
-            error_window.report_from_handler(LOG_PREFIX, "떨어진 스크린샷 틀을 플레이어 창 위로 올리다가 오류가 났습니다")
 
     def _screenshot_name(self, rect: sr.Rect, now: datetime) -> str:
         """저장·복사·끌기 파일의 이름 — 틀의 가운데가 보이는 영상 그림 위일 때만 '<영상>_f<번호>.png', 아니면(다른 화면·다른 앱 위·

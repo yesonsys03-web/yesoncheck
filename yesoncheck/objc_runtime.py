@@ -1,5 +1,5 @@
 """(Mac) Objective-C 런타임을 ctypes로 — PyObjC 없음, Qt 없음. `mac_app_events`(Dock 클릭·앱 다시 열기)와 `mac_window_layer`
-(스크린샷 틀의 창 높이·자식 창)가 함께 씀.
+(스크린샷 틀을 플레이어 창의 자식 창으로)가 함께 씀.
 
 2026-12-17에 `mac_app_events._ObjCRuntime`을 그대로 옮김(동작 그대로 — 불러오는 라이브러리·함수 형·호출 모양 넷) + 일반 호출
 `send`를 더함. 처음 쓸 때 한 번만 불러옴(`runtime()` — 프로세스에 하나); 다른 플랫폼에서는 이 모듈을 import해도 라이브러리를
