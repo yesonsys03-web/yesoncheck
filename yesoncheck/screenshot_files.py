@@ -16,7 +16,8 @@ from typing import Iterable, Optional
 
 from yesoncheck import sequence_scan
 
-CLEANED_EXTENSIONS = (".jpg", ".png")   # 지우는 파일 — 지금의 .jpg와 2.6.0이 남긴 .png
+EXTENSION = ".jpg"     # 스크린샷 파일의 확장자 — 한 곳: JPG 작성기(screenshot_encode.EXTENSION)가 이 값을 그대로 씀(이 모듈은 Qt 없음)
+CLEANED_EXTENSIONS = (EXTENSION, ".png")   # 지우는 파일 — 지금의 .jpg와 2.6.0이 남긴 .png
 KEEP_DAYS = 7          # 이보다 오래된 스크린샷 파일은 지움
 MAX_STEM = 120         # 파일 이름의 이름 부분(확장자 앞) 최대 글자 수
 OWN_DRAG_FORMAT = "application/x-yesoncheck-screenshot"  # 이 앱이 끈 그림에 붙이는 표지
@@ -39,10 +40,10 @@ def _clean(stem: str) -> str:
 def file_name(video_path, frame_number: int, now: datetime) -> str:
     """영상이 있으면 `<이름>_f<번호 4자리>.jpg`, 시퀀스는 `<base>_f<번호>.jpg`, 영상이 없으면 `YesonCheck_<날짜_시각>.jpg`."""
     if not video_path:
-        return f"YesonCheck_{now:%Y%m%d_%H%M%S}.jpg"
+        return f"YesonCheck_{now:%Y%m%d_%H%M%S}{EXTENSION}"
     base = os.path.basename(str(video_path).replace("\\", "/"))
     stem = base[:-len(".seq")] if sequence_scan.is_sequence_path(video_path) else os.path.splitext(base)[0]
-    return f"{_clean(stem)}_f{int(frame_number):04d}.jpg"
+    return f"{_clean(stem)}_f{int(frame_number):04d}{EXTENSION}"
 
 
 def is_own_drag(formats: Iterable[str]) -> bool:

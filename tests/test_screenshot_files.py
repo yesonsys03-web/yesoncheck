@@ -17,6 +17,16 @@ def test_video_name_uses_stem_and_padded_frame():
     assert sf.file_name("/x/a.b.mp4", 1, NOW) == "a.b_f0001.jpg"
 
 
+def test_file_names_use_the_encoder_extension(video="/x/a.mov"):
+    """파일 이름의 확장자는 JPG 작성기(screenshot_encode)의 것과 한 곳 — 이 모듈(Qt 없음)이 그 글자를 쥐고 작성기가 그대로 씀."""
+    from yesoncheck import screenshot_encode
+
+    assert screenshot_encode.EXTENSION == sf.EXTENSION == ".jpg"
+    assert sf.file_name(video, 1, NOW).endswith(sf.EXTENSION)
+    assert sf.file_name(None, 1, NOW).endswith(sf.EXTENSION)
+    assert sf.CLEANED_EXTENSIONS[0] == sf.EXTENSION
+
+
 def test_long_frame_number_is_not_cut():
     assert sf.file_name("/x/a.mov", 123456, NOW) == "a_f123456.jpg"
 

@@ -10,8 +10,10 @@ import io
 from PIL import Image
 from PyQt5.QtGui import QImage
 
+from yesoncheck import screenshot_files
+
 JPEG_QUALITY = 95
-EXTENSION = ".jpg"
+EXTENSION = screenshot_files.EXTENSION      # 파일 이름의 확장자와 한 곳 (screenshot_files — Qt 없는 쪽이 쥠)
 
 
 def jpeg_bytes(image: QImage) -> bytes:
