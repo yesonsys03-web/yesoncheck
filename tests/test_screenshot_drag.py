@@ -9,6 +9,7 @@ import os
 import pathlib
 
 import pytest
+from PIL import Image, JpegImagePlugin
 from PyQt5 import sip
 from PyQt5.QtCore import QEvent, QEventLoop, QMimeData, QPoint, QPointF, Qt, QTimer, QUrl
 from PyQt5.QtGui import QColor, QDragEnterEvent, QDragMoveEvent, QDropEvent, QImage
@@ -70,7 +71,7 @@ def mac_outside(player, monkeypatch):
 
 # --- 끌기 내용 ---
 
-def test_drag_waits_for_capture_then_drags_png_image_and_marker(player, monkeypatch):
+def test_drag_waits_for_capture_then_drags_jpg_image_and_marker(player, monkeypatch):
     drags = []
     player._screenshot_button_down = lambda: True
     player._screenshot_exec_drag = lambda drag: drags.append(drag.mimeData()) or Qt.IgnoreAction
@@ -82,7 +83,9 @@ def test_drag_waits_for_capture_then_drags_png_image_and_marker(player, monkeypa
     mime = drags[0]
     assert mime.hasImage() and mime.hasFormat(screenshot_files.OWN_DRAG_FORMAT)
     path = mime.urls()[0].toLocalFile()
-    assert os.path.basename(path).endswith(".png") and os.path.isfile(path)
+    assert os.path.basename(path).endswith(".jpg") and os.path.isfile(path)
+    with Image.open(path) as written:                       # 끌기 파일도 JPG (Pillow가 JPEG로 엶, 4:4:4)
+        assert written.format == "JPEG" and JpegImagePlugin.get_sampling(written) == 0
     assert pathlib.Path(path).parent.parent == pathlib.Path(screenshot_files.folder())   # 이번 찍기의 새 하위 폴더
     assert wait_until(lambda: not player._screenshot_frame.is_busy) and active_overlay(player._screenshot_frame).isVisible()
 
@@ -337,6 +340,25 @@ def test_drag_failure_puts_the_frame_away_with_traceback(player, dialogs):
     assert "Traceback" in text and "대역 끌기 실패" in text and "스크린샷을 끌지 못했습니다" in text
     assert player._screenshot_frame is frame and frame.is_away and frame.away_reason == "error"
     assert player._screenshot_drag_frame is None
+
+
+def test_drag_encoder_failure_takes_the_failure_path(player, dialogs, monkeypatch):
+    """JPG 인코더 예외는 삼키지 않고 끌기 실패 길로 — 트레이스백 + 오류 창 1회, 틀은 자리 비움(오류)."""
+    def boom(image):
+        raise OSError("encoder exploded")
+
+    monkeypatch.setattr(player_screenshot.screenshot_encode, "jpeg_bytes", boom)
+    drags = []
+    player._screenshot_grab = fake_grab([], player)
+    player._screenshot_button_down = lambda: True
+    player._screenshot_exec_drag = lambda drag: drags.append(drag) or Qt.IgnoreAction
+    player.start_screenshot()
+    frame = player._screenshot_frame
+    drag_and_wait(player)
+    assert drags == [] and len(dialogs.criticals) == 1
+    text = dialogs.criticals[0]
+    assert "Traceback" in text and "encoder exploded" in text and "스크린샷을 끌지 못했습니다" in text
+    assert frame.is_away and frame.away_reason == "error"
 
 
 # --- 단추 상태 ---

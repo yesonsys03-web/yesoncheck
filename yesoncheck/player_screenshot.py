@@ -13,9 +13,9 @@ VideoPlayerBase의 부모 클래스로 붙고(PlayerHoverThumbsMixin 바로 뒤)
 있음). Mac 창 밖인데 화면 기록 권한이 없으면 찍지 않고 틀을 비움(go_away("permission") — 표시 그대로, S로 되살림) 뒤 다음 차례에 안내·
 시스템 물음. → 찍기 타이머 _screenshot_capture: 찍고(_screenshot_take — 표시를 그려 넣음) 목적표(_screenshot_finishers)의 마무리로 —
 복사(_screenshot_finish_copy)는 그림을 장치 픽셀 그대로(배율 1) + 이번 찍기의 새 캐시 하위 폴더(screenshot_files.capture_folder)에 쓴
-PNG의 URL을 클립보드에 → 기록 줄 → 도구 줄에 복사됨 글(screenshot_toolbar.COPIED_NOTE_MS) → 틀을 다시 보임(show_again — 바쁨이 풀림;
+JPG의 URL을 클립보드에 → 기록 줄 → 도구 줄에 복사됨 글(screenshot_toolbar.COPIED_NOTE_MS) → 틀을 다시 보임(show_again — 바쁨이 풀림;
 그사이 화면이 바뀌었으면 틀이 취소, 앱이 활성일 때만 틀을 활성으로 — 비활성이면 틀만 보이고 포커스는 뺏지 않음. 틀은 이 앱의 모달 창이 뜰 때만 비움). 저장(_screenshot_finish_save)은 저장 폴더에, 끌기(_screenshot_finish_drag —
-끌기 단추를 누르는 순간 찍음; Mac 창 밖은 틀을 숨기지 않고 불투명도 0만)는 찍은 뒤 단추가 아직 눌려 있으면 새 하위 폴더의 PNG로 QDrag
+끌기 단추를 누르는 순간 찍음; Mac 창 밖은 틀을 숨기지 않고 불투명도 0만)는 찍은 뒤 단추가 아직 눌려 있으면 새 하위 폴더의 JPG로 QDrag
 (screenshot_drag — 이 앱의 표지를 실어 이 앱 창의 놓기 처리가 무시) → exec_ 동안 틀 창을 숨김 → 끝나면 다시 보임; 일찍 놓았으면 끌지
 않고 도구 줄 글. 끌기·저장은 클립보드를 건드리지 않음. 찍기·마무리가 실패하면 _screenshot_fail: 틀을 비운 뒤(go_away("error") —
 오류 창이 틀에 가리지 않게, 표시 그대로, S로 되살림) 오류 창(트레이스백째). 앱 그림이 실패하면 화면 찍기로 넘어가지 않고 오류.
@@ -59,7 +59,7 @@ from PyQt5.QtCore import QEvent, QMimeData, QObject, QPoint, QRect, Qt, QTimer, 
 from PyQt5.QtGui import QDrag, QGuiApplication, QImage, QPixmap
 from PyQt5.QtWidgets import QAbstractSpinBox, QApplication, QComboBox, QLineEdit
 
-from yesoncheck import error_window, mac_screen_access, screenshot_files, ui_text
+from yesoncheck import error_window, mac_screen_access, screenshot_encode, screenshot_files, ui_text
 from yesoncheck import screenshot_marks as sm
 from yesoncheck import screenshot_drag, screenshot_inwindow, screenshot_markup, screenshot_save, screenshot_toolbar
 from yesoncheck import screenshot_rules as sr
@@ -67,8 +67,6 @@ from yesoncheck.screenshot_frame import ScreenshotFrame
 
 CAPTURE_DELAY_MS = 150  # 틀 창을 숨긴 뒤 찍기까지 — 창이 화면에서 실제로 사라질 시간
 LOG_PREFIX = "[스크린샷]"
-# Qt의 PNG 품질 90은 압축이 없어(zlib 단계 0) 파일이 원본 크기 — 75는 평평한 그림에서 더 빠르고 수십 분의 1 크기(2560×1440 73~75ms·0.2MB 대 90 88~120ms·11MB; 잡음 많은 그림은 75도 241ms·6.3MB)
-PNG_QUALITY = 75
 MAX_SAME_NAME = 9      # 같은 이름을 다른 프로그램이 열고 있을 때(Windows) 붙이는 _2 … _9까지
 METHOD_RENDER = "앱 그림"     # 찍는 법 (기록 줄) — Mac 창 안
 METHOD_GRAB = "화면 찍기"     # 그 밖
@@ -93,14 +91,16 @@ def grab_region(spec: sr.ScreenSpec, rect: sr.Rect) -> QPixmap:
     raise ScreenshotError(f"찍을 화면을 찾지 못했습니다 — 화면 {spec.name} {spec.geometry}")
 
 
-def write_png(image: QImage, folder: str, name: str) -> str:
-    """같은 폴더의 임시 이름으로 PNG를 쓴 뒤 os.replace — 이름이 이미 있으면 덮어씀. 다른 프로그램이 그 파일을 열고 있어
-    PermissionError(Windows)면 `<이름>_2.png` … `_9.png`를 차례로. 실패하면 임시 파일을 지우고 예외(save가 False면 ScreenshotError)."""
+def write_jpg(image: QImage, folder: str, name: str) -> str:
+    """같은 폴더의 임시 이름으로 JPG(품질 95·4:4:4 — screenshot_encode)를 쓴 뒤 os.replace — 이름이 이미 있으면 덮어씀. 다른 프로그램이
+    그 파일을 열고 있어 PermissionError(Windows)면 `<이름>_2.jpg` … `_9.jpg`를 차례로. 실패하면 임시 파일을 지우고 예외
+    (인코더·파일 쓰기 예외는 그대로 올라옴)."""
     os.makedirs(folder, exist_ok=True)
     tmp = os.path.join(folder, f".tmp_{os.getpid()}_{name}")
     try:
-        if not image.save(tmp, "PNG", PNG_QUALITY):
-            raise ScreenshotError(f"PNG 파일을 쓰지 못했습니다 — {tmp}")
+        data = screenshot_encode.jpeg_bytes(image)
+        with open(tmp, "wb") as handle:
+            handle.write(data)
         stem, ext = os.path.splitext(name)
         candidates = [name] + [f"{stem}_{n}{ext}" for n in range(2, MAX_SAME_NAME + 1)]
         for i, candidate in enumerate(candidates):
@@ -331,8 +331,8 @@ class PlayerScreenshotMixin:
             error_window.report_from_handler(LOG_PREFIX, "스크린샷 틀 창을 화면 자리로 되돌리다가 오류가 났습니다")
 
     def _screenshot_name(self, rect: sr.Rect, now: datetime) -> str:
-        """저장·복사·끌기 파일의 이름 — 틀의 가운데가 보이는 영상 그림 위일 때만 '<영상>_f<번호>.png', 아니면(다른 화면·다른 앱 위·
-        창이 최소화됐거나 안 보임·A 없음) 'YesonCheck_<날짜_시각>.png'."""
+        """저장·복사·끌기 파일의 이름 — 틀의 가운데가 보이는 영상 그림 위일 때만 '<영상>_f<번호>.jpg', 아니면(다른 화면·다른 앱 위·
+        창이 최소화됐거나 안 보임·A 없음) 'YesonCheck_<날짜_시각>.jpg'."""
         on_video = bool(self.filename_a) and self.isVisible() and not self.isMinimized() \
             and sr.centre_inside(rect, self._screenshot_video_area())
         return screenshot_files.file_name(self.filename_a if on_video else None, self.get_current_frame_index() + 1, now)
@@ -550,7 +550,7 @@ class PlayerScreenshotMixin:
         return image, method, drawn
 
     def _screenshot_finish_copy(self, image: QImage, spec: sr.ScreenSpec, rect: sr.Rect, method: str) -> None:
-        """복사의 마무리 — 그림 + 이번 찍기의 새 하위 폴더에 쓴 PNG의 URL을 클립보드에 → 기록 줄 → 도구 줄에 복사됨 글 → 틀을 다시
+        """복사의 마무리 — 그림 + 이번 찍기의 새 하위 폴더에 쓴 JPG의 URL을 클립보드에 → 기록 줄 → 도구 줄에 복사됨 글 → 틀을 다시
         보임(글을 먼저 — 틀이 다시 보일 때 글이 있게). 클립보드에 넣지 못하면 찍기 실패(클립보드 그대로), 넣은 뒤의 일이 실패하면
         '복사했지만' — 둘 다 _screenshot_fail. 파일만 못 쓰면 그림만 복사(_screenshot_to_clipboard가 틀을 비우고 알림)."""
         w, h = image.width(), image.height()
@@ -576,7 +576,7 @@ class PlayerScreenshotMixin:
             self._screenshot_fail("스크린샷은 복사했지만 표시·기록하다가 오류가 났습니다")
 
     def _screenshot_finish_save(self, image: QImage, spec: sr.ScreenSpec, rect: sr.Rect, method: str) -> None:
-        """저장의 마무리 — 저장 폴더(기본이면 만듦)에 이름 붙은 PNG(덮지 않음, 같은 이름은 _2…) → 기록 줄 → 도구 줄에 저장됨 글 → 틀을
+        """저장의 마무리 — 저장 폴더(기본이면 만듦)에 이름 붙은 JPG(덮지 않음, 같은 이름은 _2…) → 기록 줄 → 도구 줄에 저장됨 글 → 틀을
         다시 보임. 클립보드는 건드리지 않음. 폴더 설정을 읽지 못함·폴더 없음·권한·디스크 실패는 다른 폴더에 쓰지 않고 _screenshot_fail
         (Mac이고 PermissionError면 개인정보 안내를 덧붙임). 어떤 예외도 밖으로 내지 않음 — 틀의 바쁨은 show_again이나 go_away로 끝남."""
         w, h = image.width(), image.height()
@@ -590,7 +590,7 @@ class PlayerScreenshotMixin:
                 context = screenshot_save.SAVE_FAILED.format(path=f"저장 폴더 설정을 읽지 못함: {screenshot_save.prefs_path()}")
                 raise
             context = screenshot_save.SAVE_FAILED.format(path=os.path.join(folder, name))
-            written = screenshot_save.save_png(image, folder, name, create=is_default)
+            written = screenshot_save.save_jpg(image, folder, name, create=is_default)
             print(f"{LOG_PREFIX} 저장함: {w}×{h}px — {written}", flush=True)
             frame = self._screenshot_frame
             if frame is not None:
@@ -604,7 +604,7 @@ class PlayerScreenshotMixin:
             self._screenshot_fail(context)
 
     def _screenshot_finish_drag(self, image: QImage, spec: sr.ScreenSpec, rect: sr.Rect, method: str) -> None:
-        """끌기의 마무리 — 끌기 단추가 아직 눌려 있으면 이번 찍기의 새 하위 폴더에 쓴 PNG + 그림 + 이 앱의 표지로 QDrag를 시작(그 직후 틀 창을
+        """끌기의 마무리 — 끌기 단추가 아직 눌려 있으면 이번 찍기의 새 하위 폴더에 쓴 JPG + 그림 + 이 앱의 표지로 QDrag를 시작(그 직후 틀 창을
         숨김 — _screenshot_hide_for_drag) → 끝나면 기록 줄(결과는 참고용 — 놓였어도 IgnoreAction일 수 있어 알림 없음) → 틀이 아직 그것이면
         다시 보임. 일찍 놓았으면 끌지 않고 도구 줄 글 + 기록 줄 뒤 다시 보임(오류 아님). 클립보드는 건드리지 않음. 어떤 예외도 밖으로 내지
         않음 — 틀의 바쁨은 show_again이나 go_away로 끝남. exec_(중첩 루프) 동안 틀이 닫혔으면(_screenshot_close가 shut만 — 결정 E) 다시
@@ -621,7 +621,7 @@ class PlayerScreenshotMixin:
                 return
             now = datetime.now()
             name = self._screenshot_name(rect, now)
-            path = write_png(image, screenshot_files.capture_folder(now), name)
+            path = write_jpg(image, screenshot_files.capture_folder(now), name)
             drag = QDrag(frame.drag_source())
             drag.setMimeData(screenshot_drag.drag_mime(image, path))
             drag.setPixmap(screenshot_drag.drag_pixmap(image))
@@ -680,13 +680,13 @@ class PlayerScreenshotMixin:
             print(f"{LOG_PREFIX} 옛 스크린샷 파일을 지우다가 오류가 났습니다\n\n{traceback.format_exc()}", file=sys.stderr, flush=True)
 
     def _screenshot_to_clipboard(self, image: QImage, rect: sr.Rect):
-        """그림 + 이름 있는 PNG 파일의 URL을 클립보드에(붙여 넣으면 영상 이름 파일로 올라감). 파일은 이번 찍기의 새 캐시 하위 폴더
+        """그림 + 이름 있는 JPG 파일의 URL을 클립보드에(붙여 넣으면 영상 이름 파일로 올라감). 파일은 이번 찍기의 새 캐시 하위 폴더
         (screenshot_files.capture_folder)에 — 앞서 클립보드가 가리키던 파일을 덮지 않게. 파일을 쓰지 못하면 그림만 올리고
         _screenshot_fail(틀을 비운 뒤 오류 창, 트레이스백째) — 그 파일 이름 대신 None을 돌려줌."""
         try:
             now = datetime.now()
             name = self._screenshot_name(rect, now)
-            path = write_png(image, screenshot_files.capture_folder(now), name)
+            path = write_jpg(image, screenshot_files.capture_folder(now), name)
         except Exception:
             QApplication.clipboard().setImage(image)
             self._screenshot_fail(ui_text.korean("shot.file.failed"))

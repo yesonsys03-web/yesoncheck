@@ -33,7 +33,7 @@ def prefs(tmp_path, monkeypatch):
 
 
 FIXED_NOW = datetime(2026, 12, 16, 9, 8, 7)
-FIXED_NAME = "YesonCheck_20261216_090807.png"     # 영상이 없는 창의 이름 — 시각을 초까지 씀
+FIXED_NAME = "YesonCheck_20261216_090807.jpg"     # 영상이 없는 창의 이름 — 시각을 초까지 씀
 
 
 class FrozenDatetime:
@@ -87,7 +87,7 @@ def test_second_save_gets_number_two(player, frozen_clock):
     save_and_wait(player)
     save_and_wait(player)
     folder, _ = screenshot_save.current_folder()
-    assert saved_files(folder) == [FIXED_NAME, FIXED_NAME[:-len(".png")] + "_2.png"]
+    assert saved_files(folder) == [FIXED_NAME, FIXED_NAME[:-len(".jpg")] + "_2.jpg"]
 
 
 def test_save_button_does_the_same_as_ctrl_s(player):
@@ -159,7 +159,7 @@ def test_mac_permission_error_adds_the_privacy_hint(player, dialogs, monkeypatch
     def denied(image, folder, name, create):
         raise PermissionError(1, "Operation not permitted")
 
-    monkeypatch.setattr(screenshot_save, "save_png", denied)
+    monkeypatch.setattr(screenshot_save, "save_jpg", denied)
     player.start_screenshot()
     save_and_wait(player)
     assert len(dialogs.criticals) == 1
@@ -169,7 +169,7 @@ def test_mac_permission_error_adds_the_privacy_hint(player, dialogs, monkeypatch
 
 @needs_posix_permissions
 def test_mac_write_denied_folder_shows_the_privacy_hint_with_the_real_save(player, dialogs, monkeypatch, tmp_path, frozen_clock):
-    """진짜 save_png로 쓰기가 막힌 폴더에 — 오류 창에 macOS 개인정보 안내와 저장하려던 경로(숨은 임시 파일 이름은 어디에도 없음)."""
+    """진짜 save_jpg로 쓰기가 막힌 폴더에 — 오류 창에 macOS 개인정보 안내와 저장하려던 경로(숨은 임시 파일 이름은 어디에도 없음)."""
     monkeypatch.setattr(player_screenshot, "sys", platform_sys("darwin"))
     monkeypatch.setattr(mac_screen_access, "preflight", lambda: True)
     player._screenshot_grab = fake_grab([], player)
@@ -197,7 +197,7 @@ def test_permission_error_off_mac_has_no_hint(player, dialogs, monkeypatch):
     def denied(image, folder, name, create):
         raise PermissionError(13, "denied")
 
-    monkeypatch.setattr(screenshot_save, "save_png", denied)
+    monkeypatch.setattr(screenshot_save, "save_jpg", denied)
     player.start_screenshot()
     save_and_wait(player)
     assert len(dialogs.criticals) == 1 and screenshot_save.MAC_DENIED_HINT not in dialogs.criticals[0]

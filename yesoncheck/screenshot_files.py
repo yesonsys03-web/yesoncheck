@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
-"""스크린샷을 이름 있는 PNG 파일로 클립보드에 올리기 위한 순수 규칙 — 파일 이름·두는 폴더·옛 파일 지우기 (Qt 없음).
+"""스크린샷을 이름 있는 JPG 파일로 클립보드에 올리기 위한 순수 규칙 — 파일 이름·두는 폴더·옛 파일 지우기 (Qt 없음).
 
-이름은 영상 이름 + 프레임 번호(`EP101_SC001_TK1_f0042.png`)라 붙여 넣은 채팅에서 어떤 씬인지 바로 알 수 있다.
+이름은 영상 이름 + 프레임 번호(`EP101_SC001_TK1_f0042.jpg`)라 붙여 넣은 채팅에서 어떤 씬인지 바로 알 수 있다.
 폴더는 manual_open이 매뉴얼을 쓰는 사용자 폴더와 같은 뿌리(Mac ~/Library/Caches/YesonCheck, Windows %LOCALAPPDATA%\\YesonCheck).
 찍을 때마다 하위 폴더 — 복사 뒤 끈 그림이 클립보드의 파일을 바꾸지 않게.
 HOME·환경 변수는 부를 때마다 읽는다.
@@ -16,6 +16,7 @@ from typing import Iterable, Optional
 
 from yesoncheck import sequence_scan
 
+CLEANED_EXTENSIONS = (".jpg", ".png")   # 지우는 파일 — 지금의 .jpg와 2.6.0이 남긴 .png
 KEEP_DAYS = 7          # 이보다 오래된 스크린샷 파일은 지움
 MAX_STEM = 120         # 파일 이름의 이름 부분(확장자 앞) 최대 글자 수
 OWN_DRAG_FORMAT = "application/x-yesoncheck-screenshot"  # 이 앱이 끈 그림에 붙이는 표지
@@ -36,12 +37,12 @@ def _clean(stem: str) -> str:
 
 
 def file_name(video_path, frame_number: int, now: datetime) -> str:
-    """영상이 있으면 `<이름>_f<번호 4자리>.png`, 시퀀스는 `<base>_f<번호>.png`, 영상이 없으면 `YesonCheck_<날짜_시각>.png`."""
+    """영상이 있으면 `<이름>_f<번호 4자리>.jpg`, 시퀀스는 `<base>_f<번호>.jpg`, 영상이 없으면 `YesonCheck_<날짜_시각>.jpg`."""
     if not video_path:
-        return f"YesonCheck_{now:%Y%m%d_%H%M%S}.png"
+        return f"YesonCheck_{now:%Y%m%d_%H%M%S}.jpg"
     base = os.path.basename(str(video_path).replace("\\", "/"))
     stem = base[:-len(".seq")] if sequence_scan.is_sequence_path(video_path) else os.path.splitext(base)[0]
-    return f"{_clean(stem)}_f{int(frame_number):04d}.png"
+    return f"{_clean(stem)}_f{int(frame_number):04d}.jpg"
 
 
 def is_own_drag(formats: Iterable[str]) -> bool:
@@ -59,7 +60,7 @@ def capture_folder(now: datetime, base: Optional[str] = None, pid: Optional[int]
 
 
 def remove_old(dir_path: str, now: datetime, keep_days: int = KEEP_DAYS) -> list:
-    """폴더의 *.png 파일과 하위 폴더 중 고친 때가 keep_days일보다 오래된 것을 지움. 지우지 못한 것은 `<경로>: <예외 종류>: <글>` 목록으로."""
+    """폴더의 *.jpg·*.png(2.6.0이 남긴 옛 파일) 파일과 하위 폴더 중 고친 때가 keep_days일보다 오래된 것을 지움. 지우지 못한 것은 `<경로>: <예외 종류>: <글>` 목록으로."""
     failures = []
     if not os.path.isdir(dir_path):
         return failures
@@ -71,7 +72,7 @@ def remove_old(dir_path: str, now: datetime, keep_days: int = KEEP_DAYS) -> list
             if entry.is_dir(follow_symlinks=False):
                 if entry.stat(follow_symlinks=False).st_mtime < limit:
                     shutil.rmtree(entry.path)
-            elif entry.name.endswith(".png") and entry.is_file():
+            elif entry.name.endswith(CLEANED_EXTENSIONS) and entry.is_file():
                 if os.path.getmtime(entry.path) < limit:
                     os.remove(entry.path)
         except OSError as exc:

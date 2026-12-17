@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""스크린샷 끌기의 Qt 도우미 — 주 단추가 아직 눌려 있는지, 끌기 내용(그림 + PNG 파일 URL + 이 앱의 표지)·끌리는 모양, QDrag 실행.
+"""스크린샷 끌기의 Qt 도우미 — 주 단추가 아직 눌려 있는지, 끌기 내용(그림 + JPG 파일 URL + 이 앱의 표지)·끌리는 모양, QDrag 실행.
 
 플레이어 상태는 모른다 (부르는 쪽은 player_screenshot의 끌기 마무리). 시험은 run_drag를 부르지 않음 — 진짜 끌기(QDrag.exec_ — 중첩
 이벤트 루프)는 화면에서만, 시험은 믹스인의 인스턴스 속성 대역.
@@ -41,7 +41,7 @@ def left_button_down(platform: Optional[str] = None) -> bool:
 
 
 def drag_mime(image: QImage, path: str) -> QMimeData:
-    """끌기 내용 — 그림 + PNG 파일의 URL(채팅 창은 이름 있는 파일로 올림) + 이 앱의 표지(이 앱 창에 놓으면 무시)."""
+    """끌기 내용 — 그림 + JPG 파일의 URL(채팅 창은 이름 있는 파일로 올림) + 이 앱의 표지(이 앱 창에 놓으면 무시)."""
     mime = QMimeData()
     mime.setImageData(image)
     mime.setUrls([QUrl.fromLocalFile(path)])

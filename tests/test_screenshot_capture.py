@@ -14,6 +14,7 @@ import time
 from types import SimpleNamespace
 
 import pytest
+from PIL import Image, JpegImagePlugin
 from PyQt5 import sip
 from PyQt5.QtCore import QEvent, QPoint, QRect, Qt
 from PyQt5.QtGui import QColor, QGuiApplication, QImage, QKeyEvent, QMouseEvent, QPixmap
@@ -136,7 +137,7 @@ def draw_a_rect(frame):
 
 
 def clipboard_file():
-    """클립보드가 가리키는 PNG 파일의 경로."""
+    """클립보드가 가리키는 JPG 파일의 경로."""
     return QApplication.clipboard().mimeData().urls()[0].toLocalFile()
 
 
@@ -764,17 +765,18 @@ def test_clipboard_has_image_and_one_file_url(player, shots, tmp_path):
     assert mime.hasImage() and len(mime.urls()) == 1
     path = mime.urls()[0].toLocalFile()
     assert pathlib.Path(path).parent.parent == shots  # 이번 찍기의 새 하위 폴더 — toLocalFile은 Windows에서도 '/' 경로라 경로로 견줌
-    assert os.path.basename(path) == f"EP101_SC001_TK1_f{player.get_current_frame_index() + 1:04d}.png"
-    saved = QImage(path)
-    assert (saved.width(), saved.height()) == (40, 30)
-    assert saved.pixelColor(5, 5).getRgb()[:3] == (30, 120, 200)
+    assert os.path.basename(path) == f"EP101_SC001_TK1_f{player.get_current_frame_index() + 1:04d}.jpg"
+    with Image.open(path) as saved:                  # 파일은 JPG (Pillow가 JPEG로 엶, 4:4:4)
+        assert saved.format == "JPEG" and saved.size == (40, 30)
+        assert JpegImagePlugin.get_sampling(saved) == 0
+        assert all(abs(a - b) <= 3 for a, b in zip(saved.convert("RGB").getpixel((5, 5)), (30, 120, 200)))
     assert QApplication.clipboard().image().pixelColor(5, 5).getRgb()[:3] == (30, 120, 200)
 
 
 def test_no_video_uses_date_name(player, shots):
     take(player)
     path = QApplication.clipboard().mimeData().urls()[0].toLocalFile()
-    assert re.fullmatch(r"YesonCheck_\d{8}_\d{6}\.png", os.path.basename(path))
+    assert re.fullmatch(r"YesonCheck_\d{8}_\d{6}\.jpg", os.path.basename(path))
 
 
 def test_write_failure_copies_image_only_and_alerts(player, shots, dialogs, capsys):
@@ -827,9 +829,9 @@ def test_log_line_ends_with_file_name(player, shots, tmp_path, capsys):
     assert "[스크린샷] 복사함: 40×30px" in out and f"— 파일 {name}\n" in out
 
 
-def test_write_png_uses_next_name_when_replace_is_denied(tmp_path, monkeypatch):
+def test_write_jpg_uses_next_name_when_replace_is_denied(tmp_path, monkeypatch):
     real = os.replace
-    denied = {str(tmp_path / "a_f0001.png")}
+    denied = {str(tmp_path / "a_f0001.jpg")}
 
     def replace(src, dst):
         if dst in denied:
@@ -839,25 +841,38 @@ def test_write_png_uses_next_name_when_replace_is_denied(tmp_path, monkeypatch):
     monkeypatch.setattr(player_screenshot.os, "replace", replace)
     image = QImage(4, 3, QImage.Format_RGB32)
     image.fill(0xFF102030)
-    path = player_screenshot.write_png(image, str(tmp_path), "a_f0001.png")
-    assert os.path.basename(path) == "a_f0001_2.png" and os.listdir(tmp_path) == ["a_f0001_2.png"]
+    path = player_screenshot.write_jpg(image, str(tmp_path), "a_f0001.jpg")
+    assert os.path.basename(path) == "a_f0001_2.jpg" and os.listdir(tmp_path) == ["a_f0001_2.jpg"]
 
 
-def test_write_png_all_denied_raises_and_cleans_tmp(tmp_path, monkeypatch):
+def test_write_jpg_all_denied_raises_and_cleans_tmp(tmp_path, monkeypatch):
     def replace(src, dst):
         raise PermissionError("열려 있음")
 
     monkeypatch.setattr(player_screenshot.os, "replace", replace)
     with pytest.raises(PermissionError):
-        player_screenshot.write_png(QImage(4, 3, QImage.Format_RGB32), str(tmp_path), "a.png")
+        player_screenshot.write_jpg(QImage(4, 3, QImage.Format_RGB32), str(tmp_path), "a.jpg")
     assert os.listdir(tmp_path) == []
 
 
-def test_written_png_is_compressed(tmp_path):
-    """평평한 한 색 그림의 PNG가 원본 바이트(가로×세로×3)의 1/10보다 작음 — 압축 없는 품질(90)로 쓰면 실패."""
+def test_encoder_failure_copies_image_only_and_alerts_once(player, shots, dialogs, capsys, monkeypatch):
+    """JPG 인코더(Pillow) 예외는 삼키지 않고 지금의 실패 길로 — 트레이스백 + 오류 창 1회, 클립보드엔 그림만."""
+    def boom(image):
+        raise OSError("encoder exploded")
+
+    monkeypatch.setattr(player_screenshot.screenshot_encode, "jpeg_bytes", boom)
+    take(player)
+    assert len(dialogs.criticals) == 1
+    assert "encoder exploded" in dialogs.criticals[0] and "Traceback" in dialogs.criticals[0]
+    mime = QApplication.clipboard().mimeData()
+    assert mime.hasImage() and mime.urls() == []
+
+
+def test_written_jpg_is_compressed(tmp_path):
+    """평평한 한 색 그림의 JPG가 원본 바이트(가로×세로×3)의 1/10보다 작음."""
     image = QImage(800, 600, QImage.Format_RGB32)
     image.fill(0xFF1E78C8)
-    path = player_screenshot.write_png(image, str(tmp_path), "flat.png")
+    path = player_screenshot.write_jpg(image, str(tmp_path), "flat.jpg")
     assert os.path.getsize(path) < 800 * 600 * 3 // 10
 
 
@@ -917,7 +932,7 @@ def test_clipboard_failure_is_a_grab_failure_without_note(player, shots, dialogs
     assert_away_for_error(player, frame, ())
 
 
-def test_write_png_tmp_cleanup_failure_does_not_hide_original_error(tmp_path, monkeypatch, capsys):
+def test_write_jpg_tmp_cleanup_failure_does_not_hide_original_error(tmp_path, monkeypatch, capsys):
     def replace(src, dst):
         raise PermissionError("열려 있음")
 
@@ -927,14 +942,14 @@ def test_write_png_tmp_cleanup_failure_does_not_hide_original_error(tmp_path, mo
     monkeypatch.setattr(player_screenshot.os, "replace", replace)
     monkeypatch.setattr(player_screenshot.os, "remove", remove)
     with pytest.raises(PermissionError, match="열려 있음"):
-        player_screenshot.write_png(QImage(4, 3, QImage.Format_RGB32), str(tmp_path), "a.png")
+        player_screenshot.write_jpg(QImage(4, 3, QImage.Format_RGB32), str(tmp_path), "a.jpg")
     assert "[스크린샷] 임시 파일을 지우지 못함" in capsys.readouterr().err
 
 
 def test_sequence_name_uses_base(player, shots):
     player.filename_a = "/x/shots/BG_010.seq"
     take(player)
-    assert os.path.basename(QApplication.clipboard().mimeData().urls()[0].toLocalFile()) == "BG_010_f0001.png"
+    assert os.path.basename(QApplication.clipboard().mimeData().urls()[0].toLocalFile()) == "BG_010_f0001.jpg"
 
 
 def test_wipe_with_b_still_names_after_a(player, shots, tmp_path):
@@ -1016,7 +1031,7 @@ def test_marks_land_at_the_same_place_on_a_scale_2_screen(player, shots, two_scr
     assert rgb(image, column, 20) == BLUE
 
 
-def test_written_png_file_has_the_marks_too(player, shots):
+def test_written_jpg_file_has_the_marks_too(player, shots):
     frame = open_frame(player)
     x, y = frame.rect[:2]
     draw_line(frame, (x + 40, y + 75), (x + 160, y + 75))
@@ -1025,7 +1040,7 @@ def test_written_png_file_has_the_marks_too(player, shots):
     saved = QImage(path)
     assert not saved.isNull()
     assert near(rgb(saved, 100, 75), RED)
-    assert rgb(saved, 100, 10) == BLUE
+    assert near(rgb(saved, 100, 10), BLUE, 3)             # 파일은 JPG라 한두 단계 어긋날 수 있음
 
 
 def test_no_marks_means_the_picture_is_untouched_and_no_draw_call(player, shots, monkeypatch):
@@ -1146,7 +1161,7 @@ def test_marks_are_not_remembered_and_not_saved_anywhere(player, shots):
     draw_line(frame, (x + 40, y + 75), (x + 160, y + 75))
     copy_and_wait(player)
     assert player.annotation_store.total_count() == before
-    assert written_files(shots) and all(n.endswith(".png") for n in written_files(shots))   # 쓴 것은 PNG뿐
+    assert written_files(shots) and all(n.endswith(".jpg") for n in written_files(shots))   # 쓴 것은 JPG뿐
     press_key(active_overlay(frame), Qt.Key_Escape)                 # 복사 뒤에도 틀이 남음 — Esc로 닫은 뒤 S
     player.start_screenshot()
     assert player._screenshot_frame.marks == ()
@@ -1316,7 +1331,7 @@ def test_phrase_text_is_not_saved_anywhere(player, shots):
     place_phrase(frame, (x + 20, y + 40), "카메라팬수정")
     copy_and_wait(player)
     assert player.annotation_store.total_count() == before
-    assert written_files(shots) and all(n.endswith(".png") for n in written_files(shots))
+    assert written_files(shots) and all(n.endswith(".jpg") for n in written_files(shots))
     press_key(active_overlay(frame), Qt.Key_Escape)                 # 복사 뒤에도 틀이 남음 — Esc로 닫은 뒤 S
     player.start_screenshot()
     assert player._screenshot_frame.marks == ()
@@ -1475,7 +1490,7 @@ def test_rewidthed_shape_goes_into_the_copied_picture_with_its_new_width(player,
 
 # --- 저장 이름: 틀의 가운데가 영상 그림 위일 때만 영상 이름 (저장·복사·끌기 같은 규칙) ---
 
-DATE_NAME = re.compile(r"^YesonCheck_\d{8}_\d{6}\.png$")
+DATE_NAME = re.compile(r"^YesonCheck_\d{8}_\d{6}\.jpg$")
 
 
 def named_by_all_three_ways(player, monkeypatch, tmp_path):
@@ -1506,7 +1521,7 @@ def test_frame_over_the_video_is_named_after_the_video_in_all_three_ways(player,
     resize_to(player._screenshot_frame, 40, 30)
     assert sr.centre_inside(player._screenshot_frame.rect, player._screenshot_video_area())
     names = named_by_all_three_ways(player, monkeypatch, tmp_path)
-    assert all(re.fullmatch(r"A_SHOT_f\d+(_\d+)?\.png", n) for n in names), names
+    assert all(re.fullmatch(r"A_SHOT_f\d+(_\d+)?\.jpg", n) for n in names), names
 
 
 def test_frame_dragged_off_the_video_picture_gets_the_date_name_in_all_three_ways(player, shots, tmp_path, monkeypatch):
@@ -1518,7 +1533,7 @@ def test_frame_dragged_off_the_video_picture_gets_the_date_name_in_all_three_way
     move_frame_to(frame, 0, 0)                                      # 같은 화면의 왼쪽 위 끝 — 영상 그림(뷰포트) 밖
     assert not sr.centre_inside(frame.rect, area)
     names = named_by_all_three_ways(player, monkeypatch, tmp_path)
-    assert all(DATE_NAME.match(re.sub(r"_\d+\.png$", ".png", n)) or DATE_NAME.match(n) for n in names), names
+    assert all(DATE_NAME.match(re.sub(r"_\d+\.jpg$", ".jpg", n)) or DATE_NAME.match(n) for n in names), names
     assert not any("A_SHOT" in n for n in names)
 
 

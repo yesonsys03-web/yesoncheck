@@ -3,7 +3,7 @@
 - write_json_atomic: 같은 폴더의 임시 파일에 쓴 뒤 os.replace — 쓰는 중에 읽는 쪽이 반쪽짜리 파일을 보지 않고,
   쓰다 실패해도 원래 파일이 그대로다. Windows에서는 대상 파일을 다른 프로세스가 열어 두고 있으면 os.replace가
   PermissionError를 내므로 0.1초 간격으로 20번까지 다시 시도하고, 그래도 안 되면 그 PermissionError를 그대로 올린다
-  (replace_with_retry — 스크린샷 저장 screenshot_save.save_png도 같은 것을 씀).
+  (replace_with_retry — 스크린샷 저장 screenshot_save.save_jpg도 같은 것을 씀).
 - read_json: 파일이 없으면 부른 쪽이 정한 값(missing), 읽기·형식 오류는 경로와 원인을 담은 UserFileError —
   깨진 파일을 빈 값으로 치지 않는다 (다음 저장이 그 파일을 덮어 지우지 않게).
 - FileLock: 같은 PC 안의 프로세스 사이 잠금 (Mac fcntl.flock · Windows msvcrt.locking). NAS 위의 파일에는 쓰지

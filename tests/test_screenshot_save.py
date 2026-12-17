@@ -8,6 +8,7 @@ import sys
 from types import SimpleNamespace
 
 import pytest
+from PIL import Image, JpegImagePlugin
 from PyQt5.QtCore import QStandardPaths
 from PyQt5.QtGui import QColor, QImage
 
@@ -108,24 +109,24 @@ def test_prefs_path_is_the_hover_strip_one():
     assert screenshot_save.prefs_path() == hover_strip.prefs_path()
 
 
-def test_save_png_writes_the_name_then_numbers(tmp_path):
+def test_save_jpg_writes_the_name_then_numbers(tmp_path):
     img = small_image()
-    assert screenshot_save.save_png(img, str(tmp_path), "a_f0001.png", create=False) == str(tmp_path / "a_f0001.png")
-    assert screenshot_save.save_png(img, str(tmp_path), "a_f0001.png", create=False) == str(tmp_path / "a_f0001_2.png")
-    assert screenshot_save.save_png(img, str(tmp_path), "a_f0001.png", create=False) == str(tmp_path / "a_f0001_3.png")
+    assert screenshot_save.save_jpg(img, str(tmp_path), "a_f0001.jpg", create=False) == str(tmp_path / "a_f0001.jpg")
+    assert screenshot_save.save_jpg(img, str(tmp_path), "a_f0001.jpg", create=False) == str(tmp_path / "a_f0001_2.jpg")
+    assert screenshot_save.save_jpg(img, str(tmp_path), "a_f0001.jpg", create=False) == str(tmp_path / "a_f0001_3.jpg")
     assert not [n for n in os.listdir(tmp_path) if n.startswith(".tmp")]
-    assert QImage(str(tmp_path / "a_f0001_3.png")).size() == img.size()
+    assert QImage(str(tmp_path / "a_f0001_3.jpg")).size() == img.size()
 
 
-def test_save_png_never_overwrites_existing_files(tmp_path):
-    (tmp_path / "a.png").write_bytes(b"keep")
-    screenshot_save.save_png(small_image(), str(tmp_path), "a.png", create=False)
-    assert (tmp_path / "a.png").read_bytes() == b"keep"
+def test_save_jpg_never_overwrites_existing_files(tmp_path):
+    (tmp_path / "a.jpg").write_bytes(b"keep")
+    screenshot_save.save_jpg(small_image(), str(tmp_path), "a.jpg", create=False)
+    assert (tmp_path / "a.jpg").read_bytes() == b"keep"
 
 
-def test_save_png_skips_a_name_that_appears_between_check_and_write(tmp_path, monkeypatch):
+def test_save_jpg_skips_a_name_that_appears_between_check_and_write(tmp_path, monkeypatch):
     real_open = os.open
-    target = str(tmp_path / "a.png")
+    target = str(tmp_path / "a.jpg")
     intruded = []
 
     def open_with_intruder(path, flags, *args, **kwargs):
@@ -136,44 +137,44 @@ def test_save_png_skips_a_name_that_appears_between_check_and_write(tmp_path, mo
         return real_open(path, flags, *args, **kwargs)
 
     monkeypatch.setattr(screenshot_save.os, "open", open_with_intruder)
-    result = screenshot_save.save_png(small_image(), str(tmp_path), "a.png", create=False)
+    result = screenshot_save.save_jpg(small_image(), str(tmp_path), "a.jpg", create=False)
     assert intruded
-    assert result == str(tmp_path / "a_2.png")
-    assert (tmp_path / "a.png").read_bytes() == b"other window"
+    assert result == str(tmp_path / "a_2.jpg")
+    assert (tmp_path / "a.jpg").read_bytes() == b"other window"
     assert not [n for n in os.listdir(tmp_path) if n.startswith(".tmp")]
 
 
-def test_save_png_missing_chosen_folder_fails_without_creating(tmp_path):
+def test_save_jpg_missing_chosen_folder_fails_without_creating(tmp_path):
     with pytest.raises(screenshot_save.SaveFolderError, match="저장 폴더가 없습니다"):
-        screenshot_save.save_png(small_image(), str(tmp_path / "gone"), "a.png", create=False)
+        screenshot_save.save_jpg(small_image(), str(tmp_path / "gone"), "a.jpg", create=False)
     assert not (tmp_path / "gone").exists()
 
 
-def test_save_png_creates_the_default_folder(tmp_path):
+def test_save_jpg_creates_the_default_folder(tmp_path):
     folder = tmp_path / "new" / "yesoncheck_screenshot"
-    result = screenshot_save.save_png(small_image(), str(folder), "a.png", create=True)
-    assert result == str(folder / "a.png")
-    assert (folder / "a.png").is_file()
+    result = screenshot_save.save_jpg(small_image(), str(folder), "a.jpg", create=True)
+    assert result == str(folder / "a.jpg")
+    assert (folder / "a.jpg").is_file()
 
 
-def test_save_png_all_numbers_taken_is_an_error(tmp_path, monkeypatch):
+def test_save_jpg_all_numbers_taken_is_an_error(tmp_path, monkeypatch):
     monkeypatch.setattr(screenshot_save, "MAX_SAME_NAME", 3)
-    for name in ("a.png", "a_2.png", "a_3.png"):
+    for name in ("a.jpg", "a_2.jpg", "a_3.jpg"):
         (tmp_path / name).write_bytes(b"keep " + name.encode())
-    with pytest.raises(screenshot_save.SaveFolderError, match="a.png"):
-        screenshot_save.save_png(small_image(), str(tmp_path), "a.png", create=False)
-    for name in ("a.png", "a_2.png", "a_3.png"):
+    with pytest.raises(screenshot_save.SaveFolderError, match="a.jpg"):
+        screenshot_save.save_jpg(small_image(), str(tmp_path), "a.jpg", create=False)
+    for name in ("a.jpg", "a_2.jpg", "a_3.jpg"):
         assert (tmp_path / name).read_bytes() == b"keep " + name.encode()
-    assert sorted(os.listdir(tmp_path)) == ["a.png", "a_2.png", "a_3.png"]
+    assert sorted(os.listdir(tmp_path)) == ["a.jpg", "a_2.jpg", "a_3.jpg"]
 
 
-def test_save_png_failed_write_leaves_no_files(tmp_path, monkeypatch):
+def test_save_jpg_failed_write_leaves_no_files(tmp_path, monkeypatch):
     def boom(src, dst):
         raise OSError("replace failed")
 
     monkeypatch.setattr(user_files, "_replace", boom)      # 바꿔 끼우기는 user_files.replace_with_retry — 그 모듈의 이름을 바꿈
     with pytest.raises(OSError, match="replace failed"):
-        screenshot_save.save_png(small_image(), str(tmp_path), "a.png", create=False)
+        screenshot_save.save_jpg(small_image(), str(tmp_path), "a.jpg", create=False)
     assert os.listdir(tmp_path) == []
 
 
@@ -188,26 +189,26 @@ def write_denied_folder(tmp_path):
 
 
 @needs_posix_permissions
-def test_save_png_into_a_write_denied_folder_raises_the_os_permission_error(write_denied_folder):
+def test_save_jpg_into_a_write_denied_folder_raises_the_os_permission_error(write_denied_folder):
     with pytest.raises(PermissionError) as info:
-        screenshot_save.save_png(small_image(), str(write_denied_folder), "a_f0001.png", create=False)
+        screenshot_save.save_jpg(small_image(), str(write_denied_folder), "a_f0001.jpg", create=False)
     assert info.value.errno in (errno.EACCES, errno.EPERM)
-    assert info.value.filename == str(write_denied_folder / "a_f0001.png")     # 숨은 임시 파일이 아니라 저장하려던 이름
+    assert info.value.filename == str(write_denied_folder / "a_f0001.jpg")     # 숨은 임시 파일이 아니라 저장하려던 이름
     assert os.listdir(write_denied_folder) == []
 
 
-def test_save_png_disk_error_while_writing_is_the_os_error_and_leaves_no_files(tmp_path, monkeypatch):
+def test_save_jpg_disk_error_while_writing_is_the_os_error_and_leaves_no_files(tmp_path, monkeypatch):
     def disk_full(path, mode="r", *args, **kwargs):
         raise OSError(errno.ENOSPC, os.strerror(errno.ENOSPC), path)
 
     monkeypatch.setattr(screenshot_save, "open", disk_full, raising=False)
     with pytest.raises(OSError) as info:
-        screenshot_save.save_png(small_image(), str(tmp_path), "a.png", create=False)
+        screenshot_save.save_jpg(small_image(), str(tmp_path), "a.jpg", create=False)
     assert type(info.value) is OSError and info.value.errno == errno.ENOSPC        # 감싸지 않음 — 이유(errno)가 그대로
     assert os.listdir(tmp_path) == []
 
 
-def test_save_png_on_windows_retries_a_busy_replace_then_saves(tmp_path, monkeypatch):
+def test_save_jpg_on_windows_retries_a_busy_replace_then_saves(tmp_path, monkeypatch):
     monkeypatch.setattr(screenshot_save, "sys", platform_sys("win32"))
     real_replace = os.replace
     calls, sleeps = [], []
@@ -220,13 +221,13 @@ def test_save_png_on_windows_retries_a_busy_replace_then_saves(tmp_path, monkeyp
 
     monkeypatch.setattr(user_files, "_replace", busy_twice)
     monkeypatch.setattr(user_files, "_sleep", sleeps.append)
-    result = screenshot_save.save_png(small_image(), str(tmp_path), "a.png", create=False)
-    assert result == str(tmp_path / "a.png")
+    result = screenshot_save.save_jpg(small_image(), str(tmp_path), "a.jpg", create=False)
+    assert result == str(tmp_path / "a.jpg")
     assert calls == [result] * 3 and sleeps == [user_files._REPLACE_RETRY_INTERVAL_S] * 2
-    assert os.listdir(tmp_path) == ["a.png"] and QImage(result).size() == small_image().size()
+    assert os.listdir(tmp_path) == ["a.jpg"] and QImage(result).size() == small_image().size()
 
 
-def test_save_png_on_windows_gives_up_after_the_retries_with_the_original_error(tmp_path, monkeypatch):
+def test_save_jpg_on_windows_gives_up_after_the_retries_with_the_original_error(tmp_path, monkeypatch):
     monkeypatch.setattr(screenshot_save, "sys", platform_sys("win32"))
     calls, sleeps = [], []
 
@@ -237,13 +238,13 @@ def test_save_png_on_windows_gives_up_after_the_retries_with_the_original_error(
     monkeypatch.setattr(user_files, "_replace", always_busy)
     monkeypatch.setattr(user_files, "_sleep", sleeps.append)
     with pytest.raises(PermissionError, match="cannot access the file"):
-        screenshot_save.save_png(small_image(), str(tmp_path), "a.png", create=False)
+        screenshot_save.save_jpg(small_image(), str(tmp_path), "a.jpg", create=False)
     assert len(calls) == user_files._REPLACE_RETRIES + 1 and len(sleeps) == user_files._REPLACE_RETRIES
     assert os.listdir(tmp_path) == []
 
 
 @pytest.mark.parametrize("platform", ["darwin", "linux"])
-def test_save_png_off_windows_does_not_retry_the_replace(tmp_path, monkeypatch, platform):
+def test_save_jpg_off_windows_does_not_retry_the_replace(tmp_path, monkeypatch, platform):
     monkeypatch.setattr(screenshot_save, "sys", platform_sys(platform))
     calls, sleeps = [], []
 
@@ -254,7 +255,7 @@ def test_save_png_off_windows_does_not_retry_the_replace(tmp_path, monkeypatch, 
     monkeypatch.setattr(user_files, "_replace", denied)
     monkeypatch.setattr(user_files, "_sleep", sleeps.append)
     with pytest.raises(PermissionError, match="denied"):
-        screenshot_save.save_png(small_image(), str(tmp_path), "a.png", create=False)
+        screenshot_save.save_jpg(small_image(), str(tmp_path), "a.jpg", create=False)
     assert len(calls) == 1 and sleeps == []
     assert os.listdir(tmp_path) == []
 
@@ -274,25 +275,44 @@ class _OsWithStuckFiles:
         raise OSError(errno.EIO, "replace failed")
 
 
-def test_save_png_cleanup_failure_is_logged_and_the_original_error_is_raised(tmp_path, monkeypatch, capsys):
+def test_save_jpg_cleanup_failure_is_logged_and_the_original_error_is_raised(tmp_path, monkeypatch, capsys):
     def replace_failed(src, dst):
         raise OSError(errno.EIO, "replace failed")
 
     monkeypatch.setattr(user_files, "_replace", replace_failed)
     monkeypatch.setattr(screenshot_save, "os", _OsWithStuckFiles())
     with pytest.raises(OSError) as info:
-        screenshot_save.save_png(small_image(), str(tmp_path), "a.png", create=False)
+        screenshot_save.save_jpg(small_image(), str(tmp_path), "a.jpg", create=False)
     assert type(info.value) is OSError and info.value.errno == errno.EIO and "replace failed" in str(info.value)
     err = capsys.readouterr().err
     assert "Traceback" in err and "still open by another program" in err
     assert "[스크린샷] 저장에 실패한 뒤 차지한 빈 파일을 지우지 못함" in err
-    assert str(tmp_path / "a.png") in err            # 차지했지만 못 지운 파일 — 기록에 경로
+    assert str(tmp_path / "a.jpg") in err            # 차지했지만 못 지운 파일 — 기록에 경로
 
 
-def test_save_png_image_save_false_is_a_save_error(tmp_path):
-    with pytest.raises(screenshot_save.SaveFolderError, match="스크린샷을 저장하지 못했습니다"):
-        screenshot_save.save_png(QImage(), str(tmp_path), "a.png", create=False)
+def test_save_jpg_empty_image_is_a_value_error_and_leaves_no_files(tmp_path):
+    with pytest.raises(ValueError):
+        screenshot_save.save_jpg(QImage(), str(tmp_path), "a.jpg", create=False)
     assert os.listdir(tmp_path) == []
+
+
+def test_save_jpg_encoder_failure_propagates_and_leaves_no_files(tmp_path, monkeypatch):
+    def boom(image):
+        raise OSError("encoder exploded")
+
+    monkeypatch.setattr(screenshot_save.screenshot_encode, "jpeg_bytes", boom)
+    with pytest.raises(OSError, match="encoder exploded"):
+        screenshot_save.save_jpg(small_image(), str(tmp_path), "a.jpg", create=False)
+    assert os.listdir(tmp_path) == []
+
+
+def test_save_jpg_writes_a_444_jpeg_file_and_numbers_the_same_name(tmp_path):
+    first = screenshot_save.save_jpg(small_image(), str(tmp_path), "a.jpg", create=False)
+    second = screenshot_save.save_jpg(small_image(), str(tmp_path), "a.jpg", create=False)
+    assert os.path.basename(second) == "a_2.jpg"
+    for path in (first, second):
+        with Image.open(path) as im:
+            assert im.format == "JPEG" and im.size == (4, 3) and JpegImagePlugin.get_sampling(im) == 0
 
 
 def test_open_folder_commands(monkeypatch, tmp_path):

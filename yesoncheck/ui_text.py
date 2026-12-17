@@ -342,7 +342,7 @@ TEXTS = {
     "shot.phrase.custom": {"ko": "직접 입력…", "en": "Type your own…"},      # 문구 메뉴 맨 아래 (문구 12개는 screenshot_marks.PHRASES)
     "shot.phrase.ask.title": {"ko": "문구 입력", "en": "Enter text"},
     "shot.phrase.ask.label": {"ko": "넣을 글자:", "en": "Text:"},
-    # 이름 있는 PNG 파일을 만들지 못해 그림만 클립보드에 올렸을 때의 오류 창 (player_screenshot)
+    # 이름 있는 JPG 파일을 만들지 못해 그림만 클립보드에 올렸을 때의 오류 창 (player_screenshot)
     "shot.file.failed": {
         "ko": "이름 있는 파일을 만들지 못해 그림만 복사했습니다 — 붙여 넣으면 이름 없이 올라갑니다",
         "en": "Could not create the named file, so only the image was copied — it will be pasted without a name",
