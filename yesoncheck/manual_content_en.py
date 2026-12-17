@@ -783,10 +783,10 @@ PAGES = (
                  "**Three ways to start** — press **{S}** (the same key on a Korean keyboard layout), the {{transport.screenshot}} button on the "
                  "playback bar just left of {{transport.wipe}} (always available, whatever annotation mode or video you have — icon only in a narrow window), or {{menu.tools}} → {{menu.tools.screenshot}}. "
                  "It is also in the {{menu.tools}} entry of the menu that opens when you right-click the video.",
-                 "Each time, the screen dims slightly and a **frame** appears that shows only the region to capture brightly. In the tool bar below "
+                 "Each time a **frame** appears. The screen is left as it is — only the frame's border (a white line with a dark line just outside it) and its handles are drawn, so the frame shows on any background, and **outside the frame you can click other windows as usual** (for example, click a chat window to paste). In the tool bar below "
                  "the frame you see the size to capture (in pixels), and hovering a button shows its key.",
-                 "Drag inside the frame to **move** it, drag a handle on an edge or corner to **resize** it. Dragging on the dimmed area outside the frame "
-                 "creates a **new region** there (also on another monitor); the frame moves within one screen only.",
+                 "Drag inside the frame to **move** it, drag a handle on an edge or corner to **resize** it. You can also drag the frame **onto another monitor** — the monitor that holds the centre of the moved frame becomes the frame's monitor, and the frame shrinks to fit if it is bigger than that monitor. "
+                 "The frame never straddles two monitors — it always stays inside one, and resizing stays inside that monitor too. There is no longer a way to drag outside the frame to pick a different area — a click outside the frame goes to the window below.",
                  "**{Enter}** or **{S}** (the same key on a Korean keyboard layout) copies (with the Move tool a double-click inside the frame copies too), **{Ctrl+S}** (⌘+S on Mac) saves, "
                  "**{Esc}** closes the frame (while you are drawing a mark it only drops that stroke — the {{shot.cancel}} button on the tool bar always closes), "
                  "a right click inside the frame opens the correction phrase menu (see 'Marking inside the frame' below), and **{R}** (or the {{shot.reset}} button on the tool bar) puts the frame back at its first position. "
@@ -799,7 +799,7 @@ PAGES = (
                  "When it is copied, `Screenshot copied (width×height)` appears next to the tool bar for 1.5 seconds (the tool bar buttons do not move while it shows). Playback does not stop unless you start a mark.",
                  "**Drag** — **hold down** the drag button on the tool bar (six dots — hovering it shows {{shot.drag}}) and drag it into a chat window. "
                  "The capture is taken the moment you press the button, and the drag starts only if the button is still held after the capture — let go before that and nothing is dragged; {{shot.drag.released}} shows next to the tool bar for 1.5 seconds. "
-                 "While you drag the frame is hidden, and it shows again when you drop (if you switched to another app meanwhile, when you come back to YesonCheck). "
+                 "While you drag the frame is hidden, and it shows again when you drop. "
                  "What you drag is the same image as a copy plus a named PNG file; depending on the receiving program it arrives as a file or as an image. "
                  "Dropping on a YesonCheck window (the video area or the lists) does nothing. Dragging does not change the clipboard.",
                  "**Save** — the save button on the tool bar (a down arrow over a base line) or **{Ctrl+S}** (⌘+S on Mac) saves the captured image as a PNG in the save folder. "
@@ -810,8 +810,10 @@ PAGES = (
                  "If the chosen folder has gone or cannot be written to, nothing is saved anywhere else and an error window says why. "
                  "On Mac, if you choose a folder such as Downloads or Desktop, macOS may ask on the first save whether to allow access — if you don't allow it the image cannot be saved, "
                  "so allow YesonCheck in System Settings → Privacy & Security → Files & Folders, or choose another folder.",
-                 "**When you switch to another app** the frame hides, and when you come back to YesonCheck it shows again with the same position and marks. "
-                 "If a dialog was open in YesonCheck when you came back, or the focus went to another window of this app, or a capture or save failed and an error window opened, or the screen recording notice appeared, the frame stays hidden — "
+                 "**While you use other windows or other apps, the frame and marks stay visible until you close them with {Esc}.** Only the part under the frame cannot be clicked in the window below. "
+                 "Keys ({Esc}, {Enter}, {Ctrl+S} (⌘+S on Mac)) go to whichever window is active, so after using another window **click the frame once** before using them — pressing {S} in the player window also makes the frame active again. {Esc} pressed in the player window does not close the frame. "
+                 "When an error window or question window of this app opens, the frame hides for a moment so it does not cover that window, and comes back by itself with the same position and marks once that window is closed. "
+                 "If a capture or save failed and an error window opened, or the screen recording notice appeared, the frame stays hidden — "
                  "press {S} (or the {{transport.screenshot}} button on the playback bar) to bring it back with the same position and marks.",
                  "The file name and frame number are not added to the image separately — turn on the B text in {{menu.view}} and they are visible, so they are captured too.",
              )),
@@ -828,7 +830,7 @@ PAGES = (
                  "{{shot.tool.move}}·{{shot.tool.pencil}}·{{shot.tool.rect}}·{{shot.tool.ellipse}}·{{shot.tool.line}}·{{shot.tool.arrow}}·{{shot.tool.eraser}} — "
                  "of which exactly one is pressed, then five colors (red, yellow, green, sky blue, white), three widths (2·4·8), "
                  "the {{shot.undo}}, {{shot.delete}}, {{shot.reset}}, drag, save, {{shot.copy}} and {{shot.cancel}} buttons, and the size to capture at the far right. The key in parentheses next to a tool name also switches to that tool.",
-                 "The first tool is Move — the frame behaves exactly as before. Pick another tool and **drag inside the frame** to draw. The handles on edges and corners still resize, and dragging outside the frame still makes a new region.",
+                 "The first tool is Move — the frame behaves exactly as before. Pick another tool and **drag inside the frame** to draw. The handles on edges and corners still resize.",
                  "The pencil follows your drag as a free curve (a tap makes a dot), a rectangle or ellipse uses the two dragged points as opposite corners, and a line or arrow runs from start to end (the arrowhead grows with the width, and on a short line it is at most half the line's length). "
                  "A shape dragged less than 3 pixels is not created. The width goes into the image exactly as you saw it (on a 2x screen it is twice as many pixels in the image), and pen pressure is not used.",
                  "**Moving and resizing** — with any tool other than the pencil and the eraser (Move, rectangle, ellipse, line, arrow), press on the **line** of a drawn mark to select it, and drag to move it as a whole (no new shape is drawn and the frame does not move). "
@@ -854,10 +856,10 @@ PAGES = (
                  "**After placing it**, select the text and drag a corner handle to resize it — the opposite corner stays put and the text keeps its shape (width to height) as it grows or shrinks (down to 10 pixels high at the smallest, it does not flip when you drag past the opposite corner, and the dark outline keeps its width at any size), and it is one undo step. "
                  "The width buttons only set the size of the next text you place and do not change text already placed. "
                  "Delete it with the {{shot.delete}} button; the eraser deletes text whole when it touches it. "
-                 "A right click is not undo and does not close the frame — if you are drawing or dragging a mark, the eraser or the frame, only that is dropped and no menu opens, and outside the frame (the dark area) nothing happens. The phrase list cannot be edited in the app.",
+                 "A right click is not undo and does not close the frame — if you are drawing or dragging a mark, the eraser or the frame, only that is dropped and no menu opens, and outside the frame the click goes to the window below. The phrase list cannot be edited in the app.",
                  "With a drawing tool or the eraser, a double-click inside the frame does not copy (a pencil draws dots; a rectangle, ellipse, line or arrow is under 3 pixels, so nothing is created). Copy with {S} or the {{shot.copy}} button.",
                  "Marks stick to **that spot on the screen** — move or resize the frame and they stay where they are, and the parts outside the frame are neither shown nor put into the image (they show again when the frame returns). "
-                 "Marks show only on the monitor where you drew them; if you make a new region on another monitor, the first monitor's marks are hidden. {R} puts back only the frame and leaves the marks as they are.",
+                 "Marks show only on the monitor where you drew them; if you move the frame to another monitor, the first monitor's marks are hidden. {R} puts back only the frame and leaves the marks as they are.",
                  "Starting a mark with a drawing tool **pauses** a video that is playing (if the picture moved, the marks would drift off it). While you use only the Move tool or the eraser, playback is left alone.",
                  "The last tool, color and width are remembered while the window stays open, whether you captured or closed (not saved to disk) — from the second time on, press {S} and draw straight away. The marks themselves are not remembered, so the next frame opens empty.",
                  "When you copy, drag or save, the marks are drawn onto the captured image. With no marks at all the image is exactly as captured. "
