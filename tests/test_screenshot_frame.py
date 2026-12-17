@@ -10,7 +10,7 @@ from types import SimpleNamespace
 import pytest
 from PyQt5 import sip
 from PyQt5.QtCore import QEvent, QPoint, QRect, Qt
-from PyQt5.QtGui import QCloseEvent, QColor, QKeyEvent, QMouseEvent, QPainter
+from PyQt5.QtGui import QCloseEvent, QColor, QImage, QKeyEvent, QMouseEvent, QPainter, QRegion
 from PyQt5.QtTest import QTest
 from PyQt5.QtWidgets import QApplication, QWidget
 
@@ -155,8 +155,9 @@ def test_paint_leaves_outside_clear_and_catches_only_the_frame(frame_for):
     assert alpha(img, 10, 300) == 0 and alpha(img, 200, 150) == 1       # 밖은 투명(클릭이 밑으로), 안은 알파 1(클릭을 받음)
     assert alpha(img, 150, 96) == 0                                     # 손잡이 사이의 바깥 띠도 투명
     assert alpha(img, 96, 98) >= 1                                      # 손잡이 잡는 자리(nw 중심 (100,100)에서 4 안)
-    edge = QColor.fromRgba(img.pixel(99, 120))                          # 왼쪽 테두리 바로 바깥 — 어두운 줄 (손잡이 자리가 아닌 y)
+    edge = QColor.fromRgba(img.pixel(101, 120))                         # 왼쪽 흰 줄 바로 안쪽 — 어두운 줄 (손잡이 자리가 아닌 y)
     assert edge.alpha() >= 180 and (edge.red(), edge.green(), edge.blue()) == (0, 0, 0)
+    assert alpha(img, 99, 120) == 0                                     # 틀 바깥 한 줄은 칠하지 않음 — 클릭이 밑으로
     assert QColor.fromRgba(img.pixel(100, 120)).name() == "#ffffff"     # 왼쪽 테두리 — 흰 줄
     assert alpha(f.overlays[1].grab().toImage(), 500, 300) == 0         # 틀이 없는 화면은 전부 투명
 
@@ -339,7 +340,7 @@ def test_app_inactive_keeps_the_frame_shown(frame_for, qapp, capsys):
     """앱이 비활성이어도 틀은 그대로 보임(2026-12-17) — 취소도 비움도 아님."""
     f = frame_for([A], (A, (100, 100, 200, 100)))
     f.show()
-    qapp.applicationStateChanged.emit(Qt.ApplicationInactive)
+    qapp.applicationStateChanged.emit(Qt.ApplicationInactive)      # 앱 상태는 틀이 듣지 않음 — 보이는 그대로
     qapp.applicationStateChanged.emit(Qt.ApplicationHidden)
     assert frame_for.cancelled == [] and not f.is_away and f.is_open
     assert all(o.isVisible() for o in f.overlays)
@@ -347,7 +348,7 @@ def test_app_inactive_keeps_the_frame_shown(frame_for, qapp, capsys):
 
 
 def test_no_cancel_after_overlays_are_hidden(frame_for, qapp):
-    """복사를 청한 뒤(바쁨 — 창을 숨긴 채) 찍기를 기다리는 동안의 화면 바뀜·앱 비활성은 취소도 비움도 아님 (Ruling 1)."""
+    """복사를 청한 뒤(바쁨 — 창을 숨긴 채) 찍기를 기다리는 동안의 화면 바뀜·모달 포커스는 취소도 비움도 아님 (Ruling 1)."""
     f = frame_for([A], (A, (100, 100, 200, 100)))
     f.show()
     f.request_copy()
@@ -355,7 +356,7 @@ def test_no_cancel_after_overlays_are_hidden(frame_for, qapp):
     assert not any(o.isVisible() for o in f.overlays) and f.is_open and f.is_busy
     qapp.screenRemoved.emit(qapp.primaryScreen())
     qapp.screenAdded.emit(qapp.primaryScreen())
-    qapp.applicationStateChanged.emit(Qt.ApplicationInactive)
+    go_modal(f, qapp)
     assert frame_for.cancelled == [] and not f.is_away and f.is_busy
 
 
@@ -390,8 +391,8 @@ def test_close_is_idempotent_and_disconnects(frame_for, qapp, capsys):
     f.close(immediate=True)
     f.close()
     assert not f.is_open and f.overlays == [] and all(sip.isdeleted(o) for o in overlays_before)
-    qapp.applicationStateChanged.emit(Qt.ApplicationInactive)   # 끊었으므로 비움도 신호도 없음, 오류 없음
-    qapp.focusWindowChanged.emit(QWindow())
+    f.modal_open = lambda: True
+    qapp.focusWindowChanged.emit(QWindow())                     # 끊었으므로 비움도 신호도 없음, 오류 없음
     qapp.screenRemoved.emit(qapp.primaryScreen())
     assert frame_for.cancelled == [] and not f.is_away
     assert "틀 비움" not in capsys.readouterr().out
@@ -1887,7 +1888,7 @@ def test_custom_phrase_cancelled_or_empty_places_nothing(frame_for, answer):
 
 @pytest.mark.parametrize("how", ["cancel", "away"])
 def test_custom_phrase_answered_after_the_frame_was_cancelled_places_nothing(frame_for, qapp, how):
-    """입력 창이 떠 있는 동안 틀이 취소되거나(취소 단추) 비면(다른 앱으로) 늦게 온 글은 넣지 않음."""
+    """입력 창이 떠 있는 동안 틀이 취소되거나(취소 단추) 비면(오류·권한 등) 늦게 온 글은 넣지 않음."""
     f = frame_for([A], (A, FRAME), style=PENCIL)
     f.show()
 
@@ -2032,7 +2033,7 @@ def test_default_dialog_is_rejected_when_the_frame_is_cancelled(frame_for, qapp,
     _FakeDialog.plan = cancel_frame
     assert f._dialog_phrase_text((150, 140)) is None
     assert "reject" in _FakeDialog.seen and frame_for.cancelled == ["button"]
-    g = frame_for([A], (A, FRAME), style=PENCIL)               # 비움(다른 앱으로)도 입력 창을 닫음
+    g = frame_for([A], (A, FRAME), style=PENCIL)               # 비움(이 앱의 모달이 떠서 — _dialog_phrase_text를 직접 불러 그 동안의 go_away를 만듦)도 입력 창을 닫음
     g.show()
     _FakeDialog.seen = []
 
@@ -2704,3 +2705,256 @@ def test_note_wider_than_the_screen_wraps_and_stays_on_the_screen(frame_for):
     assert button_places(bar) == before
     assert "\n" in note_of(f).text()
     assert_note_beside_bar_inside_screen(f, bar, text)
+
+
+# 마지막 검토 뒤 보탬 (2026-12-17 오후 — 설계 §7) ---------------------------------------------------------------------
+
+def sleep_frame(frame_for, f):
+    """틀 창이 활성이 아닌 상태로 — 부모(플레이어) 창을 앞으로 (다른 창을 쓰다 돌아온 모습)."""
+    parent = f_parent(frame_for, f)
+    parent.show()
+    parent.activateWindow()
+    assert wait_until(parent.isActiveWindow)
+    assert not f.overlays[0].isActiveWindow()
+    return parent
+
+
+def test_overlays_never_take_the_keys_when_shown_by_themselves(frame_for):
+    """I-1 — show()가 키를 가져가지 않게 WA_ShowWithoutActivating. 활성화는 명시적인 길(S·activate·눌림)만.
+    (offscreen 플랫폼은 이 속성과 상관없이 show에서 창을 활성으로 만들어 포커스 쪽은 여기서 볼 수 없음 — 속성이 켜졌는지를 봄.)"""
+    f = frame_for([A, B], (A, (100, 100, 200, 100)))
+    f.show()
+    assert all(o.testAttribute(Qt.WA_ShowWithoutActivating) for o in f.overlays)
+
+
+def test_first_show_still_activates_and_keys_reach_the_frame(frame_for):
+    f = frame_for([A], (A, (100, 100, 200, 100)))
+    parent = f_parent(frame_for, f)
+    parent.show()
+    f.show()
+    assert wait_until(lambda: f.overlays[0].isActiveWindow() and QApplication.focusWidget() is f.overlays[0])
+    press_key(f.overlays[0], Qt.Key_Return)
+    assert frame_for.copied == [(A, (100, 100, 200, 100))]
+    f.show_again()
+    press_key(f.overlays[0], Qt.Key_Escape)
+    assert frame_for.cancelled == ["esc"]
+
+
+def test_automatic_revive_does_not_call_activate_or_raise_the_frame_window(frame_for, qapp):
+    f = frame_for([A], (A, (100, 100, 200, 100)))
+    f.show()
+    parent = f_parent(frame_for, f)
+    parent.show()
+    parent.activateWindow()
+    assert wait_until(parent.isActiveWindow)
+    go_modal(f, qapp)
+    f.modal_open = lambda: False
+    calls = []
+    f.activate = lambda: calls.append("activate")
+    qapp.focusWindowChanged.emit(None)
+    assert not f.is_away and calls == [] and all(o.isVisible() for o in f.overlays)
+    assert all(o.testAttribute(Qt.WA_ShowWithoutActivating) for o in f.overlays)
+
+
+def test_dragging_into_another_app_keeps_the_frame_inactive_and_shown(frame_for):
+    """끌기가 끝나 다시 보일 때(앱이 활성이 아님) 틀 창은 활성이 되지 않고 플레이어 창이 그대로 활성 (T2 coverage)."""
+    f = frame_for([A], (A, (100, 100, 200, 100)))
+    f.show()
+    parent = sleep_frame(frame_for, f)
+    f.request_drag()
+    f.fade_overlays()
+    f.app_state = lambda: Qt.ApplicationInactive
+    f.show_again()
+    assert not f.is_away and not f.is_busy and f.overlays[0].isVisible()
+    assert not f.overlays[0].isActiveWindow() and parent.isActiveWindow()
+
+
+# 첫 누름은 깨우기만 (§7.2) — 틀이 활성이 아닐 때 그림 도구로 틀 안을 왼쪽으로 누르면 깨우기만 --------------------------------------
+
+def test_first_press_with_the_pencil_only_wakes_the_frame(frame_for):
+    f = frame_for([A], (A, FRAME), style=PENCIL)
+    f.show()
+    sleep_frame(frame_for, f)
+    started = []
+    f.markStarted.connect(lambda: started.append(1))
+    o = f.overlays[0]
+    press(o, (150, 130)); move(o, (200, 140)); release(o, (200, 140))
+    assert f.marks == () and started == [] and f.rect == FRAME and frame_for.copied == []
+    assert wait_until(o.isActiveWindow)
+    drag(o, (150, 130), (200, 140))                          # 이제 깨어 있음 — 다음 누름은 그림
+    assert len(f.marks) == 1 and started == [1]
+
+
+def test_first_press_with_the_pencil_makes_no_dot_either(frame_for):
+    f = frame_for([A], (A, FRAME), style=PENCIL)
+    f.show()
+    sleep_frame(frame_for, f)
+    press(f.overlays[0], (150, 130)); release(f.overlays[0], (150, 130))
+    assert f.marks == ()
+
+
+def test_first_press_with_the_eraser_erases_nothing(frame_for):
+    f = frame_for([A], (A, FRAME), style=PENCIL)
+    f.show()
+    drag(f.overlays[0], (110, 150), (290, 150))
+    marks = f.marks
+    assert len(marks) == 1
+    f.set_tool("eraser")
+    sleep_frame(frame_for, f)
+    o = f.overlays[0]
+    press(o, (200, 150)); move(o, (200, 170)); release(o, (200, 170))
+    assert f.marks == marks and f.undo() is True and f.marks == ()      # 되돌릴 것은 그은 한 단계뿐 — 지움은 없었음
+
+
+@pytest.mark.parametrize("tool", ["rect", "ellipse", "line", "arrow"])
+def test_first_press_with_a_shape_tool_makes_no_shape(frame_for, tool):
+    f = frame_for([A], (A, FRAME), style=sm.Style(tool, "#ff3333", 4))
+    f.show()
+    sleep_frame(frame_for, f)
+    o = f.overlays[0]
+    press(o, (130, 120)); move(o, (230, 180)); release(o, (230, 180))
+    assert f.marks == () and f.rect == FRAME
+    assert wait_until(o.isActiveWindow)
+    drag(o, (130, 120), (230, 180))
+    assert len(f.marks) == 1
+
+
+def test_first_press_with_a_shape_tool_does_not_select_or_edit_a_mark(frame_for):
+    f = frame_with_rect(frame_for)                           # 사각형 도구, 표시 하나
+    sleep_frame(frame_for, f)
+    o = f.overlays[0]
+    marks = f.marks
+    press(o, (130, 150)); move(o, (160, 150)); release(o, (160, 150))      # 사각형의 선 위
+    assert f.marks == marks and f.selected_mark is None
+
+
+def test_first_press_with_the_move_tool_still_moves_the_frame(frame_for):
+    f = frame_for([A], (A, FRAME))
+    f.show()
+    sleep_frame(frame_for, f)
+    drag(f.overlays[0], (150, 150), (170, 160))
+    assert f.rect == (120, 110, 200, 100)
+    assert wait_until(f.overlays[0].isActiveWindow)
+
+
+def test_first_press_on_a_handle_still_resizes_with_a_draw_tool(frame_for):
+    f = frame_for([A], (A, FRAME), style=PENCIL)
+    f.show()
+    sleep_frame(frame_for, f)
+    drag(f.overlays[0], (300, 200), (320, 220))               # 오른쪽 아래 손잡이
+    assert f.rect == (100, 100, 220, 120) and f.marks == ()
+    assert wait_until(f.overlays[0].isActiveWindow)
+
+
+def test_right_press_on_an_inactive_frame_still_wakes_and_opens_the_menu(frame_for):
+    f = frame_for([A], (A, FRAME), style=PENCIL)
+    f.show()
+    sleep_frame(frame_for, f)
+    right_click(f.overlays[0], (150, 140))
+    assert wait_until(f.overlays[0].isActiveWindow) and len(frame_for.menus) == 1
+
+
+def test_press_on_an_active_frame_with_the_pencil_draws_at_once(frame_for):
+    f = frame_for([A], (A, FRAME), style=PENCIL)
+    f.show()
+    assert wait_until(f.overlays[0].isActiveWindow)
+    drag(f.overlays[0], (150, 130), (200, 140))
+    assert len(f.marks) == 1
+
+
+# 칠한 화소는 모두 잡는 자리 안 (§7.4 — 검토 Minor 2·11) ------------------------------------------------------------
+
+def catch_mask(rect, geometry, size):
+    gx, gy = geometry[:2]
+    mask = set()
+    for cx, cy, cw, ch in sr.catch_rects(rect):
+        for x in range(max(cx - gx, 0), min(cx - gx + cw, size[0])):
+            for y in range(max(cy - gy, 0), min(cy - gy + ch, size[1])):
+                mask.add((x, y))
+    return mask
+
+
+def assert_paint_matches_catch_area(f, index=0):
+    overlay = f.overlays[index]
+    img = QImage(overlay.size(), QImage.Format_ARGB32_Premultiplied)
+    img.fill(0)
+    overlay.render(img, QPoint(), QRegion(), QWidget.RenderFlags(QWidget.DrawWindowBackground))   # 자식(도구 줄)은 빼고 창이 칠한 것만
+    mask = catch_mask(f.rect, f.spec.geometry, (img.width(), img.height()))
+    painted = {(x, y) for x in range(img.width()) for y in range(img.height()) if alpha(img, x, y) > 0}
+    assert painted - mask == set(), sorted(painted - mask)[:10]       # 칠했는데 클릭이 밑으로 가는 화소 없음
+    assert mask - painted == set(), sorted(mask - painted)[:10]       # 잡는 자리인데 알파 0인 화소 없음
+
+
+def test_every_painted_pixel_is_in_the_catch_area_and_every_catch_pixel_is_painted(frame_for):
+    f = frame_for([A, B], (A, (100, 100, 200, 100)))
+    f.show()
+    assert_paint_matches_catch_area(f)
+    assert alpha(f.overlays[1].grab().toImage(), 500, 300) == 0
+
+
+def test_paint_with_marks_handles_and_the_eraser_ring_at_the_edge_stays_in_the_catch_area(frame_for):
+    f = frame_for([A], (A, (100, 100, 200, 100)), style=sm.Style("rect", "#ff3333", 8))
+    f.show()
+    drag(f.overlays[0], (112, 112), (288, 188))             # 틀 가장자리 가까이의 두꺼운 도형 (손잡이 자리 밖에서 시작)
+    f.set_tool("line")
+    drag(f.overlays[0], (112, 150), (288, 150))
+    f.set_tool("eraser")
+    move(f.overlays[0], (101, 150), Qt.NoButton)                        # 지우개 동그라미가 왼쪽 가장자리를 넘음
+    assert f.eraser_ring is not None
+    assert_paint_matches_catch_area(f)
+    move(f.overlays[0], (298, 198), Qt.NoButton)                        # 오른쪽 아래 모서리 — 손잡이 위
+    assert_paint_matches_catch_area(f)
+
+
+def test_dark_edge_line_is_just_inside_the_white_one(frame_for):
+    f = frame_for([A], (A, (100, 100, 200, 100)))
+    f.show()
+    img = f.overlays[0].grab().toImage()
+    white = QColor.fromRgba(img.pixel(100, 120))
+    dark = QColor.fromRgba(img.pixel(101, 120))
+    assert white.name() == "#ffffff"
+    assert dark.alpha() >= 180 and (dark.red(), dark.green(), dark.blue()) == (0, 0, 0)
+    assert alpha(img, 99, 120) == 0                          # 바깥은 투명 — 클릭이 밑으로
+    assert QColor.fromRgba(img.pixel(299, 120)).name() == "#ffffff" and QColor.fromRgba(img.pixel(298, 120)).alpha() >= 180
+    assert QColor.fromRgba(img.pixel(120, 199)).name() == "#ffffff" and QColor.fromRgba(img.pixel(120, 198)).alpha() >= 180
+    assert alpha(img, 120, 200) == 0 and alpha(img, 300, 120) == 0
+
+
+# 모달 비움 중 포커스가 바뀐 뒤 한 번 더 봄 (§7.4 — 검토 Minor 6) ------------------------------------------------------
+
+def test_modal_closing_with_a_stale_last_focus_signal_is_rechecked_once_later(frame_for, qapp):
+    f = open_with_a_mark(frame_for)
+    go_modal(f, qapp)
+    assert f.is_away and f.away_reason == "modal"
+    still_reported = {"open": True}
+    f.modal_open = lambda: still_reported["open"]
+    qapp.focusWindowChanged.emit(None)                       # 닫히는 대화 상자의 마지막 포커스 신호 — 아직 모달이 있다고 보임
+    assert f.is_away
+    still_reported["open"] = False                           # 그 뒤 모달이 사라졌지만 포커스 신호는 더 안 옴
+    assert wait_until(lambda: not f.is_away)
+    assert all(o.isVisible() for o in f.overlays) and len(f.marks) == 1 and frame_for.cancelled == []
+
+
+def test_recheck_keeps_the_frame_away_while_a_modal_is_still_open(frame_for, qapp):
+    f = open_with_a_mark(frame_for)
+    go_modal(f, qapp)
+    qapp.focusWindowChanged.emit(None)
+    QTest.qWait(50)
+    assert f.is_away and f.away_reason == "modal"
+
+
+def test_recheck_does_not_revive_error_or_permission_away(frame_for, qapp):
+    f = open_with_a_mark(frame_for)
+    f.request_copy(); f.hide_overlays(); f.go_away("error")
+    qapp.focusWindowChanged.emit(None)
+    QTest.qWait(50)
+    assert f.is_away and f.away_reason == "error"
+
+
+def test_recheck_after_close_does_nothing(frame_for, qapp):
+    f = open_with_a_mark(frame_for)
+    go_modal(f, qapp)
+    qapp.focusWindowChanged.emit(None)
+    f.close(immediate=True)
+    QTest.qWait(50)                                          # 지운 틀에 남은 0ms 타이머가 오류를 내지 않음
+    assert frame_for.cancelled == []

@@ -13,7 +13,7 @@
 틀의 상태 (2026-12-16 — 복사·저장·끌기 뒤에도 Esc까지 남음):
 - 열림: 입력을 받음. 복사(Enter·S·ㄴ·복사 단추·더블클릭)·저장(Ctrl+S, Mac ⌘S·저장 단추)·끌기(끌기 단추를 누름)는 진행 중인 것을
   놓은 것으로 끝낸 뒤 바쁨이 되고 신호를 냄(_request — 셋이 한 길).
-- 바쁨(is_busy — 찍는 동안): 입력(마우스·키·도구 줄)·앱 상태·포커스 신호를 모두 무시, 화면 바뀜은 표지만(_screens_dirty). 부른 쪽이
+- 바쁨(is_busy — 찍는 동안): 입력(마우스·키·도구 줄)·포커스 신호(비움 판단)를 모두 무시, 화면 바뀜은 표지만(_screens_dirty). 부른 쪽이
   찍는 동안 hide_overlays()(숨김)·fade_overlays()(Mac 끌기 — 불투명도 0, 끌기의 출발 창이 살아 있게)로 틀을 안 보이게 하고, 끝나면
   show_again() — 바쁨을 풀고 화면이 바뀌었으면 취소("screens_changed"), 아니면 다시 보이고(앱이 활성일 때만 활성 — 다른 앱을 쓰는 중이면
   틀만 보이고 포커스를 뺏지 않음). 찍기가 실패하면 부른 쪽이 go_away("error").
@@ -21,7 +21,9 @@
   문구 창을 닫고 숨김(기록 `[스크린샷] 틀 비움 (<사유>)`). 사유 셋: "modal"(이 앱의 모달 창 — 오류 창·물음 창 — 이 떠 있는 동안)·
   "error"(찍기 실패 — 오류 창이 틀에 가리지 않게)·"permission"(Mac 화면 기록 권한 안내). 다른 앱이나 이 앱의 다른 창(플레이어 창)을 써도
   틀은 Esc까지 그대로 보임(2026-12-17). 저절로 되살아나는 것은 "modal"뿐 — 포커스 신호가 올 때 모달이 없으면 _revive()(창만 다시 보임, 활성·
-  포커스는 뺏지 않음). 그 밖의 비움은 activate()(S)로만. 틀을 누르면 그 창이 활성이 되어 Esc·Enter·⌘S가 틀로 옴(기록 `[스크린샷] 틀 되살림`).
+  포커스는 뺏지 않음). 그 밖의 비움은 activate()(S)로만. 비움에서 되살아날 때마다 기록 `[스크린샷] 틀 되살림`. 모달이 닫힐 때 마지막 포커스 신호가 모달이
+  아직 있다고 보이면 0ms 뒤 한 번 더 봄(_recheck_modal). 틀을 누르면 그 창이 활성이 되어 Esc·Enter·⌘S가 틀로 옴 — 틀이 키를 받는 중이 아니었으면
+  (포커스가 틀 밖으로 갔다 옴) 그 누름은 그림 도구면 깨우기만 하고 버림(첫 누름은 깨우기만 — 점·지움·편집 없음), 손잡이·옮기기 도구는 깨우며 바로 동작.
   비운 동안 찍기 요청은 무시, 화면 바뀜은 바로 취소.
 - 취소(_finished — cancelled를 냈음, 틀마다 한 번): 그 뒤 입력 무시. 닫는 것은 부른 쪽.
 
@@ -38,7 +40,7 @@
 - QGuiApplication 신호는 바운드 메서드로 잇고 shut(close가 먼저 부름 — 끌기 중에 창이 닫히면 shut만)에서만 끊음(숨기기는 끊지 않음 —
   바쁨·비움이 막음). 그 슬롯도 _handler_failed 가드.
 - PyQt5 가상 함수에서 예외를 내보내지 않음(qFatal) — 모든 처리기 가드가 ScreenshotFrame._handler_failed를 거침: 그 틀에서 처음이면
-  error_window.report_from_handler("[스크린샷]", …) 뒤 cancelled("error")(어두운 틀이 오류 창을 가리지 않게), 그 뒤는 stderr 한 줄씩.
+  error_window.report_from_handler("[스크린샷]", …) 뒤 cancelled("error")(틀이 오류 창을 가리지 않게), 그 뒤는 stderr 한 줄씩.
 - 부모 창(플레이어)의 단축키(QShortcut·메뉴 단축키·니모닉)는 틀 창에서 돌지 않음 — 틀 창이 ShortcutOverride를 받아들여 그 키가
   보통 키 누름으로 틀에 옴(삼켜짐).
 - 포커스가 다른 앱이나 이 앱의 다른 창으로 가도 틀은 그대로 보임(앱이 비활성이 돼도 WA_MacAlwaysShowToolWindow로 Mac이 숨기지 않음).
@@ -46,7 +48,7 @@
 - 오른쪽 클릭은 놓을 때 처리(수정 문구 메뉴 — 아래) — 누를 때 숨기면 놓음이 밑의 영상으로 가서 Windows의 우클릭 메뉴가 뜰 수 있음.
 - 창을 숨길 때는 불투명도 0 뒤 hide(_hide_overlay) + 그림자 없음 — 사라지는 애니메이션이 찍기에 섞이지 않게(진짜 화면에서 확인 전).
 - 표시(그리기 도구로 틀 안에 그린 것)는 screenshot_markup.MarkLayer가 쥐고 그림 — 여기는 입력을 가르기만. 처음 도구는 옮기기(move)라
-  표시를 쓰지 않으면 예전 틀 그대로. 그리기 도구면 틀 안 누름이 표시(손잡이·틀 밖은 그대로). 오른쪽 놓음(Task 14 — 되돌리기가 아님,
+  표시를 쓰지 않으면 예전 틀 그대로. 그리기 도구면 틀 안 누름이 표시(손잡이는 크기 바꾸기 그대로, 틀 밖 누름은 아무 일도 안 함). 오른쪽 놓음(Task 14 — 되돌리기가 아님,
   틀을 닫지도 않음): 진행 중인 것(그리던 획·끄던 편집·지우개 끌기·틀 끌기)이 있으면 그것만 버림 → 아니면 틀 안이면 그 자리에 수정 문구
   메뉴(sm.PHRASES + 직접 입력…) → 고른 문구가 그 자리 옆에 글자 표시(종류 "text", sm.place_text, 색·굵기 = 메뉴를 띄운 때의 것) → 틀 밖이면
   아무 일도 없음. 메뉴는 인스턴스 속성 show_phrase_menu(menu, 전역 점)가, 직접 입력 창은 ask_phrase_text(전역 점) → 글|None이 띄움(시험이
@@ -71,7 +73,7 @@ from typing import Callable, List, Optional, Sequence, Tuple
 
 from PyQt5 import sip
 from PyQt5.QtCore import QEvent, QObject, QPoint, QRect, Qt, QTimer, pyqtSignal
-from PyQt5.QtGui import QColor, QGuiApplication, QPainter, QPen
+from PyQt5.QtGui import QColor, QGuiApplication, QPainter, QPen, QRegion
 from PyQt5.QtWidgets import QApplication, QDialog, QInputDialog, QMenu, QToolButton, QWidget
 
 from yesoncheck import error_window
@@ -127,6 +129,7 @@ class _FrameOverlay(QWidget):
         self._frame = frame
         self._index = index
         self.setAttribute(Qt.WA_TranslucentBackground)
+        self.setAttribute(Qt.WA_ShowWithoutActivating)      # 저절로 되살아날 때 show()가 키를 가져가지 않음 — 처음 띄우기(S)·activate()·눌림만 명시적으로 활성화
         self.setAttribute(Qt.WA_MacAlwaysShowToolWindow)    # 앱이 비활성이어도 Mac이 Tool 창을 숨기지 않음 — 다른 앱을 쓰는 동안도 틀이 보임
         self.setFocusPolicy(Qt.StrongFocus)
         self.setGeometry(QRect(*frame.screens[index].geometry))
@@ -250,7 +253,7 @@ class ScreenshotFrame(QObject):
         self._open = False
         self._connected = False
         self._finished = False      # cancelled를 냈음 — 그 뒤 입력 무시
-        self._busy = False          # 복사·저장·끌기를 청한 뒤 show_again·go_away까지 (찍는 동안) — 입력·앱 상태·포커스 무시
+        self._busy = False          # 복사·저장·끌기를 청한 뒤 show_again·go_away까지 (찍는 동안) — 입력·포커스(비움 판단) 무시
         self._away: Optional[str] = None     # 비움의 사유 (비우지 않았으면 None)
         self._screens_dirty = False     # 바쁜 동안 화면이 바뀜 — 바쁨이 끝날 때 취소
         self._save_folder: Optional[str] = None     # 도구 줄의 저장 단추 툴팁에 보일 폴더 (도구 줄을 만들 때도 넘김)
@@ -258,6 +261,8 @@ class ScreenshotFrame(QObject):
         self._last: Optional[Tuple[int, int]] = None     # 마지막으로 받은 누름·움직임 자리 (놓음을 놓친 뒤의 누름)
         self._ring: Optional[Tuple[int, int]] = None     # 지우개 동그라미의 전역 자리 (지우개 도구 + 포인터가 틀 안일 때만)
         self._failed = False        # 처리기 실패를 이미 알렸음 (틀마다 한 번)
+        self._awake = False         # 틀이 키를 받는 중 — activate()가 켜고, 포커스가 틀 밖(다른 창·앱 밖)으로 가면 꺼짐. 누름이 오는 때는 OS가 이미 창을 활성으로
+                                    # 만든 뒤일 수 있어 isActiveWindow()로는 '깨우는 누름'을 못 가름
         self._toolbar: Optional[screenshot_toolbar.MarkToolbar] = None
         self._seen_can_undo = self._layer.can_undo     # undoChanged·selectionChanged를 바뀔 때만 내려고
         self._seen_selected = self._layer.selected
@@ -365,6 +370,7 @@ class ScreenshotFrame(QObject):
         active = self._overlays[self._screen_index(self._spec)]
         if sip.isdeleted(active):
             return
+        self._awake = True
         active.raise_()
         active.activateWindow()
         active.setFocus()
@@ -376,7 +382,7 @@ class ScreenshotFrame(QObject):
         print(f"{LOG_PREFIX} 틀 되살림", flush=True)
 
     def hide_overlays(self) -> None:
-        """찍는 동안(바쁨) 창을 숨기기만 — 앱 신호는 끊지 않음(바쁜 동안 앱 상태·포커스는 무시, 화면 바뀜은 show_again이 취소)."""
+        """찍는 동안(바쁨) 창을 숨기기만 — 앱 신호는 끊지 않음(바쁜 동안 포커스 신호는 비움 판단에 쓰지 않음, 화면 바뀜은 show_again이 취소)."""
         self._close_phrase_ui()
         self._ring = None
         for overlay in self._overlays:
@@ -504,7 +510,7 @@ class ScreenshotFrame(QObject):
         """포커스가 바뀜 — 틀의 창(문구 메뉴·입력 창 포함)이면 무시. 그 밖에서 이 앱의 모달 창이 떠 있으면 비움("modal"), 모달이 없고
         비움이 "modal"이면 포커스를 뺏지 않고 되살림. 다른 창으로 간 것만으로는 아무것도 안 함. 바쁜 동안·취소 뒤·틀 자신의 직접 입력 창을 묻는 동안(`_asking_phrase`)은 무시."""
         try:
-            if self._finished or self._busy or self._asking_phrase:
+            if self._finished:
                 return
             mine = {sip.unwrapinstance(o.windowHandle()) for o in self._overlays
                     if not sip.isdeleted(o) and o.windowHandle() is not None}
@@ -515,13 +521,33 @@ class ScreenshotFrame(QObject):
                 if sip.unwrapinstance(seen) in mine:
                     return
                 seen = seen.transientParent()
+            self._awake = False     # 포커스가 틀 밖으로 — 다음 누름은 틀을 깨우기만 (바쁜 동안·묻는 동안에도 알아 둠)
+            if self._busy or self._asking_phrase:
+                return
             if self.modal_open():
                 if self._away is None:
                     self.go_away("modal")
             elif self._away == "modal":
                 self._revive()
+            self._schedule_modal_recheck()
         except BaseException:
             self._handler_failed("포커스가 옮긴 것을 처리하다가 오류가 났습니다")
+
+    def _schedule_modal_recheck(self) -> None:
+        """모달 비움 중이면 0ms 뒤 한 번 더 봄 — 닫히는 대화 상자의 마지막 포커스 신호가 모달이 아직 있다고 볼 때(그 뒤 신호가 안 올 수 있음) 되살리려고."""
+        if self._away == "modal":
+            QTimer.singleShot(0, self._recheck_modal)
+
+    def _recheck_modal(self) -> None:
+        """0ms 뒤 한 번 더: 모달 비움이고 모달이 하나도 없으면 되살림 (활성·포커스는 뺏지 않음). 그 사이 틀이 닫히거나 바빠졌으면 아무것도 안 함."""
+        try:
+            if (sip.isdeleted(self) or not self._open or self._finished or self._busy or self._asking_phrase
+                    or self._away != "modal"):
+                return
+            if not self.modal_open():
+                self._revive()
+        except BaseException:
+            self._handler_failed("모달 비움을 다시 확인하다가 오류가 났습니다")
 
     def _handler_failed(self, context: str) -> None:
         """(틀 창 처리기의 except 블록 안에서) 그 틀에서 처음이면 알림 + cancelled("error"), 그 뒤는 stderr 한 줄. 예외를 내지 않음."""
@@ -781,6 +807,7 @@ class ScreenshotFrame(QObject):
                 text = self.ask_phrase_text(pending[0])
             finally:
                 self._asking_phrase = False
+                self._schedule_modal_recheck()     # 묻는 동안 놓친 포커스 신호 — 모달이 그사이 사라졌을 수 있음
             if (sip.isdeleted(self) or self._finished or self._busy or self._away is not None or not self._open
                     or text is None):
                 return
@@ -824,10 +851,13 @@ class ScreenshotFrame(QObject):
         if self._finished or self._busy:
             return
         spec = self.screens[index]
+        woke = False        # 이 누름이 틀을 깨움(틀이 키를 받는 중이 아니었음)
         if spec == self._spec and sr.hit_test(self._rect, point) is not None:     # 틀을 누르면 그 창이 활성 — Esc·Enter·⌘S가 틀로 옴
             overlay = self._overlays[index]
-            if not sip.isdeleted(overlay) and not overlay.isActiveWindow():
-                self.activate()
+            if not sip.isdeleted(overlay):
+                woke = not self._awake
+                if woke or not overlay.isActiveWindow():
+                    self.activate()
         if button != Qt.LeftButton:       # 오른쪽은 놓을 때 처리 (_release → _right_release) — 누름은 삼키기만, 끌기도 건드리지 않음
             return
         self._finish_missed_release()
@@ -836,6 +866,9 @@ class ScreenshotFrame(QObject):
         if hit is None:                   # 틀 밖 — 새 영역을 만들지 않음 (보통은 창이 투명이라 여기까지 안 옴)
             return
         tool = self._layer.style.tool
+        if woke and hit == "move" and tool != "move":     # 첫 누름은 깨우기만 — 그림 도구면 점·지움·편집 없이 버림 (그 누름의 끌기·놓기도 아무 일 없음)
+            self._drag = None
+            return
         if hit == "move" and tool not in ("pencil", "eraser") and self._begin_mark_edit(point):
             return
         self._repaint_marks(self._layer.select(None))
@@ -855,7 +888,7 @@ class ScreenshotFrame(QObject):
             kind = "move"
         else:
             kind = hit
-        self._drag = {"kind": kind, "spec": spec, "start": point, "rect": self._rect, "last": point}
+        self._drag = {"kind": kind, "start": point, "rect": self._rect, "last": point}
 
     def _in_progress(self) -> bool:
         return self._layer.drawing or self._layer.editing or self._layer.erasing or self._drag is not None
@@ -1069,12 +1102,20 @@ class ScreenshotFrame(QObject):
         painter.setCompositionMode(QPainter.CompositionMode_SourceOver)
         self._layer.paint(painter, (gx, gy), self._rect, area)
         if self._ring is not None:
-            markup.paint_eraser_ring(painter, self._ring, sm.ERASE_RADIUS[self._layer.style.width], (gx, gy))
+            painter.save()
+            try:
+                catch = QRegion()
+                for cx, cy, cw, ch in sr.catch_rects(self._rect):      # 동그라미는 잡는 자리 밖으로 칠하지 않음 (칠한 화소가 클릭을 가로채지 않게)
+                    catch = catch.united(QRegion(cx - gx, cy - gy, cw, ch))
+                painter.setClipRegion(catch)
+                markup.paint_eraser_ring(painter, self._ring, sm.ERASE_RADIUS[self._layer.style.width], (gx, gy))
+            finally:
+                painter.restore()
         painter.setBrush(Qt.NoBrush)
-        painter.setPen(QPen(EDGE_DARK, 1))                           # 두 겹 테두리: 바깥 어두운 줄 → 안쪽 흰 줄
-        painter.drawRect(lx - 1, ly - 1, w + 1, h + 1)
-        painter.setPen(QPen(QColor(255, 255, 255), 1))
+        painter.setPen(QPen(QColor(255, 255, 255), 1))               # 두 겹 테두리: 가장자리 흰 줄 + 그 바로 안쪽 어두운 줄 (칠한 화소는 모두 잡는 자리 안)
         painter.drawRect(lx, ly, w - 1, h - 1)
+        painter.setPen(QPen(EDGE_DARK, 1))
+        painter.drawRect(lx + 1, ly + 1, w - 3, h - 3)
         half = HANDLE_SIZE // 2
         dark_half = half + 1
         for cx, cy in _handle_points((lx, ly, w, h)):
