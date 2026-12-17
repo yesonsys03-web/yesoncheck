@@ -627,7 +627,14 @@ class PlayerScreenshotMixin:
             name = self._screenshot_name(rect, now)
             path = write_jpg(image, screenshot_files.capture_folder(now), name)
             drag = QDrag(frame.drag_source())
-            drag.setMimeData(screenshot_drag.drag_mime(image, path))
+            diag_n = None
+            if screenshot_drag.diag_active():       # 진단 브랜치: 빌드한 Windows 앱만 — 끌 때마다 다른 형식
+                diag_n = screenshot_drag.diag_take_next()
+                mime, diag_label = screenshot_drag.diag_variant_mime(diag_n, image, path)
+                diag_formats = list(mime.formats())
+            else:
+                mime = screenshot_drag.drag_mime(image, path)
+            drag.setMimeData(mime)
             drag.setPixmap(screenshot_drag.drag_pixmap(image))
             QTimer.singleShot(0, self._screenshot_hide_for_drag)
             self._screenshot_drag_frame = frame
@@ -638,8 +645,13 @@ class PlayerScreenshotMixin:
                 if self._screenshot_frame is not frame:
                     frame.close()       # 끄는 동안 닫힌 틀(shut만 됨) — 이제 끌기 루프 밖이라 지움
             print(f"{LOG_PREFIX} 끌기: {w}×{h}px — 파일 {os.path.basename(path)} (결과 {int(result)} — 참고용)", flush=True)
+            if diag_n is not None:
+                print(f"{LOG_PREFIX} 끌기 진단 {diag_n}/{screenshot_drag.DIAG_COUNT} ({diag_label}): 형식 {diag_formats} — 결과 {int(result)}", flush=True)
             if self._screenshot_frame is frame:
                 frame.show_again()      # 이 뒤 틀이 취소됐을 수 있음(screens_changed) — 더 만지지 않음
+                if diag_n is not None:
+                    nxt = diag_n % screenshot_drag.DIAG_COUNT + 1
+                    frame.show_note(f"방금 끌기 진단 {diag_n}/{screenshot_drag.DIAG_COUNT}: {diag_label} — 다음은 {nxt}/{screenshot_drag.DIAG_COUNT} {screenshot_drag.DIAG_LABELS[nxt - 1]}", 6000)
         except Exception:
             if self._screenshot_frame is frame:
                 self._screenshot_fail(DRAG_FAILED.format(where=_where(spec, rect)))

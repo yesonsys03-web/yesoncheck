@@ -49,6 +49,42 @@ def drag_mime(image: QImage, path: str) -> QMimeData:
     return mime
 
 
+# --- 진단(이 브랜치만, merge 안 함): Windows 빌드 앱에서 끌 때마다 다른 형식 조합을 돌려 가며 채팅 앱이 받는 것을 찾음 ---
+DIAG_COUNT = 5
+DIAG_LABELS = ("지금 그대로", "그림 없음", "표지 없음", "파일 이름만", "그림만")
+FILENAMEW_FORMAT = 'application/x-qt-windows-mime;value="FileNameW"'     # Windows Qt가 등록 형식 "FileNameW"(CFSTR_FILENAMEW)로 옮김
+_diag_next = [1]
+
+
+def diag_active() -> bool:
+    """진단 끌기를 쓰는가 — 빌드한 Windows 앱에서만 (소스 실행·시험은 늘 drag_mime)."""
+    return sys.platform == "win32" and bool(getattr(sys, "frozen", False))
+
+
+def diag_take_next() -> int:
+    """이번 끌기의 변형 번호(1~5)를 돌려주고 다음으로 — 5 다음은 1."""
+    n = _diag_next[0]
+    _diag_next[0] = n % DIAG_COUNT + 1
+    return n
+
+
+def diag_variant_mime(n: int, image: QImage, path: str):
+    """진단 변형 n(1~5)의 끌기 내용과 이름 (QMimeData, label)."""
+    if not 1 <= n <= DIAG_COUNT:
+        raise ValueError(f"진단 변형 번호는 1~{DIAG_COUNT}: {n}")
+    mime = QMimeData()
+    marker = n != 3
+    if n in (1, 3, 5):
+        mime.setImageData(image)
+    if n in (1, 2, 3):
+        mime.setUrls([QUrl.fromLocalFile(path)])
+    if n == 4:
+        mime.setData(FILENAMEW_FORMAT, QByteArray((path + "\0").encode("utf-16-le")))
+    if marker:
+        mime.setData(screenshot_files.OWN_DRAG_FORMAT, QByteArray(b"1"))
+    return mime, DIAG_LABELS[n - 1]
+
+
 def drag_pixmap(image: QImage) -> QPixmap:
     """끌리는 모양 — 폭 min(DRAG_THUMB_WIDTH, 그림 폭)으로 부드럽게 줄인 그림 (좁은 그림은 키우지 않음)."""
     return QPixmap.fromImage(image.scaledToWidth(min(DRAG_THUMB_WIDTH, image.width()), Qt.SmoothTransformation))
