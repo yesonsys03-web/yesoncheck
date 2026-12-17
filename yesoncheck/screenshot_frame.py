@@ -6,7 +6,7 @@
 믹스인)의 몫. 계산(자르기·옮기기·크기·집기 판정)은 screenshot_rules — 여기는 창·이벤트·그리기만.
 
 그리기·입력 (2026-12-17 — 틀 밖을 어둡게 하지 않음): 창은 전체가 투명(알파 0)이고 틀 안·손잡이 잡는 자리(sr.catch_rects)만 알파 1이라
-마우스를 받음 — 알파 0인 픽셀의 클릭은 Mac·Windows 모두 밑의 창으로 감. 틀 테두리는 바깥 어두운 줄(EDGE_DARK) + 안쪽 흰 줄의 두 겹,
+마우스를 받음 — 알파 0인 픽셀의 클릭은 Mac·Windows 모두 밑의 창으로 감. 틀 테두리는 가장자리의 흰 줄 + 그 바로 안쪽의 어두운 줄(EDGE_DARK)의 두 겹,
 손잡이는 어두운 사각형 위의 흰 사각형. 틀 밖을 끌어 새 영역을 만드는 동작은 없음 — 틀은 옮기기·손잡이·R로만 바뀜.
 옮기기(2026-12-17): 옮긴 사각형의 가운데가 든 화면으로 틀이 넘어가고(sr.move_across — 두 화면에 걸치지 않음, 틀은 늘 한 화면 안), 크기 바꾸기는 그 화면 안.
 
@@ -83,7 +83,7 @@ from yesoncheck import screenshot_markup as markup
 from yesoncheck import screenshot_rules as sr
 from yesoncheck import screenshot_toolbar
 
-EDGE_DARK = QColor(0, 0, 0, 180)    # 흰 테두리·손잡이 바깥의 어두운 줄 — 밝은 바탕에서도 틀이 보이게 (틀 밖을 어둡게 하지 않음)
+EDGE_DARK = QColor(0, 0, 0, 180)    # 흰 테두리 안쪽·손잡이 둘레의 어두운 줄 — 밝은 바탕에서도 틀이 보이게 (틀 밖을 어둡게 하지 않음)
 INSIDE = QColor(0, 0, 0, 1)         # 틀 안·손잡이 자리 — 눈에 안 보이되 알파가 0이 아님: 알파 0인 픽셀의 마우스는 (Windows 층 창·Mac 모두) 밑의 창으로 감
 HANDLE_SIZE = 8                     # 그리는 손잡이 한 변
 HINT_GAP = 6                        # 틀과 도구 줄(안내 글이 든) 사이
@@ -1146,8 +1146,21 @@ class ScreenshotFrame(QObject):
         self.undoChanged.connect(self._bar_can_undo)
         self.selectionChanged.connect(self._bar_selection)
         self._toolbar = bar
+        for widget in [bar] + bar.findChildren(QWidget):      # 도구 줄 위의 누름도 틀을 깨움 — 단추는 누름을 자기가 받으므로 단추마다 (eventFilter)
+            widget.installEventFilter(self)
         self._place_toolbar()
         bar.show()
+
+    def eventFilter(self, watched, event):
+        """도구 줄(과 그 안 단추)의 마우스 누름 — 틀이 깨어 있지 않으면 틀도 깨움(activate). 다른 앱에서 돌아와 도구 단추를 누르면 OS는
+        창을 활성으로 만들지만 _awake는 그대로라, 그다음 그림 도구 누름을 첫 누름(깨우기만)으로 삼켰음. 이벤트는 늘 그대로 단추로 감(False)."""
+        try:
+            if event.type() == QEvent.MouseButtonPress and not self._awake and not self._finished and not self._busy:
+                self.activate()
+        except BaseException:
+            self._handler_failed("도구 줄을 누르다가 오류가 났습니다")
+        return False
+
 
     def _place_toolbar(self) -> None:
         """크기 글을 맞추고 틀이 있는 화면의 창에 sm.toolbar_place 자리로 놓음 (다른 화면이면 잠깐 글과 함께 그 창으로 옮김) → 떠 있는

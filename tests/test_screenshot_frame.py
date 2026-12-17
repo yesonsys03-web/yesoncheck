@@ -2862,6 +2862,42 @@ def test_press_on_an_active_frame_with_the_pencil_draws_at_once(frame_for):
     assert len(f.marks) == 1
 
 
+# 도구 줄을 누르면 틀도 깨움 — 그다음 첫 그리기를 먹지 않음 -------------------------------------------------------------
+
+RECT_STYLE = sm.Style("rect", "#ff3333", 4)
+
+
+def test_toolbar_press_wakes_the_frame_so_the_next_pencil_press_draws(frame_for):
+    f = frame_for([A], (A, FRAME), style=RECT_STYLE)
+    f.show()
+    sleep_frame(frame_for, f)                                # 다른 창을 쓰다 돌아온 모습 — 틀은 안 깨어 있음
+    QTest.mouseClick(toolbar_of(f).findChild(QWidget, "shotTool_pencil"), Qt.LeftButton)
+    assert f.style.tool == "pencil"                          # 단추 자신의 동작은 그대로
+    assert wait_until(f.overlays[0].isActiveWindow)
+    drag(f.overlays[0], (150, 130), (200, 140))
+    assert len(f.marks) == 1                                 # 깨어 있으므로 첫 누름이 그림
+
+
+def test_without_a_toolbar_press_the_first_pencil_press_is_still_swallowed(frame_for):
+    f = frame_for([A], (A, FRAME), style=PENCIL)
+    f.show()
+    sleep_frame(frame_for, f)
+    drag(f.overlays[0], (150, 130), (200, 140))
+    assert f.marks == ()
+
+
+def test_toolbar_press_on_the_bar_itself_wakes_too_and_an_awake_frame_is_untouched(frame_for):
+    f = frame_for([A], (A, FRAME), style=PENCIL)
+    f.show()
+    sleep_frame(frame_for, f)
+    QTest.mouseClick(toolbar_of(f), Qt.LeftButton, pos=QPoint(1, 1))     # 단추 아닌 빈 곳
+    assert wait_until(f.overlays[0].isActiveWindow)
+    drag(f.overlays[0], (150, 130), (200, 140))
+    assert len(f.marks) == 1
+    QTest.mouseClick(toolbar_of(f).findChild(QWidget, "shotTool_rect"), Qt.LeftButton)   # 깨어 있을 때의 눌림은 아무것도 더 하지 않음
+    assert f.style.tool == "rect" and len(f.marks) == 1
+
+
 # 칠한 화소는 모두 잡는 자리 안 (§7.4 — 검토 Minor 2·11) ------------------------------------------------------------
 
 def catch_mask(rect, geometry, size):
