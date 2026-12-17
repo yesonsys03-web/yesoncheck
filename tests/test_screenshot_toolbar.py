@@ -853,13 +853,20 @@ def test_a_new_size_text_moves_no_button(fonts, bar):
 
 
 def test_the_note_stays_beside_a_multi_row_toolbar_at_one_row_height(fonts, frame_for):
-    """여러 줄 도구 줄 옆의 잠깐 글은 한 줄 도구 줄의 높이(첫 줄 + 위아래 여백) — 같은 줄 옆이면 첫 줄과 한 줄처럼, 아래·위면 예전 크기."""
+    """여러 줄 도구 줄 옆의 잠깐 글은 한 줄 도구 줄의 높이(첫 줄 + 위아래 여백) — 같은 줄 옆이면 첫 줄과 한 줄처럼, 아래·위면 예전 크기.
+    옆에 들 자리가 있는지는 글꼴에 달림(CI run 50018855016 — 글꼴 없는 Windows의 넓은 글꼴 갈래에서 이 글이 약 410px라 화면 A(폭 800)의
+    (100, …) 틀 옆에 안 들어 규칙대로 아래로 감) → 넓은 화면 B의 왼쪽 끝 틀에 두고, 같은 줄 오른쪽에 들어감을 앞 조건으로 확인."""
     from tests.test_screenshot_frame import assert_note_beside_bar_inside_screen
-    f = shown(frame_for, [A], (A, (100, 100, 250, 100)))
+    f = shown(frame_for, [B], (B, (800, 100, 250, 100)))      # 화면 B(폭 1000)의 왼쪽 끝 — 도구 줄(약 250~310px) 오른쪽에 약 700px
     bar = bar_of(f)
     rows = bar_rows(bar)
     assert len(rows) >= 2
     f.show_note("저장됨: clip_f0042.png", 3000)
     assert_note_beside_bar_inside_screen(f, bar, "저장됨: clip_f0042.png")
     note = note_label(bar)
+    _, _, screen_w, screen_h = f.spec.geometry
+    right = bar.x() + bar.width() + markup.NOTE_GAP
+    assert right + note.width() <= screen_w and bar.y() + note.height() <= screen_h, \
+        (bar.geometry(), note.size(), f.spec.geometry)          # 앞 조건: 같은 줄 오른쪽에 들어감 (sm.note_place의 첫 갈래)
+    assert note.x() == right
     assert note.y() == bar.y() and note.height() == rows[0][0].height() + 2 * markup.BAR_MARGINS[1]
