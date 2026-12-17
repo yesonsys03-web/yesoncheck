@@ -15,6 +15,8 @@
 - 이미지 시퀀스: TGA(RLE)·EXR 프레임 한 장씩 디코딩 (yesoncheck.sequence_source.decode_frame, 메모리에서 만든 작은 프레임).
   이 환경의 cv2에 OpenEXR 코덱이 꺼져 있으면 EXR은 건너뛰고 TGA만 확인 (빌드는 실패시키지 않고, 건너뛴 사실을 결과 줄에 적음).
   PIL 이미지 플러그인(PIL.TgaImagePlugin 등)은 지연 import라 소스 import만으로는 쓰인 모듈에 안 잡히므로, 실제로 디코딩해서 앱에 있는지 대조함
+- 스크린샷 파일: 작은 QImage 한 장을 앱의 JPG 작성기(yesoncheck.screenshot_encode.jpeg_bytes — Pillow JPEG, 품질 95·4:4:4)로 만들고 다시 열어
+  크기를 대조함 — PIL.JpegImagePlugin도 지연 import라 실제로 만들어야 쓰인 모듈에 잡힘
 - 네이티브 재생(macOS 빌드마다 — Apple Silicon·Intel 모두): 번들 ffmpeg(vendor/ffmpeg/<machine>)로 만든 4K ProRes 4444 6장 클립을
   yesoncheck.mac_native_source.NativeVTCapture (VideoToolbox → IOSurface 32BGRA)로 3장 읽음 — PyObjC(objc·AVFoundation·CoreMedia·Quartz …)를
   import만이 아니라 실제로 써서 그 모듈이 앱에 있는지 대조함. 이어서 같은 클립으로 빠른 탐색 부품(yesoncheck.mac_seek_fetcher — AVPlayer)을
@@ -150,6 +152,42 @@ def exercise_sequence_decode():
         raise SystemExit(f"EXR 프레임 디코딩 결과가 다릅니다: 모양 {frame.shape}, 첫 픽셀 {tuple(frame[0, 0])} (기대 (4, 8, 3), (0, 255, 255))")
     decoded.append("exr")
     return decoded
+
+
+SCREENSHOT_JPEG_LABEL = "스크린샷 JPG"
+SCREENSHOT_JPEG_SIZE = (32, 16)  # (너비, 높이) — 작은 그림이면 충분(작성기·플러그인이 앱에 있는지)
+SCREENSHOT_JPEG_COLOR = (200, 40, 30)  # 칠하는 색 (R, G, B) — 다시 읽은 첫 픽셀이 이 근처여야 함
+SCREENSHOT_JPEG_TOLERANCE = 6  # 품질 95 단색의 JPEG 오차 여유
+
+
+def exercise_screenshot_jpeg():
+    """스크린샷 파일을 만드는 길(screenshot_encode.jpeg_bytes — Pillow JPEG 작성기)을 작은 QImage 한 장으로 실행합니다. 결과 글
+    ("스크린샷 JPG 32×16 n바이트")을 돌려줌 — main()이 결과 줄에 그대로 넣음.
+
+    PIL은 JPEG 플러그인(PIL.JpegImagePlugin)도 처음 쓸 때 지연 import하므로, 실제로 만들어야 '실행에 쓰인 모듈'에 올라 앱 안에 있는지
+    대조된다. 만든 바이트를 다시 열어 JPEG·크기·첫 픽셀 색이 다르면 SystemExit. 작성기가 내는 오류는 잡지 않고 그대로 올림 (스택
+    트레이스째 검사 실패). 부르기 전에 PROJECT_ROOT가 sys.path에 있어야 함.
+    """
+    import io
+
+    from PIL import Image
+    from PyQt5.QtGui import QColor, QImage
+
+    from yesoncheck import screenshot_encode
+
+    width, height = SCREENSHOT_JPEG_SIZE
+    image = QImage(width, height, QImage.Format_RGB32)
+    image.fill(QColor(*SCREENSHOT_JPEG_COLOR))
+    data = screenshot_encode.jpeg_bytes(image)
+    if not data.startswith(b"\xff\xd8"):
+        raise SystemExit(f"스크린샷 JPG가 JPEG 머리로 시작하지 않습니다: 앞 바이트 {data[:8]!r}")
+    with Image.open(io.BytesIO(data)) as shot:
+        shot_format, size, first = shot.format, shot.size, shot.convert("RGB").getpixel((0, 0))
+    off = max(abs(a - b) for a, b in zip(first, SCREENSHOT_JPEG_COLOR))
+    if shot_format != "JPEG" or size != (width, height) or off > SCREENSHOT_JPEG_TOLERANCE:
+        raise SystemExit(f"스크린샷 JPG를 다시 읽은 결과가 다릅니다: 형식 {shot_format}, 크기 {size}, 첫 픽셀 {first} "
+                         f"(기대 JPEG, {(width, height)}, {SCREENSHOT_JPEG_COLOR} ± {SCREENSHOT_JPEG_TOLERANCE})")
+    return f"{SCREENSHOT_JPEG_LABEL} {width}×{height} {len(data)}바이트"
 
 
 NATIVE_SKIPPED = "네이티브 디코드 건너뜀 (macOS 아님)"
@@ -345,6 +383,7 @@ def exercise_app():
 
     frame_formats = exercise_sequence_decode()  # 가볍고 PIL 플러그인 누락을 바로 잡으므로 느린 OCR 앞에서
     native = exercise_native_decode()  # 같은 이유로 OCR 앞에서 (macOS는 몇 초, Windows는 건너뜀 한 줄)
+    shot = exercise_screenshot_jpeg()  # 가볍고 PIL 플러그인 누락을 바로 잡으므로 OCR 앞에서
 
     import cv2
     import numpy as np
@@ -402,7 +441,7 @@ def exercise_app():
     cuts = [segment["start_frame"] for segment in segments]
     if cuts != THREE_SHOT_STARTS:
         raise SystemExit(f"TransNetV2 씬 감지 결과가 다릅니다: 씬 시작 {cuts} (기대 {THREE_SHOT_STARTS})")
-    return texts, cuts, skipped, frame_formats, native
+    return texts, cuts, skipped, frame_formats, native, shot
 
 
 def frozen_contents(bundle):
@@ -537,7 +576,7 @@ def main():
     bundle = sys.argv[1]
 
     baseline = set(sys.modules)  # 인터프리터 시작 시 모듈(.pth 포함)은 앱과 무관
-    texts, cuts, skipped, frame_formats, native = exercise_app()
+    texts, cuts, skipped, frame_formats, native, shot = exercise_app()
     used = {name: mod for name, mod in sys.modules.items() if name not in baseline and mod is not None}
 
     modules, files = frozen_contents(bundle)
@@ -589,7 +628,7 @@ def main():
             missing.append(f"{name} (앱에 {rel} 없음)")
 
     print(f"앱 경로 실행: OCR 결과 {texts}, 애니매틱2(TransNetV2) 씬 시작 {cuts}, 시퀀스 프레임 디코딩 {frame_formats}, {native}, "
-          f"사용 모듈 {len(used)}개")
+          f"{shot}, 사용 모듈 {len(used)}개")
     if aliases:
         print(f"TensorFlow 별칭 모듈 {len(aliases)}개 (같은 파일이 앱에는 실제 이름으로 들어 있어 통과):")
         for name, real_name in aliases:
