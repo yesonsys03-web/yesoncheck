@@ -3612,6 +3612,25 @@ def test_settle_puts_moved_overlays_back_and_keeps_the_frame_on_screen(frame_for
     assert QColor.fromRgba(img.pixel(100, 120)).name() == "#ffffff"
 
 
+def test_settle_repaints_a_moved_overlay_in_the_same_call(frame_for):
+    """되돌린 창은 같은 차례에 바로(동기 repaint) 다시 그림 — 다음 차례(update)로 미루면 그사이 창 서버가 옛 그림을 새 자리에 한 프레임
+    보임(진짜 화면 녹화 6번 중 5번 — 설계 §7.7 바로잡음 ②). 제자리의 창은 다시 그리지 않음."""
+    f = frame_for([A, B], (A, (100, 100, 200, 100)))
+    f.show()
+    moved, still = f.overlays
+    bar = toolbar_of(f)
+    home = bar.pos()
+    shift_overlay(moved)
+    f._place_toolbar()                                      # 옮겨진 창 안의 자리 (전역 자리는 그대로)
+    painted, updated = [], []
+    for o in f.overlays:
+        o.repaint = (lambda w: lambda *args: painted.append((w, w.geometry().getRect(), bar.pos())))(o)
+        o.update = (lambda w: lambda *args: updated.append(w))(o)
+    f.settle()
+    assert painted == [(moved, A.geometry, home)]           # 자리를 옮긴 뒤 그 창만 — 도구 줄도 이미 제자리
+    assert updated == []
+
+
 def test_settle_leaves_overlays_in_place_alone(frame_for):
     f = frame_for([A, B], (A, (100, 100, 200, 100)))
     f.show()

@@ -589,18 +589,20 @@ class ScreenshotFrame(QObject):
             self._borrowed.add(target)
 
     def settle(self) -> None:
-        """자리를 벗어난 틀 창을 자기 화면 자리로 되돌림 → 되돌린 것이 있으면 도구 줄을 다시 놓고 다시 그림. 붙인 창은 플레이어 창을
-        끌면 창 서버가 함께 옮김 — 지역 좌표는 늘 창의 지금 자리라 틀은 화면의 같은 곳에 보이지만 창이 화면을 다 덮지 않게 되므로, 부른 쪽이
-        창 움직임이 멎은 뒤(SETTLE_MS) 부름. 화면의 틀·표시·도구 줄 자리는 그대로."""
-        moved = False
+        """자리를 벗어난 틀 창을 자기 화면 자리로 되돌림 → 되돌린 것이 있으면 도구 줄을 다시 놓고 되돌린 창을 같은 차례에 바로 다시
+        그림(동기 repaint). 다시 그리기를 다음 차례(update)로 미루면 그사이 창 서버가 옛 그림을 새 자리에 한 프레임 보임(진짜 화면 녹화 6번 중 5번 —
+        설계 §7.7 바로잡음 ②). 붙인 창은 플레이어 창을 끌면 창 서버가 함께 옮김 — 지역 좌표는 늘 창의 지금 자리라 틀은 화면의 같은 곳에
+        보이지만 창이 화면을 다 덮지 않게 되므로, 부른 쪽이 창 움직임이 멎은 뒤(SETTLE_MS) 부름. 화면의 틀·표시·도구 줄 자리는 그대로."""
+        moved = []
         for overlay, spec in zip(self._overlays, self.screens):
             if sip.isdeleted(overlay) or overlay.geometry().getRect() == tuple(spec.geometry):
                 continue
             overlay.setGeometry(QRect(*spec.geometry))
-            moved = True
+            moved.append(overlay)
         if moved:
-            self._place_toolbar()
-            self._repaint()
+            self._place_toolbar()       # 다시 그리기 전에 — 도구 줄(틀 창의 자식)도 같은 그림에 제자리로
+            for overlay in moved:
+                overlay.repaint()
 
     def shut(self) -> None:
         """닫기의 앞 절반 — 닫힘 표지·앱 신호 끊기·문구 메뉴/입력 창 닫기·창 숨김. 창은 지우지 않음(뒤의 close가 지움): 끌기
