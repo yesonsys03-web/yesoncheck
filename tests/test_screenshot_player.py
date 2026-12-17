@@ -671,6 +671,49 @@ def test_moving_the_player_follows_at_once_without_waiting_for_the_timer(player,
     assert not player._screenshot_follow_timer.isActive()
 
 
+def test_a_picture_move_during_a_capture_is_followed_once_the_capture_ends(player, tmp_path, qapp):
+    """찍는 동안(틀이 바쁨 — 바쁜 틀의 follow_picture는 아무것도 안 함) 그림이 움직이면 따라가기는 지난 값을 바꾸지 않고 기다림 — 찍기가
+    끝나 틀이 다시 보이면 그 움직임을 따라감(지난 값을 먼저 바꾸면 그 움직임을 잃음)."""
+    frame = _open_framed_with_a_mark(player, tmp_path, qapp)
+    player._screenshot_grab = fake_grab([], player)
+    player._screenshot_follow_timer.stop()                         # 그물 없이 — 창 이벤트와 직접 부름만
+    rect, marks, last, pos = frame.rect, frame.marks, player._screenshot_follow_last, player.pos()
+    frame.request_copy()
+    player._screenshot_timer.stop()                                # 찍기를 붙잡아 둠 — 틀은 바쁜 채
+    assert frame.is_busy
+    player.move(pos.x() + 40, pos.y() + 30)
+    qapp.processEvents()
+    player._screenshot_follow_check()
+    dx, dy = player.pos().x() - pos.x(), player.pos().y() - pos.y()
+    assert (dx, dy) != (0, 0), "offscreen이 창 옮기기를 반영하지 않음"
+    assert player._screenshot_follow_last == last and frame.rect == rect
+    player._screenshot_timer.start(0)
+    assert wait_until(lambda: player._screenshot_pending is None and not frame.is_busy)
+    player._screenshot_follow_check()
+    assert frame.rect == (rect[0] + dx, rect[1] + dy, rect[2], rect[3])
+    assert frame.marks[0].points == tuple((px + dx, py + dy) for px, py in marks[0].points)
+
+
+def test_a_visible_area_change_alone_does_not_call_follow_picture(player, tmp_path, qapp, monkeypatch):
+    """그림 가장자리는 그대로이고 보이는 영역만 바뀌면 follow_picture를 부르지 않음(같은 사상이어도 부르면 떠 있는 문구 메뉴를 닫고
+    그리던 획을 끝냄) — 지난 값은 갱신. 가장자리가 바뀌면 따라감."""
+    frame = _open_framed_with_a_mark(player, tmp_path, qapp)
+    player._screenshot_follow_timer.stop()
+    edges, area = player._screenshot_follow_now()
+    player._screenshot_follow_last = (edges, area)
+    calls = []
+    monkeypatch.setattr(frame, "follow_picture", lambda old, new: calls.append((old, new)))
+    x, y, w, h = area
+    smaller = (x + 1, y + 1, w - 2, h - 2)
+    monkeypatch.setattr(player, "_screenshot_follow_now", lambda: (edges, smaller))
+    player._screenshot_follow_check()
+    assert calls == [] and player._screenshot_follow_last == (edges, smaller)
+    moved = tuple(e + 10 for e in edges)
+    monkeypatch.setattr(player, "_screenshot_follow_now", lambda: (moved, smaller))
+    player._screenshot_follow_check()
+    assert calls == [(edges, moved)] and player._screenshot_follow_last == (moved, smaller)
+
+
 def test_window_and_viewport_events_call_the_follow_check_and_window_events_restart_settle(player, monkeypatch, qapp):
     from PyQt5.QtCore import QSize
     from PyQt5.QtGui import QResizeEvent
@@ -707,8 +750,9 @@ def test_settle_puts_a_moved_overlay_back_200ms_after_the_last_window_event(play
 
 
 def test_activating_the_player_leaves_the_frame_alone(player, tmp_path, qapp, two_screens, mac_layer, monkeypatch):
-    """플레이어 창이 활성이 돼도 틀에는 아무것도 안 함(따라가기·settle·층 함수·올리기 없음) — 높이는 Qt·AppKit에 맡김(Task 7 리뷰
-    Important 1 판정: 예전의 '활성 때 떨어진 틀 올리기'는 뺌; Windows는 소유한 창이 늘 주인 위)."""
+    """플레이어 창이 활성이 돼도 이 믹스인은 틀에 아무것도 안 함(따라가기·settle·층 함수·올리기 없음) — 떨어진 틀의 높이는 Qt에 맡기고
+    (Task 7 리뷰 Important 1 판정: 예전의 '활성 때 떨어진 틀 올리기'는 뺌; Windows는 소유한 창이 늘 주인 위), 붙인 틀의 높이는 틀이
+    앱 활성 신호에서 맞춤(screenshot_frame._on_app_state — 설계 §7.7 바로잡음 ③)."""
     frame = _open_over_video(player, tmp_path, qapp)
     move_frame_to(frame, two_screens.b.geometry[0] + 700, 50)
     assert wait_until(lambda: not frame.attached)

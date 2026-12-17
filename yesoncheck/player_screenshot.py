@@ -276,17 +276,20 @@ class PlayerScreenshotMixin:
         return None if edges is None else (edges, self._screenshot_video_area())
 
     def _screenshot_follow_check(self) -> None:
-        """따라가기 한 번 (틱·창 이벤트가 함께 씀) — 보이는 영상 그림이 바뀌었으면, 따라가는 중이거나 틀의 가운데가 (바뀌기 전) 보이는 영역
-        안이었을 때 틀과 표시가 그 그림을 따라감(frame.follow_picture — 틀이 바쁘면 틀이 무시하되 지난 값은 갱신). 그다음 그림이 그대로여도
-        늘 붙일지 다시 정함(설계 §7.7): 따라가는 중이거나 틀의 가운데가 지금 보이는 영역 안이면 붙임 — 영상 밖으로 옮긴 틀은 다음 틱에 떨어짐
-        (frame.set_attached — 같은 값이면 아무것도 안 함, 층 함수는 Mac에서만). 예외는 그대로 올림(부른 쪽이 _screenshot_follow_guarded)."""
+        """따라가기 한 번 (틱·창 이벤트가 함께 씀) — 틀이 바쁘면(찍는 중 — 바쁜 틀의 follow_picture는 아무것도 안 함) 지난 값을 그대로 두고
+        끝냄(찍기가 끝난 뒤 그사이의 움직임을 따라가게). 보이는 영상 그림의 가장자리가 바뀌었으면, 따라가는 중이거나 틀의 가운데가 (바뀌기 전)
+        보이는 영역 안이었을 때 틀과 표시가 그 그림을 따라감(frame.follow_picture — 보이는 영역만 바뀐 것은 지난 값만 갱신: 같은 사상이어도
+        부르면 떠 있는 문구 메뉴를 닫음). 그다음 그림이 그대로여도 늘 붙일지 다시 정함(설계 §7.7): 따라가는 중이거나 틀의 가운데가 지금 보이는
+        영역 안이면 붙임 — 영상 밖으로 옮긴 틀은 다음 틱에 떨어짐(frame.set_attached — 붙일 창이 그대로면 층 함수를 부르지 않음, 층 함수는
+        Mac에서만). 예외는 그대로 올림(부른 쪽이 _screenshot_follow_guarded)."""
         frame = self._screenshot_frame
-        if frame is None:
+        if frame is None or frame.is_busy:
             return
         now, last = self._screenshot_follow_now(), self._screenshot_follow_last
         if now != last:
             self._screenshot_follow_last = now
-            if now is not None and last is not None and (frame.following or sr.centre_inside(frame.rect, last[1])):
+            if (now is not None and last is not None and now[0] != last[0]
+                    and (frame.following or sr.centre_inside(frame.rect, last[1]))):
                 frame.follow_picture(last[0], now[0])
         if self._screenshot_frame is not frame:       # 따라가다 틀이 취소·닫힘
             return
