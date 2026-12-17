@@ -7,7 +7,7 @@
 import pytest
 from PyQt5 import sip
 from PyQt5.QtCore import QEvent, QPoint, QRect, Qt
-from PyQt5.QtGui import QColor, QFont, QImage, QRegion
+from PyQt5.QtGui import QColor, QFont, QFontMetricsF, QImage, QRegion
 from PyQt5.QtTest import QTest
 from PyQt5.QtWidgets import QApplication, QLabel, QToolButton, QWidget
 
@@ -22,20 +22,28 @@ TOOL_TIPS = {"move": "shot.tool.move", "pencil": "shot.tool.pencil", "rect": "sh
              "ellipse": "shot.tool.ellipse", "line": "shot.tool.line", "arrow": "shot.tool.arrow",
              "eraser": "shot.tool.eraser"}
 COLOR_TIPS = ("annot.color.red", "annot.color.yellow", "annot.color.green", "annot.color.sky", "annot.color.white")
-WIDE_LETTER_SPACING = 10      # px — 넓은 글꼴 갈래: 글자 사이를 이만큼 벌려 글자가 든 항목(크기 글)을 넓힘 — '200×100'이 이 Mac 85px → 155px,
-                              # 글꼴 없는 Windows CI(offscreen)의 144px보다 넓음 (CI run 50003942061 — 이 Mac 글꼴의 폭에 기댄 두 시험이 Windows만 실패)
+WIDE_TEXT = "200×100"         # 넓은 글꼴 갈래를 맞추는 글 (FRAME의 크기 글)
+WIDE_TEXT_WIDTH = 140         # px — 넓은 글꼴 갈래에서 WIDE_TEXT가 재는 폭(크기 글 라벨로 약 156px — 라벨의 좌우 여백 포함): 글꼴 없는 Windows CI
+                              # (offscreen)의 라벨 144px보다 조금 넓게, 이 Mac 글꼴은 글 69px·라벨 85px. 어느 플랫폼에서나 이 폭으로 맞춤
+                              # (CI run 50003942061 — 이 Mac 글꼴의 폭에 기댄 두 시험이 Windows만 실패; 글자 사이 10px를 늘 더하던 첫 판은
+                              # Windows의 넓은 글꼴 위에 겹쳐 라벨 약 214px — 재검토)
 
 
 @pytest.fixture(params=[False, True], ids=["this-font", "wide-font"])
 def fonts(request, qapp):
-    """도구 줄 너비 규칙 시험을 이 플랫폼 글꼴과 넓은 글꼴(앱 글꼴의 글자 사이 `WIDE_LETTER_SPACING`) 둘 다로 — 시험이 한 플랫폼 글꼴의 폭에
-    기대지 않게. 도구 줄을 만들기 전에 정함 (시험의 인자 차례에서 frame_for·bar보다 앞)."""
+    """도구 줄 너비 규칙 시험을 이 플랫폼 글꼴과 넓은 글꼴 둘 다로 — 시험이 한 플랫폼 글꼴의 폭에 기대지 않게. 넓은 글꼴은 앱 글꼴의 글자
+    사이를 모자란 만큼 벌려 WIDE_TEXT가 WIDE_TEXT_WIDTH가 되게(플랫폼마다 같은 폭 — 그 글꼴이 이미 그만큼 넓으면 그대로). 맞추지 못하면
+    시험 전에 실패. 도구 줄을 만들기 전에 정함 (시험의 인자 차례에서 frame_for·bar보다 앞)."""
     if not request.param:
         yield
         return
     original = QApplication.font()
+    base = QFontMetricsF(original).horizontalAdvance(WIDE_TEXT)
     font = QFont(original)
-    font.setLetterSpacing(QFont.AbsoluteSpacing, WIDE_LETTER_SPACING)
+    if base < WIDE_TEXT_WIDTH:
+        font.setLetterSpacing(QFont.AbsoluteSpacing, (WIDE_TEXT_WIDTH - base) / len(WIDE_TEXT))
+    reached = QFontMetricsF(font).horizontalAdvance(WIDE_TEXT)
+    assert abs(reached - max(base, WIDE_TEXT_WIDTH)) < 1, (base, reached)
     QApplication.setFont(font)
     yield
     QApplication.setFont(original)
