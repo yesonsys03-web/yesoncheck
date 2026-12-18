@@ -1152,3 +1152,21 @@ def test_write_failure_on_the_in_window_frame_shows_no_note_alone_in_the_player(
     assert p._screenshot_frame is f and f.is_away and f.away_reason == "error"                      # 틀은 비움(S로 되살림)
     assert not host.isVisible() and not bar.isVisible()
     assert not note.isVisible()                                      # 비운 틀의 글이 플레이어 창에 혼자 보이지 않음
+
+
+def test_reviving_the_emptied_frame_while_the_note_runs_shows_the_copied_note_with_the_toolbar(active_host_player, monkeypatch, tmp_path, dialogs):
+    """지금 동작을 고정(끝 리뷰 뒤 미룬 것 — 글은 사실): 잠깐 글은 도구 줄이 숨은 동안에도 시간을 재므로, 쓰기 실패로 비운 창 안 틀을 그 시간
+    (COPIED_NOTE_MS — 1.5초) 안에 S로 되살리면 '복사됨' 글이 도구 줄과 함께 보임(그림은 클립보드에 들어갔음). 시험이 1.5초와 다투지 않게 글
+    시간만 늘림 — 규칙(타이머가 도는 동안만 함께 보임)은 그대로."""
+    monkeypatch.setattr(screenshot_toolbar, "COPIED_NOTE_MS", 60000)
+    folder = tmp_path / "shots"
+    folder.write_bytes(b"x")                                         # 캐시 폴더 자리에 파일 — 폴더를 만들 수 없음(진짜 쓰기 실패)
+    monkeypatch.setattr(player_screenshot.screenshot_files, "folder", lambda platform=None: str(folder))
+    p = active_host_player; f = p._screenshot_frame; host, bar, note = f.window_host, f._toolbar, f._toolbar.note_label
+    p._screenshot_grab = fake_grab([], p)
+    send_key(host_with_focus(p), Qt.Key_Return)
+    assert wait_until(lambda: p._screenshot_pending is None and not f.is_busy)
+    assert len(dialogs.criticals) == 1 and f.is_away and not note.isVisible()     # 전제: 비운 틀 — 글은 숨어 있음
+    p.start_screenshot()                                             # S — 비운 틀을 되살림
+    assert p._screenshot_frame is f and not f.is_away and f.in_window and host.isVisible() and bar.isVisible()
+    assert note.isVisible() and note.text().startswith("스크린샷 복사됨 (")    # 글 시간 안이라 도구 줄과 함께 보임
