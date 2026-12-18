@@ -1538,7 +1538,7 @@ class ScreenshotFrame(QObject):
             self._marks_counted(count)
             return
         if self._drag is None:
-            self._choose_holder()       # 오른쪽 클릭으로 버린 끌기의 놓음 — 비운 채 남은 창 안 위젯을 그 차례에 숨김
+            self._choose_holder()       # 끌기가 없던 왼쪽 놓음(오른쪽 클릭으로 버린 끌기의 놓음 포함) — 비운 채 남은 창 안 위젯을 그 차례에 숨김
             return
         try:
             self._move(point)

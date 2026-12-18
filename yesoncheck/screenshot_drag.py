@@ -114,8 +114,9 @@ def run_drag(drag: QDrag, platform: Optional[str] = None, shell_drag=None) -> in
     win32가 아니면 drag.exec_(Qt.CopyAction)(중첩 이벤트 루프) 그대로.
     win32면 QDrag는 실행하지 않고(그림 데이터·표지는 가지 않음 — 모듈 설명) 그 내용의 로컬 파일 하나(아니면 ValueError)를 QDrag의
     끌리는 모양(pixmap — 없으면 ValueError)과 함께 shell_drag(path, image) → (hr, effect)로 끎(기본 windows_shell_drag.drag_file —
-    OLE의 모달 루프; 출발 위젯이 QWidget이 아니면 그 전에 TypeError — _drag_source). 끄는 동안 이 앱 창은 놓기를 받지 않음(own_drag_in_progress — 예외로 끝나도 풀림). 셸 끌기가 돌아오면(예외로
-    끝나도) 출발 위젯의 창에 놓음을 알림(_tell_qt_the_button_is_up — 알릴 수 없으면 예외; 셸 끌기에 들어가지 않았으면 알리지 않음).
+    OLE의 모달 루프; 출발 위젯이 QWidget이 아니면 그 전에 TypeError — _drag_source). 끄는 동안 이 앱 창은 놓기를 받지 않음
+    (own_drag_in_progress — 예외로 끝나도 풀림). 셸 끌기가 돌아오면(예외로 끝나도) 출발 위젯의 창에 놓음을 알림
+    (_tell_qt_the_button_is_up — 알릴 수 없으면 예외; 셸 끌기에 들어가지 않았으면 알리지 않음).
     기록 한 줄(SHELL_DRAG_LOG) 뒤 놓음 + 복사 효과면 Qt.CopyAction, 아니면 Qt.IgnoreAction. 셸 끌기의 예외는 그대로 올림.
     실행하지 않은 QDrag는 Qt가 지우지 않으므로 어떻게 끝나든 deleteLater(쥔 그림이 끌기 단추에 쌓이지 않게 — 실행한 QDrag를 Qt가
     지우는 방식과 같음).
