@@ -20,7 +20,7 @@ import cv2
 import numpy as np
 import pytest
 from PyQt5 import sip
-from PyQt5.QtCore import QEvent, QPoint, QPointF, QRect, Qt
+from PyQt5.QtCore import QEvent, QEventLoop, QPoint, QPointF, QRect, Qt, QTimer
 from PyQt5.QtGui import QContextMenuEvent, QGuiApplication, QRegion, QWheelEvent
 from PyQt5.QtTest import QTest
 from PyQt5.QtWidgets import QApplication, QInputDialog, QLineEdit, QWidget
@@ -28,6 +28,7 @@ from PyQt5.QtWidgets import QApplication, QInputDialog, QLineEdit, QWidget
 from tests.conftest import write_test_video
 from tests.test_force_focus import _record_focus_calls
 from tests.test_screenshot_capture import copy_and_wait, fake_grab, open_video, two_screens, wait_until  # noqa: F401 (two_screens: 픽스처)
+from tests.test_screenshot_drag import release_left_button, settled  # noqa: F401 (release_left_button: autouse 픽스처 — QTest.mousePress가 남긴 눌린 단추를 시험마다 놓음)
 from tests.test_screenshot_frame import ErrorRecorder, _FakeDialog
 from tests.test_screenshot_host_frame import _fresh_lines, host_frame, lines, on  # noqa: F401 (_fresh_lines: autouse 픽스처 — lines의 기록을 시험마다 비움, host_frame: 픽스처)
 from tests.test_screenshot_inwindow import as_array
@@ -36,7 +37,7 @@ from tests.test_sequence_frame_open import deliver_drag
 from tests.test_work_paths_ui import new_player  # noqa: F401 (픽스처 — player가 씀)
 from yesoncheck import player_screenshot, screenshot_frame
 from yesoncheck import screenshot_rules as sr
-from yesoncheck import screenshot_window_host, windows_foreground
+from yesoncheck import screenshot_toolbar, screenshot_window_host, windows_foreground
 
 
 @pytest.fixture(autouse=True)
@@ -56,6 +57,7 @@ def shot_errors(monkeypatch):
 def host_player(player, monkeypatch, tmp_path, qapp):  # noqa: F811
     """창 안 틀 길을 켠 플레이어 — 영상을 열고 창에 맞춘 뒤."""
     monkeypatch.setattr(screenshot_window_host, "uses_window_host", lambda: True)
+    monkeypatch.setattr(windows_foreground, "foreground_is_ours", lambda: True)   # 기본은 '이 앱이 앞' — 진짜 물음(user32)은 Windows 밖에서는 예외, Windows CI 러너에서는 그때 앞에 있는 창에 따라 갈림
     open_video(player, tmp_path)
     player.videoWidget.fit_to_window()
     qapp.processEvents()
@@ -623,6 +625,143 @@ def test_activate_keeps_the_frame_awake_when_activation_gives_focus_elsewhere_fi
         other.close(); other.deleteLater()
 
 
+# 찍기와 닫기 (설계 §7.11.6) ---------------------------------------------------------------------------------
+# 찍기(화면 찍기 — Windows는 틀을 숨기고 CAPTURE_DELAY_MS 뒤 찍음): 틀 창을 숨겨도 플레이어 창의 자식(창 안 위젯·도구 줄·잠깐 글)은 함께 숨지 않음 —
+# 포커스를 플레이어 창으로 옮기고 숨긴 뒤 그 자리를 바로 다시 그림(WindowHost.hide_with(…, repaint=True)). 닫기: 그 자식들은 틀 창과 함께 지워지지
+# 않으므로 틀이 틀 창과 같은 길로(바로 sip.delete·미루면 deleteLater) 지움.
+
+def test_copy_hides_the_host_toolbar_and_note_and_focuses_the_player(active_host_player):
+    p = active_host_player; f = p._screenshot_frame; host, bar = f.window_host, f._toolbar
+    seen, order = [], []
+    inner = fake_grab(order, p)
+    p._screenshot_grab = lambda spec, rect: (seen.append((host.isVisible(), bar.isVisible(), bar.note_label.isVisible(),
+                                                          QApplication.focusWidget() is p)), inner(spec, rect))[1]
+    send_key(host_with_focus(p), Qt.Key_Return)
+    assert wait_until(lambda: p._screenshot_pending is None and not f.is_busy)
+    assert seen == [(False, False, False, True)]
+
+
+def test_hidden_host_leaves_no_border_in_an_immediate_grab(host_player, qapp):
+    rect = sr.default_rect(host_player._screenshot_video_area(), player_screenshot.screen_specs())[1]
+    screen = QGuiApplication.primaryScreen()
+    before = as_array(screen.grabWindow(0, *rect).toImage())
+    host_player.start_screenshot(); qapp.processEvents()
+    f = host_player._screenshot_frame
+    assert f.in_window
+    assert (as_array(screen.grabWindow(0, *rect).toImage()) != before).any()     # 전제: 이 찍기에 틀이 보임(화면 없는 화면의 찍기는 플레이어 창이 그린 그림을 읽음) — 안 보이면 아래가 헛통과
+    f.hide_overlays()                                                 # 이벤트를 돌리지 않고 곧바로 찍음
+    after = as_array(screen.grabWindow(0, *rect).toImage())
+    assert (after == before).all()
+
+
+def test_drag_source_stays_alive_while_hidden(active_host_player):
+    p = active_host_player; f = p._screenshot_frame; source = f.drag_source(); state = []
+    p._screenshot_grab = fake_grab([], p)
+    p._screenshot_button_down = lambda: True
+    p._screenshot_exec_drag = lambda drag: (state.append((sip.isdeleted(source), source.isVisible(), f.window_host.isVisible())),
+                                            Qt.IgnoreAction)[1]
+    QTest.mousePress(source, Qt.LeftButton)                          # drag_source() = 도구 줄의 끌기 단추 — drag_and_wait와 같은 누름
+    assert wait_until(lambda: settled(p, f)) and state == [(False, False, False)]
+
+
+def test_show_again_restores_the_window_holder_and_focus(active_host_player, capsys):
+    p = active_host_player; f = p._screenshot_frame; f.app_state = lambda: Qt.ApplicationActive
+    p._screenshot_grab = fake_grab([], p)
+    send_key(host_with_focus(p), Qt.Key_Return)
+    assert wait_until(lambda: not f.is_busy)
+    assert f.in_window and f.window_host.isVisible() and f._toolbar.isVisible()
+    assert p.focusWidget() is f.window_host and f._awake              # 포커스는 플레이어 창이 기억하는 칸으로 봄 — 화면 없는 화면은 다시 보인 따로 된 틀 창을 다음 차례에 활성으로 만들어(머리말의 함정 둘) 앱의 포커스 위젯은 None
+    real = f.host_materials                                            # 찍는 동안 바뀐 것은 다시 보일 때 고름
+    f.host_materials = lambda: real()._replace(video=(0, 0, 1, 1))
+    send_key(f.window_host, Qt.Key_Return)
+    assert wait_until(lambda: not f.is_busy)
+    assert not f.in_window and lines(capsys)[-1].endswith("— 영상 밖)")
+
+
+def test_esc_close_leaves_no_host_or_toolbar_children(active_host_player, qapp):
+    p = active_host_player
+    send_key(host_with_focus(p), Qt.Key_Escape)
+    QApplication.sendPostedEvents(None, QEvent.DeferredDelete); qapp.processEvents()
+    assert p._screenshot_frame is None
+    assert p.findChildren(screenshot_window_host.WindowHost) == [] and p.findChildren(screenshot_toolbar.MarkToolbar) == []
+
+
+def test_closing_the_player_with_the_frame_in_window(active_host_player, dialogs):     # Review Focus 3
+    f = active_host_player._screenshot_frame; host, bar, note = f.window_host, f._toolbar, f._toolbar.note_label
+    active_host_player.close()
+    assert sip.isdeleted(host) and sip.isdeleted(bar) and sip.isdeleted(note)
+    assert dialogs.criticals == [] and dialogs.messages == []
+
+
+# 계획의 여섯 밖 — 과제의 요구 중 위 여섯이 물지 않는 것 (구현 전 제품 코드에서 실패를 봄)
+
+def test_a_note_showing_at_capture_is_hidden_too(active_host_player):
+    """찍을 때 떠 있던 잠깐 글(앞 복사의 '복사됨' 등 — 창 안에서는 플레이어 창의 자식이라 도구 줄을 숨겨도 함께 숨지 않음)도 찍는 동안 숨음.
+    위의 복사 시험은 글이 떠 있지 않을 때라 그 칸을 가르지 못함."""
+    p = active_host_player; f = p._screenshot_frame; note = f._toolbar.note_label; seen = []
+    inner = fake_grab([], p)
+    p._screenshot_grab = lambda spec, rect: (seen.append(note.isVisible()), inner(spec, rect))[1]
+    f.show_note("앞 복사의 글", 60_000)
+    assert note.isVisible() and note.parent() is p                   # 전제
+    send_key(host_with_focus(p), Qt.Key_Return)
+    assert wait_until(lambda: p._screenshot_pending is None and not f.is_busy)
+    assert seen == [False] and note.isVisible()                      # 찍는 동안 숨고, 다시 보일 때는 복사됨 글로 떠 있음
+
+
+@pytest.mark.parametrize("immediate", [False, True])
+@pytest.mark.parametrize("state", ["hidden", "out", "out_and_back"])
+def test_close_leaves_nothing_of_the_frame_in_the_player(host_player, state, immediate):
+    """닫은 뒤 플레이어 창의 자식으로 남는 틀의 것이 없음 — 닫을 때 숨어 있었어도(비움), 따로 된 창으로 바뀌어 있었어도(창 안 위젯은 숨긴 채 남고
+    도구 줄·잠깐 글은 틀 창의 자식), 따로 된 창에 갔다가 돌아왔어도(도구 줄·잠깐 글이 다시 플레이어 창의 자식). 바로 지우는 길도 미루는 길도."""
+    host_player.start_screenshot(); f = host_player._screenshot_frame; real = f.host_materials
+    if state == "hidden":
+        f.go_away("error")
+    else:
+        f.host_materials = lambda: real()._replace(video=(0, 0, 1, 1)); f.check_holder()
+        assert not f.in_window and f._toolbar.parent() is not host_player                          # 전제: 따로 된 창으로 — 도구 줄도 그 창으로
+        if state == "out_and_back":
+            f.host_materials = real; f.check_holder()
+    host, bar, note = f.window_host, f._toolbar, f._toolbar.note_label
+    assert f.in_window == (state != "out") and (bar.parent() is host_player) == (state != "out")   # 전제
+    assert host.isVisible() == (state == "out_and_back") and note.parent() is bar.parent()         # 전제
+    host_player._screenshot_close(immediate=immediate)
+    if not immediate:
+        QApplication.sendPostedEvents(None, QEvent.DeferredDelete)
+    assert sip.isdeleted(host) and sip.isdeleted(bar) and sip.isdeleted(note) and f.window_host is None
+    assert host_player.findChildren(screenshot_window_host.WindowHost) == [] and host_player.findChildren(screenshot_toolbar.MarkToolbar) == []
+
+
+def test_window_close_during_drag_keeps_the_in_window_widgets_alive_until_exec_returns(active_host_player, dialogs):
+    """결정 E의 창 안 쪽(test_screenshot_drag의 test_window_close_during_drag_keeps_the_drag_source_alive_until_exec_returns와 한 벌 — 그쪽은 따로
+    된 틀 창): 끄는 중(끌기 루프 안)에 창이 닫히면 틀은 숨고 끊기만(shut) — 끌기의 출발 위젯(도구 줄의 끌기 단추: 창 안에서는 플레이어 창의
+    자식)·QDrag·도구 줄·잠깐 글·창 안 위젯은 그 루프가 도는 동안 지워지지 않고, 끌기가 돌아온 뒤(바깥 루프) 지워짐.
+    대역 exec는 진짜 QEventLoop를 돌림 — QTest.qWait는 DeferredDelete를 따로 비워 진짜 끌기 루프를 흉내 내지 못함."""
+    p = active_host_player; f = p._screenshot_frame; host, bar, note = f.window_host, f._toolbar, f._toolbar.note_label; seen = {}
+    p._screenshot_grab = fake_grab([], p)
+    p._screenshot_button_down = lambda: True
+
+    def exec_drag(drag):
+        source, loop = drag.source(), QEventLoop()
+
+        def probe():
+            seen["alive"] = not any(sip.isdeleted(w) for w in (source, drag, host, bar, note))
+            seen["hidden"] = not any(w.isVisible() for w in (host, bar) if not sip.isdeleted(w))     # 지워진 것은 묻지 않음 — 여기서 예외면 이 루프가 안 끝남
+            seen["frame"] = p._screenshot_frame
+            loop.quit()
+
+        QTimer.singleShot(0, p.close)                                # closeEvent → _screenshot_close(immediate=True) — 끌기 루프가 돌림
+        QTimer.singleShot(50, probe)
+        loop.exec_()
+        return Qt.IgnoreAction
+
+    p._screenshot_exec_drag = exec_drag
+    QTest.mousePress(f.drag_source(), Qt.LeftButton)
+    assert wait_until(lambda: "frame" in seen and p._screenshot_drag_frame is None)
+    assert seen == {"alive": True, "hidden": True, "frame": None} and not f.is_open     # 끄는 동안 살아 있음 — 그래도 닫힘(숨고 잊힘)
+    assert wait_until(lambda: sip.isdeleted(host) and sip.isdeleted(bar) and sip.isdeleted(note))    # 끌기가 돌아온 뒤(바깥 루프) 지워짐
+    assert dialogs.criticals == []
+
+
 # '앱이 활성인가'는 OS 앞 창의 프로세스로 (설계 §7.12 '놓은 뒤 앞 창') -------------------------------------------------
 # 틀을 다른 앱에 끌어 놓으면 그 앱이 앞 창이 되는데, 끌기가 돌아온 순간 Qt의 applicationState()는 아직 Active(Windows 러너 실측 — 약 0.1초 뒤에야
 # Inactive). 그 값으로 show_again이 틀을 활성화하면 이 앱이 앞 창을 되찾음 → 창 안 틀 길(Windows의 진짜 화면)에서는 플레이어가 틀의 app_state를
@@ -653,8 +792,9 @@ def drop_on(player, other, monkeypatch, ours: bool) -> SimpleNamespace:
     """열린 틀을 끌어 other 위에 놓음: 끌기를 청하고(끌기 단추를 누른 것) 끄는 동안 other가 활성이 된 뒤 끌기가 돌아와 틀이 다시 보일 때까지 기다림.
     진짜 끌기 루프 대신 대역(_screenshot_exec_drag — test_screenshot_drag와 같은 방법; 진짜 루프처럼 그 안에서 Qt 이벤트가 돎), 화면 찍기도 대역.
     OS 앞 창이 이 프로세스의 것인지는 ours(가짜 windows_foreground.foreground_is_ours — 물은 순간의 Qt 앱 상태를 asked에 적음).
-    돌려주는 것: asked · dropped(끌기가 돌아오기 직전의 (플레이어 창이 활성인가, 틀이 깨어 있는가)) · player_calls·host_calls(끌기를 청한 뒤 플레이어
-    창·창 안 위젯의 setFocus·activateWindow 호출 — tests/test_force_focus.py의 도우미: 기록하고 진짜로도 부름)."""
+    돌려주는 것: asked · dropped(끌기가 돌아오기 직전의 (플레이어 창이 활성인가, 틀이 깨어 있는가)) · player_calls·host_calls(놓은 뒤 — 끌기가
+    돌아오기 직전부터 — 플레이어 창·창 안 위젯의 setFocus·activateWindow 호출 — tests/test_force_focus.py의 도우미: 기록하고 진짜로도 부름. 끌기를
+    청할 때 틀을 숨기며 포커스를 플레이어 창으로 옮기는 setFocus(설계 §7.11.6 ① — hide_overlays)는 그 앞이라 세지 않음)."""
     frame = player._screenshot_frame
     seen = SimpleNamespace(asked=[], dropped=None)
     monkeypatch.setattr(windows_foreground, "foreground_is_ours", lambda: seen.asked.append(QGuiApplication.applicationState()) or ours)
@@ -662,13 +802,13 @@ def drop_on(player, other, monkeypatch, ours: bool) -> SimpleNamespace:
     def exec_drag(drag):
         other.show(); QApplication.setActiveWindow(other); QApplication.processEvents()
         seen.dropped = (player.isActiveWindow(), frame._awake)
+        seen.player_calls = _record_focus_calls(player, monkeypatch)
+        seen.host_calls = _record_focus_calls(frame.window_host, monkeypatch)
         return Qt.CopyAction
 
     player._screenshot_grab = fake_grab([], player)
     player._screenshot_button_down = lambda: True
     player._screenshot_exec_drag = exec_drag
-    seen.player_calls = _record_focus_calls(player, monkeypatch)
-    seen.host_calls = _record_focus_calls(frame.window_host, monkeypatch)
     frame.request_drag()
     assert wait_until(lambda: player._screenshot_pending is None and not frame.is_busy and player._screenshot_drag_frame is None)
     return seen

@@ -31,6 +31,8 @@
 - 창(_FrameOverlay)은 최상위 창이지만 Qt 부모는 넘겨받은 parent(플레이어 창) — 창과 함께 지워진다(부모 없는 파이썬 소유 창이 끝날 때의
   세그폴트를 부른 적이 있음). close(immediate=True)는 sip.delete로 바로 지움(창을 닫는 길은 이벤트 루프가 다시 돌지 않을 수 있음).
   끌기(QDrag.exec_의 중첩 루프) 동안에는 shut만(지우지 않음) — 그 루프 안에서 낸 deleteLater는 그 루프가 실행해 끌기 단추·QDrag가 지워짐.
+  창 안 그릇(Windows — 창 안 위젯과, 그때 플레이어 창의 자식인 도구 줄·잠깐 글)은 틀 창과 함께 숨지도 지워지지도 않음 — hide_overlays·
+  go_away·shut이 따로 숨기고(_hide_host — 찍기 전의 hide_overlays는 그 자리를 바로 다시 그림, 설계 §7.11.6) close가 틀 창과 같은 길로 지움.
 - 지역 좌표 → 전역 = 지역 + 그 창의 지금 자리(geometry()의 x, y — 2026-12-17부터; mapToGlobal에 기대지 않음). 창은 그 화면 geometry에
   놓지만, Mac에서 플레이어 창에 붙인 창은 창을 끌면 창 서버가 함께 옮겨 화면 자리와 달라짐 — 그래도 좌표는 창의 지금 자리라 보이는 틀 = 찍을
   사각형이고, 부른 쪽이 창 움직임이 멎은 뒤 settle()로 제자리에 되돌림(옛 F13 '자리가 다름' 경보는 지움).
@@ -327,7 +329,7 @@ class ScreenshotFrame(QObject):
 
     @property
     def window_host(self) -> Optional[WindowHost]:
-        """창 안 그릇 위젯 (한 번도 창 안으로 간 적이 없으면 None) — 따로 된 창으로 바꾼 뒤에도 숨긴 채 남음."""
+        """창 안 그릇 위젯 (한 번도 창 안으로 간 적이 없으면 None) — 따로 된 창으로 바꾼 뒤에도 숨긴 채 남음. 닫은 뒤(close)는 None."""
         return self._host
 
     @property
@@ -454,13 +456,17 @@ class ScreenshotFrame(QObject):
         print(f"{LOG_PREFIX} 틀 되살림", flush=True)
 
     def hide_overlays(self) -> None:
-        """찍는 동안(바쁨) 창을 숨기기만 — 앱 신호는 끊지 않음(바쁜 동안 포커스 신호는 비움 판단에 쓰지 않음, 화면 바뀜은 show_again이 취소)."""
+        """찍는 동안(바쁨) 창을 숨기기만 — 앱 신호는 끊지 않음(바쁜 동안 포커스 신호는 비움 판단에 쓰지 않음, 화면 바뀜은 show_again이 취소).
+        창 안 위젯이 보이면 도구 줄·잠깐 글과 함께 숨기고 그 자리를 플레이어 창이 바로 다시 그림(_hide_host(repaint=True) — 설계 §7.11.6:
+        포커스를 플레이어 창으로 → 숨김 → 옛 자리 다시 그리기; 부른 쪽은 이 뒤 CAPTURE_DELAY_MS를 기다려 화면을 찍음 — 다음 그림을
+        기다리면 틀이 찍힌 그림에 남을 수 있음). 끌기의 출발 위젯(도구 줄의 끌기 단추)은 숨을 뿐 살아 있음. 다시 보이기는 show_again."""
         self._close_phrase_ui()
         self._ring = None
         self._attached = None       # 숨기면 AppKit이 자식 창에서 뗌
         for overlay in self._overlays:
             if not sip.isdeleted(overlay):
                 _hide_overlay(overlay)
+        self._hide_host(repaint=True)
 
     def fade_overlays(self) -> None:
         """찍는 동안(바쁨 — Mac 끌기) 창을 숨기지 않고 불투명도 0만 — 끌기의 출발 위젯(도구 줄의 끌기 단추)이 든 창이 살아 있게."""
@@ -680,11 +686,12 @@ class ScreenshotFrame(QObject):
         if host is not None:
             host.raise_stack(self._host_widgets())
 
-    def _hide_host(self) -> None:
-        """창 안 위젯이 보이면 도구 줄·잠깐 글(플레이어 창의 자식일 때)과 함께 숨김 — 틀 창을 숨겨도 플레이어 창의 자식은 함께 숨지 않음."""
+    def _hide_host(self, repaint: bool = False) -> None:
+        """창 안 위젯이 보이면 도구 줄·잠깐 글(플레이어 창의 자식일 때)과 함께 숨김 — 틀 창을 숨겨도 플레이어 창의 자식은 함께 숨지 않음.
+        repaint면 그 자리를 플레이어 창이 같은 차례에 다시 그림(찍기 전 — hide_overlays), 아니면 다음 그림에서(비움·닫기)."""
         host = self._live_host()
         if host is not None and host.isVisible():
-            host.hide_with(self._host_widgets(), repaint=False)
+            host.hide_with(self._host_widgets(), repaint=repaint)
 
     # 플레이어 창에 붙이기 (설계 §7.7 — Mac만, 층 함수는 mac_window_layer; 붙이는 창은 많아야 하나 — 바로잡음 ①) ----------
     def _shown(self, index: Optional[int]) -> Optional[_FrameOverlay]:
@@ -874,24 +881,28 @@ class ScreenshotFrame(QObject):
     def close(self, immediate: bool = False) -> None:
         """shut(신호 끊기·창 숨김) → 지움(immediate면 바로, 아니면 deleteLater), 틀 객체 자신도 deleteLater. 여러 번 불러도 됨
         (C++ 객체가 이미 지워진 뒤에도 — is_open 같은 파이썬 쪽 속성은 그대로 읽힘).
+        지우는 것: 틀 창들 + 플레이어 창의 자식인 것 — 창 안 위젯(보이든 숨었든, 따로 된 창으로 바꾼 뒤 남은 것도)과, 지금 플레이어 창의
+        자식이면 도구 줄·잠깐 글(_host_widgets — 틀 창의 자식인 도구 줄·잠깐 글은 그 창과 함께 지워짐). 모두 같은 길(바로·미룸)로.
 
-        immediate=True는 틀 자신의 신호 슬롯·이벤트 처리기 안에서 부르지 말 것 — 처리기가 아직 스택에 있는 창을 sip.delete함.
-        창을 닫는 길(이벤트 루프가 다시 돌지 않을 수 있음)에서만 쓰고, 그 슬롯·처리기에서는 immediate=False가 안전.
+        immediate=True는 틀 자신의 신호 슬롯·이벤트 처리기 안에서 부르지 말 것 — 처리기가 아직 스택에 있는 창(·창 안 위젯·도구 줄)을
+        sip.delete함. 창을 닫는 길(이벤트 루프가 다시 돌지 않을 수 있음)에서만 쓰고, 그 슬롯·처리기에서는 immediate=False가 안전.
         끌기의 중첩 루프 안에서는 어느 쪽도 부르지 말고 shut만(위)."""
         self.shut()
         if sip.isdeleted(self):
             self._overlays = []
             return
         overlays, self._overlays = self._overlays, []
-        for overlay in overlays:
-            if sip.isdeleted(overlay):
+        host, self._host = self._live_host(), None
+        inside = ([] if host is None else [host]) + self._host_widgets()    # 플레이어 창의 자식 — 지우기 전에 모음(도구 줄을 지운 뒤에는 그 잠깐 글을 못 읽음)
+        for widget in overlays + inside:
+            if sip.isdeleted(widget):
                 continue
             if immediate:
-                sip.delete(overlay)
+                sip.delete(widget)
             else:
-                overlay.deleteLater()
+                widget.deleteLater()
         self._drag = None
-        self._toolbar = None        # 틀 창의 자식 — 창과 함께 지워짐
+        self._toolbar = None        # 틀 창의 자식이었으면 그 창과 함께, 플레이어 창의 자식이었으면 위에서 지워짐
         self.deleteLater()
 
     def _disconnect(self) -> None:
