@@ -671,6 +671,7 @@ def test_show_again_restores_the_window_holder_and_focus(active_host_player, cap
     assert wait_until(lambda: not f.is_busy)
     assert f.in_window and f.window_host.isVisible() and f._toolbar.isVisible()
     assert p.focusWidget() is f.window_host and f._awake              # 포커스는 플레이어 창이 기억하는 칸으로 봄 — 화면 없는 화면은 다시 보인 따로 된 틀 창을 다음 차례에 활성으로 만들어(머리말의 함정 둘) 앱의 포커스 위젯은 None
+    p._screenshot_follow_timer.stop()                                 # 틱을 멈춤 — 돌게 두면 틱의 확인(check_holder)이 대신 그릇을 바꿔 아래가 '다시 보일 때 고름'을 가르지 못함(틱과의 경주)
     real = f.host_materials                                            # 찍는 동안 바뀐 것은 다시 보일 때 고름
     f.host_materials = lambda: real()._replace(video=(0, 0, 1, 1))
     send_key(f.window_host, Qt.Key_Return)
@@ -744,10 +745,12 @@ def test_window_close_during_drag_keeps_the_in_window_widgets_alive_until_exec_r
         source, loop = drag.source(), QEventLoop()
 
         def probe():
-            seen["alive"] = not any(sip.isdeleted(w) for w in (source, drag, host, bar, note))
-            seen["hidden"] = not any(w.isVisible() for w in (host, bar) if not sip.isdeleted(w))     # 지워진 것은 묻지 않음 — 여기서 예외면 이 루프가 안 끝남
-            seen["frame"] = p._screenshot_frame
-            loop.quit()
+            try:
+                seen["alive"] = not any(sip.isdeleted(w) for w in (source, drag, host, bar, note))
+                seen["hidden"] = not any(w.isVisible() for w in (host, bar) if not sip.isdeleted(w))     # 지워진 것은 묻지 않음
+                seen["frame"] = p._screenshot_frame
+            finally:
+                loop.quit()         # 여기서 예외가 나도 이 루프는 끝남(안 끝나면 실패가 아니라 멈춤) — 예외는 삼키지 않음: 그대로 나가 기록에 남고, seen이 덜 차 아래 단언이 실패
 
         QTimer.singleShot(0, p.close)                                # closeEvent → _screenshot_close(immediate=True) — 끌기 루프가 돌림
         QTimer.singleShot(50, probe)
