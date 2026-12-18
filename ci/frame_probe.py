@@ -862,6 +862,7 @@ class Probe:
     def measured_drag(self, name, start, end, seconds, rest):
         """A real drag from start to end with the capture thread running -> what every capture shows of frame and picture."""
         before = self.geom()["player"]
+        mark = self.session.capture.mark()
         self.shots.start()
         time.sleep(0.15)
         drag(self.win, start, end, seconds)
@@ -876,6 +877,11 @@ class Probe:
                       without_frame=sum(1 for row in rows if not row["frames"]),
                       without_picture=sum(1 for row in rows if row["marker"] is None),
                       frames_per_capture=dict(collections.Counter(len(row["frames"]) for row in rows)))
+        origin = shots[0]["t"] if shots else None
+        result["app_lines"] = [{"ms": None if origin is None else round((t - origin) * 1000), "text": line}
+                               for t, name, line in self.session.capture.rows()[mark:]
+                               if name == "out" and line.startswith(LOG_PREFIX)]
+        result["no_frame_ms"] = [round((shot["t"] - origin) * 1000) for shot, row in zip(shots, rows) if not row["frames"]][:12]
         places = [tuple(round(v) for v in row["picture"][:2]) for row in rows if row["picture"] is not None]
         sizes = [round(row["picture"][2] - row["picture"][0]) for row in rows if row["picture"] is not None]
         result["distinct_picture_places"] = len(set(places))
@@ -981,7 +987,8 @@ class Probe:
                            f"{numbers[1]} px, after maximize/restore {numbers[2]} px; window resized every time={sized}; "
                            + "; ".join(f"{d['name']}: {d['captures']} captures every {d.get('interval_ms_median')} ms, "
                                        f"{d['distinct_picture_widths']} widths, max|d| {d.get('max_abs_d_px')}, "
-                                       f"no frame {d['without_frame']}" for d in record["drags"]))
+                                       f"no frame {d['without_frame']}, app lines {len(d['app_lines'])}"
+                                       for d in record["drags"]))
 
     # --------------------------------------------------------------------------------------------------------- group: input
 
@@ -1209,7 +1216,8 @@ class Probe:
         return {"focus": state["focus"], "awake": frame.get("awake"), "in_window": frame.get("in_window"),
                 "holds_key_focus": frame.get("holds_key_focus"), "foreground": state["foreground"],
                 "foreground_is": state.get("foreground_is"), "active_window": state["active_window"],
-                "active_is": state.get("active_is"), "app_state": state["app_state"]}
+                "active_is": state.get("active_is"), "app_state": state["app_state"],
+                "host_visible": frame.get("host_visible"), "overlays_visible": frame.get("overlays_visible")}
 
     def focus_ok(self, report):
         """The keys go to the frame: in the window - the product's own holds_key_focus(); as separate windows - one of the
@@ -1270,9 +1278,13 @@ class Probe:
         record["steps"] = steps
         record["ok"] = all(steps[name]["is_maximized"] == wanted and self.focus_ok(steps[name])
                            and steps[name]["copies_on_enter"] == 1 for name, wanted in (("maximized", True), ("restored", False)))
-        record["brief"] = "; ".join(f"{name}: max={s.get('is_maximized')} in_window={s['in_window']} focus={s['focus']} "
-                                    f"active={s['active_is']} awake={s['awake']} enter->copies={s.get('copies_on_enter')}"
-                                    + (f" by {s['how']}" if "how" in s else "") for name, s in steps.items())
+        record["keys_reach_frame"] = all(steps[name]["is_maximized"] == wanted and steps[name]["copies_on_enter"] == 1
+                                         for name, wanted in (("maximized", True), ("restored", False)))
+        record["brief"] = f"keys reach the frame={record['keys_reach_frame']}; " + "; ".join(
+            f"{name}: max={s.get('is_maximized')} in_window={s['in_window']} focus={s['focus']} "
+            f"active={s['active_is']} fg={s['foreground_is']} awake={s['awake']} "
+            f"holds={s['holds_key_focus']} enter->copies={s.get('copies_on_enter')}"
+            + (f" by {s['how']}" if "how" in s else "") for name, s in steps.items())
 
     def p11d(self, record):
         from PyQt5.QtWidgets import QApplication
@@ -1786,7 +1798,7 @@ def close_check(out, base, clip, win=None, exit_wait=75.0):
     probe runs inside that process."""
     import psutil
 
-    win = win or dp.Win32()
+    win = win or apc.extend_win32(dp.Win32())
     work = os.path.join(base, "work_auto_close")
     apc.prepare_work(work, clip)
     env = apc.isolated_environment(work)
@@ -1816,12 +1828,7 @@ def close_check(out, base, clip, win=None, exit_wait=75.0):
 
     def windows():
         known = pids()
-        found = []
-        for hwnd in win.top_windows():
-            info = win.window_info(hwnd)
-            if info and info["visible"] and info["pid"] in known:
-                found.append(info)
-        return found
+        return [info for info in win.top_windows() if info and info["visible"] and info["pid"] in known]
 
     def main_window():
         big = [info for info in windows() if info["rect"][2] - info["rect"][0] >= 400 and info["rect"][3] - info["rect"][1] > 320]
