@@ -402,6 +402,22 @@ def test_failed_fit_leaves_the_frame_in_the_overlay(host_frame, monkeypatch, cap
     assert f.in_window and f.window_host.isVisible() and lines(capsys)[-1] == "[스크린샷] 틀을 플레이어 창 안에 그림 (화면 1)"
 
 
+@pytest.mark.parametrize("minimized", [False, True], ids=["normal", "minimized"])
+def test_one_decision_reads_the_materials_once(host_frame, minimized):
+    """한 결정(따라가기 확인 한 번·틀이 바뀐 차례 한 번)은 재료(플레이어 상태)를 한 번만 읽음 — 고르기와 창 안 위젯 맞추기가 같은 값을 봄."""
+    f = host_frame.make(); f.set_tool("move"); host = f.window_host
+    host_frame.mats["minimized"] = minimized
+    reads, read = [], f.host_materials
+    f.host_materials = lambda: reads.append(1) or read()
+    f.check_holder()
+    assert len(reads) == 1
+    del reads[:]
+    on(host, QEvent.MouseButtonPress, (260, 225))
+    assert reads == []
+    on(host, QEvent.MouseMove, (300, 245), Qt.LeftButton)          # 틀이 옮겨짐 → _frame_changed 한 번
+    assert f.rect == (240, 200, 120, 90) and f.in_window and len(reads) == 1
+
+
 def test_check_holder_puts_the_stack_back_on_top(host_frame):
     f = host_frame.make(); host, bar = f.window_host, f._toolbar
     other = QWidget(host_frame.window)                             # 다른 코드가 나중에 올린 자식 (V 모드의 영상 위 컨트롤 등)

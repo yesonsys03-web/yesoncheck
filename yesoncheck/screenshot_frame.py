@@ -530,11 +530,11 @@ class ScreenshotFrame(QObject):
                 overlay.setWindowOpacity(1.0)
                 overlay.show()
         self._apply_attachment()
-        self._choose_holder()       # 숨은 동안 재료(영상·창)가 바뀌었을 수 있음 — 비움·바쁨에는 고르지 않으므로 여기서 다시
+        materials = self._choose_holder()       # 숨은 동안 재료(영상·창)가 바뀌었을 수 있음 — 비움·바쁨에는 고르지 않으므로 여기서 다시
         host = self._live_host()
         if self._in_window and host is not None:
             host.show()
-            self._fit_host()        # 숨은 동안 따라간 틀 — 숨은 위젯은 맞추지 않으므로 보인 뒤에
+            self._fit_host(materials)       # 숨은 동안 따라간 틀 — 숨은 위젯은 맞추지 않으므로 보인 뒤에
             bar = self._toolbar
             if bar is not None and not sip.isdeleted(bar):
                 bar.set_shown(True)     # 도구 줄은 플레이어 창의 자식 — 틀 창을 보여도 함께 보이지 않음
@@ -552,12 +552,13 @@ class ScreenshotFrame(QObject):
         따라가기 없이 창 크기만 바뀜) 도구 줄을 다시 놓음: 창 안에서는 그 크기 안으로 밀어 놓으므로(설계 §7.11.3) 그대로 두면 창 가장자리에
         걸려 잘림. 고르지 않은 틀(끝남·바쁨·비움·최소화 — 창 안 규칙을 지키는지 모름)은 맞추지도 다시 놓지도 않음.
         부른 쪽: 플레이어의 따라가기 확인(틱마다·창 이벤트) — 바뀐 것이 없으면 보기만 함(도구 줄을 다시 놓지도 다시 그리게 하지도 않음).
-        예외는 그대로 올림."""
-        chose = self._choose_holder()
+        재료는 한 번만 읽음(고르기가 읽은 것을 맞추기에 넘김). 예외는 그대로 올림."""
+        materials = self._choose_holder()
         host = self._live_host()
         if not self._in_window or host is None:
             return
-        if chose and (self._fit_host() or self._bar_room_changed()):
+        chose = materials is not None and not materials.minimized
+        if chose and (self._fit_host(materials) or self._bar_room_changed()):
             self._place_toolbar()
         if not host.stack_ok(self._host_widgets()):
             self._raise_stack()
@@ -575,20 +576,21 @@ class ScreenshotFrame(QObject):
         host = self._host
         return None if host is None or sip.isdeleted(host) else host
 
-    def _choose_holder(self) -> bool:
+    def _choose_holder(self) -> Optional[sr.HostMaterials]:
         """규칙(sr.host_reason → sr.next_in_window)으로 그릇을 고르고, 처음이거나 바뀌면 바꿈(_switch_holder). 재료가 없으면(host_materials
         None) 늘 따로 된 창 — 아무것도 안 함. 끝난·바쁜·비운 틀과 닫힌 틀(한 번 고른 뒤 열려 있지 않음), 플레이어 창이 최소화된 동안도 고르지
         않음(숨은 틀·최소화된 창의 재료로 그릇을 바꾸지 않음 — 다시 보일 때 _show_overlays가, 최소화가 풀리면 다음 확인이 고름).
         '누르는 중'은 틀 끌기·손잡이(_drag)만: 펜 획·지우개·표시 편집은 틀을 옮기지 않음. 따로 된 창으로 바뀐 뒤 비운 채 남은 창 안 위젯은
         누름이 끝났으면 여기서 숨김(_retire_host).
-        규칙을 봤으면 True, 고르지 않고 돌아갔으면 False — False면 지금 그릇이 규칙에 맞는지 모름(창 안이어도 틀이 창 안쪽에 있다는 보장 없음)."""
+        읽은 재료를 돌려줌(한 결정에 한 번만 읽게 — 부른 쪽이 _fit_host에 넘김): 읽지 않고 돌아갔으면 None, 최소화면 그 재료(규칙은 보지 않음).
+        None이거나 최소화면 지금 그릇이 규칙에 맞는지 모름(창 안이어도 틀이 창 안쪽에 있다는 보장 없음)."""
         if self.host_materials is None or self._finished or self._busy or self._away is not None:
-            return False
+            return None
         if self._holder_chosen and not self._open:
-            return False
+            return None
         materials = self.host_materials()
         if materials.minimized:
-            return False
+            return materials
         reason = sr.host_reason(self._rect, self._spec, self.following, materials, self.host_mode)
         want = sr.next_in_window(self._in_window if self._holder_chosen else None, reason, pressing=self._drag is not None)
         if not self._holder_chosen or want != self._in_window:
@@ -596,7 +598,7 @@ class ScreenshotFrame(QObject):
         host = self._live_host()
         if not self._in_window and host is not None and host.isVisible() and not host.pressed:
             self._retire_host()
-        return True
+        return materials
 
     def _switch_holder(self, to_window: bool, reason: Optional[str]) -> None:
         """그릇을 바꿈(처음 고르기 포함) — 새 그릇을 먼저 보이고·그리게 한 뒤 옛 그릇을 비움(설계 §7.11.4 — 틀이 한 순간도 사라지지 않게).
@@ -667,12 +669,17 @@ class ScreenshotFrame(QObject):
             self.activate()
         return had_focus
 
-    def _fit_host(self) -> bool:
+    def _fit_host(self, materials: Optional[sr.HostMaterials] = None) -> bool:
         """창 안 그릇 위젯의 자리·마스크를 지금 틀에 맞춤 — 바뀌었으면 True(그 안에서 다시 그리게 함). 창 안이고 그 위젯이 보이고 플레이어
         창이 최소화되지 않았을 때만 맞춤(아니면 False): 고르기를 건너뛴 때(최소화·비움)는 틀이 창 안쪽과 안 만날 수 있음 — 앞조건이지 오류를
-        삼키는 것이 아님(그 밖의 잘못 부름은 WindowHost.fit의 ValueError 그대로)."""
+        삼키는 것이 아님(그 밖의 잘못 부름은 WindowHost.fit의 ValueError 그대로). materials는 같은 결정에서 _choose_holder가 읽은 재료 —
+        None이면(고르지 않고 돌아감) 여기서 읽음."""
         host = self._live_host()
-        if not self._in_window or host is None or not host.isVisible() or self.host_materials().minimized:
+        if not self._in_window or host is None or not host.isVisible():
+            return False
+        if materials is None:
+            materials = self.host_materials()
+        if materials.minimized:
             return False
         return host.fit(self._rect)
 
@@ -1810,7 +1817,7 @@ class ScreenshotFrame(QObject):
         그림에서 지움(update — 창 안 위젯의 update 뒤에 청함: 새 그릇이 먼저 그리고 옛 그릇은 그 뒤에 비움. 같은 차례에 바로(repaint) 지우면
         창 안 위젯이 그리기 전 한 프레임 틀이 사라짐). now와 상관없이 창 안에서는 모두 다음 그림(창 안 위젯은 영상과 한 그림), 따라가기마다
         화면 크기의 투명 창을 다시 그리지 않음."""
-        self._choose_holder()
+        materials = self._choose_holder()
         if not keep_bar:
             self._place_toolbar()
         if self._in_window:
@@ -1818,7 +1825,7 @@ class ScreenshotFrame(QObject):
             if ring is not None and self._ring_at(ring) is None:
                 self._ring = None
             host = self._live_host()
-            if not self._fit_host() and ring is not None and host is not None:
+            if not self._fit_host(materials) and ring is not None and host is not None:
                 host.update()       # 동그라미는 포인터의 전역 자리 — 창과 함께 옮겨진 틀(자리·마스크 그대로)에서도 위젯 안 자리가 달라졌거나 방금 거뒀음
             for index in sorted(self._stale()):
                 self._overlays[index].update()
