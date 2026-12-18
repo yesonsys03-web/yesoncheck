@@ -726,6 +726,21 @@ def test_drag_source_stays_alive_while_hidden(active_host_player):
     assert wait_until(lambda: settled(p, f)) and state == [(False, False, False)]
 
 
+def test_drag_capture_hides_the_host_and_focuses_the_player(active_host_player):
+    """복사 길 시험(test_copy_hides_the_host_toolbar_and_note_and_focuses_the_player)의 끌기 짝: 끌기 목적으로 찍을 때도(Windows — 찍기 전에
+    hide_overlays) 창 안 위젯·도구 줄이 숨으며 키 포커스가 플레이어 창으로 옮겨진 뒤 찍음 — 숨은 위젯에 포커스가 남지 않게."""
+    p = active_host_player; f = p._screenshot_frame; host, bar = f.window_host, f._toolbar
+    seen = []
+    inner = fake_grab([], p)
+    p._screenshot_grab = lambda spec, rect: (seen.append((host.isVisible(), bar.isVisible(), QApplication.focusWidget() is p)),
+                                             inner(spec, rect))[1]
+    p._screenshot_button_down = lambda: True
+    p._screenshot_exec_drag = lambda drag: Qt.IgnoreAction
+    assert QApplication.focusWidget() is host                          # 전제: 누르기 전 키 포커스는 창 안 위젯에
+    QTest.mousePress(f.drag_source(), Qt.LeftButton)
+    assert wait_until(lambda: settled(p, f)) and seen == [(False, False, True)]
+
+
 def test_show_again_restores_the_window_holder_and_focus(active_host_player, capsys):
     p = active_host_player; f = p._screenshot_frame; f.app_state = lambda: Qt.ApplicationActive
     p._screenshot_grab = fake_grab([], p)
