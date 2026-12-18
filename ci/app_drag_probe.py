@@ -17,7 +17,8 @@ SendInput press on the frame's drag button, the product's capture, and the produ
       handlers saw (formats, is_own_drag) is recorded by an event filter that never consumes
   3f  control: the same with the old Qt drag (QDrag.exec_) forced
   3g  what is drawn while dragging: desktop shots (layered windows included, with and without the cursor drawn in) mid-way and
-      over the target, the cursor bitmap's size, and what moves with the cursor between two shots
+      over the target, the cursor bitmap's size, and what moves with the cursor between two shots; on every attempt a small
+      shot of the spot above the pointer where the shell puts its default drag image (is the white tile empty?)
 
 Variants (one child process each - a crash or a stuck drag in one does not take the others with it):
   shell      the product as it is (windows_shell_drag.drag_file: SHDoDragDrop with the shell's default drop source)
@@ -31,6 +32,10 @@ Variants (one child process each - a crash or a stuck drag in one does not take 
   shell_r2   SHDoDragDrop with a ctypes IDropSource whose QueryContinueDrag runs QApplication.processEvents()
   shell_r3   default drop source + a drag image put on the shell data object (IDragSourceHelper::InitializeFromBitmap)
   shell_r23  the ctypes IDropSource and the drag image together
+  shell_r3t  as shell_r3, plus IDragSourceHelper2::SetFlags(DSH_ALLOWDROPDESCRIPTIONTEXT) before the bitmap (does the
+             shell's "+ Copy" label come back next to a custom image?)
+  shell_fix  the candidate fix in one piece: default drop source + drag image with the text flag + the r1a release
+             when the drag call returns
 The remedies live only here (probe code); the product files are not changed.
 
   python ci/app_drag_probe.py --out DIR                 parent: makes the clip, runs every variant as a child, prints the table
@@ -64,13 +69,19 @@ PLAN = {
     "shell_r1a": (("edge", 3), ("edge_late", 3)),
     "shell_r1c": (("edge", 3),),
     "shell_r1d": (("edge", 3), ("edge_late", 3)),
+    "shell_r3t": (("edge", 3), ("chrome", 3), ("self_video", 3)),
+    "shell_fix": FULL_ROWS,
 }
 BASELINE_VARIANTS = ("shell", "qt")         # a harness failure in one of these fails the run
 ROW_BROWSER = {"edge": "edge", "edge_late": "edge", "playing": "edge", "chrome": "chrome", "self_video": None,
                "self_sidebar": None}
 R1_ROUTES = {"shell_r1a": "QApplication.sendEvent(window handle, QMouseEvent(MouseButtonRelease))",
              "shell_r1c": "PostMessageW(hwnd, WM_LBUTTONUP, 0, client position)",
-             "shell_r1d": "QTest.mouseRelease(window handle, Qt.LeftButton, Qt.NoModifier, position)"}
+             "shell_r1d": "QTest.mouseRelease(window handle, Qt.LeftButton, Qt.NoModifier, position)",
+             "shell_fix": "QApplication.sendEvent(window handle, QMouseEvent(MouseButtonRelease))"}
+SEND_EVENT_VARIANTS = ("shell_r1a", "shell_fix")
+SOURCE_VARIANTS = ("shell_r2", "shell_r23")                 # SHDoDragDrop gets the ctypes IDropSource
+IMAGE_VARIANTS = {"shell_r3": False, "shell_r23": False, "shell_r3t": True, "shell_fix": True}  # drag image; value: text flag
 ROW_TARGET = {"self_video": "video", "self_sidebar": "sidebar"}
 
 ENTER_DRAG_TIMEOUT_S = 6.0      # press on the drag button -> the product reaches its drag call (capture delay + grab + JPG)
@@ -92,7 +103,13 @@ IID_IUNKNOWN = "00000000-0000-0000-C000-000000000046"
 IID_IDROPSOURCE = "00000121-0000-0000-C000-000000000046"
 CLSID_DRAGDROPHELPER = "4657278A-411B-11D2-839A-00C04FD918D0"
 IID_IDRAGSOURCEHELPER = "DE5BF786-477A-11D2-839D-00C04FD918D0"
+IID_IDRAGSOURCEHELPER2 = "83E07D0D-0C5F-4163-BF1A-60B274051E40"
 INITIALIZE_FROM_BITMAP_SLOT = 3         # IDragSourceHelper: QueryInterface 0, AddRef 1, Release 2, InitializeFromBitmap 3
+SET_FLAGS_SLOT = 5                      # IDragSourceHelper2: ... InitializeFromWindow 4, SetFlags 5
+DSH_ALLOWDROPDESCRIPTIONTEXT = 0x1
+# the shell's default drag image (no image given): a 102x102 tile whose top-left corner is 51 px left of / 92 px above the
+# pointer (measured in the first run: "moving the pointer 90px changed ... implies [102, 102] at [-51, -92]")
+DEFAULT_TILE_INNER = (-43, -84, 43, -6)     # a box inside that tile, relative to the pointer: left, top, right, bottom
 APP_STATES = {0: "Suspended", 1: "Hidden", 2: "Inactive", 4: "Active"}
 DROP_ACTIONS = {0: "IgnoreAction", 1: "CopyAction", 2: "MoveAction", 4: "LinkAction"}
 LOG_PREFIX = "[스크린샷]"               # the app's log prefix for everything about screenshots
@@ -225,15 +242,31 @@ def bitmap_from_image(win, image):
     return bitmap
 
 
-def set_drag_image(win, data_object, image):
+def set_drag_image(win, data_object, image, allow_text=False):
     """R3: give a shell data object a drag image - CoCreateInstance(CLSID_DragDropHelper) -> IDragSourceHelper::
     InitializeFromBitmap(SHDRAGIMAGE*, IDataObject*). The pointer is placed in the middle of the image's lower edge region.
-    On success the helper owns the bitmap; on failure it is deleted here and OSError is raised."""
+    On success the helper owns the bitmap; on failure it is deleted here and OSError is raised.
+    allow_text: first IDragSourceHelper2::SetFlags(DSH_ALLOWDROPDESCRIPTIONTEXT) on the same helper - its HRESULT (or the
+    QueryInterface failure) is reported, and the bitmap is set either way."""
     clsid, iid = dp.guid(CLSID_DRAGDROPHELPER), dp.guid(IID_IDRAGSOURCEHELPER)
     helper = ctypes.c_void_p()
     dp.check_hr(win.ole32.CoCreateInstance(ctypes.addressof(clsid), None, CLSCTX_INPROC_SERVER, ctypes.addressof(iid),
                                            ctypes.byref(helper)), "CoCreateInstance(CLSID_DragDropHelper, IID_IDragSourceHelper)")
+    flags = None
     try:
+        if allow_text:
+            iid2 = dp.guid(IID_IDRAGSOURCEHELPER2)
+            helper2 = ctypes.c_void_p()
+            hr = dp.Win32._method(helper.value, 0, ctypes.c_long, [ctypes.c_void_p, ctypes.POINTER(ctypes.c_void_p)],
+                                  ctypes.addressof(iid2), ctypes.byref(helper2))
+            if hr < 0 or not helper2.value:
+                flags = "QueryInterface(IDragSourceHelper2) " + dp.hresult_text(hr)
+            else:
+                try:
+                    flags = dp.hresult_text(dp.Win32._method(helper2.value, SET_FLAGS_SLOT, ctypes.c_long, [wintypes.DWORD],
+                                                             DSH_ALLOWDROPDESCRIPTIONTEXT))
+                finally:
+                    win.release(helper2.value)
         bitmap = bitmap_from_image(win, image)
         info = SHDRAGIMAGE()
         info.sizeDragImage.cx, info.sizeDragImage.cy = image.width(), image.height()
@@ -246,12 +279,13 @@ def set_drag_image(win, data_object, image):
             win.gdi32.DeleteObject(bitmap)
             dp.check_hr(hr, "IDragSourceHelper::InitializeFromBitmap")
         return {"InitializeFromBitmap": dp.hresult_text(hr), "size": [image.width(), image.height()],
-                "offset": [info.ptOffset.x, info.ptOffset.y]}
+                "offset": [info.ptOffset.x, info.ptOffset.y],
+                **({"SetFlags(DSH_ALLOWDROPDESCRIPTIONTEXT)": flags} if allow_text else {})}
     finally:
         win.release(helper.value)
 
 
-def make_shell_drag(win, state, custom_source, with_image):
+def make_shell_drag(win, state, custom_source, with_image, allow_text=False):
     """A stand-in for windows_shell_drag.drag_file(path) -> (hr, effect), for screenshot_drag.run_drag(drag, shell_drag=...):
     the same shell data object and SHDoDragDrop call as the product, plus (with_image) a drag image on the data object and/or
     (custom_source) the ctypes IDropSource instead of NULL. What happened is left in state["remedy"]."""
@@ -266,7 +300,7 @@ def make_shell_drag(win, state, custom_source, with_image):
         data_object = wsd.create_data_object(path)
         try:
             if with_image:
-                info["drag_image"] = set_drag_image(win, data_object, state["thumb"])
+                info["drag_image"] = set_drag_image(win, data_object, state["thumb"], allow_text)
             try:
                 info["source_formats"] = win.data_object_formats(data_object)["formats"]
             except OSError:
@@ -375,7 +409,7 @@ class Gui:
     def state(self):
         """Mouse / focus / frame state as Qt and the OS report it at this moment."""
         from PyQt5.QtGui import QCursor, QGuiApplication
-        from PyQt5.QtWidgets import QApplication, QWidget
+        from PyQt5.QtWidgets import QApplication, QToolButton, QWidget
 
         from yesoncheck import screenshot_drag, screenshot_files
 
@@ -399,7 +433,9 @@ class Gui:
             state["frame"] = {"open": frame.is_open, "busy": frame.is_busy, "away": frame.is_away,
                               "overlays_visible": [overlay.isVisible() for overlay in frame.overlays],
                               "toolbar_visible": button.parentWidget().isVisible(), "drag_button_down": button.isDown(),
-                              "drag_button_under_mouse": button.underMouse(), "tool": frame.style.tool}
+                              "drag_button_under_mouse": button.underMouse(), "tool": frame.style.tool,
+                              "hovered_buttons": sorted(child.objectName() for child in
+                                                        button.parentWidget().findChildren(QToolButton) if child.underMouse())}
         return state
 
     def own_content(self):
@@ -434,17 +470,17 @@ class DragRecorder:
         self.list_formats = False
         self.late = False
         win = session.win
-        if variant == "shell" or variant in R1_ROUTES:
-            self.original = session.player._screenshot_exec_drag           # the product's default, untouched
-            self.what = "product default (screenshot_drag.run_drag -> windows_shell_drag.drag_file)"
-        elif variant == "qt":
+        if variant == "qt":
             self.original = lambda drag: drag.exec_(Qt.CopyAction)
             self.what = "control: drag.exec_(Qt.CopyAction)"
-        elif variant in ("shell_r2", "shell_r3", "shell_r23"):
-            custom = make_shell_drag(win, self.state, custom_source=variant in ("shell_r2", "shell_r23"),
-                                     with_image=variant in ("shell_r3", "shell_r23"))
+        elif variant in SOURCE_VARIANTS or variant in IMAGE_VARIANTS:
+            custom = make_shell_drag(win, self.state, custom_source=variant in SOURCE_VARIANTS,
+                                     with_image=variant in IMAGE_VARIANTS, allow_text=IMAGE_VARIANTS.get(variant, False))
             self.original = lambda drag: screenshot_drag.run_drag(drag, shell_drag=custom)
             self.what = "screenshot_drag.run_drag(drag, shell_drag=<probe function>)"
+        elif variant == "shell" or variant in R1_ROUTES:
+            self.original = session.player._screenshot_exec_drag           # the product's default, untouched
+            self.what = "product default (screenshot_drag.run_drag -> windows_shell_drag.drag_file)"
         else:
             raise ValueError(f"unknown variant {variant!r}")
 
@@ -502,7 +538,7 @@ class DragRecorder:
                     record["r1_when"] = "when the drag call returned (before the app shows the frame again)"
                     record["r1"] = self._release_remedy(source)
                     record["after_remedy"] = self.gui.state()
-                if self.list_formats and record.get("path") and (self.variant == "shell" or self.variant in R1_ROUTES):
+                if self.list_formats and record.get("path") and self.variant != "qt" and "remedy" not in record:
                     record["source_formats"] = self._shell_formats(record["path"])
             except BaseException:
                 record["return_error"] = traceback.format_exc()
@@ -539,7 +575,7 @@ class DragRecorder:
         top = button.window()
         global_pos = QCursor.pos()
         local = top.mapFromGlobal(global_pos)
-        if self.variant == "shell_r1a":
+        if self.variant in SEND_EVENT_VARIANTS:
             handle = top.windowHandle()
             if handle is None:
                 return {"skipped": "the source widget's window has no window handle"}
@@ -824,6 +860,7 @@ class Driver:
         time.sleep(max(0.0, 0.7 - (time.monotonic() - s0)))
         s1 = time.monotonic()
         still = {"seconds": round(s1 - s0, 3), "ticks": session.ticks.between(s0, s1), "gui_ping_ms": ping}
+        line["tile"] = self.tile_shot(f"{row}_{number}_tile")
         if shots:
             line["drag_image"] = {"mid": self.drag_image_shots(f"{row}_mid", moved=True)}
         apc.glide(win, win.cursor_pos(), end, 0.35, 20)
@@ -979,6 +1016,35 @@ class Driver:
         return post
 
     # -- 3g: what is drawn while dragging
+
+    def tile_shot(self, name):
+        """Every attempt, mid-drag: the spot above the pointer where the shell draws its default drag image (a white tile).
+        How white is the inside of that tile? 1.0 = an empty white tile. Only meaningful when a drag-image window is there."""
+        import numpy as np
+
+        win = self.win
+        width, height, picture, pointer = apc.capture_desktop(win, cursor=False)
+        x, y = pointer["pos"]
+        drag_windows = [info for info in apc.windows_at(win, [x, y], self.session.pid, self.pids) if "drag" in info["class"].lower()]
+        left, top = max(0, x + DEFAULT_TILE_INNER[0]), max(0, y + DEFAULT_TILE_INNER[1])
+        right, bottom = min(width, x + DEFAULT_TILE_INNER[2]), min(height, y + DEFAULT_TILE_INNER[3])
+        out = {"pointer": [x, y], "drag_window": drag_windows[0]["size"] if drag_windows else None, "box": [left, top, right, bottom]}
+        if right > left and bottom > top:
+            pixels = np.frombuffer(picture, dtype=np.uint8).reshape(height, width, 4)[top:bottom, left:right, :3]
+            white = pixels.min(axis=2) >= 250
+            out["white_fraction"] = round(float(white.mean()), 4)
+            out["non_white_pixels"] = int((~white).sum())
+            if not drag_windows:
+                out["verdict"] = "no drag-image window"
+            elif out["white_fraction"] >= 0.995:
+                out["verdict"] = "empty white tile"
+            elif out["white_fraction"] >= 0.45:
+                out["verdict"] = "white tile with a picture in it"
+            else:
+                out["verdict"] = "not a white tile (another image)"
+        box = apc.crop_box(width, height, [x, y - 40], (170, 170))
+        apc.save_png(self.shot_path(name), *apc.crop_bgra(picture, width, box))
+        return out
 
     def drag_image_shots(self, name, moved):
         """Desktop shots while the button is held: without the cursor (what windows draw - a shell drag image is a layered
@@ -1338,6 +1404,8 @@ def render_table(lines, environments, summaries, exits):
                                                                section_input),
                 ("3e  WHAT THE APP'S OWN WIDGETS SAW (drag events; a self-drop must open nothing)", section_self),
                 ("3g  WHAT IS DRAWN WHILE DRAGGING (attempt 1 of a row)", section_image),
+                ("3g  THE SPOT ABOVE THE POINTER, EVERY ATTEMPT (share of white pixels inside the default tile's place; "
+                 "drags are numbered per child process)", section_tile),
                 ("REMEDIES (probe-only code)", section_remedy), ("PROBLEMS", section_problems))
     for title, function in sections:
         try:
@@ -1432,15 +1500,16 @@ def section_input(title, groups):
         if not done and not skipped:
             continue
         rows.append([variant, row, len(done),
-                     tally([f"qtButtons={dig(line, 'post', 'hover', 'qt_mouse_buttons')} at={dig(line, 'post', 'hover', 'widget_at_cursor')}"
-                            for line in done]),
+                     tally([f"at={dig(line, 'post', 'hover', 'widget_at_cursor')} "
+                            f"hovered={dig(line, 'post', 'hover', 'frame', 'hovered_buttons')}" for line in done]),
                      tally([",".join(dig(line, "post", "move_receivers") or []) or "(none)" for line in done]),
                      tally([f"{line['post']['clicks_needed']}" for line in done]),
                      tally([f"press->{','.join(line['post']['press_receivers']) or '(none)'} release->{','.join(line['post']['release_receivers']) or '(none)'}"
                             for line in done]),
                      tally([f"{line['post']['esc_closed']} after {line['post']['escapes_sent']}" for line in done])
                      + (f" | skipped x{len(skipped)}" if skipped else "")])
-    return grid(title, ["variant", "row", "n", "hovering the other button", "mouse moves went to", "clicks needed",
+    return grid(title, ["variant", "row", "n", "pointer over the other button: widget there / buttons Qt holds hovered",
+                        "mouse moves went to", "clicks needed",
                         "widgets that got the first click(s)", "Esc closed the frame"], rows)
 
 
@@ -1491,6 +1560,22 @@ def section_image(title, groups):
                                                     if moved["changed"]["box"] else "nothing changed (no window moves with the pointer)")])
     return grid(title, ["variant", "row", "where", "cursor bitmap", "windows with 'drag' in class", "top windows at the pointer",
                         "moving the pointer 90px changed"], rows)
+
+
+def section_tile(title, groups):
+    rows, counters = [], {}
+    for (variant, row), lines in groups.items():
+        cells = []
+        for line in lines:
+            if not dig(line, "drag", "entered"):
+                continue
+            counters[variant] = counters.get(variant, 0) + 1
+            tile = line.get("tile")
+            if tile:
+                cells.append(f"drag {counters[variant]}: {tile.get('verdict', '?')} ({tile.get('white_fraction')})")
+        if cells:
+            rows.append([variant, row, " | ".join(cells)])
+    return grid(title, ["variant", "row", "drag number in this process: verdict (white share)"], rows)
 
 
 def section_remedy(title, groups):
