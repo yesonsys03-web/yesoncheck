@@ -1,0 +1,47 @@
+# Diagnostic only - lives on branch diag/windows-drop-probe and is never merged.
+# Real mouse-driven drags from a PyQt5 window into Edge/Chrome on a Windows runner: what does the page's drop event receive?
+name: drop probe (Windows, diagnostic)
+
+on:
+  push:
+    branches: [diag/windows-drop-probe]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: drop-probe
+  cancel-in-progress: true
+
+jobs:
+  probe:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        shell: pwsh
+    env:
+      PYTHONUTF8: "1"
+      PYTHONUNBUFFERED: "1"
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: astral-sh/setup-uv@v10.3.0
+
+      - name: Python 3.10 + PyQt5 5.15.11 (Qt 5.15.2)
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          uv venv .venv --python 3.10 --managed-python
+          uv pip install --python .venv\Scripts\python.exe PyQt5==5.15.11 PyQt5-Qt5==5.15.2
+
+      - name: drop probe
+        run: .venv\Scripts\python.exe ci\drop_probe.py --out probe_out
+
+      - name: upload probe_out
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: drop-probe-out
+          path: probe_out
+          retention-days: 7
+          if-no-files-found: warn
