@@ -20,7 +20,7 @@ import cv2
 import numpy as np
 import pytest
 from PyQt5 import sip
-from PyQt5.QtCore import QEvent, QEventLoop, QPoint, QPointF, QRect, Qt, QTimer
+from PyQt5.QtCore import QEvent, QEventLoop, QObject, QPoint, QPointF, QRect, Qt, QTimer
 from PyQt5.QtGui import QContextMenuEvent, QGuiApplication, QRegion, QWheelEvent
 from PyQt5.QtTest import QTest
 from PyQt5.QtWidgets import QApplication, QInputDialog, QLineEdit, QWidget
@@ -28,14 +28,14 @@ from PyQt5.QtWidgets import QApplication, QInputDialog, QLineEdit, QWidget
 from tests.conftest import write_test_video
 from tests.test_force_focus import _record_focus_calls
 from tests.test_screenshot_capture import copy_and_wait, fake_grab, open_video, two_screens, wait_until  # noqa: F401 (two_screens: 픽스처)
-from tests.test_screenshot_drag import release_left_button, settled  # noqa: F401 (release_left_button: autouse 픽스처 — QTest.mousePress가 남긴 눌린 단추를 시험마다 놓음)
+from tests.test_screenshot_drag import DROP, ReleaseLog, release_left_button, settled  # noqa: F401 (release_left_button: autouse 픽스처 — QTest.mousePress가 남긴 눌린 단추를 시험마다 놓음)
 from tests.test_screenshot_frame import ErrorRecorder, _FakeDialog
 from tests.test_screenshot_host_frame import _fresh_lines, host_frame, lines, on  # noqa: F401 (_fresh_lines: autouse 픽스처 — lines의 기록을 시험마다 비움, host_frame: 픽스처)
 from tests.test_screenshot_inwindow import as_array
 from tests.test_screenshot_player import f5_recorder, overlay_with_focus, player, send_key  # noqa: F401 (player: 픽스처)
 from tests.test_sequence_frame_open import deliver_drag
 from tests.test_work_paths_ui import new_player  # noqa: F401 (픽스처 — player가 씀)
-from yesoncheck import player_screenshot, screenshot_frame
+from yesoncheck import player_screenshot, screenshot_drag, screenshot_frame
 from yesoncheck import screenshot_rules as sr
 from yesoncheck import screenshot_toolbar, screenshot_window_host, windows_foreground
 
@@ -954,3 +954,78 @@ def test_a_frame_that_really_leaves_the_window_still_goes_to_the_separate_window
     assert sr.host_reason(f.rect, f.spec, f.following, materials, "auto") == sr.HOST_OUT_OF_WINDOW  # 전제: 사유는 '창 밖으로 나감'
     assert switches == [(False, sr.HOST_OUT_OF_WINDOW)] and not f.in_window
     assert lines(capsys)[-1] == "[스크린샷] 틀을 따로 된 창에 그림 (화면 1 — 창 밖으로 나감)"
+
+
+# 창 안 틀에서 시작한 Windows 셸 끌기 (끝 고침 F-2 — 최종 리뷰 I-1) ---------------------------------------------------
+# Windows의 기본 길: 영상 위의 틀 = 창 안 → 끌기 단추(도구 줄 — 창 안에서는 플레이어 창의 자식) → screenshot_drag.run_drag의 win32 갈래 → 셸 끌기가
+# 돌아오면 _tell_qt_the_button_is_up이 왼쪽 단추 놓음을 '끌기 단추가 든 창' = 플레이어 메인 창의 핸들에 보냄. 따로 된 틀 창의 같은 길은
+# test_screenshot_drag의 test_windows_shell_drag_through_the_player가 보고, 위의 drop_on 시험들은 _screenshot_exec_drag를 통째로 대역으로 바꿔
+# run_drag를 거치지 않음 — 여기서는 셸 함수만 대역이고 나머지(플레이어·틀·창 안 위젯·run_drag)는 진짜.
+
+class ReleaseReceivers(QObject):
+    """앱 전체 이벤트 필터 — 마우스 놓음을 건네받은 위젯을 차례대로 적음(받지 않아 부모로 넘어가면 넘겨받은 위젯마다 한 번). 창 핸들(QWindow)이
+    받은 것은 위젯이 아니라 세지 않음 — 그쪽은 test_screenshot_drag의 ReleaseLog."""
+
+    def __init__(self):
+        super().__init__()
+        self.seen = []
+
+    def eventFilter(self, watched, event):
+        if event.type() == QEvent.MouseButtonRelease and isinstance(watched, QWidget):
+            self.seen.append(watched)
+        return False
+
+
+@pytest.fixture
+def release_receivers(qapp):
+    receivers = ReleaseReceivers()
+    qapp.installEventFilter(receivers)
+    yield receivers
+    qapp.removeEventFilter(receivers)
+
+
+def test_windows_shell_drag_from_the_in_window_frame_goes_through_the_player_window(active_host_player, release_receivers, monkeypatch,
+                                                                                    dialogs, capsys):
+    """창 안 틀의 끌기 단추 → 찍기 → run_drag의 win32 갈래. 찍으려고 틀을 숨길 때 키 포커스는 플레이어 창으로 옮겨져 있고(창 안 위젯·도구 줄에
+    남지 않음 — WindowHost.hide_with), 셸 끌기가 돌아오면 놓음이 플레이어 메인 창의 핸들에 꼭 한 번 가서 끌기 단추가 풀림. 그 놓음은 도구 줄
+    안에서 멈춤 — 포인터가 이 앱의 영상 위에 있어도(이 앱 위에 놓은 끌기) 플레이어 창·영상으로 새지 않아 프레임·재생이 그대로. 끝나면 틀은 창
+    안에 다시 보임."""
+    p = active_host_player; f = p._screenshot_frame; host, bar, button = f.window_host, f._toolbar, f.drag_source()
+    handle, view = p.windowHandle(), p.videoWidget
+    assert f.in_window and button.window() is p and bar.isAncestorOf(button)        # 전제: 끌기 단추가 든 창 = 플레이어 메인 창
+
+    class Cursor:
+        @staticmethod
+        def pos():
+            return view.viewport().mapToGlobal(view.viewport().rect().center())     # 놓은 곳 = 이 앱의 영상 위 — 놓음이 영상으로 샐 수 있는 자리
+
+    monkeypatch.setattr(screenshot_drag, "QCursor", Cursor)
+    log = ReleaseLog(handle)
+    during = []
+
+    def shell(path, image):
+        during.append(SimpleNamespace(written=os.path.isfile(path), focus=QApplication.focusWidget(), shown=(host.isVisible(), bar.isVisible()),
+                                      down=button.isDown(), releases=len(log.seen), under=p.childAt(p.mapFromGlobal(Cursor.pos()))))
+        return DROP, 1
+
+    p._screenshot_button_down = lambda: True
+    p._screenshot_grab = fake_grab([], p)
+    p._screenshot_exec_drag = lambda drag: screenshot_drag.run_drag(drag, platform="win32", shell_drag=shell)
+    before = (current_frame(p), p.timer.isActive())
+    QTest.mousePress(handle, Qt.LeftButton, Qt.NoModifier, button.mapTo(p, button.rect().center()))    # 진짜 누름처럼 창 핸들을 거쳐 — Qt가 끌기 단추를 '눌린 위젯'으로 묶음 (test_screenshot_drag의 DragWindow.press_button과 같은 까닭)
+    assert button.isDown()                                           # 전제
+    assert wait_until(lambda: settled(p, f))
+    [seen] = during                                                  # 가짜 셸 끌기가 꼭 한 번 불림
+    got = release_receivers.seen
+    assert seen.written and seen.shown == (False, False) and seen.down and seen.releases == 0      # 끄는 동안: 파일은 쓰였고 틀·도구 줄은 숨었고 단추는 눌린 채 — 놓음은 아직
+    assert seen.focus is p and seen.focus is not host and seen.focus is not bar and not bar.isAncestorOf(seen.focus)   # 찍으려고 숨길 때 키 포커스를 플레이어 창으로 옮김 — 창 안 위젯·도구 줄에 남지 않음
+    assert seen.under is view.viewport()                             # 전제: 놓는 순간 포인터 밑은 영상 — 눌린 단추로 가지 않는 놓음이면 영상이 받을 자리
+    assert len(log.seen) == 1 and log.seen[0][:2] == (Qt.LeftButton, int(Qt.NoButton))             # 놓음이 플레이어 메인 창의 핸들에 꼭 한 번 — 왼쪽, 눌린 단추 없음
+    assert log.seen[0][5] == QPointF(Cursor.pos())                   # 그 자리 = 지금 포인터(영상 위)
+    assert not button.isDown()                                       # 끌기 단추가 풀림
+    assert got[:1] == [button] and all(w is bar or bar.isAncestorOf(w) for w in got)               # 놓음은 눌린 끌기 단추로 가서 도구 줄 안에서 멈춤
+    assert p not in got and view not in got and view.viewport() not in got                         # — 플레이어 창·영상으로 새지 않음
+    assert (current_frame(p), p.timer.isActive()) == before          # 프레임 번호·재생 상태 그대로
+    assert p._screenshot_frame is f and f.in_window and not f.is_away and host.isVisible() and bar.isVisible()     # 끝나면 틀은 창 안에 다시 보임
+    assert "[스크린샷] Windows 셸 끌기: 놓음 효과 1\n" in capsys.readouterr().out
+    assert dialogs.criticals == [] and dialogs.messages == []
