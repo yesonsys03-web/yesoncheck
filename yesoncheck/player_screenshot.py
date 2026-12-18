@@ -86,6 +86,7 @@ MAX_SAME_NAME = 9      # 같은 이름을 다른 프로그램이 열고 있을 �
 METHOD_RENDER = "앱 그림"     # 찍는 법 (기록 줄) — Mac 창 안
 METHOD_GRAB = "화면 찍기"     # 그 밖
 DRAG_FAILED = "스크린샷을 끌지 못했습니다 — {where}"     # 끌기 마무리 실패의 오류 창 글
+DRAG_SHOW_AGAIN_FAILED = "스크린샷은 끌었지만 틀을 다시 보이다가 오류가 났습니다 — {where}"     # 끌기가 돌아온 뒤 다시 보이기(show_again) 실패
 
 
 class ScreenshotError(RuntimeError):
@@ -670,7 +671,8 @@ class PlayerScreenshotMixin:
         시작(_screenshot_exec_drag = screenshot_drag.run_drag — Mac·그 밖은 QDrag.exec_의 중첩 이벤트 루프, Windows는 QDrag를 실행하지 않고
         그 파일과 끌리는 모양을 Windows 셸의 끌기(OLE의 모달 루프)로 끌고 돌아오면 끌기 단추의 창에 놓음을 알림; 어느 쪽이든 놓일 때까지
         돌아오지 않고 그동안 Qt 이벤트·타이머가 돎. 그 직후 틀 창을 숨김 — _screenshot_hide_for_drag) → 끝나면 기록 줄(결과는 참고용 —
-        놓였어도 IgnoreAction일 수 있어 알림 없음) → 틀이 아직 그것이면 다시 보임. 일찍 놓았으면 끌지 않고 도구 줄 글 + 기록 줄 뒤 다시
+        놓였어도 IgnoreAction일 수 있어 알림 없음) → 틀이 아직 그것이면 다시 보임(여기서 실패하면 오류 창의 머리글은 DRAG_SHOW_AGAIN_FAILED —
+        끌기는 끝났음). 일찍 놓았으면 끌지 않고 도구 줄 글 + 기록 줄 뒤 다시
         보임(오류 아님). 클립보드는 건드리지 않음. 어떤 예외도 밖으로 내지 않음 — 틀의 바쁨은 show_again이나 go_away로 끝남. 끄는 동안
         (끌기 루프 안) 틀이 닫혔으면(_screenshot_close가 shut만 — 결정 E) 다시 보이지 않고 끌기가 돌아온 뒤 여기서 지움(바깥 루프라
         미루는 close가 안전)."""
@@ -678,6 +680,7 @@ class PlayerScreenshotMixin:
         if frame is None:
             return      # 틀을 닫았음 — 끌 출발 위젯도, 끝낼 바쁨도 없음
         w, h = image.width(), image.height()
+        failed = DRAG_FAILED        # 오류 창의 머리글 — 끌기가 돌아온 뒤의 실패는 다시 보이기의 것
         try:
             if not self._screenshot_button_down():
                 print(f"{LOG_PREFIX} 끌지 않음 — 찍기 전에 단추를 놓음", flush=True)
@@ -700,12 +703,13 @@ class PlayerScreenshotMixin:
                     frame.close()       # 끄는 동안 닫힌 틀(shut만 됨) — 이제 끌기 루프 밖이라 지움
             print(f"{LOG_PREFIX} 끌기: {w}×{h}px — 파일 {os.path.basename(path)} (결과 {int(result)} — 참고용)", flush=True)
             if self._screenshot_frame is frame:
+                failed = DRAG_SHOW_AGAIN_FAILED
                 frame.show_again()      # 이 뒤 틀이 취소됐을 수 있음(screens_changed) — 더 만지지 않음
         except Exception:
             if self._screenshot_frame is frame:
-                self._screenshot_fail(DRAG_FAILED.format(where=_where(spec, rect)))
+                self._screenshot_fail(failed.format(where=_where(spec, rect)))
             else:       # 끄는 동안 틀이 닫힘(위 finally가 지움) — 알리기만
-                error_window.show_unexpected(LOG_PREFIX, DRAG_FAILED.format(where=_where(spec, rect)))
+                error_window.show_unexpected(LOG_PREFIX, failed.format(where=_where(spec, rect)))
 
     def _screenshot_hide_for_drag(self) -> None:
         """끌기를 시작한 직후(끌기 루프 안 — 0ms 타이머: Mac은 QDrag.exec_의 중첩 루프, Windows는 셸 끌기의 OLE 모달 루프가 돌리는 Qt

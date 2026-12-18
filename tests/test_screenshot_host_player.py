@@ -837,6 +837,28 @@ def test_show_again_takes_focus_when_this_app_is_in_front(active_host_player, an
     assert wait_until(lambda: QApplication.focusWidget() is host) and active_host_player.isActiveWindow()
 
 
+def test_failed_foreground_question_after_a_drag_is_reported_as_showing_again(host_player, monkeypatch, dialogs):
+    """끌기는 끝났는데 틀을 다시 보이다가 앞 창 물음(windows_foreground.foreground_is_ours)이 실패 — 오류 창은 그대로(트레이스백째, 틀은
+    비움)이되 머리글은 '끌지 못함'이 아니라 끈 뒤 다시 보이기가 실패했다고."""
+    host_player.start_screenshot(); f = host_player._screenshot_frame
+    drags = []
+
+    def ask():
+        raise RuntimeError("시험: 앞 창 물음 실패")
+
+    monkeypatch.setattr(windows_foreground, "foreground_is_ours", ask)
+    host_player._screenshot_grab = fake_grab([], host_player)
+    host_player._screenshot_button_down = lambda: True
+    host_player._screenshot_exec_drag = lambda drag: drags.append(drag) or Qt.CopyAction
+    f.request_drag()
+    assert wait_until(lambda: host_player._screenshot_pending is None and not f.is_busy and host_player._screenshot_drag_frame is None)
+    assert len(drags) == 1 and len(dialogs.criticals) == 1
+    text = dialogs.criticals[0]
+    assert "Traceback" in text and "시험: 앞 창 물음 실패" in text
+    assert "끌지 못했습니다" not in text and "스크린샷은 끌었지만 틀을 다시 보이다가 오류가 났습니다" in text
+    assert host_player._screenshot_frame is f and f.is_away and f.away_reason == "error"
+
+
 def test_overlay_holder_uses_the_same_judgement(host_player, monkeypatch):
     monkeypatch.setenv("YESONCHECK_SHOT_HOST", "overlay")
     monkeypatch.setattr(windows_foreground, "foreground_is_ours", lambda: False)
