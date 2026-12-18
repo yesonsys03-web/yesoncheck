@@ -133,30 +133,40 @@ def _shell32():
     return _shell32_dll
 
 
-def _ole32():
-    """CoCreateInstance(끌기 도우미)·ReleaseStgMedium(hdrop_paths)의 형식을 정한 ole32 (시험이 바꿈)."""
-    from ctypes import wintypes
+_ole32_dll = None
+_gdi32_dll = None
 
-    dll = ctypes.WinDLL("ole32")
-    dll.CoCreateInstance.argtypes = [ctypes.c_void_p, ctypes.c_void_p, wintypes.DWORD, ctypes.c_void_p,
-                                     ctypes.POINTER(ctypes.c_void_p)]
-    dll.CoCreateInstance.restype = ctypes.c_int32                       # HRESULT — _check가 봄
-    dll.ReleaseStgMedium.argtypes = [ctypes.POINTER(STGMEDIUM)]
-    dll.ReleaseStgMedium.restype = None
-    return dll
+
+def _ole32():
+    """CoCreateInstance(끌기 도우미)·ReleaseStgMedium(hdrop_paths)의 형식을 정한 ole32 — 처음 쓸 때 한 번만 엶 (시험이 바꿈)."""
+    global _ole32_dll
+    if _ole32_dll is None:
+        from ctypes import wintypes
+
+        dll = ctypes.WinDLL("ole32")
+        dll.CoCreateInstance.argtypes = [ctypes.c_void_p, ctypes.c_void_p, wintypes.DWORD, ctypes.c_void_p,
+                                         ctypes.POINTER(ctypes.c_void_p)]
+        dll.CoCreateInstance.restype = ctypes.c_int32                   # HRESULT — _check가 봄
+        dll.ReleaseStgMedium.argtypes = [ctypes.POINTER(STGMEDIUM)]
+        dll.ReleaseStgMedium.restype = None
+        _ole32_dll = dll
+    return _ole32_dll
 
 
 def _gdi32():
-    """CreateDIBSection·DeleteObject의 형식을 정한 gdi32 (끌리는 모양의 비트맵; 시험이 바꿈)."""
-    from ctypes import wintypes
+    """CreateDIBSection·DeleteObject의 형식을 정한 gdi32 (끌리는 모양의 비트맵) — 처음 쓸 때 한 번만 엶 (시험이 바꿈)."""
+    global _gdi32_dll
+    if _gdi32_dll is None:
+        from ctypes import wintypes
 
-    dll = ctypes.WinDLL("gdi32")
-    dll.CreateDIBSection.argtypes = [ctypes.c_void_p, ctypes.POINTER(BITMAPINFO), wintypes.UINT, ctypes.POINTER(ctypes.c_void_p),
-                                     ctypes.c_void_p, wintypes.DWORD]
-    dll.CreateDIBSection.restype = ctypes.c_void_p                      # HBITMAP — 못 만들면 NULL
-    dll.DeleteObject.argtypes = [ctypes.c_void_p]
-    dll.DeleteObject.restype = wintypes.BOOL
-    return dll
+        dll = ctypes.WinDLL("gdi32")
+        dll.CreateDIBSection.argtypes = [ctypes.c_void_p, ctypes.POINTER(BITMAPINFO), wintypes.UINT,
+                                         ctypes.POINTER(ctypes.c_void_p), ctypes.c_void_p, wintypes.DWORD]
+        dll.CreateDIBSection.restype = ctypes.c_void_p                  # HBITMAP — 못 만들면 NULL
+        dll.DeleteObject.argtypes = [ctypes.c_void_p]
+        dll.DeleteObject.restype = wintypes.BOOL
+        _gdi32_dll = dll
+    return _gdi32_dll
 
 
 def _iid(text: str):
@@ -252,10 +262,10 @@ def set_drag_image(data_object: int, image: DragImage, path: str) -> None:
         finally:
             release(helper2.value)
         bitmap = _drag_bitmap(image, path)
-        info = SHDRAGIMAGE(image.width, image.height, image.width // 2, image.height * 3 // 4, bitmap, COLOR_KEY_NONE)
-        initialize = _com_method(helper.value, INITIALIZE_FROM_BITMAP_SLOT, ctypes.c_int32, ctypes.POINTER(SHDRAGIMAGE),
-                                 ctypes.c_void_p)
         try:
+            info = SHDRAGIMAGE(image.width, image.height, image.width // 2, image.height * 3 // 4, bitmap, COLOR_KEY_NONE)
+            initialize = _com_method(helper.value, INITIALIZE_FROM_BITMAP_SLOT, ctypes.c_int32, ctypes.POINTER(SHDRAGIMAGE),
+                                     ctypes.c_void_p)
             _check(initialize(helper.value, ctypes.byref(info), data_object), "IDragSourceHelper::InitializeFromBitmap", path)
         except BaseException:
             _gdi32().DeleteObject(bitmap)       # 도우미가 받지 않은 비트맵 — 받았으면 도우미 것이라 지우지 않음

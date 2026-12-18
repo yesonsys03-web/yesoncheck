@@ -33,9 +33,10 @@ SHOT = r"C:\shots\스크린샷.jpg"
 def strict_format_error(code):
     """ctypes.FormatError의 대역 — 진짜 것처럼 인자를 부호 있는 C int로 읽음(CPython: PyArg_ParseTuple "|i:FormatError"). 그 범위 밖
     (부호 없는 HRESULT 0x80000000 이상 등)이면 진짜 것과 같은 OverflowError — 대역이 진짜보다 너그러우면 Windows에서만 터지는 버그를
-    이쪽 실행이 못 봄."""
+    이쪽 실행이 못 봄. 글도 진짜 것 그대로: Windows의 C long은 32비트라 "i"의 범위 검사보다 앞의 PyLong_AsLong이 먼저 넘침을 알림
+    (CI Windows 러너에서 ctypes.FormatError(0x80070057)가 낸 글 — 64비트 long인 곳의 "signed integer is greater than maximum"이 아님)."""
     if not -2 ** 31 <= code <= 2 ** 31 - 1:
-        raise OverflowError("Python int too large to convert to C int")
+        raise OverflowError("Python int too large to convert to C long")
     return f"<설명 {code}>"
 
 
@@ -44,6 +45,15 @@ def format_error(monkeypatch):
     """HRESULT의 설명(ctypes.FormatError)은 Windows에만 있음 — 밖에서는 진짜만큼 엄격한 대역을 채워 넣음(Windows에서는 진짜 것이 돎)."""
     if not hasattr(ctypes, "FormatError"):
         monkeypatch.setattr(ctypes, "FormatError", strict_format_error, raising=False)
+
+
+def test_strict_format_error_refuses_what_the_real_one_refuses():
+    """대역의 엄격함을 잠금 — 부호 없는 HRESULT·C int 범위 밖은 진짜와 같은 OverflowError(같은 글), 부호 있는 값은 설명."""
+    for code in (0x80070057, 2 ** 31, -2 ** 31 - 1):
+        with pytest.raises(OverflowError, match="^Python int too large to convert to C long$"):
+            strict_format_error(code)
+    assert [strict_format_error(code) for code in (E_INVALIDARG, -2 ** 31, 2 ** 31 - 1)] == [
+        f"<설명 {E_INVALIDARG}>", f"<설명 {-2 ** 31}>", f"<설명 {2 ** 31 - 1}>"]
 
 
 class FakeShell32:
@@ -383,6 +393,55 @@ def test_drag_file_fails_loudly_at_each_drag_image_step_and_cleans_up(monkeypatc
     assert rig.named("Release") == [("Release", pointers[name]) for name in let_go] + [("Release", OBJECT)]
     assert rig.named("DeleteObject") == [("DeleteObject", handle) for handle in deleted]
     assert rig.named("SHDoDragDrop") == [] and rig.wrong == []
+
+
+@pytest.mark.parametrize("step", ["SHDRAGIMAGE", "_com_method"])
+def test_set_drag_image_deletes_the_bitmap_when_handing_it_over_fails_before_the_call(monkeypatch, functype, step):
+    """비트맵을 만든 뒤 InitializeFromBitmap을 부르기 전(넘길 구조체 채우기·그 함수 찾기)에 실패해도 그 비트맵을 지움 — 도우미가 받지
+    않은 비트맵. 예외는 그대로, 도우미 포인터는 놓음."""
+    rig = FakeDragHelper(monkeypatch, functype)
+    real = windows_shell_drag._com_method
+
+    def broken(*args, **kwargs):
+        raise RuntimeError(f"{step} 실패")
+
+    if step == "SHDRAGIMAGE":
+        monkeypatch.setattr(windows_shell_drag, "SHDRAGIMAGE", broken)
+    else:
+        monkeypatch.setattr(windows_shell_drag, "_com_method", lambda this, slot, *rest: (
+            broken() if slot == windows_shell_drag.INITIALIZE_FROM_BITMAP_SLOT else real(this, slot, *rest)))
+    with pytest.raises(RuntimeError, match=f"{step} 실패"):
+        windows_shell_drag.set_drag_image(OBJECT, IMAGE, SHOT)
+    assert [event[0] for event in rig.events] == [
+        "CoCreateInstance", "QueryInterface", "SetFlags", "Release", "CreateDIBSection", "DeleteObject", "Release"]
+    assert rig.named("DeleteObject") == [("DeleteObject", BITMAP)]
+    assert rig.named("Release") == [("Release", rig.helper2), ("Release", rig.helper)] and rig.wrong == []
+
+
+class FakeDll:
+    """ctypes.WinDLL이 돌려주는 것의 대역 — 함수 이름마다 argtypes·restype을 받아 두는 빈 칸."""
+
+    def __init__(self):
+        self.functions = {}
+
+    def __getattr__(self, name):
+        return self.functions.setdefault(name, type("Function", (), {})())
+
+
+@pytest.mark.parametrize("opener, library, function, restype", [
+    ("_shell32", "shell32", "SHDoDragDrop", ctypes.c_int32),
+    ("_ole32", "ole32", "CoCreateInstance", ctypes.c_int32),
+    ("_gdi32", "gdi32", "CreateDIBSection", ctypes.c_void_p),
+])
+def test_each_dll_is_opened_once_per_process(monkeypatch, opener, library, function, restype):
+    """shell32·ole32·gdi32는 처음 쓸 때 한 번만 열고 형식을 정함 — 끌기마다 WinDLL을 새로 열지 않음."""
+    loads = []
+    monkeypatch.setattr(windows_shell_drag, f"{opener}_dll", None)       # 묶어 둔 것 없이 시작 — 끝나면 monkeypatch가 앞 값으로
+    monkeypatch.setattr(ctypes, "WinDLL", lambda *args, **kwargs: loads.append((args, kwargs)) or FakeDll(), raising=False)
+    first = getattr(windows_shell_drag, opener)()
+    assert getattr(windows_shell_drag, opener)() is first
+    assert loads == [((library,), {})]
+    assert getattr(first, function).restype is restype
 
 
 def test_drag_file_attaches_the_image_between_making_the_object_and_dragging_it(monkeypatch, functype):
