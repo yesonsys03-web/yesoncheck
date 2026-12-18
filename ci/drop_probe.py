@@ -18,6 +18,9 @@ Variants:
   qt_urls_only   QDrag whose mime holds only setUrls([file URL])
   shell          SHCreateDataObject(parent PIDL, child PIDL of the JPG) + SHDoDragDrop(hwnd, obj, NULL, DROPEFFECT_COPY, &effect)
   qt_image_only  QDrag whose mime holds only setImageData(image)
+Two more Qt mimes repeat what the earlier diagnostic build (branch diag/windows-drag-variants) sent, to see what a page got then:
+  qt_urls_marker       file URL + the app's marker format                (that build's variant 2, "no image")
+  qt_filenamew_marker  registered format "FileNameW" + the app's marker  (that build's variant 4, "file name only")
 
 Exit code: 0 when at least one variant produced a page `drop` report (the measurement is meaningful), 1 when no drag ever
 reached a page drop (mechanics failure - the table says nothing), 2 on a probe error. The exit code encodes no hypothesis.
@@ -47,7 +50,8 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if ROOT not in sys.path:
     sys.path.insert(0, ROOT)
 
-VARIANTS = ("qt_app", "qt_urls_only", "shell", "qt_image_only")
+VARIANTS = ("qt_app", "qt_urls_only", "shell", "qt_image_only", "qt_urls_marker", "qt_filenamew_marker")
+FILENAMEW_FORMAT = 'application/x-qt-windows-mime;value="FileNameW"'     # Qt on Windows offers this as the registered format "FileNameW"
 KOREAN_VARIANTS = ("qt_app", "qt_urls_only", "shell")      # variants also run once with the Korean file name
 FILE_NAMES = {"ascii": "probe_shot_f0001.jpg", "korean": "시험_그림_f0001.jpg"}
 
@@ -69,7 +73,7 @@ STANDARD_FORMATS = {1: "CF_TEXT", 2: "CF_BITMAP", 3: "CF_METAFILEPICT", 4: "CF_S
                     13: "CF_UNICODETEXT", 14: "CF_ENHMETAFILE", 15: "CF_HDROP", 16: "CF_LOCALE", 17: "CF_DIBV5"}
 CLIPBOARD_KEY = "same mime on the OLE clipboard (OleGetClipboard)"
 CLIPBOARD_CAVEAT = ("Qt variants: the Windows-side list is read from the same QMimeData put on the OLE clipboard, not from the drag's "
-                    "own data object. Two known differences: the OS adds formats it synthesizes itself on the clipboard (CF_TEXT/"
+                    "own data object. Two possible differences: the OS may add formats it synthesizes itself on the clipboard (CF_TEXT/"
                     "CF_OEMTEXT/CF_LOCALE, CF_BITMAP...), and Qt 5's drag data object (QWindowsDropDataObject) withholds CF_UNICODETEXT/"
                     "CF_TEXT/UniformResourceLocator(W) when the mime's only format is a list of local-file URLs (qt_urls_only).")
 WIDE_TEXT_FORMATS = ("FileNameW", "UniformResourceLocatorW")
@@ -748,11 +752,11 @@ class Win32:
 
 def build_qt(win, files):
     """The source window and the GUI-thread helpers. PyQt5 is imported here, after QT_QPA_PLATFORM is set."""
-    from PyQt5.QtCore import QMimeData, QObject, Qt, QUrl, pyqtSignal
+    from PyQt5.QtCore import QByteArray, QMimeData, QObject, Qt, QUrl, pyqtSignal
     from PyQt5.QtGui import QColor, QDrag, QImage, QPainter, QPen
     from PyQt5.QtWidgets import QApplication, QLabel, QWidget
 
-    from yesoncheck import screenshot_drag
+    from yesoncheck import screenshot_drag, screenshot_files
 
     def test_image():
         image = QImage(640, 360, QImage.Format_RGB32)
@@ -782,6 +786,12 @@ def build_qt(win, files):
             mime.setUrls([QUrl.fromLocalFile(path)])
         elif variant == "qt_image_only":
             mime.setImageData(image)
+        elif variant == "qt_urls_marker":
+            mime.setUrls([QUrl.fromLocalFile(path)])
+            mime.setData(screenshot_files.OWN_DRAG_FORMAT, QByteArray(b"1"))
+        elif variant == "qt_filenamew_marker":
+            mime.setData(FILENAMEW_FORMAT, QByteArray((path + "\0").encode("utf-16-le")))
+            mime.setData(screenshot_files.OWN_DRAG_FORMAT, QByteArray(b"1"))
         else:
             raise ValueError(f"not a Qt variant: {variant}")
         return mime
@@ -1115,6 +1125,8 @@ class Probe:
                 if partial:
                     drop = partial[-1]
                     notes.append(f"only the synchronous drop report arrived (no file-read report within {waited:.0f}s)")
+        if drop is not None and drop.get("kind") == "drop":
+            log.wait_for(of(tag, "drop_sync"), 0.5)     # the two drop reports travel on separate connections: let both land
         events = log.find(lambda event: event.get("_attempt") == tag)
         enters = [event for event in events if event.get("kind") == "dragenter"]
         if drop is None and reason is None:
@@ -1299,17 +1311,24 @@ def files_text(drop):
     return "; ".join(parts)
 
 
+def files_brief(drop):
+    if not drop or not drop.get("files"):
+        return "-"
+    return "; ".join(f"{item['size']}B read {item.get('byteLength', 'FAILED')}" for item in drop["files"])
+
+
 def render_table(lines, problems, fatal):
     out = ["=" * 150, "DROP PROBE - what the page's drop event saw (one row per attempt)", "=" * 150]
-    header = f"{'browser':<7} {'variant':<14} {'file':<7} {'#':<2} {'drag call returned':<34} {'dragenter types':<34} {'drop types':<34}"
+    header = f"{'browser':<7} {'variant':<20} {'file':<7} {'#':<2} {'drag call returned':<30} {'dragenter types':<32} {'drop types':<32} {'files in drop'}"
     out += [header, "-" * len(header)]
     for line in lines:
         drop = line.get("page_drop")
         enter = line.get("page_dragenter_types")
-        out.append(f"{line['browser']:<7} {line['variant']:<14} {line['file_label']:<7} {line['attempt']:<2} "
-                   f"{short(drag_result_text(line.get('drag_result'), brief=True), 34):<34} "
-                   f"{short(types_text(enter) if enter is not None else 'no dragenter', 34):<34} "
-                   f"{short(types_text(drop.get('types')) if drop else 'NO DROP', 34):<34}")
+        out.append(f"{line['browser']:<7} {line['variant']:<20} {line['file_label']:<7} {line['attempt']:<2} "
+                   f"{short(drag_result_text(line.get('drag_result'), brief=True), 30):<30} "
+                   f"{short(types_text(enter) if enter is not None else 'no dragenter', 32):<32} "
+                   f"{short(types_text(drop.get('types')) if drop else 'NO DROP', 32):<32} "
+                   f"{files_brief(drop)}")
     out += ["", "Details per attempt", "-" * 150]
     for line in lines:
         drop = line.get("page_drop")
