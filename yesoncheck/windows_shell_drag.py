@@ -171,10 +171,10 @@ def _com_method(this: int, slot: int, restype, *argtypes):
 
 
 def _check(hr: int, step: str, path: str) -> int:
-    """HRESULT가 음수(실패)면 OSError — 어느 단계인지·값(16진)·Windows의 설명·어느 파일인지. 아니면 그 값 그대로."""
+    """HRESULT가 음수(실패)면 OSError — 어느 단계인지·값(16진)·Windows의 설명·어느 파일인지. 아니면 그 값 그대로.
+    설명은 부호 있는 값 그대로 물음: ctypes.FormatError는 인자를 부호 있는 C int로 읽어, 부호 없는 값(0x8…)을 넘기면 OverflowError."""
     if hr < 0:
-        code = hr & 0xFFFFFFFF
-        raise OSError(f"{step} 실패 — HRESULT 0x{code:08X} ({ctypes.FormatError(code)}): {path}")
+        raise OSError(f"{step} 실패 — HRESULT 0x{hr & 0xFFFFFFFF:08X} ({ctypes.FormatError(hr)}): {path}")
     return hr
 
 
