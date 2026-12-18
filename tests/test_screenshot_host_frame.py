@@ -517,6 +517,21 @@ def test_switching_moves_focus_only_when_it_was_on_the_old_holder(host_frame, qa
     assert not f.in_window and QApplication.focusWidget() is host_frame.window and host_frame.window.isActiveWindow()
 
 
+def test_reset_from_another_screen_moves_focus_into_the_window(host_frame, qapp):
+    """다른 화면의 틀 창이 키 포커스를 가진 채 R로 창 안에 오면 포커스도 창 안 위젯으로 — 바꾸는 차례에는 틀의 화면이 이미 처음 자리의
+    화면이라 '옛 그릇'이 포커스를 가진 창(다른 화면의 틀 창)이 아님."""
+    f = host_frame.make(screens=(A, B)); f.set_tool("move"); host = f.window_host
+    on(host, QEvent.MouseButtonPress, (260, 225))
+    on(host, QEvent.MouseMove, (900, 225), Qt.LeftButton)
+    on(host, QEvent.MouseButtonRelease, (900, 225))
+    f.activate(); qapp.processEvents()
+    other = f.overlays[1]
+    assert f.spec == B and not f.in_window and QApplication.focusWidget() is other
+    send_key(other, Qt.Key_R, "r")
+    qapp.processEvents()
+    assert f.spec == A and f.in_window and QApplication.focusWidget() is host and f._awake
+
+
 def test_focus_to_another_window_still_turns_awake_off(host_frame, qapp):
     """깨우기 끄기를 건너뛰는 것은 창 안일 때의 플레이어 창뿐 — 앱 밖(None)과, 따로 된 창일 때의 플레이어 창은 예전처럼 끔."""
     f = host_frame.make(); f.activate(); qapp.processEvents()

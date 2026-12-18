@@ -608,7 +608,8 @@ class ScreenshotFrame(QObject):
         따로 된 창으로: 도구 줄을 그 창으로 먼저 놓고(한 그림에 함께) 그 창이 보이면 바로 그림(동기 repaint — 아직 안 보이면, show 중의 처음
         고르기, 아무것도) → 창 안 위젯은 누르는 중이면 비우기만(empty — 그 누름의 움직임·놓음을 끝까지 받음), 아니면 숨김.
         기록 한 줄(바뀔 때만 — 처음 고르기도: 어느 그릇에서 열렸는지, 탈출구도 한 번). 키 포커스는 옛 그릇(이나 그 자식)에 있었을 때만 새
-        그릇으로 옮김(activate) — 처음 고르기는 show가 활성화하고, 창 안 위젯이 눌린 동안은 놓은 뒤(_retire_host)로 미룸: 마우스를 잡은
+        그릇으로 옮김(activate) — 창 안으로 올 때 옛 그릇은 틀의 어느 틀 창이든(R로 다른 화면에서 오면 틀의 화면이 이미 바뀌어 지금 화면의 창이
+        옛 그릇이 아님). 처음 고르기는 show가 활성화하고, 창 안 위젯이 눌린 동안은 놓은 뒤(_retire_host)로 미룸: 마우스를 잡은
         창이 있는 동안 다른 창을 활성으로 만들지 않게."""
         first = not self._holder_chosen
         old = self._holder()
@@ -642,7 +643,10 @@ class ScreenshotFrame(QObject):
             print(f"{LOG_PREFIX} 틀을 따로 된 창에 그림 (화면 {n} — {reason})", flush=True)
         if first or refocused or focus is None or old is None or sip.isdeleted(old):
             return
-        if (focus is old or old.isAncestorOf(focus)) and not (host is not None and host.pressed):
+        olds = [old]
+        if to_window:       # 옛 그릇은 틀 창 — 다른 화면에서 R로 오면 old는 이미 처음 자리 화면의 창이고 포커스는 떠나온 화면의 창에 있음
+            olds = [overlay for overlay in self._overlays if not sip.isdeleted(overlay)]
+        if any(focus is w or w.isAncestorOf(focus) for w in olds) and not (host is not None and host.pressed):
             self.activate()
 
     def _ensure_host(self) -> WindowHost:
