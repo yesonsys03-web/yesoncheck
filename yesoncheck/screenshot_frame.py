@@ -282,7 +282,7 @@ class ScreenshotFrame(QObject):
         self._awake = False         # 틀이 키를 받는 중 — activate()가 켜고, 포커스가 틀 밖(다른 창·앱 밖)으로 가면 꺼짐. 누름이 오는 때는 OS가 이미 창을 활성으로
                                     # 만든 뒤일 수 있어 isActiveWindow()로는 '깨우는 누름'을 못 가름
         self._toolbar: Optional[screenshot_toolbar.MarkToolbar] = None
-        self._bar_at: Optional[Tuple[Union[int, str], sr.Rect]] = None     # 도구 줄을 마지막으로 놓을 때의 (그릇 이름 — _holder_key, 그 창 안의 틀 자리)
+        self._bar_at: Optional[Tuple[Union[int, str], sr.Rect]] = None     # 도구 줄을 마지막으로 놓을 때의 (그릇 이름 — _holder_key, 도구 줄 부모 기준 틀 자리 — 따로 된 창이면 그 틀 창, 창 안이면 플레이어 창: _bar_target)
         self._bar_room: Optional[Tuple[int, int]] = None       # 도구 줄을 마지막으로 놓을 때의 부모 크기 — 창 안이면 플레이어 창 안쪽 크기(바뀌면 check_holder가 다시 놓음)
         self._parent_at: Optional[Tuple[int, int]] = None      # 틀을 보일 때·지난 따라가기의 플레이어 창 왼쪽 위 — 창 서버가 붙인 창을 옮길지 가름
         self._seen_can_undo = self._layer.can_undo     # undoChanged·selectionChanged를 바뀔 때만 내려고
