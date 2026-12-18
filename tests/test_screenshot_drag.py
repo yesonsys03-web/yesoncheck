@@ -780,12 +780,13 @@ def test_run_drag_on_windows_refuses_a_source_window_without_a_handle(qapp, tmp_
 
 @pytest.mark.parametrize("source", [None, "object"], ids=["none", "not-a-widget"])
 def test_run_drag_on_windows_refuses_a_source_that_is_not_a_widget(qapp, tmp_png, source):
+    """끈 뒤 놓음을 알릴 위젯이 없으면 셸 끌기를 시작하지 않음 — 끌기 전에 같은 TypeError, 실행하지 않은 QDrag는 지움."""
     calls = []
     source = QObject() if source == "object" else source
+    drag = FakeDrag(file_mime(tmp_png), source=source)
     with pytest.raises(TypeError, match="QWidget"):
-        screenshot_drag.run_drag(FakeDrag(file_mime(tmp_png), source=source), platform="win32",
-                                 shell_drag=lambda *args: calls.append(args) or (DROP, 1))
-    assert len(calls) == 1
+        screenshot_drag.run_drag(drag, platform="win32", shell_drag=lambda *args: calls.append(args) or (DROP, 1))
+    assert calls == [] and drag.deleted == 1
 
 
 @pytest.mark.parametrize("platform", ["darwin", "linux"])

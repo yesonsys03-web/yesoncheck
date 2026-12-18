@@ -85,14 +85,20 @@ def _drag_look(drag: QDrag) -> windows_shell_drag.DragImage:
     return windows_shell_drag.DragImage(image.width(), image.height(), image.constBits().asstring(image.sizeInBytes()))
 
 
-def _tell_qt_the_button_is_up(drag: QDrag) -> None:
+def _drag_source(drag: QDrag) -> QWidget:
+    """끌기의 출발 위젯 — 셸 끌기가 돌아온 뒤 놓음을 알릴 곳(_tell_qt_the_button_is_up). QWidget이 아니면 셸 끌기를 시작하기 전에
+    TypeError(끈 뒤에야 알릴 곳이 없음을 알게 되지 않게)."""
+    source = drag.source()
+    if not isinstance(source, QWidget):
+        raise TypeError(f"셸 끌기를 시작하지 않음 — 끌기의 출발(source)이 QWidget이 아니라 끈 뒤 Qt에 놓음을 알릴 수 없음: {source!r}")
+    return source
+
+
+def _tell_qt_the_button_is_up(source: QWidget) -> None:
     """셸 끌기가 돌아온 뒤 — 끌기의 출발 위젯(끌기 단추)이 든 창의 창 핸들에 왼쪽 단추 놓음을 지금 포인터 자리로 보냄(sendEvent).
     셸 끌기(OLE의 모달 루프)가 진짜 놓음을 가져가 Qt는 그 단추가 아직 눌린 줄 알고, 다음 누름까지 그 창의 마우스 움직임을 그 단추로
     보냄(다른 단추의 hover가 틀림 — 2026-12-18 Windows 러너 실측, 이 놓음으로 풀림). 놓음이 단추 안이면 Qt는 그 단추의 clicked도 냄
-    (끌기 단추는 pressed만 씀). 출발 위젯이 QWidget이 아니거나 그 창에 창 핸들이 없으면 건너뛰지 않고 예외."""
-    source = drag.source()
-    if not isinstance(source, QWidget):
-        raise TypeError(f"끌기가 끝난 것을 Qt에 알릴 수 없음 — 끌기의 출발(source)이 QWidget이 아님: {source!r}")
+    (끌기 단추는 pressed만 씀). 그 창에 창 핸들이 없으면 건너뛰지 않고 예외."""
     top = source.window()
     handle = top.windowHandle()
     if handle is None:
@@ -108,7 +114,7 @@ def run_drag(drag: QDrag, platform: Optional[str] = None, shell_drag=None) -> in
     win32가 아니면 drag.exec_(Qt.CopyAction)(중첩 이벤트 루프) 그대로.
     win32면 QDrag는 실행하지 않고(그림 데이터·표지는 가지 않음 — 모듈 설명) 그 내용의 로컬 파일 하나(아니면 ValueError)를 QDrag의
     끌리는 모양(pixmap — 없으면 ValueError)과 함께 shell_drag(path, image) → (hr, effect)로 끎(기본 windows_shell_drag.drag_file —
-    OLE의 모달 루프). 끄는 동안 이 앱 창은 놓기를 받지 않음(own_drag_in_progress — 예외로 끝나도 풀림). 셸 끌기가 돌아오면(예외로
+    OLE의 모달 루프; 출발 위젯이 QWidget이 아니면 그 전에 TypeError — _drag_source). 끄는 동안 이 앱 창은 놓기를 받지 않음(own_drag_in_progress — 예외로 끝나도 풀림). 셸 끌기가 돌아오면(예외로
     끝나도) 출발 위젯의 창에 놓음을 알림(_tell_qt_the_button_is_up — 알릴 수 없으면 예외; 셸 끌기에 들어가지 않았으면 알리지 않음).
     기록 한 줄(SHELL_DRAG_LOG) 뒤 놓음 + 복사 효과면 Qt.CopyAction, 아니면 Qt.IgnoreAction. 셸 끌기의 예외는 그대로 올림.
     실행하지 않은 QDrag는 Qt가 지우지 않으므로 어떻게 끝나든 deleteLater(쥔 그림이 끌기 단추에 쌓이지 않게 — 실행한 QDrag를 Qt가
@@ -119,13 +125,14 @@ def run_drag(drag: QDrag, platform: Optional[str] = None, shell_drag=None) -> in
         return drag.exec_(Qt.CopyAction)
     shell_drag = windows_shell_drag.drag_file if shell_drag is None else shell_drag
     try:
+        source = _drag_source(drag)
         path = _dragged_file(drag)
         look = _drag_look(drag)
         try:
             with screenshot_files.own_drag_in_progress():
                 hr, effect = shell_drag(path, look)
         finally:
-            _tell_qt_the_button_is_up(drag)     # 셸 끌기가 예외로 끝나도 — 여기서도 실패하면 그 예외가 __context__로 함께 보임
+            _tell_qt_the_button_is_up(source)   # 셸 끌기가 예외로 끝나도 — 여기서도 실패하면 그 예외가 __context__로 함께 보임
     finally:
         drag.deleteLater()
     dropped = hr == windows_shell_drag.DRAGDROP_S_DROP
