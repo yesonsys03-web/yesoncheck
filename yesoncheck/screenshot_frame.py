@@ -82,7 +82,7 @@
   틀을 닫지도 않음): 진행 중인 것(그리던 획·끄던 편집·지우개 끌기·틀 끌기)이 있으면 그것만 버림 → 아니면 틀 안이면 그 자리에 수정 문구
   메뉴(sm.PHRASES + 직접 입력…) → 고른 문구가 그 자리 옆에 글자 표시(종류 "text", sm.place_text, 색·굵기 = 메뉴를 띄운 때의 것) → 틀 밖이면
   아무 일도 없음. 메뉴는 인스턴스 속성 show_phrase_menu(menu, 전역 점)가, 직접 입력 창은 ask_phrase_text(전역 점) → 글|None이 띄움(시험이
-  바꿔 끼움). 메뉴·입력 창으로 간 포커스는 모달이 있어도 "modal" 비움이 아님(그 창의 transientParent가 틀 창), 틀이 닫히거나 안 보이게 되는 모든 길
+  바꿔 끼움). 메뉴·입력 창으로 간 포커스는 모달이 있어도 "modal" 비움이 아님(그 창의 transientParent가 틀 창 — 창 안 그릇에서 띄운 것은 플레이어 창이라 그 객체로 가름: _on_focus_window), 틀이 닫히거나 안 보이게 되는 모든 길
   (취소·복사·저장·끌기·비움·hide_overlays·fade_overlays·close)은 떠 있는 메뉴·입력 창도 닫음. 표시는 전역 좌표로 남고(틀을 옮기거나 R을 눌러도) 그릴 때 틀로 자름.
   펜슬이 아닌 도구에서 틀 안을 누를 때: 고른 표시의 손잡이 → 크기 바꾸기 끌기, 표시의 선 → 고르고 옮기기 끌기, 그 밖 → 고른 것을 풀고
   예전 갈래(그리기·틀 옮기기). 펜슬 도구는 늘 그리기. 편집·지우개 끌기는 그리던 획과 같은 자리에서 버려짐(Esc·오른쪽 놓음·되돌리기·R·
@@ -90,11 +90,13 @@
   표시를 고른 채 색 단추(set_color)를 누르면 그 표시의 색도 바뀜(Task 16 — 되돌리기 한 단계, 이미 눌린 색 단추를 다시 눌러도), 도형·펜슬을
   고른 채 굵기 단추(set_width)를 누르면 그 표시의 굵기도 바뀜(Task 17 — 같은 규칙; 고른 글자는 그대로 — 크기는 모서리 손잡이로만). 도구
   단추는 고른 표시를 바꾸지 않음.
-- 도구 줄(screenshot_toolbar.MarkToolbar)은 틀이 있는 화면의 창의 자식 위젯 하나 — 틀이 바뀔 때마다 틀 아래(자리가 없으면 위, 그래도
-  없으면 틀 안)로 다시 놓고 다른 화면으로 가면 그 화면의 창으로 옮김. 그림 크기 글은 그 오른쪽 끝의 라벨. 단추는 포커스를 가져가지 않아
-  키는 늘 틀 창으로 오고, 도구 줄 위의 마우스는 도구 줄이 삼킴. 도구 줄의 신호는 바운드 메서드(_bar_*)로 받아 예외는 _handler_failed로.
+- 도구 줄(screenshot_toolbar.MarkToolbar)은 위젯 하나 — 따로 된 창에서는 틀이 있는 화면의 틀 창의 자식, 창 안 그릇(Windows)에서는 플레이어
+  창의 자식(창 안 위젯의 형제 — _bar_space, 설계 §7.11.3). 틀이 바뀔 때마다 틀 아래(자리가 없으면 위, 그래도 없으면 틀 안)로 다시 놓고,
+  다른 화면으로 가거나 그릇이 바뀌면 그 부모로 옮김(_place_toolbar → reparent). 그림 크기 글은 그 오른쪽 끝의 라벨. 단추는 포커스를 가져가지
+  않아 키는 늘 틀을 든 그릇(틀 창·창 안 위젯)으로 오고, 도구 줄 위의 마우스는 도구 줄이 삼킴. 도구 줄의 신호는 바운드 메서드(_bar_*)로 받아
+  예외는 _handler_failed로.
   끌기 단추는 누르는 순간 request_drag(끌기는 단추가 눌린 채 시작해야 함 — 그 단추가 drag_source()). 잠깐 글(show_note — 복사됨·저장됨·
-  끌기 안내)은 도구 줄 밖의 따로 된 라벨(같은 창의 자식)이라 뜨고 지는 동안 단추가 움직이지 않음(최종 리뷰 M-2) — 도구 줄을 놓을 때마다
+  끌기 안내)은 도구 줄 밖의 따로 된 라벨(도구 줄과 같은 부모의 자식)이라 뜨고 지는 동안 단추가 움직이지 않음(최종 리뷰 M-2) — 도구 줄을 놓을 때마다
   그 옆(sm.note_place)에 놓음. 저장 폴더(set_save_folder)는 틀이 기억해 도구 줄을 만들 때도 넘김.
 """
 
@@ -821,7 +823,8 @@ class ScreenshotFrame(QObject):
                 if self._shown(index) is not None and self._overlays[index].painted_frame != self._local_frame(index)}
 
     def _repaint_now(self, indexes) -> None:
-        """그 번호의 창들을 같은 차례에 바로 다시 그림 — 먼저 도구 줄을 다시 놓음(틀 창의 자식이라 같은 그림에 제자리로). 없으면 아무것도 안 함."""
+        """그 번호의 창들을 같은 차례에 바로 다시 그림 — 먼저 도구 줄을 다시 놓음(따로 된 창에서는 그 틀 창의 자식이라 같은 그림에 제자리로;
+        창 안 그릇에서는 플레이어 창의 자식이라 틀 창의 그림과 따로 제자리로만). 없으면 아무것도 안 함."""
         if not indexes:
             return
         self._place_toolbar()
@@ -947,7 +950,7 @@ class ScreenshotFrame(QObject):
                 if popup is not None and not sip.isdeleted(popup) and popup.windowHandle() is not None:
                     mine.add(sip.unwrapinstance(popup.windowHandle()))
             seen = window
-            for _ in range(8):      # 문구 메뉴·입력 창(틀 창의 자식 창 — transientParent가 틀 창)도 틀의 것; None은 사슬 없음
+            for _ in range(8):      # 따로 된 창에서 띄운 문구 메뉴·입력 창(틀 창의 자식 창 — transientParent가 틀 창)도 틀의 것(창 안 그릇에서 띄운 것은 위에서 객체로 넣음); None은 사슬 없음
                 if seen is None:
                     break
                 if sip.unwrapinstance(seen) in mine:
@@ -1214,7 +1217,8 @@ class ScreenshotFrame(QObject):
         menu.popup(QPoint(int(point[0]), int(point[1])))
 
     def _dialog_phrase_text(self, point: Tuple[int, int]) -> Optional[str]:
-        """기본 ask_phrase_text — 그 자리 근처에 한 줄 입력 창(틀 창의 자식). 확인이면 글, 취소·틀이 닫혀 거절됐으면 None."""
+        """기본 ask_phrase_text — 그 자리 근처에 한 줄 입력 창(지금 틀을 든 그릇의 자식 — 따로 된 창이면 틀 창, 창 안 그릇이면 창 안 위젯이라
+        그 창의 transientParent는 플레이어 창). 확인이면 글, 취소·틀이 닫혀 거절됐으면 None."""
         overlay = self._require_holder()
         dialog = QInputDialog(overlay)
         dialog.setInputMode(QInputDialog.TextInput)
@@ -1702,8 +1706,9 @@ class ScreenshotFrame(QObject):
 
 
     def _place_toolbar(self) -> None:
-        """크기 글을 맞추고 틀 너비에 맞춰 접은 뒤(fit_width — 여러 줄, 설계 §7.10) 틀이 있는 화면의 창에 sm.toolbar_place 자리로 놓음
-        (다른 화면이면 잠깐 글과 함께 그 창으로 옮김) → 떠 있는 잠깐 글을 그 옆에(place_note — 도구 줄은 글 때문에 움직이지 않음)."""
+        """크기 글을 맞추고 틀 너비에 맞춰 접은 뒤(fit_width — 여러 줄, 설계 §7.10) 도구 줄의 부모(_bar_target — 따로 된 창이면 틀이 있는 화면의
+        틀 창, 창 안 그릇이면 플레이어 창) 안의 sm.toolbar_place 자리로 놓음(부모가 지금 것과 다르면 — 다른 화면·그릇 바뀜 — 잠깐 글과 함께 그
+        부모로 옮김: reparent) → 떠 있는 잠깐 글을 그 옆에(place_note — 도구 줄은 글 때문에 움직이지 않음)."""
         bar = self._toolbar
         if bar is None or sip.isdeleted(bar) or not self._overlays:
             return
