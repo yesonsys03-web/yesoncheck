@@ -1184,13 +1184,15 @@ class ScreenshotFrame(QObject):
         return True
 
     def _right_release(self, point: Tuple[int, int]) -> None:
-        """오른쪽 놓음 (Task 14) — 진행 중인 것(그리던 획·편집·지우개 끌기·틀 끌기)이 있으면 그것만 버리고 끝, 아니면 틀 안이면 그 자리에
-        문구 메뉴, 틀 밖이면 아무 일도 없음. 되돌리지 않고 틀을 닫지도 않음 (Ruling 19: 닫는 것은 Esc·취소 단추만)."""
+        """오른쪽 놓음 (Task 14) — 진행 중인 것(그리던 획·편집·지우개 끌기·틀 끌기)이 있으면 그것만 버리고 그릇을 다시 고른 뒤 끝(틀 끌기가
+        끝났으므로 누르는 동안 미룬 그릇 바꿈을 지금 — _release의 끝과 같음), 아니면 틀 안이면 그 자리에 문구 메뉴, 틀 밖이면 아무 일도 없음.
+        되돌리지 않고 틀을 닫지도 않음 (Ruling 19: 닫는 것은 Esc·취소 단추만)."""
         if self._finished or self._busy:
             return
         if self._in_progress():
             self._discard_stroke()
             self._drag = None
+            self._choose_holder()
             return
         x, y, w, h = self._rect
         if x <= point[0] < x + w and y <= point[1] < y + h:
@@ -1523,6 +1525,7 @@ class ScreenshotFrame(QObject):
             self._marks_counted(count)
             return
         if self._drag is None:
+            self._choose_holder()       # 오른쪽 클릭으로 버린 끌기의 놓음 — 비운 채 남은 창 안 위젯을 그 차례에 숨김
             return
         try:
             self._move(point)

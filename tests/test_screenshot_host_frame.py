@@ -170,6 +170,35 @@ def test_drag_out_of_window_switches_at_the_clip_moment_and_host_keeps_the_press
     assert lines(capsys)[-1] == "[스크린샷] 틀을 따로 된 창에 그림 (화면 1 — 창 밖으로 나감)" and len(lines(capsys)) == 2
 
 
+def test_right_click_cancel_after_the_drag_left_the_window_hides_the_emptied_host_on_the_release(host_frame):
+    """창 밖으로 끌어 비운 창 안 위젯 — 오른쪽 클릭으로 끌기를 버려도 왼쪽은 아직 눌림(놓음을 받을 위젯이라 그때는 비운 채 둠), 왼쪽을 놓는
+    그 차례에 숨김 (따라가기 확인을 기다리지 않음 — 이 준비물에는 확인 타이머가 없음)."""
+    f = host_frame.make(); f.set_tool("move"); host = f.window_host
+    on(host, QEvent.MouseButtonPress, (260, 225))
+    on(host, QEvent.MouseMove, (660, 225), Qt.LeftButton)
+    assert not f.in_window and host.is_empty and host.isVisible() and host.pressed
+    on(host, QEvent.MouseButtonPress, (660, 225), Qt.RightButton)
+    on(host, QEvent.MouseButtonRelease, (660, 225), Qt.RightButton)
+    assert f.rect[0] == 600 and not f.in_window and host.isVisible() and host.pressed
+    on(host, QEvent.MouseButtonRelease, (660, 225))
+    assert not host.isVisible() and not host.pressed and not f.in_window
+
+
+def test_right_click_cancel_off_the_video_switches_at_the_cancel(host_frame, capsys):
+    """창 안에서 영상 밖으로 끄는 중(누르는 동안 그대로 창 안) 오른쪽 클릭으로 끌기를 버리면 그 차례에 다시 고름 — 끌기가 끝났으므로 놓을 때까지
+    미루지 않고 따로 된 창으로(왼쪽은 아직 눌림이라 창 안 위젯은 비우기만), 왼쪽을 놓으면 숨김."""
+    f = host_frame.make(); f.set_tool("move"); host = f.window_host
+    on(host, QEvent.MouseButtonPress, (260, 225))
+    on(host, QEvent.MouseMove, (460, 225), Qt.LeftButton)
+    assert f.in_window
+    on(host, QEvent.MouseButtonPress, (460, 225), Qt.RightButton)
+    on(host, QEvent.MouseButtonRelease, (460, 225), Qt.RightButton)
+    assert f.rect[0] == 400 and not f.in_window and host.is_empty and host.isVisible()
+    assert lines(capsys)[-1] == "[스크린샷] 틀을 따로 된 창에 그림 (화면 1 — 영상 밖)"
+    on(host, QEvent.MouseButtonRelease, (460, 225))
+    assert not host.isVisible() and not f.in_window
+
+
 def test_handle_drag_past_the_window_switches_at_that_moment(host_frame):
     f = host_frame.make(); host = f.window_host
     on(host, QEvent.MouseButtonPress, (320, 270))                  # 오른쪽 아래 손잡이
