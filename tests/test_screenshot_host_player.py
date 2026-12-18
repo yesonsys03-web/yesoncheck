@@ -13,6 +13,8 @@ offscreen 함정 둘: offscreen은 보인 창을 다음 이벤트 차례에 활�
 """
 
 import os
+import sys
+import traceback
 from types import SimpleNamespace
 from typing import List, Tuple
 
@@ -45,12 +47,23 @@ def shot_errors(monkeypatch):
     """틀의 error_window를 기록 대역으로(이 파일의 모든 시험 — test_screenshot_host_frame의 host_frame과 같은 방법): 틀의 처리기가 실패하면 진짜
     알림은 모달 창(QMessageBox)이라 화면 없는 시험에서는 닫히지 않아 시험이 실패가 아니라 멈춤 — 기록으로 받고, 시험이 예상하지 않은 기록이 있으면
     끝날 때 실패. 일부러 실패를 만드는 시험은 shot_errors.expected = True로 알리고 기록(shot_errors.reports)을 직접 봄.
-    (host_frame을 쓰는 시험은 그 준비물이 제 기록 대역으로 다시 바꿔 끼우고 제가 검사함.)"""
+    (host_frame을 쓰는 시험은 그 준비물이 제 기록 대역으로 다시 바꿔 끼우고 제가 검사함.)
+    Qt 슬롯(타이머·신호 — 예: 100ms 뒤의 force_focus)에서 빠져나간 예외도 끝날 때 실패: PyQt5는 sys.excepthook이 기본값이 아니면 qFatal 대신 그
+    훅만 부르는데, 이 환경(파이썬 3.10)에서는 pytest가 끌어오는 exceptiongroup이 sys.excepthook을 바꿔 끼워 두어 트레이스백만 찍히고 시험은
+    통과했음 — 이 파일의 시험 동안만 훅을 바꿔 끼워 적어 두고(앞 훅에도 넘겨 그대로 찍힘) 끝에 단언."""
     errors = ErrorRecorder()
     errors.expected = False
     monkeypatch.setattr(screenshot_frame, "error_window", errors)
+    escaped, hook = [], sys.excepthook
+
+    def record(kind, value, tb):
+        escaped.append("".join(traceback.format_exception(kind, value, tb)))
+        hook(kind, value, tb)
+
+    monkeypatch.setattr(sys, "excepthook", record)
     yield errors
     assert errors.expected or errors.reports == [], f"틀의 처리기가 실패함: {errors.reports}"
+    assert escaped == [], "Qt 슬롯에서 예외가 빠져나감:\n" + "\n".join(escaped)
 
 
 @pytest.fixture
