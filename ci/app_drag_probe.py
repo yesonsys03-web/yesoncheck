@@ -1954,7 +1954,7 @@ def error_path_main(args):
     unsigned = E_INVALIDARG & 0xFFFFFFFF
     call("windows_shell_drag._check(-2147024809, 'probe step', 'probe_shot_f0001.jpg')   # E_INVALIDARG, as a c_int32 result",
          lambda: wsd._check(E_INVALIDARG, "probe step", "probe_shot_f0001.jpg"))
-    call("ctypes.FormatError(0x80070057)   # the unsigned number, the way _check passes it", lambda: ctypes.FormatError(unsigned))
+    call("ctypes.FormatError(0x80070057)   # the unsigned number (what _check passed before 7ca3a0d)", lambda: ctypes.FormatError(unsigned))
     call("ctypes.FormatError(-2147024809)  # the same HRESULT as the signed number", lambda: ctypes.FormatError(E_INVALIDARG))
     call("ctypes.FormatError(0x00040101)   # a code below 2**31 (DRAGDROP_S_CANCEL)", lambda: ctypes.FormatError(0x00040101))
     call("windows_shell_drag._check(0x00040100, 'probe step', 'probe_shot_f0001.jpg')   # a success value (DRAGDROP_S_DROP)",

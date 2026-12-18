@@ -88,13 +88,14 @@ jobs:
       - name: ffmpeg (gyan 9.0.2)
         run: ./fetch_ffmpeg_windows.ps1
 
-      # probe 2c: the product's own drag after 342f8cf (drag image + release in the product, nothing from the probe) and, as the
+      # probe 2c/2d: the product's own drag (2c: after 342f8cf - drag image + release in the product, nothing from the probe;
+      # 2d: the same rows again on d6adf64, which changes only _check's error text and two tests) and, as the
       # same-run reference, shell_fix (the old flow + the probe's remedies, as measured in phase 2) - the same rows for both.
       # Every earlier variant is still there: --variants, or no option for all.
       - name: real-app drag probe
         run: .venv\Scripts\python.exe ci\app_drag_probe.py --out app_probe_out --variants product,shell_fix --rows edge:3,chrome:3,self_video:3
 
-      # probe 2c: the tests that call the real Windows shell, with the app environment; pytest as windows-build.yml installs it
+      # probe 2c/2d: the tests that call the real Windows shell, with the app environment; pytest as windows-build.yml installs it
       # (requirements-test.txt). The result file goes into the artifact with the probe's.
       - name: Windows-only tests (pytest, the real shell)
         if: always()
@@ -103,18 +104,6 @@ jobs:
           uv pip install --python .venv\Scripts\python.exe -r requirements-test.txt
           $env:PYTHONDONTWRITEBYTECODE = "1"
           .venv\Scripts\python.exe -m pytest tests/test_windows_shell_drag.py tests/test_screenshot_drag.py -q -p no:cacheprovider -rs --junitxml=app_probe_out\pytest_windows.xml
-
-      # probe 2c what-if (run 50230872632: 7 of the 8 failures are OverflowError from ctypes.FormatError given an unsigned HRESULT
-      # in windows_shell_drag._check): the same tests once more with ci/signed_format_error_plugin.py loaded - a wrapper in this
-      # pytest process that hands ctypes.FormatError the signed number. The product files are not touched.
-      - name: what-if - the same tests with ctypes.FormatError given the signed HRESULT (probe-side wrapper)
-        if: always()
-        run: |
-          $PSNativeCommandUseErrorActionPreference = $true
-          $env:PYTHONDONTWRITEBYTECODE = "1"
-          $env:PYTHONPATH = "ci"
-          $env:WHATIF_SUMMARY_FILE = "app_probe_out\pytest_windows_whatif.txt"
-          .venv\Scripts\python.exe -m pytest tests/test_windows_shell_drag.py tests/test_screenshot_drag.py -q -p no:cacheprovider -p signed_format_error_plugin -rs --junitxml=app_probe_out\pytest_windows_whatif.xml
 
       - name: upload app_probe_out
         if: always()
