@@ -16,7 +16,8 @@ VideoPlayerBase의 부모 클래스로 붙고(PlayerHoverThumbsMixin 바로 뒤)
 JPG의 URL을 클립보드에 → 기록 줄 → 도구 줄에 복사됨 글(screenshot_toolbar.COPIED_NOTE_MS) → 틀을 다시 보임(show_again — 바쁨이 풀림;
 그사이 화면이 바뀌었으면 틀이 취소, 앱이 활성일 때만 틀을 활성으로 — 비활성이면 틀만 보이고 포커스는 뺏지 않음. 틀은 이 앱의 모달 창이 뜰 때만 비움). 저장(_screenshot_finish_save)은 저장 폴더에, 끌기(_screenshot_finish_drag —
 끌기 단추를 누르는 순간 찍음; Mac 창 밖은 틀을 숨기지 않고 불투명도 0만)는 찍은 뒤 단추가 아직 눌려 있으면 새 하위 폴더의 JPG로 QDrag
-(screenshot_drag — 이 앱의 표지를 실어 이 앱 창의 놓기 처리가 무시) → exec_ 동안 틀 창을 숨김 → 끝나면 다시 보임; 일찍 놓았으면 끌지
+(screenshot_drag — 이 앱의 표지를 실어 이 앱 창의 놓기 처리가 무시; Windows는 그 QDrag를 실행하지 않고 그 파일을 Windows 셸의 끌기로
+끎 — screenshot_drag.run_drag) → 끄는 동안 틀 창을 숨김 → 끝나면 다시 보임; 일찍 놓았으면 끌지
 않고 도구 줄 글. 끌기·저장은 클립보드를 건드리지 않음. 찍기·마무리가 실패하면 _screenshot_fail: 틀을 비운 뒤(go_away("error") —
 오류 창이 틀에 가리지 않게, 표시 그대로, S로 되살림) 오류 창(트레이스백째). 앱 그림이 실패하면 화면 찍기로 넘어가지 않고 오류.
 틀은 찍기 요청마다 바쁨이 되므로 이 믹스인은 그 바쁨을 반드시 show_again이나 go_away로 끝냄(아니면 틀이 Esc도 무시) — 오류 처리가 틀을
@@ -30,8 +31,9 @@ JPG의 URL을 클립보드에 → 기록 줄 → 도구 줄에 복사됨 글(scr
 
 틀은 주인(여기)이 닫는다: 틀의 신호 슬롯(_screenshot_cancelled·_screenshot_copy_requested는 틀 창의 이벤트 처리기 안에서 동기로 불림)과
 찍기 타이머에서는 미루는 close()(틀이 deleteLater로 스스로 지워짐) — sip.delete·모달 창 금지. close(immediate=True)는 창을 닫는 길에서만
-(_screenshot_close(immediate=True)) — 단 끄는 중의 출발 틀(QDrag.exec_의 중첩 루프 안에서 창이 닫힘)은 어느 close도 아니고 shut만
-(숨김·신호 끊기 — 그 루프가 deleteLater를 실행해 끌기 단추·QDrag가 끌기 도중에 지워지지 않게, 결정 E), 지우기는 exec_가 돌아온 뒤 끌기
+(_screenshot_close(immediate=True)) — 단 끄는 중의 출발 틀(끌기 루프 — QDrag.exec_의 중첩 루프, Windows는 셸 끌기의 OLE 모달 루프 —
+안에서 창이 닫힘)은 어느 close도 아니고 shut만(숨김·신호 끊기 — 그 루프가 deleteLater를 실행해 끌기 단추·QDrag가 끌기 도중에 지워지지
+않게, 결정 E: QDrag.exec_에서 확인한 것이고 Windows 셸 끌기 동안에도 Qt 이벤트가 돌므로 같은 규칙), 지우기는 끌기가 돌아온 뒤 끌기
 마무리가(다시 보이지 않음). show_again·go_away는 cancelled("screens_changed")를 동기로
 낼 수 있어 그 뒤 _screenshot_frame이 None일 수 있음 — 그 뒤에는 틀을 만지지 않음. 찍기는 타이머 슬롯이라 PyQt 가상 함수가 아님 —
 예외는 error_window.show_unexpected(트레이스백째).
@@ -198,8 +200,10 @@ class PlayerScreenshotMixin:
         self._screenshot_grab = grab_region   # 인스턴스 속성 — 시험이 바꿈
         self._screenshot_render = screenshot_inwindow.window_picture   # Mac 창 안 — 인스턴스 속성, 시험이 바꿈
         self._screenshot_button_down = screenshot_drag.left_button_down   # 찍은 뒤 끌기 단추가 아직 눌려 있는지 — 인스턴스 속성, 시험이 바꿈
-        self._screenshot_exec_drag = screenshot_drag.run_drag   # QDrag.exec_(중첩 이벤트 루프) — 인스턴스 속성, 시험이 바꿈
-        self._screenshot_drag_frame = None    # 끄는 중(QDrag.exec_ 안)의 출발 틀 — 그동안 닫으면 shut만, 지우기는 exec_ 뒤(결정 E)
+        # 끌기 실행 — 놓일 때까지 돌아오지 않고 그동안 Qt 이벤트가 돎: Mac·그 밖은 QDrag.exec_(중첩 이벤트 루프), Windows는 셸의 끌기
+        # (OLE의 모달 루프 — QDrag는 실행하지 않음). 인스턴스 속성, 시험이 바꿈
+        self._screenshot_exec_drag = screenshot_drag.run_drag
+        self._screenshot_drag_frame = None    # 끄는 중(끌기 루프 안)의 출발 틀 — 그동안 닫으면 shut만, 지우기는 끌기가 돌아온 뒤(결정 E)
         self._screenshot_pending_in_window = False   # 기다리는 찍기가 앱 그림인지 (Enter를 누른 때 가름)
         self._screenshot_timer = QTimer(self)
         self._screenshot_timer.setSingleShot(True)
@@ -635,11 +639,14 @@ class PlayerScreenshotMixin:
             self._screenshot_fail(context)
 
     def _screenshot_finish_drag(self, image: QImage, spec: sr.ScreenSpec, rect: sr.Rect, method: str) -> None:
-        """끌기의 마무리 — 끌기 단추가 아직 눌려 있으면 이번 찍기의 새 하위 폴더에 쓴 JPG + 그림 + 이 앱의 표지로 QDrag를 시작(그 직후 틀 창을
-        숨김 — _screenshot_hide_for_drag) → 끝나면 기록 줄(결과는 참고용 — 놓였어도 IgnoreAction일 수 있어 알림 없음) → 틀이 아직 그것이면
-        다시 보임. 일찍 놓았으면 끌지 않고 도구 줄 글 + 기록 줄 뒤 다시 보임(오류 아님). 클립보드는 건드리지 않음. 어떤 예외도 밖으로 내지
-        않음 — 틀의 바쁨은 show_again이나 go_away로 끝남. exec_(중첩 루프) 동안 틀이 닫혔으면(_screenshot_close가 shut만 — 결정 E) 다시
-        보이지 않고 exec_가 돌아온 뒤 여기서 지움(바깥 루프라 미루는 close가 안전)."""
+        """끌기의 마무리 — 끌기 단추가 아직 눌려 있으면 이번 찍기의 새 하위 폴더에 쓴 JPG + 그림 + 이 앱의 표지로 QDrag를 만들어 끌기를
+        시작(_screenshot_exec_drag = screenshot_drag.run_drag — Mac·그 밖은 QDrag.exec_의 중첩 이벤트 루프, Windows는 QDrag를 실행하지 않고
+        그 파일과 끌리는 모양을 Windows 셸의 끌기(OLE의 모달 루프)로 끌고 돌아오면 끌기 단추의 창에 놓음을 알림; 어느 쪽이든 놓일 때까지
+        돌아오지 않고 그동안 Qt 이벤트·타이머가 돎. 그 직후 틀 창을 숨김 — _screenshot_hide_for_drag) → 끝나면 기록 줄(결과는 참고용 —
+        놓였어도 IgnoreAction일 수 있어 알림 없음) → 틀이 아직 그것이면 다시 보임. 일찍 놓았으면 끌지 않고 도구 줄 글 + 기록 줄 뒤 다시
+        보임(오류 아님). 클립보드는 건드리지 않음. 어떤 예외도 밖으로 내지 않음 — 틀의 바쁨은 show_again이나 go_away로 끝남. 끄는 동안
+        (끌기 루프 안) 틀이 닫혔으면(_screenshot_close가 shut만 — 결정 E) 다시 보이지 않고 끌기가 돌아온 뒤 여기서 지움(바깥 루프라
+        미루는 close가 안전)."""
         frame = self._screenshot_frame
         if frame is None:
             return      # 틀을 닫았음 — 끌 출발 위젯도, 끝낼 바쁨도 없음
@@ -674,9 +681,9 @@ class PlayerScreenshotMixin:
                 error_window.show_unexpected(LOG_PREFIX, DRAG_FAILED.format(where=_where(spec, rect)))
 
     def _screenshot_hide_for_drag(self) -> None:
-        """끌기를 시작한 직후(exec_의 중첩 루프 안 — 0ms 타이머) 틀 창을 숨김: Mac은 흐리게 둔 틀 밑의 창이 놓기를 받게(Windows는 이미
-        숨김). 끌기가 이미 끝났으면(exec_가 이벤트를 돌리지 않고 돌아옴)·그 틀이 이미 닫혔으면 아무것도 안 함 — 다시 보인 틀을 숨기지 않게.
-        타이머 슬롯."""
+        """끌기를 시작한 직후(끌기 루프 안 — 0ms 타이머: Mac은 QDrag.exec_의 중첩 루프, Windows는 셸 끌기의 OLE 모달 루프가 돌리는 Qt
+        이벤트) 틀 창을 숨김: Mac은 흐리게 둔 틀 밑의 창이 놓기를 받게(Windows는 찍을 때 이미 숨김). 끌기가 이미 끝났으면(끌기가 이벤트를
+        돌리지 않고 돌아옴)·그 틀이 이미 닫혔으면 아무것도 안 함 — 다시 보인 틀을 숨기지 않게. 타이머 슬롯."""
         try:
             frame = self._screenshot_drag_frame
             if frame is not None and frame is self._screenshot_frame:
@@ -730,8 +737,9 @@ class PlayerScreenshotMixin:
 
     def _screenshot_close(self, immediate: bool = False) -> None:
         """찍기 타이머 멈춤·기다림 지움·틀 닫기 (immediate는 창을 닫는 길에서만 — 틀의 슬롯·처리기 안에서는 False). 끄는 중의 출발 틀
-        (_screenshot_drag_frame — QDrag.exec_의 중첩 루프 안에서 창이 닫힘)이면 지우지 않고 shut만(숨김·신호 끊기·잊기): 그 루프 안에서 낸
-        deleteLater는 그 루프가 실행해 끌기 단추와 QDrag(그 자식)가 끌기 도중에 지워짐 — 지우기는 끌기 마무리가 exec_ 뒤에(결정 E).
+        (_screenshot_drag_frame — 끌기 루프(QDrag.exec_의 중첩 루프, Windows는 셸 끌기의 OLE 모달 루프) 안에서 창이 닫힘)이면 지우지 않고
+        shut만(숨김·신호 끊기·잊기): 그 루프 안에서 낸 deleteLater는 그 루프가 실행해 끌기 단추와 QDrag(그 자식)가 끌기 도중에 지워짐
+        (QDrag.exec_에서 확인 — Windows 셸 끌기 동안에도 Qt 이벤트가 돌므로 같은 규칙) — 지우기는 끌기 마무리가 끌기가 돌아온 뒤에(결정 E).
         참조를 먼저 비움 — 틀의 close가 실패해도 죽은 틀이 남지 않게."""
         self._screenshot_follow_timer.stop()
         self._screenshot_follow_last = None
