@@ -8,7 +8,7 @@ offscreen 함정: offscreen 화면(800×600)은 플레이어(1000×700)보다 �
 계산하고, 시험마다 전제(sr.host_reason이 기대한 사유인지)를 먼저 단언함.
 offscreen 함정 둘: offscreen은 보인 창을 다음 이벤트 차례에 활성으로 만듦(WA_ShowWithoutActivating을 모름) — 틀을 열면 함께 보인 따로 된 틀 창
 (창 안에서는 아무것도 그리지 않음)이 활성이 되어 키 포커스가 창 안 위젯을 떠남. 포커스·키를 보는 시험은 준비물 active_host_player(이벤트를 한 번
-돌린 뒤 틀을 다시 활성화)와 host_with_focus를 씀.
+돌린 뒤 틀을 다시 활성화하고, 그 활성화가 남긴 100ms force_focus 타이머를 보낸 뒤 넘김)와 host_with_focus를 씀.
 """
 
 import os
@@ -268,11 +268,21 @@ def test_materials_client_is_the_rectangle_the_host_is_clipped_to(host_player):
 def active_host_player(host_player, qapp):
     """활성으로 만든 host_player에서 S로 틀을 연 것 — 키 포커스는 창 안 위젯에(host_with_focus가 기다려 돌려줌).
     offscreen은 틀과 함께 보인 따로 된 틀 창을 다음 이벤트 차례에 활성으로 만들어 포커스가 창 안 위젯을 떠나므로(머리말의 함정 둘 — 실측: 활성 창
-    _FrameOverlay, 포커스 위젯 None) 이벤트를 한 번 돌린 뒤 틀을 다시 활성화함(S를 한 번 더 누른 것과 같은 길)."""
+    _FrameOverlay, 포커스 위젯 None) 이벤트를 한 번 돌린 뒤 틀을 다시 활성화함(S를 한 번 더 누른 것과 같은 길).
+    그 활성화가 플레이어 창을 다시 활성으로 만들어 changeEvent가 100ms 뒤의 force_focus를 하나 예약함 — 남긴 채 넘기면 시험 본문이 그 타이머와
+    시간을 다툼(포커스를 다른 칸으로 옮기거나 틀을 닫은 뒤에 돌면 포커스를 플레이어 창으로 가져가고 호출 기록도 늘림). 그래서 여기서 보냄:
+    플레이어 창이 활성이 된 것(키 포커스가 창 안 위젯에 옴 = 타이머가 이미 예약됨)을 본 뒤 150ms를 기다리고 이벤트를 한 번 더 돌림(기다리는
+    고리가 굶었어도 때가 지난 타이머가 그때 돎). 그 타이머는 틀이 키 포커스를 가진 동안이라 아무것도 하지 않음 — 넘기기 전에 전제(포커스·깨움)를 단언.
+    예약된 타이머가 없었어도(플레이어 창이 이미 활성) 기다림만 남고 결과는 같음."""
     QApplication.setActiveWindow(host_player)
     QTest.qWait(250)        # show() 100ms 뒤의 force_focus 타이머를 먼저 보냄 (test_screenshot_player의 shown과 같음)
     host_player.start_screenshot(); qapp.processEvents()
-    host_player._screenshot_frame.activate(); qapp.processEvents()
+    frame = host_player._screenshot_frame
+    frame.activate(); qapp.processEvents()
+    host = host_with_focus(host_player)
+    QTest.qWait(150); qapp.processEvents()
+    assert QApplication.focusWidget() is host and frame._awake, \
+        f"자기 활성화가 남긴 force_focus 타이머를 보낸 뒤 전제가 깨짐 — 포커스 {QApplication.focusWidget()!r} · 깨움 {frame._awake}"
     return host_player
 
 
