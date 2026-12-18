@@ -15,7 +15,7 @@ from typing import List, Mapping, Optional, Sequence, Tuple
 
 from PyQt5.QtCore import QPoint, Qt
 from PyQt5.QtGui import QGuiApplication, QPainter, QRegion
-from PyQt5.QtWidgets import QApplication, QWidget
+from PyQt5.QtWidgets import QWidget
 
 from . import screenshot_rules as sr
 from .screenshot_holder_input import HolderInput
@@ -81,15 +81,19 @@ class WindowHost(HolderInput, QWidget):
     def fit(self, rect: sr.Rect) -> bool:
         """자리·마스크를 틀(전역 rect)에 맞춤 — 자리는 잡는 자리 바깥 사각형을 창 안쪽으로 자른 것(sr.host_bounds), 마스크는 잡는 자리(sr.catch_rects)의
         그 안쪽 몫(창 가장자리의 손잡이는 안쪽 몫만). 바뀐 것이 있거나 비운 뒤면 적용하고 다시 그리게 한 뒤 True, 같으면 아무것도 안 하고 False.
-        틀이 창 안쪽과 안 만나면 sr.host_bounds의 ValueError가 그대로(창 안일 때만 부름)."""
+        틀이 창 안쪽과 안 만나면 sr.host_bounds의 ValueError가 그대로, 바깥 사각형만 만나고 잡는 자리는 창 안에 하나도 없어도(손잡이 사이의 빈 곳)
+        ValueError — 빈 마스크는 Qt가 '마스크 없음'으로 읽어 위젯 전체가 클릭을 잡게 됨. 어느 쪽이든 아무것도 바꾸지 않음(창 안일 때만 부름)."""
         parent = self.parentWidget()
         o = parent.mapToGlobal(QPoint(0, 0))
-        bx, by, bw, bh = sr.host_bounds(rect, (o.x(), o.y(), parent.width(), parent.height()))
+        client = (o.x(), o.y(), parent.width(), parent.height())
+        bx, by, bw, bh = sr.host_bounds(rect, client)
         place = (bx - o.x(), by - o.y(), bw, bh)
         mask = QRegion()
         for x, y, w, h in sr.catch_rects(rect):
             mask = mask.united(QRegion(x - bx, y - by, w, h))
         mask = mask.intersected(QRegion(0, 0, bw, bh))
+        if mask.isEmpty():
+            raise ValueError(f"잡는 자리가 창 안쪽에 하나도 없습니다: 틀 {rect}, 창 안쪽 {client}")
         if not self._empty and self._fitted == (place, mask):
             return False
         self.setGeometry(*place)
@@ -126,11 +130,12 @@ class WindowHost(HolderInput, QWidget):
 
     def hide_with(self, widgets: Sequence[QWidget], repaint: bool) -> None:
         """이 위젯과 widgets(같은 부모의 형제 — 도구 줄·잠깐 글)를 숨김. 포커스가 그 안에 있으면 먼저 부모 창으로 옮김 — 그대로 숨기면 포커스가
-        숨은 이 위젯에 남거나(Tab을 막아 두어 Qt가 옮기지 못함) 형제의 것은 Qt가 창의 다음 칸으로 넘김. repaint면 보이던 것들의 옛 자리(부모 기준
-        geometry)를 부모가 바로 다시 그림(찍기 전에 틀이 그림에서 사라지게)."""
+        숨은 이 위젯에 남거나(Tab을 막아 두어 Qt가 옮기지 못함) 형제의 것은 Qt가 창의 다음 칸으로 넘김. 포커스는 재생 창이 기억하는 칸
+        (window().focusWidget())으로 봄 — 다른 창(물음 창·다른 앱)이 앞에 있으면 앱의 포커스 위젯은 None이거나 그 창의 것이지만, 재생 창이 다시 앞에
+        오면 키는 이 칸으로 감. repaint면 보이던 것들의 옛 자리(부모 기준 geometry)를 부모가 바로 다시 그림(찍기 전에 틀이 그림에서 사라지게)."""
         parent = self.parentWidget()
         group = [self, *widgets]
-        focus = QApplication.focusWidget()
+        focus = parent.window().focusWidget()
         if focus is not None and any(focus is widget or widget.isAncestorOf(focus) for widget in group):
             parent.setFocus()
         old = QRegion()

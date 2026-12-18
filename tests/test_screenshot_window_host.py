@@ -11,10 +11,10 @@ import time
 
 import pytest
 from PyQt5 import sip
-from PyQt5.QtCore import QEvent, QPoint, QPointF, Qt
+from PyQt5.QtCore import QEvent, QObject, QPoint, QPointF, Qt
 from PyQt5.QtGui import QContextMenuEvent, QKeyEvent, QMouseEvent, QRegion, QWheelEvent
 from PyQt5.QtTest import QTest
-from PyQt5.QtWidgets import QApplication, QLabel, QMainWindow, QWidget
+from PyQt5.QtWidgets import QApplication, QDialog, QLabel, QMainWindow, QWidget
 
 from yesoncheck import app as app_module
 from yesoncheck import screenshot_holder_input
@@ -508,3 +508,106 @@ def test_hide_with_moves_focus_out_of_a_child_of_the_widgets(host, window, qapp)
     assert QApplication.focusWidget() is inner
     host.hide_with([bar], repaint=False)
     assert QApplication.focusWidget() is window
+
+
+# 리뷰 뒤 고침 1 ---------------------------------------------------------------------------
+
+@pytest.mark.parametrize("kind", ["modal", "top-level"])
+def test_hide_with_moves_focus_to_window_while_another_top_level_is_active(kind, host, window, qapp):
+    """다른 창(이 앱의 물음 창 — modal, 또는 따로 뜬 창)이 앞에 있으면 앱의 포커스 위젯은 이 창의 것이 아니지만 재생 창이 기억하는 포커스 칸은
+    여전히 이 위젯 — 그대로 숨기면 재생 창이 다시 앞에 올 때 키가 형제(창의 다음 칸)로 감. 숨길 때 재생 창으로 옮겨 두고, 앞의 창은 그대로 둠."""
+    other = QWidget(window)
+    other.setFocusPolicy(Qt.StrongFocus)
+    other.show()
+    host.fit(R)
+    host.show()
+    host.setFocus()
+    qapp.processEvents()
+    assert QApplication.focusWidget() is host
+    top = QDialog(window) if kind == "modal" else QWidget()
+    try:
+        top.setWindowModality(Qt.ApplicationModal if kind == "modal" else Qt.NonModal)
+        field = QWidget(top)
+        field.setFocusPolicy(Qt.StrongFocus)
+        top.show()
+        top.activateWindow()
+        assert wait_until(top.isActiveWindow)
+        field.setFocus()
+        assert QApplication.focusWidget() is field and window.focusWidget() is host
+        host.hide_with([], repaint=False)
+        qapp.processEvents()                                           # 창을 앞으로 부르는 일은 이벤트 루프를 돌아야 드러남
+        assert not host.isVisible() and top.isActiveWindow() and not window.isActiveWindow()
+        assert QApplication.focusWidget() is field                     # 앞의 창과 그 포커스를 빼앗지 않음
+        top.close()
+        window.activateWindow()
+        assert wait_until(window.isActiveWindow)
+        focus = QApplication.focusWidget()
+        assert focus is not other, "재생 창이 다시 앞에 왔을 때 키가 형제로 갔습니다"
+        assert focus is window
+    finally:
+        sip.delete(top)
+
+
+@pytest.mark.parametrize("emptied", [False, True])
+def test_fit_raises_when_no_catch_place_is_left_inside_the_window(emptied, host, window):
+    """틀의 바깥 사각형은 창 안쪽과 만나지만(손잡이 사이의 빈 곳) 잡는 자리는 창 안에 하나도 없음 — 빈 마스크를 걸면 Qt가 마스크를 없애 위젯 전체가
+    클릭을 잡으므로 ValueError, 자리·마스크·비움은 건드리지 않음(조용한 폴백 없음)."""
+    o = window.mapToGlobal(QPoint(0, 0))
+    rect = (o.x() + 405, o.y() - 100, 100, 900)
+    client = (o.x(), o.y(), window.width(), window.height())
+    assert sr.host_bounds(rect, client) == (o.x() + 399, o.y(), 1, 300)      # 바깥 사각형은 만남 — host_bounds는 지나감
+    host.fit(R)
+    host.show()
+    if emptied:
+        host.empty()
+    place, mask = host.geometry(), host.mask()
+    with pytest.raises(ValueError, match=re.escape(f"잡는 자리가 창 안쪽에 하나도 없습니다: 틀 {rect}, 창 안쪽 {client}")):
+        host.fit(rect)
+    assert host.geometry() == place and host.mask() == mask and not host.mask().isEmpty() and host.is_empty is emptied
+    assert window.childAt(399, 150) is not host
+    assert host.fit(R) is emptied                                            # 비운 뒤면 다시 맞춤, 아니면 그대로
+
+
+class PaintLog(QObject):
+    """창이 받은 그리기(QEvent.Paint)의 자리를 적는 이벤트 필터."""
+
+    def __init__(self):
+        super().__init__()
+        self.regions = []
+
+    def eventFilter(self, obj, event):
+        if event.type() == QEvent.Paint:
+            self.regions.append(QRegion(event.region()))
+        return False
+
+
+def test_hide_with_really_repaints_the_window_before_it_returns(host, stub, window, qapp):
+    """repaint를 가짜로 바꾸지 않고 — hide_with(repaint=True)가 돌아오기 전에(이벤트 루프를 돌리지 않고) 창이 옛 자리를 진짜로 다시 그림, 틀은 안 그림."""
+    bar = QWidget(window)
+    bar.setGeometry(10, 10, 50, 20)
+    bar.show()
+    host.fit(R)
+    host.show()
+    qapp.processEvents()                             # 보이기로 밀린 그리기를 먼저 비움
+    old = QRegion(host.geometry()).united(QRegion(bar.geometry()))
+    log = PaintLog()
+    window.installEventFilter(log)
+    stub.calls.clear()
+    host.hide_with([bar], repaint=True)
+    window.removeEventFilter(log)
+    assert log.regions == [old]
+    assert not host.isVisible() and not bar.isVisible() and stub.calls == []
+
+
+def test_hide_with_without_repaint_leaves_the_painting_to_the_event_loop(host, window, qapp):
+    """repaint=False면 돌아올 때까지 창은 그리지 않음(Qt가 나중에 그림) — 위 시험의 '바로'가 hide_with의 repaint에서 온다는 대조."""
+    host.fit(R)
+    host.show()
+    qapp.processEvents()
+    log = PaintLog()
+    window.installEventFilter(log)
+    host.hide_with([], repaint=False)
+    seen = list(log.regions)
+    qapp.processEvents()
+    window.removeEventFilter(log)
+    assert seen == [] and log.regions != []
