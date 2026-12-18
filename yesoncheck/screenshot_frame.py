@@ -637,12 +637,13 @@ class ScreenshotFrame(QObject):
             self._place_toolbar()
 
     def _bar_stale(self) -> bool:
-        """도구 줄을 마지막으로 놓은 (창 번호, 창 안 틀 자리)가 지금과 다른지 — 도구 줄이 없으면 False."""
+        """도구 줄을 마지막으로 놓은 (그릇 이름, 도구 줄 부모 기준 틀 자리)가 지금 놓을 곳(_bar_target — _place_toolbar와 같은 계산)과 다른지
+        — 도구 줄이 없거나 놓을 그릇이 이미 지워졌으면 False."""
         bar = self._toolbar
         if bar is None or sip.isdeleted(bar) or not self._overlays:
             return False
-        index = self._screen_index(self._spec)
-        return self._bar_at != (self._holder_key(), self._local_frame(index))
+        target = self._bar_target()
+        return target is not None and self._bar_at != target[2]
 
     def _parent_spot(self) -> Tuple[int, int]:
         """플레이어 창(부모)의 지금 왼쪽 위 — 따라가기가 창을 옮긴 것인지(창 서버가 붙인 틀 창을 함께 옮김) 가름."""
@@ -941,7 +942,7 @@ class ScreenshotFrame(QObject):
     # 수정 문구 ------------------------------------------------------------
     def _open_phrase_menu(self, point: Tuple[int, int]) -> None:
         self._close_phrase_ui()
-        overlay = self._holder()
+        overlay = self._require_holder()
         menu = QMenu(overlay)
         for phrase in sm.PHRASES:
             menu.addAction(phrase).setData(phrase)
@@ -960,7 +961,7 @@ class ScreenshotFrame(QObject):
 
     def _dialog_phrase_text(self, point: Tuple[int, int]) -> Optional[str]:
         """기본 ask_phrase_text — 그 자리 근처에 한 줄 입력 창(틀 창의 자식). 확인이면 글, 취소·틀이 닫혀 거절됐으면 None."""
-        overlay = self._holder()
+        overlay = self._require_holder()
         dialog = QInputDialog(overlay)
         dialog.setInputMode(QInputDialog.TextInput)
         dialog.setWindowTitle(ui_text.text("shot.phrase.ask.title"))
@@ -1070,11 +1071,28 @@ class ScreenshotFrame(QObject):
         holder = self._holder()
         return holder is not None and holder.isActiveWindow()
 
+    def _require_holder(self) -> QWidget:
+        """지금 틀을 든 그릇 — 없으면 RuntimeError. 그릇이 꼭 있어야 하는 곳(그릇을 부모로 위젯을 만드는 곳·도구 줄 자리)이 씀: None을 그대로
+        넘기면 QMenu(None)·QInputDialog(None)·MarkToolbar(None)이 오류 없이 만들어져 부모 없는 최상위 창이 조용히 생김."""
+        holder = self._holder()
+        if holder is None:
+            raise RuntimeError("틀을 든 그릇이 없습니다 — 보이기 전(show)이거나 닫은 뒤(close)의 틀에서 그릇이 있어야 하는 일을 불렀습니다")
+        return holder
+
     def _bar_space(self) -> Tuple[QWidget, Tuple[int, int], Tuple[int, int]]:
         """(도구 줄의 부모, 그 부모 (0,0)의 전역 자리, 부모 크기) — 따로 된 창은 (그 창, 창 geometry 왼쪽 위, spec 크기)."""
-        holder = self._holder()
+        holder = self._require_holder()
         place = holder.geometry()
         return holder, (place.x(), place.y()), tuple(self._spec.geometry[2:])
+
+    def _bar_target(self) -> Optional[Tuple[QWidget, Tuple[int, int], Tuple[Union[int, str], sr.Rect]]]:
+        """도구 줄을 놓을 곳 (도구 줄의 부모, 부모 크기, (그릇 이름, 부모 기준 틀 자리)) — 끝의 것이 _bar_at에 적는 값. _place_toolbar가 놓는
+        계산과 _bar_stale이 견주는 계산이 이 하나(_bar_space 기준). 그릇의 C++ 객체가 이미 지워졌으면 None — geometry를 읽기 전에 봄."""
+        if sip.isdeleted(self._require_holder()):
+            return None
+        parent, (gx, gy), size = self._bar_space()
+        x, y, w, h = self._rect
+        return parent, size, (self._holder_key(), (x - gx, y - gy, w, h))
 
     def _press(self, source: QWidget, point: Tuple[int, int], button) -> None:
         if self._finished or self._busy:
@@ -1090,7 +1108,7 @@ class ScreenshotFrame(QObject):
             return
         self._finish_missed_release()
         self._last = point
-        hit = sr.hit_test(self._rect, point) if holding else None
+        hit = sr.hit_test(self._rect, point) if source is self._holder() else None     # 다시 읽음 — 놓음 정리 안에서 그릇이 바뀔 수 있음
         if hit is None:                   # 틀 밖 — 새 영역을 만들지 않음 (보통은 창이 투명이라 여기까지 안 옴)
             return
         tool = self._layer.style.tool
@@ -1365,7 +1383,7 @@ class ScreenshotFrame(QObject):
 
     # 도구 줄 ---------------------------------------------------------------
     def _make_toolbar(self) -> None:
-        bar = screenshot_toolbar.MarkToolbar(self._holder())
+        bar = screenshot_toolbar.MarkToolbar(self._require_holder())
         bar.set_style(self._layer.style)
         bar.set_can_undo(self._layer.can_undo)
         bar.set_has_selection(self._layer.selected is not None)
@@ -1409,17 +1427,17 @@ class ScreenshotFrame(QObject):
         bar = self._toolbar
         if bar is None or sip.isdeleted(bar) or not self._overlays:
             return
-        parent, (gx, gy), (sw, sh) = self._bar_space()
-        if sip.isdeleted(parent):
+        target = self._bar_target()
+        if target is None:              # 그릇이 이미 지워짐 — 놓지 않음
             return
+        parent, (sw, sh), at = target
         if bar.parent() is not parent:
             bar.reparent(parent)        # setParent는 숨기므로 다시 보임 (잠깐 글도 함께)
         bar.set_hint(self.hint_text())
-        x, y, w, h = self._rect
-        bar.fit_width(w)
-        bar.move(*sm.toolbar_place((x - gx, y - gy, w, h), (bar.width(), bar.height()), (sw, sh), HINT_GAP))
+        bar.fit_width(self._rect[2])
+        bar.move(*sm.toolbar_place(at[1], (bar.width(), bar.height()), (sw, sh), HINT_GAP))
         bar.place_note((sw, sh))
-        self._bar_at = (self._holder_key(), (x - gx, y - gy, w, h))
+        self._bar_at = at
 
     def show_note(self, text: str, ms: int) -> None:
         """도구 줄 옆에 ms 동안 text (복사됨·저장됨·끌기 안내 — 틀이 다른 화면에 있어도 보이게). 도구 줄이 없으면(보이기 전·닫은 뒤)
