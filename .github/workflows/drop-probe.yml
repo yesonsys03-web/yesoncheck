@@ -94,7 +94,9 @@ jobs:
       # at the end the real app (python -m yesoncheck.app) closed with a real click on its title bar's X.
       - name: in-window frame probe (phase 3)
         timeout-minutes: 70
-        run: .venv\Scripts\python.exe ci\frame_probe.py --out app_probe_out --label "9ebfa73 (final fix wave)"
+        # run 3: only the close step (runs 1-2 measured every other item on 9ebfa73; run 2's close step stopped at the
+        # start-up path-map box, fixed in close_check)
+        run: .venv\Scripts\python.exe ci\frame_probe.py --out app_probe_out --plan auto:close --label "9ebfa73 (close with X, run 3)"
 
       # the phase 2 rows on the same product (its own drag from the in-window toolbar): what the page gets, the mouse
       # state after the drag - a cross-check for P5. Every earlier variant is still there: --variants.

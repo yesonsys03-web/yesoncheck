@@ -1801,6 +1801,11 @@ def close_check(out, base, clip, win=None, exit_wait=75.0):
     win = win or apc.extend_win32(dp.Win32())
     work = os.path.join(base, "work_auto_close")
     apc.prepare_work(work, clip)
+    # run 2: without a path map the real app's Windows start-up shows a modal "path map error" box (work_paths.json alone
+    # is not enough - sidebar_config_paths._offer_path_map_setup) and S never reached the frame. One synthetic share
+    # (no real host, nothing is opened through it) makes the start-up quiet, like a configured PC.
+    with open(os.path.join(work, "share", ".yesoncheck", "path_map.json"), "w", encoding="utf-8") as handle:
+        json.dump({"version": 1, "shares": [{"mac": "/probe_share", "windows": ["\\\\probe-host\\share"]}]}, handle)
     env = apc.isolated_environment(work)
     env.pop("YESONCHECK_SHOT_HOST", None)
     record = {"item": "CLOSE_X", "attempt": 1, "mode": "auto", "group": "close", "ok": None, "steps": []}
