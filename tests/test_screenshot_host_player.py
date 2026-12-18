@@ -809,7 +809,6 @@ def test_window_close_during_drag_keeps_the_in_window_widgets_alive_until_exec_r
         def probe():
             try:
                 seen["alive"] = not any(sip.isdeleted(w) for w in (source, drag, host, bar, note))
-                seen["hidden"] = not any(w.isVisible() for w in (host, bar) if not sip.isdeleted(w))     # 지워진 것은 묻지 않음
                 seen["frame"] = p._screenshot_frame
             finally:
                 loop.quit()         # 여기서 예외가 나도 이 루프는 끝남(안 끝나면 실패가 아니라 멈춤) — 예외는 삼키지 않음: 그대로 나가 기록에 남고, seen이 덜 차 아래 단언이 실패
@@ -822,7 +821,7 @@ def test_window_close_during_drag_keeps_the_in_window_widgets_alive_until_exec_r
     p._screenshot_exec_drag = exec_drag
     QTest.mousePress(f.drag_source(), Qt.LeftButton)
     assert wait_until(lambda: "frame" in seen and p._screenshot_drag_frame is None)
-    assert seen == {"alive": True, "hidden": True, "frame": None} and not f.is_open     # 끄는 동안 살아 있음 — 그래도 닫힘(숨고 잊힘)
+    assert seen == {"alive": True, "frame": None} and not f.is_open     # 끄는 동안 살아 있음 — 그래도 닫힘(잊힘; 숨김은 끌기용 찍기가 이미 해 둬 여기서 가를 수 없음)
     assert wait_until(lambda: sip.isdeleted(host) and sip.isdeleted(bar) and sip.isdeleted(note))    # 끌기가 돌아온 뒤(바깥 루프) 지워짐
     assert dialogs.criticals == []
 
