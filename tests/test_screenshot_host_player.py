@@ -863,7 +863,8 @@ def test_without_the_window_path_the_frame_keeps_the_qt_state(player, tmp_path, 
 # 창 크기 이벤트와 그릇 (끝 고침 F-1 — Windows 러너 실측에서 나온 결함) ---------------------------------------------
 # 창을 줄이면 영상 뷰포트의 Resize가 플레이어 창의 Resize 필터보다 먼저 온다(레이아웃이 자식부터 놓음). 그 필터(_ScreenshotWindowWatch)는 뷰 자신의
 # resizeEvent(그림을 창에 맞춤 — fitInView)보다 먼저 돌아, 그 순간은 '창 안쪽은 새 크기·그림과 틀 자리는 옛것'. 그때 그릇을 고르면 옛 틀 자리가 새 창
-# 안쪽을 벗어나 따로 된 창으로 갔다가(창 밖으로 나감) 곧이어 플레이어 창의 Resize에서 돌아옴 — 러너에서 걸음마다 한 쌍, 그사이 틀이 안 보이는 화면.
+# 안쪽을 벗어나 따로 된 창으로 갔다가(창 밖으로 나감) 곧이어 플레이어 창의 Resize에서 돌아옴 — 러너에서는 두 기록 줄이 번갈아(7·8줄) 그사이 틀이
+# 안 보이는 화면, 이 Mac의 offscreen 재현에서는 걸음마다 한 쌍.
 # 창 안 길은 뷰포트 Resize에서 따라가기 확인을 하지 않음(player_screenshot._screenshot_window_event). 아래는 틱 타이머를 멈추고 이벤트 길만 봄.
 
 @pytest.fixture

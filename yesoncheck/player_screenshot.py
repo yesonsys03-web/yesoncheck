@@ -367,7 +367,7 @@ class PlayerScreenshotMixin:
         자신의 resizeEvent(CustomVideoWidget.resizeEvent — 그림을 창에 다시 맞춤, fitInView)보다 먼저 돌아, 창이 줄어드는 그 순간은 창 안쪽
         (materials.client)은 이미 새 크기·영상 그림과 틀 자리는 아직 옛것. 그림 가장자리가 그대로라 따라갈 수도 없고, 그 반쯤 바뀐 값으로 그릇을
         고르면(frame.check_holder) 옛 틀 자리가 새 창 안쪽을 벗어나 따로 된 창으로 갔다가(창 밖으로 나감) 곧이어 돌아옴(Windows 러너 실측 —
-        창을 줄이는 걸음마다 한 쌍, 그사이 틀이 안 보이는 화면). 같은 창 크기 이벤트면 뒤이은 플레이어 창의 Resize(settle=True — 그때는 레이아웃·
+        창을 줄이는 동안 두 기록 줄이 번갈아(한 묶음 7·8줄), 그사이 틀이 안 보이는 화면; 걸음마다 한 쌍인 것은 이 Mac의 offscreen 재현). 같은 창 크기 이벤트면 뒤이은 플레이어 창의 Resize(settle=True — 그때는 레이아웃·
         맞춤이 끝남)가, 창 크기와 무관한 뷰포트 바뀜(사이드바·패널 여닫기)은 다음 틱(FOLLOW_MS)이 새 값으로 따라가고 고름.
         Mac 길(재료를 주지 않은 틀)은 예전 그대로 뷰포트 크기에서도 바로 확인."""
         if self._screenshot_frame is None:
