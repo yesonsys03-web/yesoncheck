@@ -302,6 +302,18 @@ def test_materials_client_and_the_host_clip_are_one_computation(host_player, mon
     assert asked == [host_player, host_player]
 
 
+def test_materials_without_a_native_window_have_no_screen(host_player, monkeypatch, capsys):
+    """플레이어 창의 네이티브 창이 없으면(screenshot_frame.window_screen이 None) 재료의 화면도 None — 나머지 재료는 그대로이고, 규칙은 그 틀을
+    다른 화면으로 보아 따로 된 창에 그림."""
+    host_player.start_screenshot(); f = host_player._screenshot_frame
+    assert f.in_window                                               # 전제
+    monkeypatch.setattr(screenshot_frame, "window_screen", lambda widget: None)
+    materials = host_player._screenshot_host_materials()
+    assert materials.window_screen is None and materials.client == client_of(host_player) and materials.minimized is False
+    host_player._screenshot_follow_check()
+    assert not f.in_window and lines(capsys)[-1] == "[스크린샷] 틀을 따로 된 창에 그림 (화면 1 — 다른 화면)"
+
+
 # 포커스·키·깨우기·끌어다 놓기 (설계 §7.11.5) -----------------------------------------------------------------
 
 @pytest.fixture
