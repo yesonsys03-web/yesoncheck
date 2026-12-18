@@ -1029,3 +1029,24 @@ def test_windows_shell_drag_from_the_in_window_frame_goes_through_the_player_win
     assert p._screenshot_frame is f and f.in_window and not f.is_away and host.isVisible() and bar.isVisible()     # 끝나면 틀은 창 안에 다시 보임
     assert "[스크린샷] Windows 셸 끌기: 놓음 효과 1\n" in capsys.readouterr().out
     assert dialogs.criticals == [] and dialogs.messages == []
+
+
+# 비운 창 안 틀의 잠깐 글 (끝 고침 F-3 — 최종 리뷰 M-1) ---------------------------------------------------------------
+# 복사하다 이름 있는 파일을 쓰지 못하면 그림만 복사하고 틀을 비운 뒤(go_away("error")) 오류 창 — 그 뒤에도 복사의 마무리는 '복사됨' 글을 띄움
+# (player_screenshot._screenshot_finish_copy → frame.show_note). 창 안에서는 잠깐 글이 플레이어 창의 자식이라, 도구 줄이 숨어 있는데 글만 보이게 하면
+# 플레이어 창에 글 혼자 뜸. 따로 된 틀 창·Mac은 글의 부모인 틀 창이 숨어 있어 보이지 않음(test_screenshot_capture의
+# test_write_failure_copies_image_only_and_alerts — 그쪽은 글이 살아 있는 것까지 봄).
+
+def test_write_failure_on_the_in_window_frame_shows_no_note_alone_in_the_player(active_host_player, monkeypatch, tmp_path, dialogs):
+    folder = tmp_path / "shots"
+    folder.write_bytes(b"x")                                         # 캐시 폴더 자리에 파일 — 폴더를 만들 수 없음(진짜 쓰기 실패)
+    monkeypatch.setattr(player_screenshot.screenshot_files, "folder", lambda platform=None: str(folder))
+    p = active_host_player; f = p._screenshot_frame; host, bar, note = f.window_host, f._toolbar, f._toolbar.note_label
+    p._screenshot_grab = fake_grab([], p)
+    assert f.in_window and bar.parent() is p and note.parent() is p  # 전제: 도구 줄·잠깐 글이 플레이어 창의 자식
+    send_key(host_with_focus(p), Qt.Key_Return)
+    assert wait_until(lambda: p._screenshot_pending is None and not f.is_busy)
+    assert len(dialogs.criticals) == 1 and "이름 있는 파일을 만들지 못해 그림만 복사했습니다" in dialogs.criticals[0]     # 오류 창 하나
+    assert p._screenshot_frame is f and f.is_away and f.away_reason == "error"                      # 틀은 비움(S로 되살림)
+    assert not host.isVisible() and not bar.isVisible()
+    assert not note.isVisible()                                      # 비운 틀의 글이 플레이어 창에 혼자 보이지 않음

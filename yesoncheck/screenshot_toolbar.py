@@ -308,10 +308,14 @@ class MarkToolbar(QWidget):
         return self._note
 
     def show_note(self, text: str, ms: int) -> None:
-        """도구 줄 옆에 text를 ms 동안 — 다시 부르면 글을 바꾸고 시간을 새로 잼. 끝나면 숨김. 자리는 틀이 noteChanged를 받아 place_note로."""
+        """도구 줄 옆에 text를 ms 동안 — 다시 부르면 글을 바꾸고 시간을 새로 잼. 끝나면 숨김. 자리는 틀이 noteChanged를 받아 place_note로.
+        도구 줄 자신이 숨겨져 있으면(isHidden — 창 안 그릇에서 찍는 동안·틀을 비운 뒤: WindowHost.hide_with가 도구 줄·잠깐 글을 숨김) 글도 보이지 않게 둠
+        — 창 안에서는 글이 플레이어 창의 자식이라 보이게 하면 도구 줄 없이 글만 그 창에 뜸(2026-12-18: 복사하다 파일 쓰기에 실패해 틀을 비운
+        뒤의 '복사됨'). 시간은 그대로 재므로 그 안에 도구 줄이 다시 보이면(set_shown(True)·reparent) 글도 함께 보임. 틀 창의 자식일 때는 틀 창이
+        숨어도 도구 줄 자신은 숨겨진 것이 아니라 예전 그대로(부모 창과 함께 안 보이다가 함께 보임)."""
         self._note_text = text
         self._note.setText(text)
-        self._note.show()
+        self._note.setVisible(not self.isHidden())
         self._note_timer.start(ms)
         self.noteChanged.emit()
 
