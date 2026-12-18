@@ -113,9 +113,9 @@ from yesoncheck import mac_window_layer
 from yesoncheck import ui_text
 from yesoncheck import screenshot_marks as sm
 from yesoncheck import screenshot_markup as markup
-from yesoncheck.screenshot_holder_input import HolderInput
 from yesoncheck import screenshot_rules as sr
 from yesoncheck import screenshot_toolbar
+from yesoncheck.screenshot_holder_input import HolderInput
 from yesoncheck.screenshot_window_host import WindowHost
 
 EDGE_DARK = QColor(0, 0, 0, 180)    # 흰 테두리 안쪽·손잡이 둘레의 어두운 줄 — 밝은 바탕에서도 틀이 보이게 (틀 밖을 어둡게 하지 않음)

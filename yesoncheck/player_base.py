@@ -986,7 +986,8 @@ class VideoPlayerBase(PlayerHoverThumbsMixin, PlayerScreenshotMixin, PlayerScree
         (다른 앱이 앞에 있음) 예전처럼 활성화를 시도한다. 이 창 안에 그리는 스크린샷 틀이 키 포커스를 가졌으면
         (screenshot_holds_key_focus — 그 틀은 이 창과 한 창이라 아래의 '다른 창이 활성' 검사에 걸리지 않음) 가져가지 않는다.
         """
-        if self.screenshot_holds_key_focus(): return
+        if self.screenshot_holds_key_focus():
+            return
         if QApplication.activeModalWidget() is not None or QApplication.activePopupWidget() is not None:
             return
         active_window = QApplication.activeWindow()
