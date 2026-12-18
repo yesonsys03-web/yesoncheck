@@ -36,6 +36,19 @@ from yesoncheck import screenshot_rules as sr
 from yesoncheck import screenshot_window_host
 
 
+@pytest.fixture(autouse=True)
+def shot_errors(monkeypatch):
+    """틀의 error_window를 기록 대역으로(이 파일의 모든 시험 — test_screenshot_host_frame의 host_frame과 같은 방법): 틀의 처리기가 실패하면 진짜
+    알림은 모달 창(QMessageBox)이라 화면 없는 시험에서는 닫히지 않아 시험이 실패가 아니라 멈춤 — 기록으로 받고, 시험이 예상하지 않은 기록이 있으면
+    끝날 때 실패. 일부러 실패를 만드는 시험은 shot_errors.expected = True로 알리고 기록(shot_errors.reports)을 직접 봄.
+    (host_frame을 쓰는 시험은 그 준비물이 제 기록 대역으로 다시 바꿔 끼우고 제가 검사함.)"""
+    errors = ErrorRecorder()
+    errors.expected = False
+    monkeypatch.setattr(screenshot_frame, "error_window", errors)
+    yield errors
+    assert errors.expected or errors.reports == [], f"틀의 처리기가 실패함: {errors.reports}"
+
+
 @pytest.fixture
 def host_player(player, monkeypatch, tmp_path, qapp):  # noqa: F811
     """창 안 틀 길을 켠 플레이어 — 영상을 열고 창에 맞춘 뒤."""
@@ -358,9 +371,9 @@ def test_focus_to_another_player_widget_turns_awake_off(active_host_player, qapp
 
 def test_phrase_menu_keeps_the_frame_awake(active_host_player, qapp):
     f = active_host_player._screenshot_frame; host = host_with_focus(active_host_player)
-    f.show_phrase_menu = lambda menu, point: menu.show()
+    f.show_phrase_menu = lambda menu, point: menu.winId()            # 창 손잡이만 만듦 — 진짜 팝업을 띄우지 않음(Windows의 화면 없는 CI는 진짜 팝업을 띄우다 죽은 적이 있음)
     f._open_phrase_menu(centre(f)); menu = f._phrase_menu
-    assert menu.parent() is host
+    assert menu.parent() is host and menu.windowHandle() is not None and not menu.isVisible()
     f._on_focus_window(menu.windowHandle()); f._on_focus_widget(host, menu)
     assert f._awake
     menu.close()
@@ -436,14 +449,13 @@ class _NoWindow(QWidget):
         raise RuntimeError("시험용 실패")
 
 
-def test_a_failing_focus_widget_slot_is_reported_and_cancels(active_host_player, monkeypatch, capsys):
+def test_a_failing_focus_widget_slot_is_reported_and_cancels(active_host_player, shot_errors, capsys):
     """신호 슬롯이라 예외를 내보내지 않음 — _handler_failed(알림 + cancelled("error")). 진짜 신호(QApplication.focusChanged)로 부름."""
-    errors = ErrorRecorder()
-    monkeypatch.setattr(screenshot_frame, "error_window", errors)
+    shot_errors.expected = True
     host = host_with_focus(active_host_player)
     stray = _NoWindow(active_host_player)
     QApplication.instance().focusChanged.emit(host, stray)
-    assert errors.reports == [("[스크린샷]", "키 포커스가 다른 위젯으로 옮긴 것을 처리하다가 오류가 났습니다")]
+    assert shot_errors.reports == [("[스크린샷]", "키 포커스가 다른 위젯으로 옮긴 것을 처리하다가 오류가 났습니다")]
     assert active_host_player._screenshot_frame is None and "[스크린샷] 취소 (error)" in capsys.readouterr().out
 
 
