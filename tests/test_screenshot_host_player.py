@@ -583,6 +583,20 @@ def test_force_focus_works_as_before_once_the_frame_is_closed(active_host_player
     assert calls == ["setFocus", "activateWindow"] and QApplication.focusWidget() is active_host_player
 
 
+def test_a_deleted_frame_does_not_hold_key_focus(active_host_player, monkeypatch, qapp):
+    """플레이어가 쥔 틀의 C++ 객체가 이미 지워졌으면(플레이어 창의 자식 — 창을 지우는 중 등) 틀이 없는 것과 같음: 창 안 위젯(플레이어 창의
+    자식이라 남음)에 포커스가 있어도 거짓, force_focus는 예전처럼 포커스를 가져감."""
+    f = active_host_player._screenshot_frame; host = host_with_focus(active_host_player)
+    assert active_host_player.screenshot_holds_key_focus()          # 전제
+    sip.delete(f)
+    assert active_host_player._screenshot_frame is f and not sip.isdeleted(host) and QApplication.focusWidget() is host
+    assert active_host_player.screenshot_holds_key_focus() is False
+    calls = _record_focus_calls(active_host_player, monkeypatch)
+    active_host_player.force_focus(); qapp.processEvents()
+    assert calls == ["setFocus", "activateWindow"]
+    active_host_player._screenshot_frame = None                     # 지운 틀을 닫는 길로 보내지 않음 (준비물의 뒷정리)
+
+
 def test_force_focus_is_unchanged_for_the_separate_frame_window(host_player, monkeypatch, qapp):
     """탈출구(따로 된 틀 창): 예전처럼 '이 앱의 다른 창이 활성' 검사로 돌아감 — 새 물음(holds_key_focus)은 거짓."""
     monkeypatch.setenv("YESONCHECK_SHOT_HOST", "overlay")
