@@ -69,6 +69,14 @@ def expected_geometry(frame):
     return (bx - o.x(), by - o.y(), bw, bh)
 
 
+def window_bar_place(frame):
+    """창 안일 때 도구 줄이 있어야 할 자리(창 기준) — 지금 틀·지금 창 안쪽 크기로 sm.toolbar_place가 주는 곳."""
+    window, bar = frame.parent(), frame._toolbar
+    o = window.mapToGlobal(QPoint(0, 0))
+    x, y, w, h = frame.rect
+    return sm.toolbar_place((x - o.x(), y - o.y(), w, h), (bar.width(), bar.height()), (window.width(), window.height()), screenshot_frame.HINT_GAP)
+
+
 @pytest.fixture
 def host_frame(qapp, monkeypatch):
     """host_frame.make(…) → 보인 틀. 플레이어 창 대역 host_frame.window(자리 (100, 80), 600×400, 활성), 바꿀 수 있는 재료 host_frame.mats.
@@ -647,15 +655,67 @@ def test_check_holder_switches_before_fitting_when_the_frame_left_the_window(hos
     assert lines(capsys)[-1] == "[스크린샷] 틀을 따로 된 창에 그림 (화면 1 — 창 밖으로 나감)"
 
 
-@pytest.mark.parametrize("state", ["busy", "finished"])
-def test_check_holder_does_not_fit_a_frame_it_did_not_choose_for(host_frame, qapp, state):
-    """바쁜·끝난 틀은 고르지 않음 — 그때는 틀이 창 안 규칙을 지키는지 모르므로 맞추지도 않음(창이 틀과 안 만나는 곳으로 옮겨져 있어도 예외 없음)."""
-    f = host_frame.make(); host, w = f.window_host, host_frame.window; at = host.geometry()
+@pytest.mark.parametrize("state", ["busy", "finished", "away", "minimized"])
+def test_check_holder_leaves_alone_a_frame_it_did_not_choose_for(host_frame, qapp, state):
+    """바쁜·끝난·비운 틀과 최소화된 창은 고르지 않음 — 그때는 틀이 창 안 규칙을 지키는지 모르므로 창 안 위젯을 맞추지도, 도구 줄을 다시 놓지도
+    않음(창이 틀과 안 만나는 곳으로 옮겨지고 크기가 바뀌어 있어도 — 예외 없음)."""
+    f = host_frame.make(); host, bar, w = f.window_host, f._toolbar, host_frame.window; at = host.geometry()
     if state == "busy":
         send_key(host, Qt.Key_Return)                               # 복사 청함 → 바쁨
         assert f.is_busy
-    else:
+    elif state == "finished":
         f.request_cancel()                                          # 취소 — 닫는 것은 부른 쪽
-    w.setGeometry(400, 300, 600, 400); qapp.processEvents()
+    elif state == "away":
+        f.go_away("modal")
+    else:
+        host_frame.mats["minimized"] = True
+    spot = (bar.x(), bar.y()); placed = []
+    f._place_toolbar = lambda: placed.append("도구 줄")
+    w.setGeometry(400, 300, 420, 300); qapp.processEvents()
+    assert (w.mapToGlobal(QPoint(0, 0)), w.width(), w.height()) == (QPoint(400, 300), 420, 300)
     f.check_holder()
-    assert f.in_window and host.isVisible() and host.geometry() == at
+    assert f.in_window and host.geometry() == at and host.isVisible() == (state != "away")
+    assert placed == [] and (bar.x(), bar.y()) == spot
+
+
+# 창 안에서는 도구 줄을 창 안쪽 크기 안으로 밀어 놓음 (설계 §7.11.3) — 그 크기가 바뀌면 확인이 다시 놓음 -----------------------------
+
+def test_check_holder_replaces_the_toolbar_when_the_window_gets_narrower(host_frame, qapp):
+    """따라가지 않는 틀 — 창을 좁혀도(왼쪽 위 그대로) 틀의 창 안 자리는 그대로라 창 안 위젯은 바뀔 것이 없음. 그래도 도구 줄을 놓을 때의 창 안쪽
+    크기가 달라졌으므로 다시 놓음 — 창 가장자리 밖에 걸려 잘리지 않게. 한 번만: 놓은 뒤의 확인은 다시 보기만 함."""
+    f = host_frame.make(); host, bar, w = f.window_host, f._toolbar, host_frame.window; at = host.geometry()
+    narrow = bar.width() + 10                                       # 틀(창 안 x 100..220)은 그대로 창 안, 도구 줄(x 100)은 오른쪽이 창 밖
+    w.setGeometry(100, 80, narrow, 400); qapp.processEvents()
+    assert (w.mapToGlobal(QPoint(0, 0)), w.width()) == (QPoint(100, 80), narrow) and bar.x() + bar.width() > narrow
+    f.check_holder()
+    assert f.in_window and host.geometry() == at
+    assert (bar.x(), bar.y()) == window_bar_place(f) and 0 <= bar.x() and bar.x() + bar.width() <= narrow
+    spot = (bar.x(), bar.y()); placed = []; real = f._place_toolbar
+    f._place_toolbar = lambda: placed.append("도구 줄") or real()
+    f.check_holder(); f.check_holder()
+    assert placed == []                                             # 크기가 그대로면 다시 놓지 않음
+    real()
+    assert (bar.x(), bar.y()) == spot                               # 바로 놓아도 같은 자리
+
+
+def test_check_holder_replaces_the_toolbar_when_the_window_gets_shorter(host_frame, qapp):
+    """틀 아래에 놓인 도구 줄 — 창을 낮춰 그 자리가 창 밖이 되면(틀은 그대로 창 안) 다음 확인이 창 안으로 다시 놓음(틀 위, 안 되면 틀 안)."""
+    f = host_frame.make(); host, bar, w = f.window_host, f._toolbar, host_frame.window; at = host.geometry()
+    assert bar.y() == 100 + START[3] + screenshot_frame.HINT_GAP     # 틀(창 안 y 100..190) 아래
+    short = bar.y() + bar.height() // 2                             # 틀과 잡는 여유(..197)는 창 안, 도구 줄의 아래쪽 반은 창 밖
+    w.setGeometry(100, 80, 600, short); qapp.processEvents()
+    assert (w.mapToGlobal(QPoint(0, 0)), w.height()) == (QPoint(100, 80), short) and bar.y() + bar.height() > short
+    f.check_holder()
+    assert f.in_window and host.geometry() == at
+    assert (bar.x(), bar.y()) == window_bar_place(f) and 0 <= bar.y() and bar.y() + bar.height() <= short
+
+
+def test_check_holder_does_not_place_a_toolbar_that_is_gone(host_frame, qapp):
+    """도구 줄이 없으면(이미 지워짐) 창 크기가 바뀌어도 놓을 것이 없음 — 틱마다 놓기를 부르지 않음."""
+    f = host_frame.make(); w = host_frame.window
+    sip.delete(f._toolbar)
+    placed = []
+    f._place_toolbar = lambda: placed.append("도구 줄")
+    w.setGeometry(100, 80, 500, 300); qapp.processEvents()
+    f.check_holder(); f.check_holder()
+    assert f.in_window and placed == [] and not f._bar_room_changed()

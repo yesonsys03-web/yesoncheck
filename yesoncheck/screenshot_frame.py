@@ -277,6 +277,7 @@ class ScreenshotFrame(QObject):
                                     # 만든 뒤일 수 있어 isActiveWindow()로는 '깨우는 누름'을 못 가름
         self._toolbar: Optional[screenshot_toolbar.MarkToolbar] = None
         self._bar_at: Optional[Tuple[Union[int, str], sr.Rect]] = None     # 도구 줄을 마지막으로 놓을 때의 (그릇 이름 — _holder_key, 그 창 안의 틀 자리)
+        self._bar_room: Optional[Tuple[int, int]] = None       # 도구 줄을 마지막으로 놓을 때의 부모 크기 — 창 안이면 플레이어 창 안쪽 크기(바뀌면 check_holder가 다시 놓음)
         self._parent_at: Optional[Tuple[int, int]] = None      # 틀을 보일 때·지난 따라가기의 플레이어 창 왼쪽 위 — 창 서버가 붙인 창을 옮길지 가름
         self._seen_can_undo = self._layer.can_undo     # undoChanged·selectionChanged를 바뀔 때만 내려고
         self._seen_selected = self._layer.selected
@@ -524,17 +525,27 @@ class ScreenshotFrame(QObject):
         위 컨트롤 등 — 이 틀을 덮지 않게). ①의 까닭(설계 §7.11.4 — 그리기와 입력이 늘 같은 변환): 창 안 위젯은 플레이어 창의 자식이라 창과
         함께 옮겨지는데 따라가지 않는 틀(영상이 없을 때 등)은 화면의 제자리 — 맞추지 않으면 그린 틀이 찍을 자리에서 창이 옮겨진 만큼 벗어남;
         최소화된 동안 되살아나 맞추기를 건너뛴 위젯도 여기서 맞춤. 고르기가 먼저: 틀이 창 안쪽을 벗어났으면 맞추기(안 만나면 ValueError)에
-        닿기 전에 따로 된 창으로 바뀜. 고르지 않은 틀(끝남·바쁨 — 창 안 규칙을 지키는지 모름)은 맞추지 않음.
+        닿기 전에 따로 된 창으로 바뀜. 맞추기가 바뀐 것이 없어도 플레이어 창 안쪽 크기가 도구 줄을 놓을 때와 달라졌으면(_bar_room_changed —
+        따라가기 없이 창 크기만 바뀜) 도구 줄을 다시 놓음: 창 안에서는 그 크기 안으로 밀어 놓으므로(설계 §7.11.3) 그대로 두면 창 가장자리에
+        걸려 잘림. 고르지 않은 틀(끝남·바쁨·비움·최소화 — 창 안 규칙을 지키는지 모름)은 맞추지도 다시 놓지도 않음.
         부른 쪽: 플레이어의 따라가기 확인(틱마다·창 이벤트) — 바뀐 것이 없으면 보기만 함(도구 줄을 다시 놓지도 다시 그리게 하지도 않음).
         예외는 그대로 올림."""
         chose = self._choose_holder()
         host = self._live_host()
         if not self._in_window or host is None:
             return
-        if chose and self._fit_host():
+        if chose and (self._fit_host() or self._bar_room_changed()):
             self._place_toolbar()
         if not host.stack_ok(self._host_widgets()):
             self._raise_stack()
+
+    def _bar_room_changed(self) -> bool:
+        """(창 안) 도구 줄을 놓을 부모 크기(_bar_space — 플레이어 창 안쪽 크기)가 마지막으로 놓을 때(_bar_room)와 다른가 — 도구 줄이 없으면
+        False. 틱마다 불려도 되는 싼 비교(자리 계산·옮기기는 하지 않음). 따로 된 창에서는 쓰지 않음(그 크기는 화면 크기라 바뀌지 않음)."""
+        bar = self._toolbar
+        if bar is None or sip.isdeleted(bar):
+            return False
+        return self._bar_room != self._bar_space()[2]
 
     def _live_host(self) -> Optional[WindowHost]:
         """창 안 그릇 위젯 — 만든 적이 없거나 C++ 객체가 이미 지워졌으면(플레이어 창의 자식 — 창과 함께 지워짐) None."""
@@ -1646,6 +1657,7 @@ class ScreenshotFrame(QObject):
         bar.move(*sm.toolbar_place(at[1], (bar.width(), bar.height()), (sw, sh), HINT_GAP))
         bar.place_note((sw, sh))
         self._bar_at = at
+        self._bar_room = (sw, sh)
 
     def show_note(self, text: str, ms: int) -> None:
         """도구 줄 옆에 ms 동안 text (복사됨·저장됨·끌기 안내 — 틀이 다른 화면에 있어도 보이게). 도구 줄이 없으면(보이기 전·닫은 뒤)
