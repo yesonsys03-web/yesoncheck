@@ -65,6 +65,8 @@
   부름 — 끌기 중에 창이 닫히면 shut만)에서만 끊음(숨기기는 끊지 않음 — 바쁨·비움이 막음). 그 슬롯도 _handler_failed 가드.
   창 안 그릇을 만든 틀(Windows)은 위젯 수준 포커스 신호(QApplication.focusChanged → _on_focus_widget — 키 포커스가 플레이어 창 안의 다른
   위젯으로 가면 깨우기를 끔: 창 수준 신호에는 안 보이는 옮김, 설계 §7.11.5)도 이음(_ensure_host) — 같은 곳(shut → _disconnect)에서 끊음.
+  플레이어의 force_focus(창이 다시 활성이 된 100ms 뒤 등에 포커스를 플레이어 창으로 가져감)는 holds_key_focus()가 참이면(열린 창 안 틀의
+  것이 키 포커스를 가짐) 가져가지 않음 — '틀의 것'의 판단은 _is_mine 하나(위 신호와 함께 씀).
 - PyQt5 가상 함수에서 예외를 내보내지 않음(qFatal) — 모든 처리기 가드가 ScreenshotFrame._handler_failed를 거침: 그 틀에서 처음이면
   error_window.report_from_handler("[스크린샷]", …) 뒤 cancelled("error")(틀이 오류 창을 가리지 않게), 그 뒤는 stderr 한 줄씩.
 - 부모 창(플레이어)의 단축키(QShortcut·메뉴 단축키·니모닉)는 틀 창에서 돌지 않음 — 틀 창이 ShortcutOverride를 받아들여 그 키가
@@ -430,10 +432,20 @@ class ScreenshotFrame(QObject):
                 self._parent.activateWindow()
             self._raise_stack()
             active.setFocus()
+            self._awake = True      # 다시 — 창을 활성으로 만드는 그 자리에서 포커스가 플레이어의 다른 칸을 먼저 거치면 _on_focus_widget이 껐음 (플랫폼이 활성화를 큐에 넣는지에 기대지 않음)
             return
         active.raise_()
         active.activateWindow()
         active.setFocus()
+
+    def holds_key_focus(self) -> bool:
+        """열려 있는(끝나지 않은) 창 안 틀의 것이 지금 키 포커스를 가졌는가 — 플레이어의 force_focus가 물음: 참이면 포커스를 플레이어 창으로
+        가져가지 않음(가져가면 틀의 키가 플레이어로 가고 깨우기가 꺼짐 — 설계 §7.11.5). 따로 된 창에 그리는 틀은 늘 거짓(그쪽은 force_focus의
+        '이 앱의 다른 창이 활성' 검사가 지킴)."""
+        if not self._open or self._finished or not self._in_window:
+            return False
+        focus = QApplication.focusWidget()
+        return focus is not None and self._is_mine(focus)
 
     def _revive(self) -> None:
         """비움을 풀고 창을 다시 보임(기록 한 줄) — 활성·포커스는 뺏지 않음 (모달이 없어진 뒤 저절로 돌아올 때, 그리고 activate가 씀)."""
@@ -950,15 +962,20 @@ class ScreenshotFrame(QObject):
         아무것도 안 하는 때: 끝난 틀·창 안이 아닌 틀, new가 None(앱 밖·창 없음 — 창 수준 신호의 몫), 틀의 것(창 안 위젯·도구 줄·잠깐 글·문구
         메뉴·직접 입력 창과 그 자식)으로 감, 다른 창의 위젯으로 감(그것도 창 수준 신호의 몫)."""
         try:
-            if self._finished or not self._in_window or new is None:
+            if self._finished or not self._in_window or new is None or self._is_mine(new):
                 return
-            for mine in (self._live_host(), *self._host_widgets(), self._phrase_menu, self._phrase_dialog):
-                if mine is not None and not sip.isdeleted(mine) and (new is mine or mine.isAncestorOf(new)):
-                    return
             if new.window() is self._parent:
                 self._awake = False
         except BaseException:
             self._handler_failed("키 포커스가 다른 위젯으로 옮긴 것을 처리하다가 오류가 났습니다")
+
+    def _is_mine(self, widget: QWidget) -> bool:
+        """widget이 틀의 것인가 — 창 안 위젯·도구 줄·잠깐 글·문구 메뉴·직접 입력 창이거나 그 자식 (목록은 여기 하나 — _on_focus_widget과
+        holds_key_focus가 함께 씀)."""
+        for mine in (self._live_host(), *self._host_widgets(), self._phrase_menu, self._phrase_dialog):
+            if mine is not None and not sip.isdeleted(mine) and (widget is mine or mine.isAncestorOf(widget)):
+                return True
+        return False
 
     def _on_app_state(self, state) -> None:
         """앱이 활성이 됨 — 붙인 틀 창의 높이를 플레이어 창의 높이로(mac_window_layer.match_parent_level). Qt cocoa는 앱이 활성이 될 때

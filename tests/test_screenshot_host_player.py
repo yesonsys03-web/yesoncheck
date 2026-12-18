@@ -24,11 +24,12 @@ from PyQt5.QtTest import QTest
 from PyQt5.QtWidgets import QApplication, QInputDialog, QLineEdit, QWidget
 
 from tests.conftest import write_test_video
+from tests.test_force_focus import _record_focus_calls
 from tests.test_screenshot_capture import open_video, two_screens, wait_until  # noqa: F401 (two_screens: 픽스처)
 from tests.test_screenshot_frame import ErrorRecorder, _FakeDialog
 from tests.test_screenshot_host_frame import _fresh_lines, host_frame, lines, on  # noqa: F401 (_fresh_lines: autouse 픽스처 — lines의 기록을 시험마다 비움, host_frame: 픽스처)
 from tests.test_screenshot_inwindow import as_array
-from tests.test_screenshot_player import f5_recorder, player, send_key  # noqa: F401 (player: 픽스처)
+from tests.test_screenshot_player import f5_recorder, overlay_with_focus, player, send_key  # noqa: F401 (player: 픽스처)
 from tests.test_sequence_frame_open import deliver_drag
 from tests.test_work_paths_ui import new_player  # noqa: F401 (픽스처 — player가 씀)
 from yesoncheck import screenshot_frame
@@ -503,3 +504,108 @@ def test_a_host_made_again_does_not_connect_the_focus_signal_twice(host_frame): 
     assert again is not gone and again is f.window_host and app.receivers(app.focusChanged) == base + 1
     f.close(immediate=True)
     assert app.receivers(app.focusChanged) == base
+
+
+# 플레이어의 force_focus와 창 안 틀 (설계 §4.2·§7.11.5) — force_focus는 플레이어 창이 다시 활성이 된 100ms 뒤(changeEvent)·창 상태가 바뀐 뒤 등에
+# 포커스를 플레이어 창 자신으로 가져감. 따로 된 틀 창은 '이 앱의 다른 창이 활성' 검사가 지키는데 창 안 틀은 플레이어 창과 한 창 — 틀이 키
+# 포커스를 가진 동안은 가져가지 않음(가져가면 Enter·Ctrl+S·도구 키가 플레이어로 가고 깨우기도 꺼짐).
+
+def test_force_focus_leaves_the_frame_that_holds_key_focus(active_host_player, monkeypatch, qapp):
+    f = active_host_player._screenshot_frame; host = host_with_focus(active_host_player)
+    calls = _record_focus_calls(active_host_player, monkeypatch)   # tests/test_force_focus.py의 도우미 — setFocus·activateWindow 호출 기록(진짜로도 부름)
+    active_host_player.force_focus(); qapp.processEvents()
+    assert calls == [] and QApplication.focusWidget() is host and f._awake
+    f.set_tool("pencil"); marks = len(f.marks)
+    stroke(f, centre(f))
+    assert len(f.marks) == marks + 1                                 # 깨운 채 — 다음 획은 바로 그림
+
+
+def test_force_focus_timer_after_reactivation_leaves_the_frame(active_host_player, monkeypatch, qapp):
+    """진짜 흐름: 이 앱의 다른 창이 활성 → 틀을 다시 활성화(플레이어 창이 활성이 됨 — changeEvent가 100ms 뒤 force_focus를 예약) → 그 타이머가
+    돈 뒤에도 키 포커스는 틀에, 깨운 채."""
+    f = active_host_player._screenshot_frame; host = host_with_focus(active_host_player)
+    ran = []; real = active_host_player.force_focus
+    monkeypatch.setattr(active_host_player, "force_focus", lambda: ran.append(QApplication.focusWidget()) or real())
+    other = QWidget(); other.show()
+    try:
+        QApplication.setActiveWindow(other); qapp.processEvents()
+        assert QApplication.activeWindow() is other and not f._awake                 # 전제: 플레이어 창이 활성이 아님 (창 수준 신호가 깨우기를 끔)
+        f.activate(); qapp.processEvents()
+        assert QApplication.focusWidget() is host and f._awake
+        assert wait_until(lambda: ran != [])                                          # 전제: 예약된 force_focus가 정말 돎
+        qapp.processEvents()
+        assert ran == [host] and QApplication.focusWidget() is host and f._awake
+    finally:
+        other.close(); other.deleteLater()
+
+
+def test_force_focus_still_takes_focus_from_another_player_widget_while_a_frame_is_open(active_host_player, monkeypatch, qapp):
+    f = active_host_player._screenshot_frame; host_with_focus(active_host_player)
+    active_host_player.sidebar.setFocus(); qapp.processEvents()
+    assert QApplication.focusWidget() is active_host_player.sidebar and f.in_window and f.is_open      # 전제: 틀은 창 안에 열린 채, 포커스는 다른 칸
+    calls = _record_focus_calls(active_host_player, monkeypatch)
+    active_host_player.force_focus(); qapp.processEvents()
+    assert calls == ["setFocus", "activateWindow"] and QApplication.focusWidget() is active_host_player
+
+
+def test_force_focus_works_as_before_once_the_frame_is_closed(active_host_player, monkeypatch, qapp):
+    f = active_host_player._screenshot_frame; host_with_focus(active_host_player)
+    f.request_cancel(); qapp.processEvents()
+    assert active_host_player._screenshot_frame is None             # 전제: 취소 — 플레이어가 틀을 닫음
+    calls = _record_focus_calls(active_host_player, monkeypatch)
+    active_host_player.force_focus(); qapp.processEvents()
+    assert calls == ["setFocus", "activateWindow"] and QApplication.focusWidget() is active_host_player
+
+
+def test_force_focus_is_unchanged_for_the_separate_frame_window(host_player, monkeypatch, qapp):
+    """탈출구(따로 된 틀 창): 예전처럼 '이 앱의 다른 창이 활성' 검사로 돌아감 — 새 물음(holds_key_focus)은 거짓."""
+    monkeypatch.setenv("YESONCHECK_SHOT_HOST", "overlay")
+    QApplication.setActiveWindow(host_player); QTest.qWait(250)
+    host_player.start_screenshot(); f = host_player._screenshot_frame
+    overlay = overlay_with_focus(host_player)
+    assert f.window_host is None and QApplication.activeWindow() is overlay and f._awake and not f.holds_key_focus()   # 전제
+    calls = _record_focus_calls(host_player, monkeypatch)
+    host_player.force_focus(); qapp.processEvents()
+    assert calls == [] and QApplication.focusWidget() is overlay and f._awake
+
+
+def test_holds_key_focus_is_for_an_open_frame_in_the_window_with_focus_on_its_own_widgets(host_frame, qapp):  # noqa: F811
+    """force_focus가 묻는 것(틀만으로 봄): 열려 있고(끝나지 않음) 창 안이고 키 포커스가 틀의 것(창 안 위젯·도구 줄·잠깐 글과 그 자식)일 때만 참."""
+    f = host_frame.make(); f.set_tool("move"); host, bar = f.window_host, f._toolbar
+    other = QWidget(host_frame.window); other.show()
+    f.activate(); qapp.processEvents()
+    assert QApplication.focusWidget() is host and f.holds_key_focus()
+    bar.setFocus(); qapp.processEvents()
+    assert QApplication.focusWidget() is bar and f.holds_key_focus()                 # 도구 줄
+    other.setFocus(); qapp.processEvents()
+    assert QApplication.focusWidget() is other and not f.holds_key_focus()           # 플레이어 창의 다른 칸
+    f.activate(); qapp.processEvents()
+    on(host, QEvent.MouseButtonPress, (260, 225)); on(host, QEvent.MouseMove, (660, 225), Qt.LeftButton); qapp.processEvents()
+    assert not f.in_window and QApplication.focusWidget() is host and not f.holds_key_focus()   # 누른 채 창 밖으로 — 따로 된 창에 그리는 틀(포커스는 놓을 때까지 창 안 위젯에)
+    on(host, QEvent.MouseMove, (260, 225), Qt.LeftButton); on(host, QEvent.MouseButtonRelease, (260, 225)); qapp.processEvents()
+    assert f.in_window and QApplication.focusWidget() is host and f.holds_key_focus()
+    f.request_cancel()                                              # 취소 — 닫는 것은 부른 쪽 (포커스는 아직 창 안 위젯에)
+    assert QApplication.focusWidget() is host and not f.holds_key_focus()
+
+
+def test_activate_keeps_the_frame_awake_when_activation_gives_focus_elsewhere_first(active_host_player, monkeypatch, qapp):
+    """activate()가 플레이어 창을 활성으로 만드는 그 자리에서(큐에 넣지 않고) 창이 포커스를 다른 칸에 먼저 주는 플랫폼에서도 깨운 채 —
+    그 옮김은 위젯 수준 신호가 깨우기를 끄는 길(_on_focus_widget)이라, 포커스를 틀에 준 뒤 다시 켬. 시험은 플레이어 창의 activateWindow를
+    그 자리에서 활성 + 다른 칸에 포커스를 주는 것으로 바꿔 그 차례를 만듦."""
+    f = active_host_player._screenshot_frame; host = host_with_focus(active_host_player)
+    other = QWidget(); other.show()
+    try:
+        QApplication.setActiveWindow(other); qapp.processEvents()
+        assert not active_host_player.isActiveWindow() and not f._awake                # 전제: activate가 창을 활성으로 만드는 갈래
+        stolen = []
+
+        def activate_at_once():
+            QApplication.setActiveWindow(active_host_player); active_host_player.sidebar.setFocus()
+            stolen.append((QApplication.focusWidget(), f._awake))
+
+        monkeypatch.setattr(active_host_player, "activateWindow", activate_at_once)
+        f.activate()
+        assert stolen == [(active_host_player.sidebar, False)]                         # 전제: 그 자리에서 포커스가 다른 칸으로 가 깨우기가 꺼졌음
+        assert QApplication.focusWidget() is host and f._awake
+    finally:
+        other.close(); other.deleteLater()

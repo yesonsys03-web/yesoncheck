@@ -381,6 +381,11 @@ class PlayerScreenshotMixin:
         except Exception:
             error_window.report_from_handler(LOG_PREFIX, "표시를 시작할 때 재생을 멈추다가 오류가 났습니다")
 
+    def screenshot_holds_key_focus(self) -> bool:
+        """열린 창 안 스크린샷 틀이 키 포커스를 가졌는가 (frame.holds_key_focus) — force_focus가 물어 참이면 포커스를 가져가지 않음. 틀이 없으면 거짓."""
+        frame = self._screenshot_frame
+        return frame is not None and frame.holds_key_focus()
+
     def handle_screenshot_escape_key(self, event) -> bool:
         """플레이어 창의 Esc (설계 §7.8) — 틀이 열려 있으면 받고 True, 아니면(또는 Esc가 아니거나 Ctrl·Alt·Meta와 함께면) 받지 않고 False.
         틀 창이 아니라 플레이어 창이 키보드를 가졌을 때(제목 막대를 끌거나 플레이어를 누른 뒤)도 틀이 한 번에 닫히게 틀의 키 처리와 같은 길
