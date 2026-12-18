@@ -11,9 +11,9 @@ import pathlib
 import pytest
 from PIL import Image, JpegImagePlugin
 from PyQt5 import sip
-from PyQt5.QtCore import QEvent, QEventLoop, QMimeData, QPoint, QPointF, Qt, QTimer, QUrl
+from PyQt5.QtCore import QEvent, QEventLoop, QMimeData, QObject, QPoint, QPointF, Qt, QTimer, QUrl
 from PyQt5.QtGui import QColor, QDragEnterEvent, QDragMoveEvent, QDropEvent, QImage
-from PyQt5.QtGui import QDrag
+from PyQt5.QtGui import QDrag, QMouseEvent, QPixmap
 from PyQt5.QtTest import QTest
 from PyQt5.QtWidgets import QApplication, QToolButton, QWidget
 
@@ -481,19 +481,31 @@ def test_other_file_drops_still_open(player, where, monkeypatch, tmp_path, tmp_p
 # --- Windows 셸 끌기 (run_drag의 win32 갈래 — 셸 끌기 함수는 대역; 진짜 SHDoDragDrop은 어떤 시험도 부르지 않음) ---
 
 DROP, CANCEL = windows_shell_drag.DRAGDROP_S_DROP, windows_shell_drag.DRAGDROP_S_CANCEL
+SMALL_LOOK = windows_shell_drag.DragImage(8, 6, bytes([40, 40, 200, 255]) * 48)      # small_image()의 끌리는 모양 — 파랑·초록·빨강·알파
 
 
 class FakeDrag:
-    """QDrag 대역 — 끌기 내용만 진짜(QMimeData), exec_·deleteLater는 불린 것을 적음."""
+    """QDrag 대역 — 끌기 내용만 진짜(QMimeData), exec_·deleteLater는 불린 것을 적음. 출발 위젯(source)·끌리는 모양(pixmap — 없으면
+    small_image()의 것)은 넣은 것 그대로, 끌리는 모양을 몇 번 물었는지 셈."""
 
-    def __init__(self, mime, result=Qt.MoveAction):
+    def __init__(self, mime, result=Qt.MoveAction, source=None, pixmap=None):
         self.mime = mime
         self.result = result
+        self.origin = source
+        self.look = screenshot_drag.drag_pixmap(small_image()) if pixmap is None else pixmap
+        self.look_asked = 0
         self.executed = []
         self.deleted = 0
 
     def mimeData(self):
         return self.mime
+
+    def source(self):
+        return self.origin
+
+    def pixmap(self):
+        self.look_asked += 1
+        return self.look
 
     def exec_(self, actions):
         self.executed.append(actions)
@@ -513,6 +525,90 @@ def file_mime(path):
     return url_mime(QUrl.fromLocalFile(str(path)))
 
 
+class TrackedButton(QToolButton):
+    """끌기 단추 대역 — 받은 마우스 움직임을 셈(마우스 추적을 켬)."""
+
+    def __init__(self, parent):
+        super().__init__(parent)
+        self.setMouseTracking(True)
+        self.moves = 0
+
+    def mouseMoveEvent(self, event):
+        self.moves += 1
+
+
+class TrackedNeighbour(QWidget):
+    """마우스 추적을 켠 다른 자식 위젯 — 받은 마우스 움직임을 셈."""
+
+    def __init__(self, parent):
+        super().__init__(parent)
+        self.setMouseTracking(True)
+        self.moves = 0
+
+    def mouseMoveEvent(self, event):
+        self.moves += 1
+
+
+class ReleaseLog(QObject):
+    """창 핸들이 받은 마우스 놓음을 적는 이벤트 필터 — (단추, 눌린 단추들, 보조 키, 창 안 자리, 화면 자리)."""
+
+    def __init__(self, handle):
+        super().__init__()
+        self.seen = []
+        handle.installEventFilter(self)
+
+    def eventFilter(self, watched, event):
+        if event.type() == QEvent.MouseButtonRelease:
+            self.seen.append((event.button(), int(event.buttons()), int(event.modifiers()), event.localPos(), event.windowPos(),
+                              event.screenPos()))
+        return False
+
+
+class DragWindow:
+    """보이는(창 핸들이 있는) 최상위 위젯 + 그 안의 끌기 단추 대역(button)과 이웃(other)."""
+
+    def __init__(self):
+        self.top = QWidget()
+        self.top.resize(300, 100)
+        self.button = TrackedButton(self.top)
+        self.button.setGeometry(10, 10, 40, 40)
+        self.other = TrackedNeighbour(self.top)
+        self.other.setGeometry(150, 10, 100, 60)
+        self.top.show()
+        assert QTest.qWaitForWindowExposed(self.top)
+        self.handle = self.top.windowHandle()
+
+    def press_button(self):
+        """끌기 단추를 누름(놓지 않음) — 창 핸들을 거쳐: Qt가 그 단추를 '눌린 위젯'으로 묶어 놓을 때까지 창의 마우스 이벤트를 그리로 보냄.
+        (위젯에 바로 보내는 QTest.mousePress(단추)는 창을 거치지 않아 묶이지 않음 — 진짜 누름은 창으로 옴)"""
+        QTest.mousePress(self.handle, Qt.LeftButton, Qt.NoModifier, self.button.mapTo(self.top, self.button.rect().center()))
+        assert self.button.isDown()
+
+    def moves_after_pointing_at_other(self):
+        """단추 없는 마우스 움직임을 이웃 위젯 위 자리로 창 핸들에 보냄 → 그 한 번을 누가 받았나 (단추, 이웃)."""
+        before = (self.button.moves, self.other.moves)
+        local = QPointF(self.other.mapTo(self.top, self.other.rect().center()))
+        QApplication.sendEvent(self.handle, QMouseEvent(QEvent.MouseMove, local, local, QPointF(self.top.mapToGlobal(local.toPoint())),
+                                                        Qt.NoButton, Qt.NoButton, Qt.NoModifier))
+        return (self.button.moves - before[0], self.other.moves - before[1])
+
+
+@pytest.fixture
+def drag_window(qapp):
+    window = DragWindow()
+    yield window
+    window.top.close()
+    sip.delete(window.top)
+
+
+def shot_drag(source, path):
+    """플레이어가 만드는 것과 같은 진짜 QDrag — 내용(그림 + URL + 표지)과 끌리는 모양."""
+    drag = QDrag(source)
+    drag.setMimeData(screenshot_drag.drag_mime(small_image(), str(path)))
+    drag.setPixmap(screenshot_drag.drag_pixmap(small_image()))
+    return drag
+
+
 @pytest.mark.parametrize("hr, effect, action, word", [
     (DROP, 1, Qt.CopyAction, "놓음"),           # 받는 쪽이 복사로 받음
     (DROP, 5, Qt.CopyAction, "놓음"),           # 복사 비트가 다른 효과와 함께 와도 복사
@@ -520,50 +616,73 @@ def file_mime(path):
     (DROP, 2, Qt.IgnoreAction, "놓음"),         # 복사가 아닌 효과
     (CANCEL, 0, Qt.IgnoreAction, "취소"),
 ])
-def test_run_drag_on_windows_drags_the_file_with_the_shell(qapp, tmp_png, capsys, hr, effect, action, word):
+def test_run_drag_on_windows_drags_the_file_with_the_shell(drag_window, tmp_png, capsys, hr, effect, action, word):
     calls = []
-    drag = FakeDrag(screenshot_drag.drag_mime(small_image(), str(tmp_png)))      # 플레이어가 만드는 내용 그대로(그림 + URL + 표지)
+    drag = FakeDrag(screenshot_drag.drag_mime(small_image(), str(tmp_png)), source=drag_window.button)   # 플레이어가 만드는 내용 그대로(그림 + URL + 표지)
     result = screenshot_drag.run_drag(drag, platform="win32", shell_drag=lambda *args: calls.append(args) or (hr, effect))
-    assert calls == [(str(tmp_png),)]           # 그 파일의 경로 하나(그 OS의 구분자)뿐 — 창 핸들은 넘기지 않음(셸의 기본 끌기 모양)
+    assert calls == [(str(tmp_png), SMALL_LOOK)]    # 그 파일의 경로 하나(그 OS의 구분자)와 끌리는 모양 — 창 핸들은 넘기지 않음
     assert result == action
     assert drag.executed == []                  # QDrag는 실행하지 않음
     assert drag.deleted == 1                    # 실행하지 않은 QDrag는 Qt가 지우지 않으므로 여기서 지움
     assert f"[스크린샷] Windows 셸 끌기: {word} 효과 {effect}\n" in capsys.readouterr().out
 
 
-def test_run_drag_on_windows_counts_as_own_drag_only_while_the_shell_drag_runs(qapp, tmp_png):
+def test_run_drag_on_windows_counts_as_own_drag_only_while_the_shell_drag_runs(drag_window, tmp_png):
     seen = []
 
-    def shell(path):
+    def shell(path, image):
         seen.append(screenshot_files.is_own_drag([]))      # 셸 객체에는 표지가 없음 — 형식 목록이 비어도 참이어야 함
         return DROP, 1
 
     assert not screenshot_files.is_own_drag([])
-    screenshot_drag.run_drag(FakeDrag(file_mime(tmp_png)), platform="win32", shell_drag=shell)
+    screenshot_drag.run_drag(FakeDrag(file_mime(tmp_png), source=drag_window.button), platform="win32", shell_drag=shell)
     assert seen == [True] and not screenshot_files.is_own_drag([])
 
 
-def test_run_drag_on_windows_lets_a_shell_failure_through_and_clears_own_drag(qapp, tmp_png):
-    def broken(path):
+def test_run_drag_on_windows_lets_a_shell_failure_through_and_clears_own_drag(drag_window, tmp_png):
+    def broken(path, image):
         assert screenshot_files.is_own_drag([])
         raise OSError("SHDoDragDrop exploded")
 
-    drag = FakeDrag(file_mime(tmp_png))
+    drag = FakeDrag(file_mime(tmp_png), source=drag_window.button)
     with pytest.raises(OSError, match="SHDoDragDrop exploded"):
         screenshot_drag.run_drag(drag, platform="win32", shell_drag=broken)
     assert not screenshot_files.is_own_drag([])
     assert drag.executed == [] and drag.deleted == 1          # Qt 끌기로 바꾸지 않음
 
 
-def test_run_drag_on_windows_needs_exactly_one_local_file(qapp, tmp_path):
+def test_run_drag_on_windows_needs_exactly_one_local_file(drag_window, tmp_path):
     calls = []
+    log = ReleaseLog(drag_window.handle)
     local = [QUrl.fromLocalFile(str(tmp_path / name)) for name in ("a.jpg", "b.jpg")]
     for urls in ([], local, [QUrl("https://example.com/shot.jpg")]):         # 없음 · 둘 · 로컬 파일이 아님
-        drag = FakeDrag(url_mime(*urls))
+        drag = FakeDrag(url_mime(*urls), source=drag_window.button)
         with pytest.raises(ValueError, match="로컬 파일 URL 하나"):
             screenshot_drag.run_drag(drag, platform="win32", shell_drag=lambda *args: calls.append(args) or (DROP, 1))
         assert drag.executed == [] and drag.deleted == 1
     assert calls == [] and not screenshot_files.is_own_drag([])
+    assert log.seen == []                       # 끌기를 시작하지 않았으면 놓음도 알리지 않음
+
+
+def test_run_drag_on_windows_hands_the_drag_pixmap_to_the_shell_as_top_down_bgra(drag_window, tmp_png):
+    colours = [(10, 20, 30), (40, 50, 60), (70, 80, 90), (100, 110, 120), (130, 140, 150), (160, 170, 180)]     # 3×2 — 행 차례로 (빨, 초, 파)
+    picture = QImage(3, 2, QImage.Format_RGB32)
+    for index, colour in enumerate(colours):
+        picture.setPixelColor(index % 3, index // 3, QColor(*colour))
+    calls = []
+    drag = FakeDrag(file_mime(tmp_png), source=drag_window.button, pixmap=QPixmap.fromImage(picture))
+    screenshot_drag.run_drag(drag, platform="win32", shell_drag=lambda *args: calls.append(args) or (DROP, 1))
+    bgra = bytes(value for red, green, blue in colours for value in (blue, green, red, 255))
+    assert calls == [(str(tmp_png), windows_shell_drag.DragImage(3, 2, bgra))]      # 폭 3은 행이 12바이트 — 채움 없이 이어짐
+
+
+def test_run_drag_on_windows_needs_a_drag_pixmap(drag_window, tmp_png):
+    calls = []
+    log = ReleaseLog(drag_window.handle)
+    drag = FakeDrag(file_mime(tmp_png), source=drag_window.button, pixmap=QPixmap())
+    with pytest.raises(ValueError, match="끌리는 모양"):                    # 셸의 기본 모양으로 끌지 않음
+        screenshot_drag.run_drag(drag, platform="win32", shell_drag=lambda *args: calls.append(args) or (DROP, 1))
+    assert calls == [] and log.seen == [] and drag.deleted == 1 and not screenshot_files.is_own_drag([])
 
 
 @pytest.mark.parametrize("platform", ["darwin", "linux"])
@@ -573,29 +692,110 @@ def test_run_drag_elsewhere_executes_the_qdrag(qapp, tmp_png, capsys, platform):
     result = screenshot_drag.run_drag(drag, platform=platform, shell_drag=lambda *args: calls.append(args) or (DROP, 1))
     assert result == Qt.MoveAction and drag.executed == [Qt.CopyAction]      # 예전 그대로 exec_(Qt.CopyAction)의 결과
     assert calls == [] and drag.deleted == 0 and "셸 끌기" not in capsys.readouterr().out
+    assert drag.look_asked == 0                 # 끌리는 모양도 Qt가 QDrag에서 직접 — 여기서 꺼내지 않음
 
 
-def test_run_drag_reads_the_platform_and_uses_the_shell_module_by_default(qapp, tmp_png, monkeypatch):
+def test_run_drag_reads_the_platform_and_uses_the_shell_module_by_default(drag_window, tmp_png, monkeypatch):
     assert screenshot_drag.windows_shell_drag is windows_shell_drag          # 모듈 맨 위 import — 빌드한 Windows 앱에 들어가게
     calls = []
     monkeypatch.setattr(windows_shell_drag, "drag_file", lambda *args: calls.append(args) or (CANCEL, 0))
     monkeypatch.setattr(screenshot_drag, "sys", platform_sys("win32"))
-    assert screenshot_drag.run_drag(FakeDrag(file_mime(tmp_png))) == Qt.IgnoreAction
-    assert calls == [(str(tmp_png),)]
+    assert screenshot_drag.run_drag(FakeDrag(file_mime(tmp_png), source=drag_window.button)) == Qt.IgnoreAction
+    assert calls == [(str(tmp_png), SMALL_LOOK)]
     monkeypatch.setattr(screenshot_drag, "sys", platform_sys("darwin"))
     drag = FakeDrag(file_mime(tmp_png))
     assert screenshot_drag.run_drag(drag) == Qt.MoveAction and drag.executed == [Qt.CopyAction] and len(calls) == 1
 
 
-def test_run_drag_on_windows_disposes_of_the_unexecuted_qdrag(qapp, tmp_png):
-    source = QWidget()
-    drag = QDrag(source)
-    drag.setMimeData(screenshot_drag.drag_mime(small_image(), str(tmp_png)))
-    drag.setPixmap(screenshot_drag.drag_pixmap(small_image()))
-    assert screenshot_drag.run_drag(drag, platform="win32", shell_drag=lambda path: (DROP, 1)) == Qt.CopyAction
+def test_run_drag_on_windows_disposes_of_the_unexecuted_qdrag(drag_window, tmp_png):
+    source = drag_window.button
+    drag = shot_drag(source, tmp_png)
+    assert screenshot_drag.run_drag(drag, platform="win32", shell_drag=lambda path, image: (DROP, 1)) == Qt.CopyAction
     assert not sip.isdeleted(drag)              # 바로 지우지 않음 — 다음 이벤트 차례에(Qt가 실행한 QDrag를 지우는 방식과 같음)
     QApplication.sendPostedEvents(drag, QEvent.DeferredDelete)
     assert sip.isdeleted(drag) and not sip.isdeleted(source)
+
+
+# 끈 뒤 Qt에 놓음을 알림 (2026-12-18 러너 실측: 셸 끌기(OLE 모달 루프)가 놓음을 먹어 Qt는 끌기 단추가 눌린 채인 줄 앎 — 다음 누름 전까지
+# 창의 마우스 움직임이 그 단추로 감)
+
+def test_run_drag_on_windows_frees_the_pressed_button_after_the_shell_drag(drag_window, tmp_png):
+    drag_window.press_button()
+    assert drag_window.moves_after_pointing_at_other() == (1, 0)        # 앞 조건: 눌린 단추가 움직임을 받음(묶임)
+    during = []
+    result = screenshot_drag.run_drag(shot_drag(drag_window.button, tmp_png), platform="win32",
+                                      shell_drag=lambda *args: during.append(drag_window.button.isDown()) or (DROP, 1))
+    assert result == Qt.CopyAction and during == [True]                 # 끄는 동안은 눌린 채 — 놓음은 셸 끌기가 돌아온 뒤
+    assert drag_window.moves_after_pointing_at_other() == (0, 1)        # 이제 포인터 밑의 위젯이 받음
+    assert not drag_window.button.isDown()
+
+
+def test_run_drag_on_windows_sends_one_left_release_to_the_source_window_at_the_cursor(drag_window, tmp_png, monkeypatch):
+    class Cursor:
+        @staticmethod
+        def pos():
+            return drag_window.top.mapToGlobal(QPoint(200, 30))         # 단추(10..50) 밖 — 놓인 곳은 보통 다른 프로그램 위
+
+    monkeypatch.setattr(screenshot_drag, "QCursor", Cursor, raising=False)
+    clicks = []
+    drag_window.button.clicked.connect(lambda: clicks.append(1))
+    drag_window.press_button()
+    log = ReleaseLog(drag_window.handle)
+    order = []
+    screenshot_drag.run_drag(shot_drag(drag_window.button, tmp_png), platform="win32",
+                             shell_drag=lambda *args: order.append(len(log.seen)) or (CANCEL, 0))
+    assert order == [0]                                                 # 셸 끌기 앞에는 보내지 않음
+    assert log.seen == [(Qt.LeftButton, int(Qt.NoButton), int(Qt.NoModifier), QPointF(200, 30), QPointF(200, 30),
+                         QPointF(Cursor.pos()))]                        # 왼쪽 놓음 한 번 — 눌린 단추 없음, 자리는 지금 포인터
+    assert clicks == [] and not drag_window.button.isDown()             # 단추 밖에서 놓음 — 누름(clicked) 아님
+
+
+def test_run_drag_on_windows_frees_the_button_even_when_the_shell_drag_fails(drag_window, tmp_png):
+    def broken(*args):
+        raise OSError("SHDoDragDrop exploded")
+
+    drag_window.press_button()
+    log = ReleaseLog(drag_window.handle)
+    with pytest.raises(OSError, match="SHDoDragDrop exploded"):
+        screenshot_drag.run_drag(shot_drag(drag_window.button, tmp_png), platform="win32", shell_drag=broken)
+    assert len(log.seen) == 1 and drag_window.moves_after_pointing_at_other() == (0, 1)
+
+
+def test_run_drag_on_windows_refuses_a_source_window_without_a_handle(qapp, tmp_png):
+    calls = []
+    source = QWidget()                                                  # 보인 적 없는 창 — 창 핸들이 없음
+    drag = FakeDrag(file_mime(tmp_png), source=source)
+    with pytest.raises(RuntimeError, match="창 핸들") as caught:
+        screenshot_drag.run_drag(drag, platform="win32", shell_drag=lambda *args: calls.append(args) or (DROP, 1))
+    assert len(calls) == 1 and drag.deleted == 1                        # 끌기는 이미 끝남 — 알릴 곳이 없다는 것을 조용히 넘기지 않음
+    assert caught.value.__context__ is None
+
+    def broken(*args):
+        raise OSError("SHDoDragDrop exploded")
+
+    with pytest.raises(RuntimeError, match="창 핸들") as caught:       # 둘 다 실패 — 셸 끌기의 예외가 가려지지 않음(트레이스백에 함께)
+        screenshot_drag.run_drag(FakeDrag(file_mime(tmp_png), source=source), platform="win32", shell_drag=broken)
+    assert isinstance(caught.value.__context__, OSError) and "SHDoDragDrop exploded" in str(caught.value.__context__)
+
+
+@pytest.mark.parametrize("source", [None, "object"], ids=["none", "not-a-widget"])
+def test_run_drag_on_windows_refuses_a_source_that_is_not_a_widget(qapp, tmp_png, source):
+    calls = []
+    source = QObject() if source == "object" else source
+    with pytest.raises(TypeError, match="QWidget"):
+        screenshot_drag.run_drag(FakeDrag(file_mime(tmp_png), source=source), platform="win32",
+                                 shell_drag=lambda *args: calls.append(args) or (DROP, 1))
+    assert len(calls) == 1
+
+
+@pytest.mark.parametrize("platform", ["darwin", "linux"])
+def test_run_drag_elsewhere_sends_no_release(drag_window, tmp_png, platform):
+    drag_window.press_button()
+    log = ReleaseLog(drag_window.handle)
+    drag = FakeDrag(file_mime(tmp_png), source=drag_window.button)
+    assert screenshot_drag.run_drag(drag, platform=platform, shell_drag=lambda *args: (DROP, 1)) == Qt.MoveAction
+    assert log.seen == [] and drag_window.button.isDown()               # Qt의 끌기는 놓음을 스스로 앎 — 예전 그대로
+    assert drag_window.moves_after_pointing_at_other() == (1, 0)
 
 
 @pytest.mark.parametrize("where", ["video", "sidebar", "window"])
@@ -620,12 +820,13 @@ def test_drops_on_the_player_are_refused_while_own_drag_is_in_progress(player, w
 
 
 def test_windows_shell_drag_through_the_player(player, dialogs, capsys):
-    """끌기 단추 → 찍기 → run_drag의 win32 갈래(셸 함수만 대역): 방금 쓴 JPG의 경로를 셸에 넘기고, 끄는 동안 이 앱 창은 그 놓기를 받지
-    않으며, 끝나면 기록 두 줄(셸 끌기 결과 + 끌기 줄)과 함께 틀이 돌아옴."""
+    """끌기 단추 → 찍기 → run_drag의 win32 갈래(셸 함수만 대역): 방금 쓴 JPG의 경로와 끌리는 모양(찍은 그림을 줄인 것)을 셸에 넘기고,
+    끄는 동안 이 앱 창은 그 놓기를 받지 않으며, 끝나면 끌기 단추가 든 창에 놓음을 한 번 알리고 기록 두 줄(셸 끌기 결과 + 끌기 줄)과 함께
+    틀이 돌아옴."""
     seen = []
 
-    def shell(path):
-        seen.append((path, os.path.isfile(path), deliver_drag(player, "video", file_mime(path))))     # 셸 객체처럼 표지 없는 내용
+    def shell(path, image):
+        seen.append((path, os.path.isfile(path), deliver_drag(player, "video", file_mime(path)), image))    # 셸 객체처럼 표지 없는 내용
         return DROP, 1
 
     player._screenshot_button_down = lambda: True
@@ -633,9 +834,13 @@ def test_windows_shell_drag_through_the_player(player, dialogs, capsys):
     player._screenshot_grab = fake_grab([], player)
     player.start_screenshot()
     frame = player._screenshot_frame
+    log = ReleaseLog(toolbar_button(player, "shotDrag").window().windowHandle())
     drag_and_wait(player)
-    [(path, existed, accepted)] = seen
+    [(path, existed, accepted, look)] = seen
     assert existed and path.endswith(".jpg") and accepted is False
+    shot = Image.open(path)
+    assert (look.width, look.height) == (min(200, shot.width), round(shot.height * min(200, shot.width) / shot.width))
+    assert len(log.seen) == 1 and log.seen[0][:2] == (Qt.LeftButton, int(Qt.NoButton))
     assert pathlib.Path(path).parent.parent == pathlib.Path(screenshot_files.folder())
     out = capsys.readouterr().out
     assert "[스크린샷] Windows 셸 끌기: 놓음 효과 1\n" in out
