@@ -3,7 +3,8 @@
 #            drop event receive? (ci/drop_probe.py)
 # app_probe: the same with the REAL app - the player drags its own screenshot (product code), measured for what the page
 #            gets, whether the GUI thread stays alive during the drag, and the mouse state afterwards (ci/app_drag_probe.py)
-#            + the tests that call the real Windows shell (tests/test_windows_shell_drag.py, tests/test_screenshot_drag.py)
+#            + phase 3: the product's in-window screenshot frame measured with real input (ci/frame_probe.py)
+#            + the screenshot / Windows tests with pytest on the runner
 name: drop probe (Windows, diagnostic)
 
 on:
@@ -52,7 +53,7 @@ jobs:
 
   app_probe:
     runs-on: windows-latest
-    timeout-minutes: 75
+    timeout-minutes: 120
     defaults:
       run:
         shell: pwsh
@@ -88,22 +89,35 @@ jobs:
       - name: ffmpeg (gyan 9.0.2)
         run: ./fetch_ffmpeg_windows.ps1
 
-      # probe 2c/2d: the product's own drag (2c: after 342f8cf - drag image + release in the product, nothing from the probe;
-      # 2d: the same rows again on d6adf64, which changes only _check's error text and two tests) and, as the
-      # same-run reference, shell_fix (the old flow + the probe's remedies, as measured in phase 2) - the same rows for both.
-      # Every earlier variant is still there: --variants, or no option for all.
-      - name: real-app drag probe
-        run: .venv\Scripts\python.exe ci\app_drag_probe.py --out app_probe_out --variants product,shell_fix --rows edge:3,chrome:3,self_video:3
+      # phase 3: the product's screenshot frame drawn inside the player window (and, as the baseline, the product's own
+      # escape hatch YESONCHECK_SHOT_HOST=overlay) - real input, desktop captures, one isolated child per (mode, group);
+      # at the end the real app (python -m yesoncheck.app) closed with a real click on its title bar's X.
+      - name: in-window frame probe (phase 3)
+        timeout-minutes: 70
+        run: .venv\Scripts\python.exe ci\frame_probe.py --out app_probe_out --label "f85f873 (Task 7, before its review)"
 
-      # probe 2c/2d: the tests that call the real Windows shell, with the app environment; pytest as windows-build.yml installs it
-      # (requirements-test.txt). The result file goes into the artifact with the probe's.
-      - name: Windows-only tests (pytest, the real shell)
+      # the phase 2 rows on the same product (its own drag from the in-window toolbar): what the page gets, the mouse
+      # state after the drag - a cross-check for P5. Every earlier variant is still there: --variants.
+      - name: real-app drag probe (phase 2 rows, product only)
         if: always()
+        timeout-minutes: 15
+        run: .venv\Scripts\python.exe ci\app_drag_probe.py --out app_probe_out --variants product --rows edge:3,self_video:3
+
+      # the screenshot tests (the in-window frame's tests have never run on Windows), the tests that call the real Windows
+      # shell / user32, force_focus and the frozen-import list - with the app environment; pytest as windows-build.yml
+      # installs it (requirements-test.txt). The result file goes into the artifact with the probe's.
+      - name: screenshot and Windows tests (pytest)
+        if: always()
+        timeout-minutes: 25
         run: |
           $PSNativeCommandUseErrorActionPreference = $true
           uv pip install --python .venv\Scripts\python.exe -r requirements-test.txt
           $env:PYTHONDONTWRITEBYTECODE = "1"
-          .venv\Scripts\python.exe -m pytest tests/test_windows_shell_drag.py tests/test_screenshot_drag.py -q -p no:cacheprovider -rs --junitxml=app_probe_out\pytest_windows.xml
+          New-Item -ItemType Directory -Force app_probe_out | Out-Null
+          $files = @(Get-ChildItem tests -Filter 'test_screenshot_*.py' | Sort-Object Name | ForEach-Object { "tests/$($_.Name)" })
+          $files += 'tests/test_windows_shell_drag.py', 'tests/test_windows_foreground.py', 'tests/test_force_focus.py', 'tests/test_check_frozen_imports.py'
+          Write-Host "pytest files ($($files.Count)): $files"
+          .venv\Scripts\python.exe -m pytest @files -q -p no:cacheprovider -rs --junitxml=app_probe_out\pytest_windows.xml
 
       - name: upload app_probe_out
         if: always()
