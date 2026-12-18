@@ -602,6 +602,20 @@ def test_drag_emits_on_press_not_click(bar):
     assert got == [1]
 
 
+def test_releasing_the_drag_button_inside_it_asks_for_nothing_more(bar):
+    """끌기 단추는 누름(pressed)만 씀 — 단추 안에서 놓여 Qt가 clicked·released를 내도(Windows 셸 끌기 뒤 알리는 놓음이 단추 위일 때)
+    도구 줄은 아무 요청도 더 내지 않음."""
+    got = []
+    for name in ("toolChosen", "colorChosen", "widthChosen", "undoRequested", "deleteRequested", "resetRequested", "dragPressed",
+                 "saveRequested", "copyRequested", "cancelRequested"):
+        getattr(bar, name).connect(lambda *args, name=name: got.append(name))
+    button = bar.findChild(QToolButton, "shotDrag")
+    clicked = []
+    button.clicked.connect(lambda: clicked.append(1))
+    QTest.mouseClick(button, Qt.LeftButton)
+    assert clicked == [1] and got == ["dragPressed"] and not button.isDown()
+
+
 def test_save_button_emits_save_requested(bar):
     got = []
     bar.saveRequested.connect(lambda: got.append(1))

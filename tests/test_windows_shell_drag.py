@@ -1,9 +1,10 @@
 """Windows 셸 끌기 모듈 (windows_shell_drag — ctypes, Qt 없음).
 
-- 어느 OS에서나: 가짜 shell32로 부르는 차례·넘기는 값·PIDL 놓기·데이터 객체 놓기(예외 때도)·결과 값 규칙을 봄. 메모리에 만든 가짜 COM
-  객체로 함수표 부르기(Release 2번·GetData 3번)와 넘기는 FORMATETC. 구조체 크기(64비트)와 IID의 바이트 차례.
-- Windows에서만(CI): 진짜 셸로 한글 이름 JPG의 데이터 객체를 만들어 CF_HDROP이 그 파일 하나를 내는지, 없는 경로는 예외인지.
-  진짜 끌기(SHDoDragDrop — 놓일 때까지 돌아오지 않는 모달 루프)는 어떤 시험도 부르지 않음.
+- 어느 OS에서나: 가짜 shell32로 부르는 차례·넘기는 값·PIDL 놓기·데이터 객체 놓기(예외 때도)·결과 값 규칙·실패 글(단계·HRESULT·파일)을 봄.
+  메모리에 만든 가짜 COM 객체로 함수표 부르기(Release 2번·GetData 3번)와 넘기는 FORMATETC. 끌리는 모양(set_drag_image)은 가짜 끌기
+  도우미(메모리의 COM 객체 둘 + 가짜 ole32·gdi32)로 부르는 차례·인자·단계별 실패의 뒷정리. 구조체 크기(64비트)와 IID의 바이트 차례.
+- Windows에서만(CI): 진짜 셸로 한글 이름 JPG의 데이터 객체를 만들어 CF_HDROP이 그 파일 하나를 내는지, 없는 경로는 예외인지, 진짜 끌기
+  도우미가 그 객체에 작은 그림을 받는지. 진짜 끌기(SHDoDragDrop — 놓일 때까지 돌아오지 않는 모달 루프)는 어떤 시험도 부르지 않음.
 """
 
 import ctypes
@@ -17,14 +18,28 @@ from PIL import Image
 from yesoncheck import windows_shell_drag
 
 DROP, CANCEL = windows_shell_drag.DRAGDROP_S_DROP, windows_shell_drag.DRAGDROP_S_CANCEL
-FULL, PARENT, CHILD, OBJECT, HGLOBAL = 0x1000, 0x2000, 0x1010, 0xDA7A, 0xABC0
+FULL, PARENT, CHILD, OBJECT, HGLOBAL, BITMAP = 0x1000, 0x2000, 0x1010, 0xDA7A, 0xABC0, 0xB17
 IID_BYTES = bytes.fromhex("0e010000 0000 0000 c000 000000000046")     # {0000010e-0000-0000-C000-000000000046}의 메모리 차례
+HELPER_CLSID_BYTES = bytes.fromhex("8a275746 1b41 d211 839a 00c04fd918d0")    # CLSID_DragDropHelper {4657278A-411B-11D2-839A-00C04FD918D0}
+HELPER_IID_BYTES = bytes.fromhex("86f75bde 7a47 d211 839d 00c04fd918d0")      # IID_IDragSourceHelper {DE5BF786-477A-11D2-839D-00C04FD918D0}
+HELPER2_IID_BYTES = bytes.fromhex("0d7de083 5f0c 6341 bf1a 60b274051e40")     # IID_IDragSourceHelper2 {83E07D0D-0C5F-4163-BF1A-60B274051E40}
+E_FAIL, E_INVALIDARG = -2147467259, -2147024809                               # 0x80004005 · 0x80070057
+IMAGE = windows_shell_drag.DragImage(8, 4, bytes(range(128)))                 # 폭 8 · 높이 4 — 행마다 32바이트(BGRA)
+SHOT = r"C:\shots\스크린샷.jpg"
+
+
+@pytest.fixture(autouse=True)
+def format_error(monkeypatch):
+    """HRESULT의 설명(ctypes.FormatError)은 Windows에만 있음 — 밖에서는 채워 넣음(Windows에서는 진짜 것이 돎)."""
+    if not hasattr(ctypes, "FormatError"):
+        monkeypatch.setattr(ctypes, "FormatError", lambda code: f"<설명 {code}>", raising=False)
 
 
 class FakeShell32:
-    """shell32 대역 — 부른 차례를 적고 정해 둔 값을 돌려줌. 진짜 ctypes처럼 NULL 포인터는 None, HRESULT 음수는 OSError(drag·create에 예외를 넣음)."""
+    """shell32 대역 — 부른 차례를 적고 정해 둔 값을 돌려줌. 진짜 ctypes처럼 NULL 포인터는 None, HRESULT는 정수 그대로(create는
+    SHCreateDataObject가 돌려줄 값, drag는 SHDoDragDrop의 (값, 효과))."""
 
-    def __init__(self, full=FULL, parent=PARENT, removed=1, child=CHILD, data_object=OBJECT, create=None, drag=(DROP, 1), files=()):
+    def __init__(self, full=FULL, parent=PARENT, removed=1, child=CHILD, data_object=OBJECT, create=0, drag=(DROP, 1), files=()):
         self.full, self.parent, self.removed, self.child = full, parent, removed, child
         self.data_object, self.create, self.drag, self.files = data_object, create, drag, list(files)
         self.calls = []
@@ -50,15 +65,12 @@ class FakeShell32:
 
     def SHCreateDataObject(self, folder, count, children, inner, iid, out):
         self.calls.append(("SHCreateDataObject", folder, count, list(children), inner, bytes(iid)))
-        if self.create is not None:
-            raise self.create
-        out._obj.value = self.data_object            # byref(c_void_p)의 원래 객체
-        return 0
+        if self.create >= 0:
+            out._obj.value = self.data_object        # byref(c_void_p)의 원래 객체
+        return self.create
 
     def SHDoDragDrop(self, hwnd, data_object, source, allowed, effect):
         self.calls.append(("SHDoDragDrop", hwnd, data_object, source, allowed))
-        if isinstance(self.drag, Exception):
-            raise self.drag
         hr, value = self.drag
         if value is not None:                         # 취소면 진짜 함수는 *pdwEffect를 건드리지 않음
             effect._obj.value = value
@@ -86,6 +98,14 @@ def released(monkeypatch):
     objects = []
     monkeypatch.setattr(windows_shell_drag, "release", objects.append)
     return objects
+
+
+@pytest.fixture
+def attached(monkeypatch):
+    """set_drag_image 대역 — 받은 (데이터 객체, 끌리는 모양, 경로)들 (진짜는 COM 끌기 도우미를 부름)."""
+    calls = []
+    monkeypatch.setattr(windows_shell_drag, "set_drag_image", lambda *args: calls.append(args))
+    return calls
 
 
 def freed(fake):
@@ -121,49 +141,71 @@ def test_create_data_object_fails_loudly_with_the_path_and_frees_what_it_made(mo
         assert not [call for call in fake.calls if call[0] == "SHCreateDataObject"]
 
 
-def test_create_data_object_lets_the_shell_error_through_and_frees_both(monkeypatch):
-    fake = use_shell32(monkeypatch, create=OSError(-2147024809, "The parameter is incorrect"))
-    with pytest.raises(OSError, match="parameter is incorrect"):
-        windows_shell_drag.create_data_object(r"C:\shots\a.jpg")
+def test_create_data_object_names_the_step_the_hresult_and_the_file_and_frees_both(monkeypatch):
+    fake = use_shell32(monkeypatch, create=E_INVALIDARG)
+    with pytest.raises(OSError) as caught:
+        windows_shell_drag.create_data_object(SHOT)
+    assert all(part in str(caught.value) for part in ("SHCreateDataObject", "0x80070057", SHOT))
     assert freed(fake) == [PARENT, FULL]
 
 
 # --- 끌기 ---
 
-def test_drag_file_drags_copy_only_with_the_default_source_and_releases_the_object(monkeypatch, released):
+def test_drag_file_drags_copy_only_with_the_default_source_and_releases_the_object(monkeypatch, released, attached):
     fake = use_shell32(monkeypatch, drag=(DROP, 1))
-    assert windows_shell_drag.drag_file(r"C:\shots\a.jpg") == (DROP, 1)
-    # 창 핸들 NULL(셸의 기본 끌기 모양)·끌기 원본 NULL(셸의 기본 원본)·허용 효과는 복사만
+    assert windows_shell_drag.drag_file(SHOT, IMAGE) == (DROP, 1)
+    # 창 핸들 NULL(끌리는 모양은 도우미가 데이터 객체에 실음)·끌기 원본 NULL(셸의 기본 원본)·허용 효과는 복사만
     assert fake.calls[-1] == ("SHDoDragDrop", None, OBJECT, None, 1) and freed(fake) == [PARENT, FULL]
-    assert released == [OBJECT]
+    assert attached == [(OBJECT, IMAGE, SHOT)] and released == [OBJECT]
     assert (DROP, CANCEL, windows_shell_drag.DROPEFFECT_COPY) == (0x00040100, 0x00040101, 1)
 
 
-def test_drag_file_cancelled_reports_no_effect(monkeypatch, released):
+def test_drag_file_cancelled_reports_no_effect(monkeypatch, released, attached):
     use_shell32(monkeypatch, drag=(CANCEL, None))
-    assert windows_shell_drag.drag_file(r"C:\shots\a.jpg") == (CANCEL, 0)
+    assert windows_shell_drag.drag_file(SHOT, IMAGE) == (CANCEL, 0)
     assert released == [OBJECT]
 
 
-def test_drag_file_lets_a_shell_failure_through_and_still_releases(monkeypatch, released):
-    use_shell32(monkeypatch, drag=OSError(-2147467259, "Unspecified error"))
-    with pytest.raises(OSError, match="Unspecified error"):
-        windows_shell_drag.drag_file(r"C:\shots\a.jpg")
+def test_drag_file_names_the_step_the_hresult_and_the_file_and_still_releases(monkeypatch, released, attached):
+    use_shell32(monkeypatch, drag=(E_FAIL, None))
+    with pytest.raises(OSError) as caught:
+        windows_shell_drag.drag_file(SHOT, IMAGE)
+    assert all(part in str(caught.value) for part in ("SHDoDragDrop", "0x80004005", SHOT))
     assert released == [OBJECT]
 
 
-def test_drag_file_refuses_a_result_that_is_neither_drop_nor_cancel(monkeypatch, released):
+def test_drag_file_refuses_a_result_that_is_neither_drop_nor_cancel(monkeypatch, released, attached):
     use_shell32(monkeypatch, drag=(0, 1))                  # 문서에 없는 성공 값 — 놓음인지 취소인지 어림하지 않음
     with pytest.raises(OSError, match="0x00000000"):
-        windows_shell_drag.drag_file(r"C:\shots\a.jpg")
+        windows_shell_drag.drag_file(SHOT, IMAGE)
     assert released == [OBJECT]
 
 
-def test_drag_file_without_a_data_object_does_not_drag(monkeypatch, released):
+def test_drag_file_without_a_data_object_does_not_drag(monkeypatch, released, attached):
     fake = use_shell32(monkeypatch, full=None)
-    with pytest.raises(OSError, match="a.jpg"):
-        windows_shell_drag.drag_file(r"C:\shots\a.jpg")
-    assert released == [] and not [call for call in fake.calls if call[0] == "SHDoDragDrop"]
+    with pytest.raises(OSError, match="스크린샷.jpg"):
+        windows_shell_drag.drag_file(SHOT, IMAGE)
+    assert released == [] and attached == [] and not [call for call in fake.calls if call[0] == "SHDoDragDrop"]
+
+
+def test_drag_file_without_the_drag_image_does_not_drag(monkeypatch, released):
+    """끌리는 모양을 붙이지 못하면 기본 모양으로 끌지 않음 — 그 예외 그대로, 데이터 객체는 놓음."""
+    fake = use_shell32(monkeypatch)
+
+    def broken(*args):
+        raise OSError("끌기 도우미 실패")
+
+    monkeypatch.setattr(windows_shell_drag, "set_drag_image", broken)
+    with pytest.raises(OSError, match="끌기 도우미 실패"):
+        windows_shell_drag.drag_file(SHOT, IMAGE)
+    assert released == [OBJECT] and not [call for call in fake.calls if call[0] == "SHDoDragDrop"]
+
+
+@pytest.mark.parametrize("width, height, size", [(2, 2, 15), (2, 2, 17), (0, 2, 0), (2, 0, 0), (-1, 1, 4)])
+def test_drag_image_refuses_bytes_that_do_not_match_its_size(width, height, size):
+    with pytest.raises(ValueError, match="BGRA"):
+        windows_shell_drag.DragImage(width, height, bytes(size))
+    assert windows_shell_drag.DragImage(2, 2, bytes(16)) == windows_shell_drag.DragImage(2, 2, bytes(16))
 
 
 # --- COM 함수표 · 구조체 (진짜 메모리, 가짜 객체) ---
@@ -226,9 +268,135 @@ def test_hdrop_paths_asks_for_cf_hdrop_and_releases_the_medium(monkeypatch, func
     assert let_go == [HGLOBAL] and wrong == []
 
 
+# --- 끌리는 모양: 끌기 도우미 (가짜 COM 객체 둘 + 가짜 ole32·gdi32) ---
+
+class FakeDragHelper:
+    """끌기 도우미 대역 — 메모리에 만든 COM 객체 둘(IDragSourceHelper: QueryInterface 0번·InitializeFromBitmap 3번,
+    IDragSourceHelper2: SetFlags 5번)과 ole32(CoCreateInstance)·gdi32(CreateDIBSection·DeleteObject) 노릇. 부른 차례를 events에 적고
+    answers(단계 이름 → 돌려줄 HRESULT, 없으면 0)대로 답함. release도 바꿔 놓은 포인터를 같은 목록에. events에 shell32 대역의 calls를
+    넘기면 셸 호출과 한 줄로 섞여 적힘."""
+
+    def __init__(self, monkeypatch, functype, answers=None, bitmap=BITMAP, gives_bits=True, events=None):
+        self.events = [] if events is None else events
+        self.answers = dict(answers or {})
+        self.bitmap, self.gives_bits = bitmap, gives_bits
+        self.pixels = None
+        self.wrong = []
+        query = functype(ctypes.c_int32, ctypes.c_void_p, ctypes.c_void_p, ctypes.POINTER(ctypes.c_void_p))(self._query)
+        initialize = functype(ctypes.c_int32, ctypes.c_void_p, ctypes.POINTER(windows_shell_drag.SHDRAGIMAGE),
+                              ctypes.c_void_p)(self._initialize)
+        set_flags = functype(ctypes.c_int32, ctypes.c_void_p, ctypes.c_uint32)(self._set_flags)
+        self.helper, keep = fake_com_object([query] + other_slots(functype, 2, self.wrong) + [initialize]
+                                            + other_slots(functype, 2, self.wrong))
+        self.helper2, keep2 = fake_com_object(other_slots(functype, 5, self.wrong) + [set_flags])
+        self._keep = (keep, keep2)
+        monkeypatch.setattr(windows_shell_drag, "_ole32", lambda: self)
+        monkeypatch.setattr(windows_shell_drag, "_gdi32", lambda: self)
+        monkeypatch.setattr(windows_shell_drag, "release", lambda pointer: self.events.append(("Release", pointer)))
+
+    def named(self, *names):
+        return [event for event in self.events if event[0] in names]
+
+    def CoCreateInstance(self, clsid, outer, context, iid, out):
+        self.events.append(("CoCreateInstance", bytes(clsid), outer, context, bytes(iid)))
+        hr = self.answers.get("CoCreateInstance", 0)
+        if hr >= 0:
+            out._obj.value = self.helper
+        return hr
+
+    def _query(self, this, iid, out):
+        self.events.append(("QueryInterface", this, ctypes.string_at(iid, 16)))
+        hr = self.answers.get("QueryInterface", 0)
+        if hr >= 0:
+            out[0] = self.helper2
+        return hr
+
+    def _set_flags(self, this, flags):
+        self.events.append(("SetFlags", this, flags))
+        return self.answers.get("SetFlags", 0)
+
+    def CreateDIBSection(self, dc, info, usage, bits, section, offset):
+        header = info._obj.bmiHeader
+        self.events.append(("CreateDIBSection", dc, (header.biSize, header.biWidth, header.biHeight, header.biPlanes, header.biBitCount,
+                                                     header.biCompression), usage, section, offset))
+        if self.gives_bits:
+            self.pixels = ctypes.create_string_buffer(header.biWidth * -header.biHeight * 4)
+            bits._obj.value = ctypes.addressof(self.pixels)
+        return self.bitmap
+
+    def DeleteObject(self, handle):
+        self.events.append(("DeleteObject", handle))
+        return 1
+
+    def _initialize(self, this, info, data_object):
+        image = info.contents
+        self.events.append(("InitializeFromBitmap", this, (image.cx, image.cy, image.x, image.y, image.hbmpDragImage, image.crColorKey),
+                            data_object, self.pixels.raw))
+        return self.answers.get("InitializeFromBitmap", 0)
+
+
+def test_set_drag_image_allows_the_drop_text_then_gives_the_helper_a_top_down_bitmap(monkeypatch, functype):
+    rig = FakeDragHelper(monkeypatch, functype)
+    windows_shell_drag.set_drag_image(OBJECT, IMAGE, SHOT)
+    assert rig.events == [
+        ("CoCreateInstance", HELPER_CLSID_BYTES, None, 1, HELPER_IID_BYTES),      # CLSCTX_INPROC_SERVER · IDragSourceHelper
+        ("QueryInterface", rig.helper, HELPER2_IID_BYTES),
+        ("SetFlags", rig.helper2, 1),                                              # DSH_ALLOWDROPDESCRIPTIONTEXT — 그림을 넘기기 전에
+        ("Release", rig.helper2),
+        ("CreateDIBSection", None, (40, 8, -4, 1, 32, 0), 0, None, 0),             # 32비트 · 높이 음수(위에서 아래로) · BI_RGB
+        # 크기 8×4 · 잡는 자리 (폭//2, 높이*3//4) · 비트맵 · 색 열쇠 없음(0xFFFFFFFF) → 데이터 객체에. 그때 픽셀은 이미 복사돼 있음
+        ("InitializeFromBitmap", rig.helper, (8, 4, 4, 3, BITMAP, 0xFFFFFFFF), OBJECT, bytes(range(128))),
+        ("Release", rig.helper)]                                                   # 비트맵은 도우미 것 — 지우지 않음
+    assert rig.wrong == []
+
+
+@pytest.mark.parametrize("broken, word, let_go, deleted", [
+    (dict(answers={"CoCreateInstance": E_FAIL}), "CoCreateInstance", [], []),
+    (dict(answers={"QueryInterface": E_FAIL}), "QueryInterface", ["helper"], []),
+    (dict(answers={"SetFlags": E_FAIL}), "SetFlags", ["helper2", "helper"], []),
+    (dict(bitmap=None, gives_bits=False), "CreateDIBSection", ["helper2", "helper"], []),
+    (dict(gives_bits=False), "CreateDIBSection", ["helper2", "helper"], [BITMAP]),      # 손잡이는 왔는데 픽셀 자리가 없음
+    (dict(answers={"InitializeFromBitmap": E_FAIL}), "InitializeFromBitmap", ["helper2", "helper"], [BITMAP]),
+], ids=["create-helper", "helper2", "set-flags", "no-bitmap", "no-bits", "initialize"])
+def test_drag_file_fails_loudly_at_each_drag_image_step_and_cleans_up(monkeypatch, functype, broken, word, let_go, deleted):
+    """끌리는 모양의 어느 단계가 실패해도 기본 모양으로 끌지 않음 — 단계·HRESULT·파일을 든 예외, 비트맵은 도우미에 넘기지 못한 때만 지움,
+    얻은 COM 포인터와 데이터 객체는 모두 놓음."""
+    fake = use_shell32(monkeypatch)
+    rig = FakeDragHelper(monkeypatch, functype, events=fake.calls, **broken)
+    with pytest.raises(OSError) as caught:
+        windows_shell_drag.drag_file(SHOT, IMAGE)
+    assert word in str(caught.value) and SHOT in str(caught.value)
+    if "answers" in broken:
+        assert "0x80004005" in str(caught.value)
+    pointers = {"helper": rig.helper, "helper2": rig.helper2}
+    assert rig.named("Release") == [("Release", pointers[name]) for name in let_go] + [("Release", OBJECT)]
+    assert rig.named("DeleteObject") == [("DeleteObject", handle) for handle in deleted]
+    assert rig.named("SHDoDragDrop") == [] and rig.wrong == []
+
+
+def test_drag_file_attaches_the_image_between_making_the_object_and_dragging_it(monkeypatch, functype):
+    fake = use_shell32(monkeypatch, drag=(DROP, 1))
+    rig = FakeDragHelper(monkeypatch, functype, events=fake.calls)
+    assert windows_shell_drag.drag_file(SHOT, IMAGE) == (DROP, 1)
+    assert [call[0] for call in fake.calls] == [
+        "ILCreateFromPathW", "ILClone", "ILRemoveLastID", "ILFindLastID", "SHCreateDataObject", "ILFree", "ILFree",
+        "CoCreateInstance", "QueryInterface", "SetFlags", "Release", "CreateDIBSection", "InitializeFromBitmap", "Release",
+        "SHDoDragDrop", "Release"]
+    assert rig.named("Release") == [("Release", rig.helper2), ("Release", rig.helper), ("Release", OBJECT)]
+    assert rig.named("DeleteObject") == [] and rig.wrong == []
+
+
 def test_com_structures_have_the_64_bit_windows_layout():
     if ctypes.sizeof(ctypes.c_void_p) != 8:
         pytest.skip("64비트 배치만 봄")
+    drag_image, header = windows_shell_drag.SHDRAGIMAGE, windows_shell_drag.BITMAPINFOHEADER
+    assert ctypes.sizeof(drag_image) == 32                # SIZE(8) + POINT(8) + HBITMAP(8) + COLORREF(4) + 채움 4
+    assert [getattr(drag_image, name).offset for name in ("cx", "cy", "x", "y", "hbmpDragImage", "crColorKey")] == [0, 4, 8, 12, 16, 24]
+    assert ctypes.sizeof(header) == 40
+    assert [getattr(header, name).offset for name in (
+        "biSize", "biWidth", "biHeight", "biPlanes", "biBitCount", "biCompression", "biSizeImage", "biXPelsPerMeter",
+        "biYPelsPerMeter", "biClrUsed", "biClrImportant")] == [0, 4, 8, 12, 14, 16, 20, 24, 28, 32, 36]
+    assert ctypes.sizeof(windows_shell_drag.BITMAPINFO) == 52 and windows_shell_drag.BITMAPINFO.bmiColors.offset == 40
     formatetc, medium = windows_shell_drag.FORMATETC, windows_shell_drag.STGMEDIUM
     assert ctypes.sizeof(formatetc) == 32
     assert [getattr(formatetc, name).offset for name in ("cfFormat", "ptd", "dwAspect", "lindex", "tymed")] == [0, 8, 16, 20, 24]
@@ -238,6 +406,13 @@ def test_com_structures_have_the_64_bit_windows_layout():
 
 def test_iid_is_in_guid_memory_order():
     assert bytes(windows_shell_drag._iid(windows_shell_drag.IID_IDATAOBJECT)) == IID_BYTES
+
+
+def test_check_passes_success_values_and_raises_on_negative_ones():
+    assert [windows_shell_drag._check(value, "단계", SHOT) for value in (0, 1, DROP, CANCEL)] == [0, 1, DROP, CANCEL]
+    with pytest.raises(OSError) as caught:
+        windows_shell_drag._check(E_INVALIDARG, "어느 단계", SHOT)
+    assert all(part in str(caught.value) for part in ("어느 단계", "0x80070057", SHOT))
 
 
 # --- 진짜 Windows 셸 (Windows CI) ---
@@ -291,6 +466,26 @@ def test_real_shell_data_object_gives_the_korean_named_file_as_cf_hdrop(tmp_path
     assert os.path.basename(got) == "스크린샷_테스트.jpg"      # 한글 이름은 글자 그대로
     # 폴더 쪽은 같은 파일인지만: 셸은 긴 이름·디스크의 대소문자로 돌려주는데 임시 폴더는 짧은 이름(8.3)·다른 대소문자로 올 수 있음
     assert os.path.normcase(os.path.realpath(got)) == os.path.normcase(os.path.realpath(str(path)))
+
+
+@windows_only
+def test_real_drag_helper_takes_a_small_image_for_the_data_object(tmp_path):
+    """진짜 끌기 도우미(CLSID_DragDropHelper)가 진짜 셸 데이터 객체에 작은 그림을 받음 — 어느 단계도 실패(음수 HRESULT → OSError) 없이.
+    끌기는 실행하지 않음. ctypes로 옮겨 적은 함수표 자리·구조체·GDI 호출이 진짜 Windows에서 맞는지를 CI가 봄."""
+    path = tmp_path / "스크린샷_테스트.jpg"
+    Image.new("RGB", (64, 48), (200, 40, 40)).save(str(path), "JPEG")
+    image = windows_shell_drag.DragImage(64, 48, bytes([40, 40, 200, 255]) * (64 * 48))
+
+    def body():
+        data_object = windows_shell_drag.create_data_object(str(path))
+        try:
+            windows_shell_drag.set_drag_image(data_object, image, str(path))
+            return windows_shell_drag.hdrop_paths(data_object)         # 모양을 실은 뒤에도 파일은 그 하나
+        finally:
+            windows_shell_drag.release(data_object)
+
+    [got] = in_ole_thread(body)
+    assert os.path.basename(got) == "스크린샷_테스트.jpg"
 
 
 @windows_only

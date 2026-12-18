@@ -800,7 +800,7 @@ PAGES = (
                  "**Drag** — **hold down** the drag button on the tool bar (six dots — hovering it shows {{shot.drag}}) and drag it into a chat window. "
                  "The capture is taken the moment you press the button, and the drag starts only if the button is still held after the capture — let go before that and nothing is dragged; {{shot.drag.released}} shows next to the tool bar for 1.5 seconds. "
                  "While you drag the frame is hidden, and it shows again when you drop. "
-                 "What you drag is the same image as a copy plus a named JPG (quality 95) file; depending on the receiving program it arrives as a file or as an image. "
+                 "What you drag is a named JPG (quality 95) file — on Windows it always arrives as a file; on Mac the same image as a copy is dragged along with it, so depending on the receiving program it arrives as a file or as an image. "
                  "Dropping on a YesonCheck window (the video area or the lists) does nothing. Dragging does not change the clipboard.",
                  "**Save** — the save button on the tool bar (a down arrow over a base line) or **{Ctrl+S}** (⌘+S on Mac) saves the captured image as a JPG (quality 95) in the save folder. "
                  "The name is the same as for a copy (`video-name_f<frame number>.jpg` when the centre of the frame is over the video picture, otherwise `YesonCheck_<date>_<time>.jpg`), and if a file with that name already exists it is not overwritten — `_2`, `_3`… is added. "
