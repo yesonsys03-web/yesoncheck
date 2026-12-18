@@ -855,3 +855,102 @@ def test_without_the_window_path_the_frame_keeps_the_qt_state(player, tmp_path, 
     player._screenshot_grab = fake_grab([], player)
     copy_and_wait(player)                                            # 복사 뒤 틀을 다시 보이는 길(show_again)까지 — 거기서도 묻지 않음
     assert asked == [] and player._screenshot_frame is f and not f.is_away
+
+
+# 창 크기 이벤트와 그릇 (끝 고침 F-1 — Windows 러너 실측에서 나온 결함) ---------------------------------------------
+# 창을 줄이면 영상 뷰포트의 Resize가 플레이어 창의 Resize 필터보다 먼저 온다(레이아웃이 자식부터 놓음). 그 필터(_ScreenshotWindowWatch)는 뷰 자신의
+# resizeEvent(그림을 창에 맞춤 — fitInView)보다 먼저 돌아, 그 순간은 '창 안쪽은 새 크기·그림과 틀 자리는 옛것'. 그때 그릇을 고르면 옛 틀 자리가 새 창
+# 안쪽을 벗어나 따로 된 창으로 갔다가(창 밖으로 나감) 곧이어 플레이어 창의 Resize에서 돌아옴 — 러너에서 걸음마다 한 쌍, 그사이 틀이 안 보이는 화면.
+# 창 안 길은 뷰포트 Resize에서 따라가기 확인을 하지 않음(player_screenshot._screenshot_window_event). 아래는 틱 타이머를 멈추고 이벤트 길만 봄.
+
+@pytest.fixture
+def switches(monkeypatch):
+    """그릇 갈아타기 기록 — ScreenshotFrame._switch_holder를 감싸 부른 차례대로 (to_window, reason)을 적고 진짜로도 부름(처음 고르기도 적힘)."""
+    seen = []
+    real = screenshot_frame.ScreenshotFrame._switch_holder
+    monkeypatch.setattr(screenshot_frame.ScreenshotFrame, "_switch_holder",
+                        lambda self, to_window, reason: seen.append((to_window, reason)) or real(self, to_window, reason))
+    return seen
+
+
+def test_shrinking_the_player_in_small_steps_never_leaves_the_window_holder(host_player, switches, qapp, capsys):
+    p = host_player
+    p.resize(760, 560); qapp.processEvents()
+    p.start_screenshot(); qapp.processEvents(); f = p._screenshot_frame
+    p._screenshot_follow_timer.stop()                                 # 틱이 가리지 않게 — 이벤트 길만
+    start = f.rect
+    assert f.in_window and switches == [(True, None)] and (p.width(), p.height()) == (760, 560)     # 전제: 창 안에서 시작
+    del switches[:]
+    for k in range(1, 23):
+        size = (760 - 4 * k, 560 - 3 * k)
+        p.resize(*size); qapp.processEvents()
+        assert (p.width(), p.height()) == size, k                     # 전제: 창 크기가 정말 바뀜
+        assert switches == [] and f.in_window, (k, switches)
+        assert sr.contains(p._screenshot_host_materials().client, f.rect), (k, f.rect)
+    assert f.rect != start and not p._screenshot_follow_timer.isActive()      # 틀은 줄어든 그림을 따라갔고, 틱은 멈춘 채(이벤트만으로)
+    assert [line for line in lines(capsys) if "따로 된 창에 그림" in line] == []
+
+
+def test_restoring_from_maximized_keeps_the_frame_in_window_and_focused(host_player, switches, qapp):
+    p = host_player
+    p.resize(560, 420); qapp.processEvents()
+    p.showMaximized(); qapp.processEvents()
+    assert p.isMaximized() and (p.width(), p.height()) != (560, 420)                                # 전제: 최대화됨
+    QApplication.setActiveWindow(p); QTest.qWait(250)                 # 아래 넉 줄은 active_host_player와 같은 차례 (최대화한 뒤에 S를 눌러야 해서 여기서)
+    p.start_screenshot(); qapp.processEvents(); f = p._screenshot_frame
+    f.activate(); qapp.processEvents()
+    host = host_with_focus(p)
+    QTest.qWait(150); qapp.processEvents()
+    p._screenshot_follow_timer.stop()                                 # 틱이 가리지 않게 — 이벤트 길만
+    before = f.rect
+    assert f.in_window and QApplication.focusWidget() is host and f.holds_key_focus()               # 전제: 창 안에서 시작, 키 포커스는 창 안 위젯에
+    del switches[:]
+    p.showNormal(); qapp.processEvents()
+    assert not p.isMaximized() and (p.width(), p.height()) == (560, 420)                            # 전제: 복원되어 창이 줄어듦
+    assert switches == [] and f.in_window
+    assert f.rect != before and sr.contains(p._screenshot_host_materials().client, f.rect)          # 틀이 새 그림을 따라가 창 안쪽 안
+    QTest.qWait(150); qapp.processEvents()                            # 창 상태가 바뀐 100ms 뒤의 force_focus 타이머까지 보냄
+    assert switches == [] and f.window_host is host
+    assert QApplication.focusWidget() is f.window_host and f.holds_key_focus()
+
+
+def test_viewport_resize_does_not_run_the_follow_check_on_the_window_path(host_player, monkeypatch):
+    """창 안 길: 뷰포트 Resize(필터가 뷰의 맞춤보다 먼저 돎)에서는 따라가기 확인을 하지 않음 — 플레이어 창의 WINDOW_EVENTS는 종류마다 한 번 + settle을
+    다시 셈. Mac 길(재료 없음)은 뷰포트 Resize에서도 바로 확인: test_screenshot_player의
+    test_window_and_viewport_events_call_the_follow_check_and_window_events_restart_settle."""
+    player = host_player
+    player.start_screenshot(); f = player._screenshot_frame
+    assert f.host_materials is not None and f.in_window              # 전제: 창 안 길
+    checks = []
+    monkeypatch.setattr(player, "_screenshot_follow_check", lambda: checks.append("check"))
+    watch, settle = player._screenshot_watch, player._screenshot_settle_timer
+    viewport = player.videoWidget.viewport()
+    settle.stop()
+    assert watch.eventFilter(viewport, QEvent(QEvent.Resize)) is False          # 이벤트는 늘 그대로 보냄
+    assert checks == [] and not settle.isActive()
+    for kind in player_screenshot.WINDOW_EVENTS:
+        settle.stop(); before = len(checks)
+        assert watch.eventFilter(player, QEvent(kind)) is False
+        assert len(checks) == before + 1 and settle.isActive(), kind
+    assert checks == ["check"] * 3 and player_screenshot.WINDOW_EVENTS == (QEvent.Move, QEvent.Resize, QEvent.WindowStateChange)
+
+
+def test_a_frame_that_really_leaves_the_window_still_goes_to_the_separate_window_on_a_window_resize(host_player, switches, qapp, capsys):
+    """진짜로 창 밖에 나가는 경우는 그대로(위 고침이 삼키지 않음): 창에 맞추지 않은(확대해 뷰포트를 덮는) 그림은 창을 줄여도 다시 맞추지 않아 틀이 줄어든
+    창 안쪽을 벗어남 — 플레이어 창의 Resize(이벤트 길 — 틱은 멈춤)에서 따로 된 창으로 한 번. 규칙 자체는 test_screenshot_host_frame의
+    test_check_holder_switches_before_fitting_when_the_frame_left_the_window(check_holder를 직접 부름)가 고정."""
+    p = host_player
+    p.resize(760, 560); qapp.processEvents()
+    for _ in range(12):
+        p.videoWidget.zoom_in(QPoint(0, 0))                           # 창에 맞춤을 끔 — 그림이 뷰포트보다 큼 (자리는 커서가 아니라 뷰의 왼쪽 위 기준)
+    qapp.processEvents()
+    p.start_screenshot(); qapp.processEvents(); f = p._screenshot_frame
+    p._screenshot_follow_timer.stop()                                 # 틱이 가리지 않게 — 이벤트 길만
+    assert not p.videoWidget.is_fit_to_window and f.in_window and switches == [(True, None)]        # 전제: 맞춤 꺼짐, 창 안에서 시작
+    del switches[:]
+    p.resize(700, 500); qapp.processEvents()
+    materials = p._screenshot_host_materials()
+    assert (p.width(), p.height()) == (700, 500) and not sr.contains(materials.client, f.rect)      # 전제: 창이 줄어 틀이 창 안쪽을 벗어남
+    assert sr.host_reason(f.rect, f.spec, f.following, materials, "auto") == sr.HOST_OUT_OF_WINDOW  # 전제: 사유는 '창 밖으로 나감'
+    assert switches == [(False, sr.HOST_OUT_OF_WINDOW)] and not f.in_window
+    assert lines(capsys)[-1] == "[스크린샷] 틀을 따로 된 창에 그림 (화면 1 — 창 밖으로 나감)"

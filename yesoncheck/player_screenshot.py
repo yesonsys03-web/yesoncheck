@@ -39,7 +39,10 @@ JPG의 URL을 클립보드에 → 기록 줄 → 도구 줄에 복사됨 글(scr
 예외는 error_window.show_unexpected(트레이스백째).
 따라가기·붙이기 (설계 §7.7, 2026-12-17): 틀이 열린 동안 _ScreenshotWindowWatch(따로 된 QObject 필터 — VideoPlayerBase가 eventFilter를
 이미 가짐)가 플레이어 창(옮김·크기·상태 — WINDOW_EVENTS)과 영상 뷰포트(크기)에서 틱을 기다리지 않고 바로 따라감(_screenshot_follow_check —
-FOLLOW_MS 틱은 그물로 남음). 따라가기마다 그림이 그대로여도 붙일지 다시 정함 — 따라가는 중이거나 틀의 가운데가 지금 보이는 영역 안이면
+FOLLOW_MS 틱은 그물로 남음). 단 창 안 길(Windows — 아래 '그릇 고르기')은 뷰포트 크기에서는 확인하지 않음(2026-12-18): 그 필터는 뷰 자신의
+맞춤(resizeEvent → fitInView)보다 먼저 돌아 창 안쪽은 새 크기·그림과 틀 자리는 옛것인 순간이라, 그 값으로 그릇을 고르면 창을 줄일 때마다 틀이
+따로 된 창으로 갔다가 돌아옴 — 뒤이은 플레이어 창의 크기 이벤트(창 크기와 무관한 뷰포트 바뀜은 다음 틱)가 새 값으로 따라가고 고름.
+따라가기마다 그림이 그대로여도 붙일지 다시 정함 — 따라가는 중이거나 틀의 가운데가 지금 보이는 영역 안이면
 frame.set_attached(True)(Mac은 플레이어 창의 자식 창: 창을 끄는 동안 함께 움직임), 아니면 False(영상 밖으로 옮긴 틀은 다음 틱에 떨어짐).
 플레이어 창 이벤트마다 SETTLE_MS 단발 타이머를 다시 세어 끝나면 frame.settle()(창 서버가 옮긴 틀 창을 화면 자리로 — 보이는 틀은 그대로).
 틀 창의 높이(screenshot_frame 설명 '창 높이'): Mac에서 붙인 틀 창은 늘 플레이어 창의 높이 — 앱이 활성이 된 뒤에도 틀이 되돌림
@@ -161,7 +164,9 @@ WINDOW_EVENTS = (QEvent.Move, QEvent.Resize, QEvent.WindowStateChange)     # 플
 
 class _ScreenshotWindowWatch(QObject):
     """틀이 열린 동안 플레이어 창과 영상 뷰포트에 거는 이벤트 필터 (설계 §7.7) — 플레이어 창의 옮김·크기·상태(WINDOW_EVENTS)는 바로
-    따라가고 settle을 다시 셈, 뷰포트 크기는 바로 따라가기만. VideoPlayerBase가
+    따라가고 settle을 다시 셈, 뷰포트 크기는 바로 따라가기만(settle 없음) — 단 창 안 길(Windows)의 뷰포트 크기에서는 아무것도 안 함:
+    뷰포트에 건 이 필터는 뷰 자신의 resizeEvent(그림 맞춤)보다 먼저 불려(나중에 건 필터가 먼저) 그림·틀 자리가 아직 옛것이라 그 값으로
+    그릇을 고르면 안 됨(_screenshot_window_event). VideoPlayerBase가
     eventFilter를 이미 가지므로(같은 이름을 믹스인에 두지 않음 — CLAUDE.md) 따로 된 작은 객체. 이벤트는 늘 그대로 보냄(False).
     PyQt5 가상 함수라 예외를 내보내지 않음 — 처음 한 번 report_from_handler 뒤 스스로 떨어짐(같은 오류로 창이 쌓이지 않게)."""
 
@@ -348,8 +353,8 @@ class PlayerScreenshotMixin:
             error_window.report_from_handler(LOG_PREFIX, context)
 
     def _screenshot_follow_tick(self) -> None:
-        """FOLLOW_MS마다 (창 이벤트를 놓친 바뀜 — 확대·이동·영상 바뀜 — 의 그물) — 따라가기 한 번. 타이머 슬롯이라 예외는 report_from_handler 뒤
-        타이머를 멈춤."""
+        """FOLLOW_MS마다 (창 이벤트를 놓친 바뀜 — 확대·이동·영상 바뀜, 창 안 길은 창 크기와 무관한 뷰포트 크기 바뀜(사이드바·패널 여닫기)도 — 의
+        그물) — 따라가기 한 번. 타이머 슬롯이라 예외는 report_from_handler 뒤 타이머를 멈춤."""
         if self._screenshot_frame is None:
             self._screenshot_follow_timer.stop()
             return
@@ -357,8 +362,17 @@ class PlayerScreenshotMixin:
 
     def _screenshot_window_event(self, settle: bool) -> None:
         """(_ScreenshotWindowWatch) 플레이어 창의 옮김·크기·상태 바뀜(settle=True)·영상 뷰포트 크기(settle=False) — 틱을 기다리지 않고 바로
-        따라감, 창 이벤트면 settle 타이머를 다시 셈(마지막 이벤트 뒤 SETTLE_MS)."""
+        따라감, 창 이벤트면 settle 타이머를 다시 셈(마지막 이벤트 뒤 SETTLE_MS).
+        단 창 안 길(틀에 host_materials를 준 때 — Windows)의 뷰포트 크기 이벤트는 따라가기 확인 없이 돌아감(2026-12-18): 뷰포트에 건 필터는 뷰
+        자신의 resizeEvent(CustomVideoWidget.resizeEvent — 그림을 창에 다시 맞춤, fitInView)보다 먼저 돌아, 창이 줄어드는 그 순간은 창 안쪽
+        (materials.client)은 이미 새 크기·영상 그림과 틀 자리는 아직 옛것. 그림 가장자리가 그대로라 따라갈 수도 없고, 그 반쯤 바뀐 값으로 그릇을
+        고르면(frame.check_holder) 옛 틀 자리가 새 창 안쪽을 벗어나 따로 된 창으로 갔다가(창 밖으로 나감) 곧이어 돌아옴(Windows 러너 실측 —
+        창을 줄이는 걸음마다 한 쌍, 그사이 틀이 안 보이는 화면). 같은 창 크기 이벤트면 뒤이은 플레이어 창의 Resize(settle=True — 그때는 레이아웃·
+        맞춤이 끝남)가, 창 크기와 무관한 뷰포트 바뀜(사이드바·패널 여닫기)은 다음 틱(FOLLOW_MS)이 새 값으로 따라가고 고름.
+        Mac 길(재료를 주지 않은 틀)은 예전 그대로 뷰포트 크기에서도 바로 확인."""
         if self._screenshot_frame is None:
+            return
+        if not settle and self._screenshot_frame.host_materials is not None:
             return
         self._screenshot_follow_guarded("플레이어 창을 따라 스크린샷 틀을 옮기다가 오류가 났습니다")
         if settle:
