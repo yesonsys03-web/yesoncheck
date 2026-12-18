@@ -6,7 +6,8 @@
 너비 한도는 틀이 놓을 때마다 fit_width(틀 너비)로 줌. 넉넉한 틀이면 예전처럼 한 줄이고, 틀보다 넓지 않음(세 줄에도 안 드는 좁은 틀만 예외).
 
 단추를 누르면 신호만 냄(틀이 잇음 — screenshot_frame). 테마를 따르지 않음(임의의 화면 위에 뜸): 어두운 반투명 바탕, 밝은 고정색 아이콘.
-잠깐 글은 도구 줄의 자식이 아니라 같은 틀 창의 자식(_NoteLabel) — 도구 줄의 폭·자리에 끼지 않아 글이 뜨고 지는 동안 단추가 화면 위
+잠깐 글은 도구 줄의 자식이 아니라 도구 줄과 같은 부모의 자식(_NoteLabel — 그 부모는 따로 된 틀 창에서는 그 틀 창, Windows 창 안 그릇에서는
+플레이어 창: 설계 §7.11.3) — 도구 줄의 폭·자리에 끼지 않아 글이 뜨고 지는 동안 단추가 화면 위
 그 자리 그대로다(최종 리뷰 M-2: 예전에는 글이 크기 글 자리를 넓혀 화면 오른쪽 끝에 맞춘 도구 줄이 왼쪽으로 밀렸음). 놓는 자리는
 place_note(sm.note_place — 같은 줄 오른쪽·왼쪽, 아래, 위), 화면보다 넓은 글은 여러 줄로.
 """
@@ -95,8 +96,9 @@ def _wrap_to_width(text: str, metrics: QFontMetrics, width: int) -> str:
 
 
 class _NoteLabel(QLabel):
-    """도구 줄 옆의 잠깐 글 — 틀 창의 자식이지만 도구 줄처럼 그 위의 마우스를 삼킴(받지 않으면 틀 창으로 넘어가 표시·틀 끌기·취소를
-    시작함), 포인터가 들어오면 entered (도구 줄의 pointerEntered로 — 틀이 지우개 동그라미를 거둠)."""
+    """도구 줄 옆의 잠깐 글 — 도구 줄과 같은 부모(따로 된 틀 창, 창 안 그릇에서는 플레이어 창)의 자식이지만 도구 줄처럼 그 위의 마우스를 삼킴
+    (받지 않으면 Qt가 부모로 넘김 — 틀 창이면 표시·틀 끌기·취소를 시작하고, 플레이어 창이면 플레이어가 받음), 포인터가 들어오면 entered
+    (도구 줄의 pointerEntered로 — 틀이 지우개 동그라미를 거둠)."""
 
     entered = pyqtSignal()
 
@@ -123,11 +125,13 @@ class _NoteLabel(QLabel):
 
 
 class MarkToolbar(QWidget):
-    """틀 창 안의 도구 줄 — 도구 일곱·색 다섯·굵기 셋·되돌리기·지우기(고른 표시)·영상에 맞춤·끌기·저장·복사·닫기 + 오른쪽 끝의 그림 크기 글,
-    그리고 옆의 잠깐 글(note_label — 같은 틀 창의 자식, 모듈 설명).
+    """틀의 도구 줄 — 도구 일곱·색 다섯·굵기 셋·되돌리기·지우기(고른 표시)·영상에 맞춤·끌기·저장·복사·닫기 + 오른쪽 끝의 그림 크기 글,
+    그리고 옆의 잠깐 글(note_label — 도구 줄과 같은 부모의 자식, 모듈 설명). 부모는 틀이 정함: 따로 된 틀 창에서는 그 틀 창의 자식, Windows
+    창 안 그릇에서는 플레이어 창의 자식(창 안 위젯의 형제 — 설계 §7.11.3), 그릇·화면이 바뀌면 reparent로 옮김.
 
-    단추는 포커스를 가져가지 않음(키는 늘 틀 창으로). 도구 줄·잠깐 글 위의 마우스(빈 곳·라벨·단추의 오른쪽 클릭)는 여기서 삼킴
-    — 부모인 틀 창으로 넘어가 표시·틀 끌기·취소를 일으키지 않게. set_style은 신호를 내지 않음."""
+    단추는 포커스를 가져가지 않음(키는 늘 틀을 든 그릇 — 틀 창이나 창 안 위젯 — 으로). 도구 줄·잠깐 글 위의 마우스(빈 곳·라벨·단추의 오른쪽
+    클릭)는 여기서 삼킴 — 부모로 넘어가 틀 창의 표시·틀 끌기·취소를 일으키거나(따로 된 창) 플레이어 창에 닿지 않게(창 안 그릇).
+    set_style은 신호를 내지 않음."""
 
     toolChosen = pyqtSignal(str)
     colorChosen = pyqtSignal(str)
@@ -304,14 +308,18 @@ class MarkToolbar(QWidget):
 
     @property
     def note_label(self) -> QLabel:
-        """잠깐 글 라벨 (같은 틀 창의 자식 — 도구 줄을 다른 창으로 옮길 때 함께: reparent)."""
+        """잠깐 글 라벨 (도구 줄과 같은 부모의 자식 — 틀 창이나, 창 안 그릇에서는 플레이어 창; 도구 줄을 다른 부모로 옮길 때 함께: reparent)."""
         return self._note
 
     def show_note(self, text: str, ms: int) -> None:
-        """도구 줄 옆에 text를 ms 동안 — 다시 부르면 글을 바꾸고 시간을 새로 잼. 끝나면 숨김. 자리는 틀이 noteChanged를 받아 place_note로."""
+        """도구 줄 옆에 text를 ms 동안 — 다시 부르면 글을 바꾸고 시간을 새로 잼. 끝나면 숨김. 자리는 틀이 noteChanged를 받아 place_note로.
+        도구 줄 자신이 숨겨져 있으면(isHidden — 창 안 그릇에서 찍는 동안·틀을 비운 뒤: WindowHost.hide_with가 도구 줄·잠깐 글을 숨김) 글도 보이지 않게 둠
+        — 창 안에서는 글이 플레이어 창의 자식이라 보이게 하면 도구 줄 없이 글만 그 창에 뜸(2026-12-18: 복사하다 파일 쓰기에 실패해 틀을 비운
+        뒤의 '복사됨'). 시간은 그대로 재므로 그 안에 도구 줄이 다시 보이면(set_shown(True)·reparent) 글도 함께 보임. 틀 창의 자식일 때는 틀 창이
+        숨어도 도구 줄 자신은 숨겨진 것이 아니라 예전 그대로(부모 창과 함께 안 보이다가 함께 보임)."""
         self._note_text = text
         self._note.setText(text)
-        self._note.show()
+        self._note.setVisible(not self.isHidden())
         self._note_timer.start(ms)
         self.noteChanged.emit()
 
@@ -321,7 +329,8 @@ class MarkToolbar(QWidget):
         self.noteChanged.emit()
 
     def reparent(self, parent: QWidget) -> None:
-        """도구 줄과 잠깐 글을 다른 틀 창으로 옮김 (setParent는 숨기므로 도구 줄은 다시 보이고, 잠깐 글은 떠 있을 때만)."""
+        """도구 줄과 잠깐 글을 다른 부모로 옮김 — 다른 화면의 틀 창으로, 또는 그릇이 바뀔 때 틀 창 ↔ 플레이어 창(창 안 그릇)
+        (setParent는 숨기므로 도구 줄은 다시 보이고, 잠깐 글은 떠 있을 때만)."""
         self.setParent(parent)
         self.show()
         self._note.setParent(parent)
@@ -334,8 +343,9 @@ class MarkToolbar(QWidget):
         self._note.setVisible(visible and self._note_timer.isActive())
 
     def place_note(self, screen: Tuple[int, int]) -> None:
-        """떠 있는 잠깐 글을 도구 줄 옆 sm.note_place 자리에 (도구 줄을 놓은 뒤에 부를 것 — screen은 그 화면의 크기, 틀 창 지역 좌표).
-        한 줄이 화면보다 넓으면 화면 폭에 맞춰 글자 단위로 여러 줄. 떠 있지 않으면 아무것도 안 함."""
+        """떠 있는 잠깐 글을 도구 줄 옆 sm.note_place 자리에 (도구 줄을 놓은 뒤에 부를 것 — screen은 도구 줄 부모의 크기이고 자리는 그 부모
+        기준: 따로 된 틀 창이면 그 화면의 크기·틀 창 지역 좌표, 창 안 그릇이면 플레이어 창 안쪽 크기·플레이어 창 좌표).
+        한 줄이 그 폭보다 넓으면 그 폭에 맞춰 글자 단위로 여러 줄. 떠 있지 않으면 아무것도 안 함."""
         if not self._note_timer.isActive():
             return
         note = self._note
@@ -358,7 +368,7 @@ class MarkToolbar(QWidget):
     def enterEvent(self, event):
         self.pointerEntered.emit()
 
-    # 마우스 — 받아서 끝냄 (Qt는 받지 않은 마우스 이벤트를 부모인 틀 창으로 넘김)
+    # 마우스 — 받아서 끝냄 (Qt는 받지 않은 마우스 이벤트를 부모 — 틀 창이나, 창 안 그릇에서는 플레이어 창 — 로 넘김)
     def mousePressEvent(self, event):
         event.accept()
 
