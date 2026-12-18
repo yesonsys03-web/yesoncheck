@@ -51,6 +51,9 @@ frame.set_attached(True)(Mac은 플레이어 창의 자식 창: 창을 끄는 �
 screenshot_window_host.uses_window_host()일 때만 frame.host_materials(_screenshot_host_materials — 보이는 영상 영역·창 안쪽·창의 화면·
 최소화)와 frame.host_mode(탈출구 YESONCHECK_SHOT_HOST)를 넣고, 따라가기마다 frame.check_holder(). 고르기·바꾸기·기록 줄은 틀의 몫.
 Mac·offscreen은 재료를 주지 않아 틀이 늘 따로 된 창(예전 길 그대로). 찍는 법은 바뀌지 않음.
+놓은 뒤 앞 창 (설계 §7.12, 2026-12-18 — 같은 블록, Windows만): 틀을 다시 보일 때(show_again) 활성화할지 정하는 '앱이 활성인가'(frame.app_state)를
+_windows_app_state로 바꿔 끼움 — Qt의 앱 상태가 아니라 OS 앞 창이 이 프로세스의 것인지(windows_foreground.foreground_is_ours)를 부를 때마다 물음.
+다른 앱에 끌어 놓은 직후 Qt는 아직 활성이라고 해(Windows 러너 실측) 틀이 그 앱에서 앞 창을 되찾던 것을 막음. Mac·offscreen은 틀의 기본값(Qt 앱 상태) 그대로.
 `sys`에서는 sys.platform만 부를 때 읽음(시험이 모듈의 sys를 바꿈).
 """
 
@@ -71,6 +74,7 @@ from yesoncheck import error_window, mac_screen_access, screenshot_encode, scree
 from yesoncheck import screenshot_marks as sm
 from yesoncheck import screenshot_drag, screenshot_frame, screenshot_inwindow, screenshot_markup, screenshot_save, screenshot_toolbar, screenshot_window_host
 from yesoncheck import screenshot_rules as sr
+from yesoncheck import windows_foreground
 from yesoncheck.screenshot_frame import ScreenshotFrame
 
 CAPTURE_DELAY_MS = 150  # 틀 창을 숨긴 뒤 찍기까지 — 창이 화면에서 실제로 사라질 시간
@@ -140,6 +144,14 @@ def _fully_transparent(image: QImage) -> bool:
 
 def _where(spec: sr.ScreenSpec, rect: sr.Rect) -> str:
     return f"화면 {spec.name!r} {spec.geometry} 배율 {spec.dpr}, 영역 {rect}"
+
+
+def _windows_app_state() -> Qt.ApplicationState:
+    """'이 앱이 활성인가'를 Qt의 앱 상태가 아니라 OS 앞 창의 프로세스로 (Windows의 창 안 틀 길만 — start_screenshot이 틀의 app_state에 끼움).
+    틀을 다른 앱에 끌어 놓으면 그 앱이 앞 창이 되지만 끌기가 돌아온 순간 QGuiApplication.applicationState()는 아직 Active라(Windows 러너 실측 —
+    약 0.1초 뒤에야 Inactive) 그 값으로 다시 보이는 틀(show_again)이 활성화하면 이 앱이 앞 창을 되찾음. 값을 쥐지 않고 부를 때마다 OS에 물음.
+    물음이 실패하면(user32를 열지 못함 등) 예외 그대로 — 틀을 다시 보이던 마무리가 오류 창으로 알림(활성·비활성을 지어내지 않음)."""
+    return Qt.ApplicationActive if windows_foreground.foreground_is_ours() else Qt.ApplicationInactive
 
 
 FOLLOW_MS = 30      # 틀이 열린 동안 보이는 영상 그림이 바뀌었는지 보는 간격 (창 옮기기·크기·전체 화면·확대·이동을 한 길로 받음) — 창 이벤트는 바로(_ScreenshotWindowWatch), 이것은 그물
@@ -251,6 +263,7 @@ class PlayerScreenshotMixin:
             if screenshot_window_host.uses_window_host():     # Windows의 진짜 화면만 — 그 밖(Mac·offscreen)은 재료를 주지 않아 예전 길 그대로
                 frame.host_materials = self._screenshot_host_materials
                 frame.host_mode = screenshot_window_host.shot_host_mode(os.environ)     # 탈출구 값은 S마다 읽음(시작 때 이미 검증 — 상태를 하나 더 두지 않음)
+                frame.app_state = _windows_app_state     # 다시 보일 때 활성화할지는 OS 앞 창의 프로세스로 — 다른 앱에 놓은 뒤 앞 창을 되찾지 않게 (탈출구의 따로 된 틀 창도 같음)
             frame.show()
             self._screenshot_follow_last = self._screenshot_follow_now()
             self._screenshot_follow_broken = False

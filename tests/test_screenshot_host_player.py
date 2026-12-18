@@ -2,6 +2,7 @@
 
 플레이어가 틀을 열 때 고르기의 재료(_screenshot_host_materials)를 주고, 따라가기 확인(_screenshot_follow_check)마다 그릇을 다시 봄
 (frame.check_holder). 틀이 그릇을 고르고 바꾸는 규칙 자체는 test_screenshot_host_frame·test_screenshot_rules, 위젯은 test_screenshot_window_host.
+같은 블록에서 플레이어는 틀의 '앱이 활성인가'(app_state)를 OS 앞 창의 프로세스로 바꿔 끼움(맨 아래 묶음 — 물음 자체는 test_windows_foreground).
 
 새 길은 `screenshot_window_host.uses_window_host`를 참으로 바꿔 켬(host_player) — 그대로면(offscreen·Mac) 플레이어는 재료를 주지 않음.
 offscreen 함정: offscreen 화면(800×600)은 플레이어(1000×700)보다 작아 틀이 화면 안으로 잘림 — 기대값은 고정 숫자가 아니라 지금 geometry에서
@@ -12,6 +13,7 @@ offscreen 함정 둘: offscreen은 보인 창을 다음 이벤트 차례에 활�
 """
 
 import os
+from types import SimpleNamespace
 from typing import List, Tuple
 
 import cv2
@@ -19,22 +21,22 @@ import numpy as np
 import pytest
 from PyQt5 import sip
 from PyQt5.QtCore import QEvent, QPoint, QPointF, QRect, Qt
-from PyQt5.QtGui import QContextMenuEvent, QRegion, QWheelEvent
+from PyQt5.QtGui import QContextMenuEvent, QGuiApplication, QRegion, QWheelEvent
 from PyQt5.QtTest import QTest
 from PyQt5.QtWidgets import QApplication, QInputDialog, QLineEdit, QWidget
 
 from tests.conftest import write_test_video
 from tests.test_force_focus import _record_focus_calls
-from tests.test_screenshot_capture import open_video, two_screens, wait_until  # noqa: F401 (two_screens: 픽스처)
+from tests.test_screenshot_capture import copy_and_wait, fake_grab, open_video, two_screens, wait_until  # noqa: F401 (two_screens: 픽스처)
 from tests.test_screenshot_frame import ErrorRecorder, _FakeDialog
 from tests.test_screenshot_host_frame import _fresh_lines, host_frame, lines, on  # noqa: F401 (_fresh_lines: autouse 픽스처 — lines의 기록을 시험마다 비움, host_frame: 픽스처)
 from tests.test_screenshot_inwindow import as_array
 from tests.test_screenshot_player import f5_recorder, overlay_with_focus, player, send_key  # noqa: F401 (player: 픽스처)
 from tests.test_sequence_frame_open import deliver_drag
 from tests.test_work_paths_ui import new_player  # noqa: F401 (픽스처 — player가 씀)
-from yesoncheck import screenshot_frame
+from yesoncheck import player_screenshot, screenshot_frame
 from yesoncheck import screenshot_rules as sr
-from yesoncheck import screenshot_window_host
+from yesoncheck import screenshot_window_host, windows_foreground
 
 
 @pytest.fixture(autouse=True)
@@ -619,3 +621,97 @@ def test_activate_keeps_the_frame_awake_when_activation_gives_focus_elsewhere_fi
         assert QApplication.focusWidget() is host and f._awake
     finally:
         other.close(); other.deleteLater()
+
+
+# '앱이 활성인가'는 OS 앞 창의 프로세스로 (설계 §7.12 '놓은 뒤 앞 창') -------------------------------------------------
+# 틀을 다른 앱에 끌어 놓으면 그 앱이 앞 창이 되는데, 끌기가 돌아온 순간 Qt의 applicationState()는 아직 Active(Windows 러너 실측 — 약 0.1초 뒤에야
+# Inactive). 그 값으로 show_again이 틀을 활성화하면 이 앱이 앞 창을 되찾음 → 창 안 틀 길(Windows의 진짜 화면)에서는 플레이어가 틀의 app_state를
+# OS 앞 창의 프로세스로 판단하는 것(player_screenshot._windows_app_state → windows_foreground.foreground_is_ours)으로 바꿔 끼움. 여기서는 그 물음을
+# 가짜로 바꿔 배선만 봄. 활성화는 사용자가 보는 것으로 관찰: 플레이어 창의 activateWindow·창 안 위젯의 setFocus 호출(진짜로도 부름)과 깨우기,
+# 키 포커스가 가 있는 곳(test_screenshot_host_frame의 활성화 시험과 같은 관찰).
+
+def test_windows_frame_judges_activity_by_the_os_foreground_window(host_player, monkeypatch):
+    ours = [False]
+    monkeypatch.setattr(windows_foreground, "foreground_is_ours", lambda: ours[0])
+    host_player.start_screenshot(); f = host_player._screenshot_frame
+    assert f.in_window and f.app_state() == Qt.ApplicationInactive
+    ours[0] = True
+    assert f.app_state() == Qt.ApplicationActive                     # 같은 틀 — 부를 때마다 OS에 물음(값을 쥐지 않음)
+
+
+@pytest.fixture
+def another_window():
+    """다른 앱의 창 대역 — 화면 없는 시험에는 다른 앱이 없어 이 프로세스의 다른 최상위 창으로(보이고 활성으로 만드는 것은 drop_on). 그 창이
+    활성이어도 Qt가 보기에는 이 앱이 활성(applicationState Active) — 끌기가 돌아온 순간의 Windows와 같은 어긋남이고, OS 앞 창이 누구 것인지는
+    가짜 foreground_is_ours가 답함."""
+    other = QWidget()
+    yield other
+    other.close(); other.deleteLater()
+
+
+def drop_on(player, other, monkeypatch, ours: bool) -> SimpleNamespace:
+    """열린 틀을 끌어 other 위에 놓음: 끌기를 청하고(끌기 단추를 누른 것) 끄는 동안 other가 활성이 된 뒤 끌기가 돌아와 틀이 다시 보일 때까지 기다림.
+    진짜 끌기 루프 대신 대역(_screenshot_exec_drag — test_screenshot_drag와 같은 방법; 진짜 루프처럼 그 안에서 Qt 이벤트가 돎), 화면 찍기도 대역.
+    OS 앞 창이 이 프로세스의 것인지는 ours(가짜 windows_foreground.foreground_is_ours — 물은 순간의 Qt 앱 상태를 asked에 적음).
+    돌려주는 것: asked · dropped(끌기가 돌아오기 직전의 (플레이어 창이 활성인가, 틀이 깨어 있는가)) · player_calls·host_calls(끌기를 청한 뒤 플레이어
+    창·창 안 위젯의 setFocus·activateWindow 호출 — tests/test_force_focus.py의 도우미: 기록하고 진짜로도 부름)."""
+    frame = player._screenshot_frame
+    seen = SimpleNamespace(asked=[], dropped=None)
+    monkeypatch.setattr(windows_foreground, "foreground_is_ours", lambda: seen.asked.append(QGuiApplication.applicationState()) or ours)
+
+    def exec_drag(drag):
+        other.show(); QApplication.setActiveWindow(other); QApplication.processEvents()
+        seen.dropped = (player.isActiveWindow(), frame._awake)
+        return Qt.CopyAction
+
+    player._screenshot_grab = fake_grab([], player)
+    player._screenshot_button_down = lambda: True
+    player._screenshot_exec_drag = exec_drag
+    seen.player_calls = _record_focus_calls(player, monkeypatch)
+    seen.host_calls = _record_focus_calls(frame.window_host, monkeypatch)
+    frame.request_drag()
+    assert wait_until(lambda: player._screenshot_pending is None and not frame.is_busy and player._screenshot_drag_frame is None)
+    return seen
+
+
+def test_show_again_does_not_take_focus_when_another_app_is_in_front(active_host_player, another_window, monkeypatch, qapp):
+    f = active_host_player._screenshot_frame; host = host_with_focus(active_host_player)
+    seen = drop_on(active_host_player, another_window, monkeypatch, ours=False)
+    assert seen.dropped == (False, False)                            # 전제: 놓을 때 플레이어 창은 활성이 아니고 틀은 깨어 있지 않음
+    assert seen.asked == [Qt.ApplicationActive]                      # 전제: 틀이 물은 그 순간 Qt는 이 앱이 활성이라고 함 — 그래도 OS 앞 창을 따름
+    assert f.in_window and host.isVisible() and f._toolbar.isVisible() and not f.is_away         # 틀은 다시 보임
+    assert seen.player_calls == [] and seen.host_calls == [] and not f._awake                     # 활성화·포커스 주기 없음 — 다음 누름은 틀을 깨우기만
+    qapp.processEvents()
+    assert QApplication.focusWidget() is not host and not active_host_player.isActiveWindow()    # 키 포커스는 틀로 오지 않고 플레이어 창도 활성이 되지 않음
+
+
+def test_show_again_takes_focus_when_this_app_is_in_front(active_host_player, another_window, monkeypatch, qapp):
+    f = active_host_player._screenshot_frame; host = host_with_focus(active_host_player)
+    seen = drop_on(active_host_player, another_window, monkeypatch, ours=True)
+    assert seen.dropped == (False, False) and seen.asked == [Qt.ApplicationActive]               # 전제는 위 시험과 같음 — 다른 것은 OS의 답뿐
+    assert f.in_window and host.isVisible() and f._toolbar.isVisible() and not f.is_away
+    assert seen.player_calls == ["activateWindow"] and seen.host_calls == ["setFocus"] and f._awake      # 지금처럼 활성화
+    assert wait_until(lambda: QApplication.focusWidget() is host) and active_host_player.isActiveWindow()
+
+
+def test_overlay_holder_uses_the_same_judgement(host_player, monkeypatch):
+    monkeypatch.setenv("YESONCHECK_SHOT_HOST", "overlay")
+    monkeypatch.setattr(windows_foreground, "foreground_is_ours", lambda: False)
+    host_player.start_screenshot(); f = host_player._screenshot_frame
+    assert f.window_host is None and f.app_state is player_screenshot._windows_app_state         # 탈출구(따로 된 틀 창)도 같은 판단
+    assert f.app_state() == Qt.ApplicationInactive
+
+
+def test_without_the_window_path_the_frame_keeps_the_qt_state(player, tmp_path, monkeypatch):    # noqa: F811 — Mac(그리고 offscreen 기본) 길
+    asked = []
+
+    def must_not_ask():
+        asked.append("foreground_is_ours")
+        raise AssertionError("창 안 틀 길이 꺼져 있는데 OS 앞 창을 물음")
+
+    monkeypatch.setattr(windows_foreground, "foreground_is_ours", must_not_ask)
+    open_video(player, tmp_path); player.start_screenshot(); f = player._screenshot_frame
+    assert f.host_materials is None and f.app_state == QGuiApplication.applicationState          # 틀의 기본값 그대로 (PyQt는 이 함수 객체를 읽을 때마다 새로 줌 — is가 아니라 ==)
+    player._screenshot_grab = fake_grab([], player)
+    copy_and_wait(player)                                            # 복사 뒤 틀을 다시 보이는 길(show_again)까지 — 거기서도 묻지 않음
+    assert asked == [] and player._screenshot_frame is f and not f.is_away
