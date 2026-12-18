@@ -1,5 +1,8 @@
 # Diagnostic only - lives on branch diag/windows-drop-probe and is never merged.
-# Real mouse-driven drags from a PyQt5 window into Edge/Chrome on a Windows runner: what does the page's drop event receive?
+# probe:     real mouse-driven drags from a bare PyQt5 window into Edge/Chrome on a Windows runner - what does the page's
+#            drop event receive? (ci/drop_probe.py)
+# app_probe: the same with the REAL app - the player drags its own screenshot (product code), measured for what the page
+#            gets, whether the GUI thread stays alive during the drag, and the mouse state afterwards (ci/app_drag_probe.py)
 name: drop probe (Windows, diagnostic)
 
 on:
@@ -43,5 +46,55 @@ jobs:
         with:
           name: drop-probe-out
           path: probe_out
+          retention-days: 7
+          if-no-files-found: warn
+
+  app_probe:
+    runs-on: windows-latest
+    timeout-minutes: 75
+    defaults:
+      run:
+        shell: pwsh
+    env:
+      PYTHONUTF8: "1"
+      PYTHONUNBUFFERED: "1"
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: astral-sh/setup-uv@v10.3.0
+        with:
+          enable-cache: true
+          cache-suffix: app-probe
+          cache-dependency-glob: |
+            requirements-build-windows.lock
+            requirements-build-windows.overrides.txt
+
+      - name: app environment (Python 3.10, the Windows lock - as windows-build.yml, without the test requirements)
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          uv venv .venv --python 3.10 --managed-python
+          $py = ".venv\Scripts\python.exe"
+          uv pip install --python $py -r requirements-build-windows.lock --override requirements-build-windows.overrides.txt
+          uv pip install --python $py --reinstall-package opencv-contrib-python opencv-contrib-python==4.6.0.66
+          & $py -c "import cv2; from cv2 import version; assert version.contrib and not version.headless; from PyQt5.QtCore import QT_VERSION_STR, PYQT_VERSION_STR; print('cv2', cv2.__version__, 'Qt', QT_VERSION_STR, 'PyQt5', PYQT_VERSION_STR)"
+
+      - name: ffmpeg cache
+        uses: actions/cache@v6
+        with:
+          path: vendor/ffmpeg/windows
+          key: ffmpeg-windows-${{ hashFiles('fetch_ffmpeg_windows.ps1') }}
+
+      - name: ffmpeg (gyan 9.0.2)
+        run: ./fetch_ffmpeg_windows.ps1
+
+      - name: real-app drag probe
+        run: .venv\Scripts\python.exe ci\app_drag_probe.py --out app_probe_out
+
+      - name: upload app_probe_out
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: app-probe-out
+          path: app_probe_out
           retention-days: 7
           if-no-files-found: warn
