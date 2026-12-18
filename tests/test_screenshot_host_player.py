@@ -266,6 +266,18 @@ def test_materials_client_is_the_rectangle_the_host_is_clipped_to(host_player):
     assert materials.minimized is False
 
 
+def test_materials_client_and_the_host_clip_are_one_computation(host_player, monkeypatch):
+    """위 시험이 보는 '같은 사각형'은 한 셈(screenshot_window_host.client_rect)에서 옴 — 재료와 창 안 위젯 맞추기가 따로 세지 않음(한쪽만 바뀌어
+    어긋나지 않게)."""
+    host_player.start_screenshot(); f = host_player._screenshot_frame; host = f.window_host
+    asked = []
+    real = screenshot_window_host.client_rect
+    monkeypatch.setattr(screenshot_window_host, "client_rect", lambda window: asked.append(window) or real(window))
+    host_player._screenshot_host_materials()
+    host.fit(f.rect)
+    assert asked == [host_player, host_player]
+
+
 # 포커스·키·깨우기·끌어다 놓기 (설계 §7.11.5) -----------------------------------------------------------------
 
 @pytest.fixture

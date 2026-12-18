@@ -308,12 +308,12 @@ class PlayerScreenshotMixin:
 
     def _screenshot_host_materials(self) -> sr.HostMaterials:
         """틀이 그릇(플레이어 창 안의 위젯 ↔ 따로 된 창)을 고를 재료 — 지금 값 (설계 §7.11; 틀의 host_materials로 줌 — Windows만).
-        video: 보이는 영상 영역, client: 창 안쪽(창 안 위젯이 잘리는 사각형 — WindowHost.fit의 부모 사각형과 같아야 함),
+        video: 보이는 영상 영역, client: 창 안쪽(창 안 위젯이 잘리는 사각형 — WindowHost.fit과 같은 셈 screenshot_window_host.client_rect),
         window_screen: 이 창이 지금 있는 화면의 (이름, geometry) — 네이티브 창이 아직 없으면 None, minimized: 최소화됐는지."""
         screen = screenshot_frame.window_screen(self)
         return sr.HostMaterials(
             video=self._screenshot_video_area(),
-            client=QRect(self.mapToGlobal(QPoint(0, 0)), self.size()).getRect(),
+            client=screenshot_window_host.client_rect(self),
             window_screen=None if screen is None else (screen.name(), screen.geometry().getRect()),
             minimized=self.isMinimized())
 

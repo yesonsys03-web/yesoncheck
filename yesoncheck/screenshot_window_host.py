@@ -44,6 +44,13 @@ def uses_window_host(platform: Optional[str] = None, qpa: Optional[str] = None) 
     return qpa == "windows"
 
 
+def client_rect(window: QWidget) -> sr.Rect:
+    """창 안쪽 사각형(전역) — 창 (0, 0)의 전역 자리 + 창 크기. 창 안 위젯이 잘리는 사각형(WindowHost.fit — 부모 창)이자 틀이 그릇을 고르는
+    재료의 client(player_screenshot._screenshot_host_materials — 규칙이 '틀이 창 안인가'를 보는 사각형): 둘이 늘 같은 사각형이게 한 곳에서 셈."""
+    o = window.mapToGlobal(QPoint(0, 0))
+    return (o.x(), o.y(), window.width(), window.height())
+
+
 class WindowHost(HolderInput, QWidget):
     """틀을 든 창 안 그릇 — parent(플레이어 창)의 자식 위젯. 숨긴 채 만들어지고, 부른 쪽(틀)이 fit 뒤 show.
 
@@ -83,11 +90,9 @@ class WindowHost(HolderInput, QWidget):
         그 안쪽 몫(창 가장자리의 손잡이는 안쪽 몫만). 바뀐 것이 있거나 비운 뒤면 적용하고 다시 그리게 한 뒤 True, 같으면 아무것도 안 하고 False.
         틀이 창 안쪽과 안 만나면 sr.host_bounds의 ValueError가 그대로, 바깥 사각형만 만나고 잡는 자리는 창 안에 하나도 없어도(손잡이 사이의 빈 곳)
         ValueError — 빈 마스크는 Qt가 '마스크 없음'으로 읽어 위젯 전체가 클릭을 잡게 됨. 어느 쪽이든 아무것도 바꾸지 않음(창 안일 때만 부름)."""
-        parent = self.parentWidget()
-        o = parent.mapToGlobal(QPoint(0, 0))
-        client = (o.x(), o.y(), parent.width(), parent.height())
+        client = client_rect(self.parentWidget())
         bx, by, bw, bh = sr.host_bounds(rect, client)
-        place = (bx - o.x(), by - o.y(), bw, bh)
+        place = (bx - client[0], by - client[1], bw, bh)
         mask = QRegion()
         for x, y, w, h in sr.catch_rects(rect):
             mask = mask.united(QRegion(x - bx, y - by, w, h))
