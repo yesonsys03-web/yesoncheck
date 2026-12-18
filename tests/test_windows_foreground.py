@@ -34,11 +34,11 @@ class FakeFunction:
 
 class FakeUser32:
     """user32 대역 — 부른 차례를 적고 정해 둔 값을 돌려줌. hwnd: GetForegroundWindow의 답(진짜 ctypes는 NULL 포인터를 None으로 줌),
-    owner: 그 창을 만든 프로세스의 pid, thread: GetWindowThreadProcessId의 답(그 창의 스레드 id) — 0이면 실패이고 진짜 함수처럼 pid 자리에
-    아무것도 쓰지 않음."""
+    owner: 그 창을 만든 프로세스의 pid, thread: GetWindowThreadProcessId의 답(그 창의 스레드 id) — 0이면 실패이고 pid 자리에 아무것도
+    쓰지 않음(stale을 주면 실패해도 그 값을 pid 자리에 씀 — 실패한 호출이 남긴 값을 믿지 않는지 보려고)."""
 
-    def __init__(self, hwnd=HWND, owner=PID, thread=THREAD):
-        self.hwnd, self.owner, self.thread = hwnd, owner, thread
+    def __init__(self, hwnd=HWND, owner=PID, thread=THREAD, stale=None):
+        self.hwnd, self.owner, self.thread, self.stale = hwnd, owner, thread, stale
         self.calls = []
         self.GetForegroundWindow = FakeFunction(self._foreground_window)
         self.GetWindowThreadProcessId = FakeFunction(self._thread_and_owner)
@@ -51,6 +51,8 @@ class FakeUser32:
         self.calls.append(("GetWindowThreadProcessId", hwnd))
         if self.thread:
             out._obj.value = self.owner          # byref(DWORD)의 원래 객체
+        elif self.stale is not None:
+            out._obj.value = self.stale
         return self.thread
 
 
@@ -73,11 +75,11 @@ def test_foreground_window_of_another_process_is_not_ours():
     assert fake.calls == [ASKED_WINDOW, ASKED_OWNER]
 
 
-@pytest.mark.parametrize("pid", [0, PID])
-def test_window_gone_between_the_two_calls_is_not_ours(pid):
-    """GetWindowThreadProcessId가 0(실패 — 두 호출 사이에 그 창이 사라짐)이고 pid 자리를 쓰지 않음: 앞 창이 없는 것과 같은 판단.
-    쓰이지 않아 0으로 남은 자리를 넘긴 pid 0과 견줘 참이 되면 안 됨."""
-    fake = FakeUser32(owner=PID, thread=0)
+@pytest.mark.parametrize("pid, stale", [(0, None), (PID, PID)], ids=["slot-left-0", "slot-holds-the-pid"])
+def test_window_gone_between_the_two_calls_is_not_ours(pid, stale):
+    """GetWindowThreadProcessId가 0(실패 — 두 호출 사이에 그 창이 사라짐): 앞 창이 없는 것과 같은 판단 — 실패한 호출의 pid 자리는 보지 않음.
+    쓰이지 않아 0으로 남은 자리를 넘긴 pid 0과 견줘도, 그 자리에 넘긴 pid와 같은 값이 남아 있어도 참이 되면 안 됨."""
+    fake = FakeUser32(owner=PID, thread=0, stale=stale)
     assert windows_foreground.foreground_is_ours(fake, pid=pid) is False
     assert fake.calls == [ASKED_WINDOW, ASKED_OWNER]
 
