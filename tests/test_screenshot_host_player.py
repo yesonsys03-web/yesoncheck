@@ -239,7 +239,7 @@ def test_picture_touching_the_window_edge_opens_in_window(player, monkeypatch, t
     player.move(0, 0); player.resize(700, 590)                       # 화면(offscreen) 안 · 가로가 꽉 차는 뷰포트
     open_video(player, tmp_path); player.videoWidget.fit_to_window(); qapp.processEvents()
     l, t, r, b = player._screenshot_picture_edges(); client = client_of(player); cx, cy, cw, ch = client
-    gap = 2 + player.videoWidget.frameWidth()                        # 창에 맞춘 그림과 창 안쪽 끝 사이 — Qt fitInView의 여백 2 + 영상 위젯 테두리(이 Mac 1)
+    gap = 2 + player.videoWidget.frameWidth()                        # 그림 오른쪽과 창 안쪽 오른쪽의 허용 차 = Qt fitInView가 남기는 여백 2 + 영상 위젯 테두리 폭(frameWidth — 실행 때 읽음)
     assert abs(r - (cx + cw)) <= gap                                 # 전제: 그림 오른쪽 = 창 안쪽 오른쪽 (도구 패널 닫힘)
     player.start_screenshot(); f = player._screenshot_frame
     assert abs(f.rect[0] + f.rect[2] - r) <= 1                        # 전제: 틀이 화면에 잘리지 않음
