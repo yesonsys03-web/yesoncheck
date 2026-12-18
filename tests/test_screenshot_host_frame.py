@@ -377,6 +377,31 @@ def test_holder_helpers_name_the_window_holder(host_frame, qapp):
     assert f._holder() is f.overlays[0] and f._holder_key() == 0 and f._host_widgets() == []
 
 
+def test_failed_fit_leaves_the_frame_in_the_overlay(host_frame, monkeypatch, capsys):
+    """창 안으로 바꾸다 창 안 위젯 맞추기가 실패하면 예외는 그대로 올라가고 틀은 따로 된 창 그대로 — '창 안'으로 적히거나(위젯은 숨은 채)
+    바꿈 기록 줄이 남지 않음. 다음 고르기가 다시 시도함."""
+    host_frame.mats["video"] = (600, 400, 10, 10)
+    f = host_frame.make()
+    assert not f.in_window and len(lines(capsys)) == 1
+    failing = {"on": True}
+    real_fit = screenshot_window_host.WindowHost.fit
+
+    def fit(self, rect):
+        if failing["on"]:
+            raise RuntimeError("시험: 창 안 위젯 맞추기 실패")
+        return real_fit(self, rect)
+
+    monkeypatch.setattr(screenshot_window_host.WindowHost, "fit", fit)
+    host_frame.mats["video"] = (150, 130, 300, 200)
+    with pytest.raises(RuntimeError, match="맞추기 실패"):
+        f.check_holder()
+    assert not f.in_window and not f.window_host.isVisible() and f._toolbar.parent() is f.overlays[0]
+    assert len(lines(capsys)) == 1
+    failing["on"] = False
+    f.check_holder()
+    assert f.in_window and f.window_host.isVisible() and lines(capsys)[-1] == "[스크린샷] 틀을 플레이어 창 안에 그림 (화면 1)"
+
+
 def test_check_holder_puts_the_stack_back_on_top(host_frame):
     f = host_frame.make(); host, bar = f.window_host, f._toolbar
     other = QWidget(host_frame.window)                             # 다른 코드가 나중에 올린 자식 (V 모드의 영상 위 컨트롤 등)

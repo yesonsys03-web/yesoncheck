@@ -612,10 +612,11 @@ class ScreenshotFrame(QObject):
         old = self._holder()
         focus = QApplication.focusWidget()
         host = self._ensure_host() if to_window else self._live_host()
+        if to_window:
+            host.fit(self._rect)    # 상태를 적기 전에 — 맞추기가 실패하면(예외는 그대로) 틀은 옛 그릇 그대로, 기록 줄도 없음
         self._in_window, self._holder_chosen = to_window, True
         refocused = False
         if to_window:
-            host.fit(self._rect)
             host.show()
             self._place_toolbar()
             self._raise_stack()
