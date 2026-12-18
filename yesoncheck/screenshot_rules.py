@@ -8,10 +8,11 @@ import math
 from typing import NamedTuple, Optional, Sequence, Tuple
 
 Rect = Tuple[int, int, int, int]
+Edges = Tuple[float, float, float, float]     # 영상 그림의 가장자리 (left, top, right, bottom), 전역 실수 — player_screenshot의 _screenshot_picture_edges
 
 MIN_SIZE = 16      # 틀의 가장 작은 한 변 (화면 좌표)
 HANDLE_HIT = 6     # 손잡이 중심에서 가로·세로 이 거리 안이면 손잡이를 집은 것
-CLICK_SLOP = 3     # 틀 밖에서 이보다 덜 움직이고 놓으면 새 영역을 만들지 않음 (위젯이 씀)
+CLICK_SLOP = 3     # 표시 편집에서 이보다 덜 움직이면 모양을 바꾸지 않음 (고르려다 떨린 것 — screenshot_markup이 씀)
 HANDLES = ("nw", "n", "ne", "e", "se", "s", "sw", "w")
 
 
@@ -32,9 +33,12 @@ def clamp_rect(rect: Rect, screen: Rect) -> Rect:
     return (x, y, w, h)
 
 
-def move_rect(start: Rect, dx: int, dy: int, screen: Rect) -> Rect:
+def move_across(start: Rect, dx: int, dy: int, spec: "ScreenSpec", screens: Sequence["ScreenSpec"]) -> Tuple["ScreenSpec", Rect]:
+    """옮기기 — 옮긴 사각형의 가운데가 든 화면(없으면 지금 화면 spec)으로 넘어가고, 그 화면 안으로 밈. 두 화면에 걸치지 않음."""
     x, y, w, h = start
-    return clamp_rect((x + dx, y + dy, w, h), screen)
+    moved = (x + dx, y + dy, w, h)
+    target = screen_of((moved[0] + w // 2, moved[1] + h // 2), screens) or spec
+    return target, clamp_rect(moved, target.geometry)
 
 
 def resize_rect(start: Rect, handle: str, dx: int, dy: int, screen: Rect) -> Rect:
@@ -53,30 +57,6 @@ def resize_rect(start: Rect, handle: str, dx: int, dy: int, screen: Rect) -> Rec
     if "s" in handle:
         bottom = min(max(bottom + dy, top + MIN_SIZE), sy + sh)
     return (left, top, right - left, bottom - top)
-
-
-def _grow_axis(anchor: int, point: int) -> Tuple[int, int]:
-    """한 축의 (시작, 길이) — MIN_SIZE보다 짧으면 끄는 방향으로 늘림 (앵커 쪽 끝은 그대로)."""
-    if abs(point - anchor) >= MIN_SIZE:
-        lo = min(anchor, point)
-        return lo, abs(point - anchor)
-    if point >= anchor:
-        return anchor, MIN_SIZE
-    return anchor - MIN_SIZE, MIN_SIZE
-
-
-def new_rect(anchor: Tuple[int, int], point: Tuple[int, int], screen: Rect) -> Rect:
-    """끌어서 새로 만드는 사각형 — 두 점을 화면 안으로 자르고, 짧은 변은 끄는 방향으로 늘림."""
-    sx, sy, sw, sh = screen
-
-    def clip(p):
-        return (min(max(p[0], sx), sx + sw), min(max(p[1], sy), sy + sh))
-
-    ax, ay = clip(anchor)
-    px, py = clip(point)
-    x, w = _grow_axis(ax, px)
-    y, h = _grow_axis(ay, py)
-    return clamp_rect((x, y, w, h), screen)
 
 
 def _handle_centers(rect: Rect):
@@ -100,9 +80,48 @@ def hit_test(rect: Rect, point: Tuple[int, int]) -> Optional[str]:
     return None
 
 
+def catch_rects(rect: Rect) -> Tuple[Rect, ...]:
+    """마우스를 받아야 하는 자리 — 틀 사각형 하나 + 손잡이 여덟의 잡는 사각형(그 차례). 합집합 = hit_test가 None이 아닌 점.
+    창은 이 자리만 알파 ≥ 1로 칠하고 나머지는 알파 0이라 클릭이 밑의 창으로 감."""
+    side = 2 * HANDLE_HIT + 1
+    return (rect,) + tuple((cx - HANDLE_HIT, cy - HANDLE_HIT, side, side) for _, cx, cy in _handle_centers(rect))
+
+
 def _inside(geometry: Rect, point: Tuple[int, int]) -> bool:
     x, y, w, h = geometry
     return x <= point[0] < x + w and y <= point[1] < y + h
+
+
+def centre_inside(rect: Rect, area: Rect) -> bool:
+    """틀의 가운데 (x + w//2, y + h//2)가 area 안인가 — 왼쪽·위 끝은 안, 오른쪽·아래 끝은 밖(화면 판정 _inside와 같은 규칙)."""
+    x, y, w, h = rect
+    return _inside(area, (x + w // 2, y + h // 2))
+
+
+def map_point(point: Tuple[float, float], old: Edges, new: Edges) -> Tuple[int, int]:
+    """old 그림 위의 점을 new 그림 위의 같은 상대 자리로 (가로·세로 따로 늘리고 옮김), 가까운 정수로 반올림. old의 폭·높이가 0이면 ValueError."""
+    ol, ot, orr, ob = old
+    nl, nt, nr, nb = new
+    ow, oh = orr - ol, ob - ot
+    if ow <= 0 or oh <= 0:
+        raise ValueError(f"그림 크기가 0 이하임: {old!r} (부른 쪽의 오류)")
+    x = nl + (point[0] - ol) * (nr - nl) / ow
+    y = nt + (point[1] - ot) * (nb - nt) / oh
+    return (math.floor(x + 0.5), math.floor(y + 0.5))
+
+
+def map_rect(rect: Rect, old: Edges, new: Edges) -> Rect:
+    """사각형의 네 모서리(왼쪽 위·오른쪽 아래)를 map_point로 보낸 사각형."""
+    x, y, w, h = rect
+    x0, y0 = map_point((x, y), old, new)
+    x1, y1 = map_point((x + w, y + h), old, new)
+    return (x0, y0, x1 - x0, y1 - y0)
+
+
+def same_size(old: Edges, new: Edges) -> bool:
+    """두 그림의 폭·높이가 같은가 — 옮기기만 한 그림(가장자리를 더하고 빼며 생긴 실수 오차는 EDGE_EPS까지 같다고 봄)."""
+    return (abs((new[2] - new[0]) - (old[2] - old[0])) <= EDGE_EPS
+            and abs((new[3] - new[1]) - (old[3] - old[1])) <= EDGE_EPS)
 
 
 def screen_of(point: Tuple[int, int], screens: Sequence[ScreenSpec]) -> Optional[ScreenSpec]:
@@ -171,3 +190,62 @@ def in_window(client: Rect, client_dpr: float, spec: ScreenSpec, rect: Rect) -> 
 def local_pixel_rect(client: Rect, rect: Rect, dpr: float) -> Rect:
     """전역 rect를 창 안쪽(client) 기준 장치 픽셀 사각형으로 — 자리·크기 모두 qRound (pixel_size와 같은 규칙)."""
     return (int((rect[0] - client[0]) * dpr + 0.5), int((rect[1] - client[1]) * dpr + 0.5)) + pixel_size(rect, dpr)
+
+
+# ---- 틀을 그릴 그릇 고르기 (Windows: 플레이어 창 안 위젯 ↔ 따로 된 창) ----
+
+HOST_OUTSIDE_VIDEO = "영상 밖"
+HOST_OUT_OF_WINDOW = "창 밖으로 나감"
+HOST_OTHER_SCREEN = "다른 화면"
+HOST_ESCAPE = "탈출구"
+HOST_REASONS = (HOST_OUTSIDE_VIDEO, HOST_OUT_OF_WINDOW, HOST_OTHER_SCREEN, HOST_ESCAPE)
+PRESS_BREAKS = (HOST_OUT_OF_WINDOW, HOST_OTHER_SCREEN)     # 누르는 중에도 창 안을 깨는 사유
+HOST_MODES = ("auto", "overlay")
+
+
+class HostMaterials(NamedTuple):
+    """그릇 고르기의 재료 — video: 보이는 영상 영역(전역), client: 창 안쪽(전역), window_screen: 플레이어 창이 지금 있는 화면 (이름, geometry) 또는 None."""
+    video: Rect
+    client: Rect
+    window_screen: Optional[Tuple[str, Rect]]
+    minimized: bool
+
+
+def catch_bounds(rect: Rect) -> Rect:
+    """catch_rects(rect)의 바깥 사각형."""
+    return (rect[0] - HANDLE_HIT, rect[1] - HANDLE_HIT, rect[2] + 2 * HANDLE_HIT + 1, rect[3] + 2 * HANDLE_HIT + 1)
+
+
+def host_bounds(rect: Rect, client: Rect) -> Rect:
+    """창 안 위젯의 전역 자리 — catch_bounds(rect)를 창 안쪽(client)에 자른 것. 겹침이 없으면 ValueError(창 안일 때만 부름)."""
+    bx, by, bw, bh = catch_bounds(rect)
+    cx, cy, cw, ch = client
+    left, top = max(bx, cx), max(by, cy)
+    right, bottom = min(bx + bw, cx + cw), min(by + bh, cy + ch)
+    if right <= left or bottom <= top:
+        raise ValueError(f"잡는 자리가 창 안쪽과 겹치지 않습니다: 틀 {rect}, 창 안쪽 {client}")
+    return (left, top, right - left, bottom - top)
+
+
+def host_reason(rect: Rect, spec: ScreenSpec, following: bool, materials: HostMaterials, mode: str) -> Optional[str]:
+    """틀을 따로 된 창에 그려야 하는 사유 — 창 안에 그려도 되면 None. 사유는 하나뿐이라 가장 근본인 것부터."""
+    if mode not in HOST_MODES:
+        raise ValueError(f"모르는 그릇 모드: {mode!r} (가능: auto, overlay)")
+    if mode == "overlay":
+        return HOST_ESCAPE
+    if materials.window_screen is None or materials.window_screen != (spec.name, tuple(spec.geometry)):
+        return HOST_OTHER_SCREEN
+    if not contains(materials.client, rect):
+        return HOST_OUT_OF_WINDOW
+    if not (following or centre_inside(rect, materials.video)):
+        return HOST_OUTSIDE_VIDEO
+    return None
+
+
+def next_in_window(current: Optional[bool], reason: Optional[str], pressing: bool) -> bool:
+    """다음에 창 안에 그릴지 — current: 지금 그릇(None = 처음). 누르는 중에는 창 안이 깨지는 사유(PRESS_BREAKS)만 그릇을 바꿈."""
+    if current is None:
+        return reason is None
+    if pressing:
+        return reason not in PRESS_BREAKS if current else False
+    return reason is None

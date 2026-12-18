@@ -24,7 +24,7 @@ from PyQt5.QtWidgets import (
 from tests.conftest import write_test_video
 from tests.test_sidebar_seq_tab import shot
 from tests.test_thumbnails import drop_folder
-from yesoncheck import build_info, frame_cache_budget, player_update
+from yesoncheck import build_info, frame_cache_budget, player_update, screenshot_save
 from yesoncheck.sidebar_all import _select_rows
 
 AREAS = ("menubar", "transport", "sidebar", "sidebar_menus", "annotation", "ocr", "viewer", "overlay", "banner", "title")
@@ -79,8 +79,11 @@ def stage(player, tmp_path):
 def _normalizer(player):
     roots = sorted(set(getattr(player, "_ui_texts_tmp", ())), key=len, reverse=True)
     title = build_info.title_base()
+    default_folder = screenshot_save.default_folder()  # 메뉴 첫 줄 '<기본 폴더> (기본)' — 시험마다 다른 임시 폴더라 기계·실행마다 달라짐
 
     def normalize(text):
+        for folder in (os.path.realpath(default_folder), default_folder):
+            text = text.replace(folder, "<screenshot folder>")
         for root in roots:
             text = text.replace(root, "<tmp>")
         return text.replace(title, "<title>") if title else text

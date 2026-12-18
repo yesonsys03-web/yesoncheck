@@ -523,6 +523,40 @@ class MarkLayer:
         self.marks = list(before)
         return dirty
 
+    def snapshot(self) -> Tuple[Tuple[sm.Mark, ...], Tuple[Tuple[sm.Mark, ...], ...]]:
+        """끝난 표시와 되돌리기 기록 (닻 — restore_mapped가 이 값에서 다시 계산)."""
+        return tuple(self.marks), tuple(self._history)
+
+    def restore_mapped(self, snapshot, fn) -> None:
+        """snapshot의 모든 표시 점(되돌리기 기록 안의 것까지)을 fn(x, y) -> (x, y)로 옮겨 놓음 — 굵기·글자 크기·글은 그대로(영상 위 표시가
+        그림을 따라갈 때, 늘 닻에서 계산해 반올림이 쌓이지 않음 — 글자 표시는 왼쪽 위만 옮기고 상자 크기는 그대로). 그리는 중·편집·지우는 중이면 ValueError (부른 쪽이 먼저 끝내야 함).
+        고른 표시는 번호 그대로 고른 채. 되돌리기 기록의 단계들은 같은 Mark 객체를 함께 쓰므로 이 한 번의 부름 안에서 객체(id)마다 한 번만
+        옮김(옮긴 결과도 함께 씀 — snapshot이 객체를 쥐고 있어 id가 다시 쓰이지 않음); 없으면 표시 수의 제곱만큼 옮김(15획 × 150점에서
+        따라가기 한 번 10.7ms)."""
+        if self.drawing or self._edit is not None or self._erase is not None:
+            raise ValueError("진행 중인 획·편집·지우기가 있는데 표시를 옮김 (부른 쪽의 오류)")
+        marks, history = snapshot
+        done = {}
+
+        def moved(mark: sm.Mark) -> sm.Mark:
+            key = id(mark)
+            if key not in done:
+                done[key] = moved_once(mark)
+            return done[key]
+
+        def moved_once(mark: sm.Mark) -> sm.Mark:
+            if mark.tool == "text":
+                # 글자 표시의 점은 글자 상자의 두 모서리이고 그려지는 크기가 상자 높이로 정해짐 — 왼쪽 위만 옮기고 상자 크기(실수)는 그대로
+                # (두 모서리를 각각 반올림하면 상자가 조금씩 바뀌어 글자가 커지거나 작아짐)
+                x0, y0 = min(p[0] for p in mark.points), min(p[1] for p in mark.points)
+                w, h = max(p[0] for p in mark.points) - x0, max(p[1] for p in mark.points) - y0
+                nx, ny = fn(x0, y0)
+                return mark._replace(points=((nx, ny), (nx + w, ny + h)))
+            return mark._replace(points=tuple(fn(x, y) for x, y in mark.points))
+
+        self.marks = [moved(m) for m in marks]
+        self._history = [tuple(moved(m) for m in step) for step in history]
+
     def current(self) -> Optional[sm.Mark]:
         """그리는 중인 획·도형(크기와 상관없이), 없으면 None."""
         if not self.drawing:

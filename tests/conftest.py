@@ -17,6 +17,7 @@ os.environ.pop("YESONCHECK_MOVIE_SOURCE", None)
 # 전체 보관을 시험하는 쪽이 YESONCHECK_FRAME_CACHE=auto를 명시해 켠다
 os.environ["YESONCHECK_FRAME_CACHE"] = "ring"
 os.environ.pop("YESONCHECK_VIDEO_ITEM", None)
+os.environ.pop("YESONCHECK_SHOT_HOST", None)  # 스크린샷 틀 그릇 탈출구 — 시험은 늘 auto에서 시작
 os.environ.pop("YESONCHECK_JOB_SCAN_THREADS", None)  # job 목록 스레드 수 — 시험은 기본(함께 읽기)에서 시작, 차례로 읽기는 시험이 명시
 # 네이티브 재생 토글도 pop이 아니라 off로 고정: 게이트가 HDR이 아닌 모든 ProRes·모든 Mac으로 넓어져(auto = darwin이면 켬) 지우기만 하면
 # Mac에서 기존 플레이어 시험의 작은(320×180) ProRes 클립이 VideoToolbox로 열려 파이프·cv2 단언이 깨진다. 네이티브를 겨누는 시험이
@@ -434,3 +435,12 @@ def pytest_addoption(parser):
     # 한국어 화면 글자의 기준 파일(tests/data/main_window_texts_ko.json)을 다시 적음 — tests/test_ui_texts_baseline.py
     parser.addoption("--write-ui-texts", action="store_true", default=False,
                      help="메인 창의 한국어 화면 글자 기준 파일을 지금 화면으로 다시 적는다 (화면 글자를 일부러 바꿨을 때만)")
+
+
+@pytest.fixture(autouse=True)
+def _standard_locations_in_tmp(monkeypatch, tmp_path_factory):
+    """스크린샷 기본 저장 폴더(다운로드·사진)의 위치를 시험마다 새 임시 폴더로 — 시험이 사용자의 진짜 다운로드·사진 폴더를 만들거나 열지 않게."""
+    from yesoncheck import screenshot_save
+
+    std = str(tmp_path_factory.mktemp("std"))  # 시험마다 한 번 — 그 시험의 모든 standard_location 부름이 같은 폴더
+    monkeypatch.setattr(screenshot_save, "standard_location", lambda kind: std)

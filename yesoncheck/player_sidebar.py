@@ -13,7 +13,7 @@ from PyQt5.QtWidgets import (
     QMessageBox,
 )
 
-from yesoncheck import error_window, mac_open_panel, paths, sequence_scan, ui_text, video_list
+from yesoncheck import error_window, mac_open_panel, paths, screenshot_files, sequence_scan, ui_text, video_list
 # PlayerSidebarMixin의 부모 믹스인 (북마크, 선택 재생, 공유 설정·작품 경로, 목록 다시 읽기, Seq 탭, 썸네일)
 from yesoncheck.sidebar_ab_buttons import SidebarAbButtonsMixin
 from yesoncheck.sidebar_all import SidebarAllMixin
@@ -82,12 +82,18 @@ class PlayerSidebarMixin(SidebarBookmarksMixin, SidebarPlaylistMixin, SidebarCon
 
     def dragEnterEvent(self, event):
         """메인 윈도우에 파일 드래그앤드롭 이벤트"""
+        if screenshot_files.is_own_drag(event.mimeData().formats()):
+            event.ignore()  # 이 앱이 끈 스크린샷 — 받지 않음
+            return
         if event.mimeData().hasUrls():
             event.accept()
         else:
             event.ignore()
 
     def dropEvent(self, event):
+        if screenshot_files.is_own_drag(event.mimeData().formats()):
+            event.ignore()  # 이 앱이 끈 스크린샷 — 받지 않음
+            return
         urls = event.mimeData().urls()
         # 대상 VideoPlayer 찾기. 이 믹스인은 VideoPlayer 자신의 일부라 self가 open_file을 가진 최상위 창이면 self가 대상 (최상위 창은 parent()가
         # None이라 아래 부모 탐색만으로는 대상을 찾지 못해 창 본문에 놓은 파일이 말없이 아무 일도 없었음). 다른 위젯에 붙은 경우만 부모를 따라 올라감

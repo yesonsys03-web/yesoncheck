@@ -154,6 +154,48 @@ def test_sequence_decode_exercise_lets_a_decoder_error_through(monkeypatch):
         cfi.exercise_sequence_decode()
 
 
+# ---------------------------------------------------------------- 스크린샷 JPG (exercise_screenshot_jpeg)
+
+def test_screenshot_jpeg_exercise_pulls_in_the_jpeg_plugin():
+    """스크린샷 파일은 screenshot_encode.jpeg_bytes(Pillow JPEG 작성기)로 만듦 — 그 플러그인(PIL.JpegImagePlugin)도 지연 import라 실제로
+    한 장 만들어야 '쓰인 모듈'에 올라 앱 안에 있는지 대조된다. 새 인터프리터에서 실행 전에는 없고 실행 뒤에는 있어야 함."""
+    code = (
+        "import sys\n"
+        f"sys.path.insert(0, {cfi.PROJECT_ROOT!r})\n"
+        "import check_frozen_imports as cfi\n"
+        "assert 'PIL.JpegImagePlugin' not in sys.modules\n"
+        "print(cfi.exercise_screenshot_jpeg())\n"
+        "print('PIL.JpegImagePlugin' in sys.modules, 'yesoncheck.screenshot_encode' in sys.modules)\n"
+    )
+    proc = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=120, check=False)
+    assert proc.returncode == 0, proc.stderr
+    result, loaded = proc.stdout.strip().splitlines()
+    assert result.startswith(f"{cfi.SCREENSHOT_JPEG_LABEL} {cfi.SCREENSHOT_JPEG_SIZE[0]}×{cfi.SCREENSHOT_JPEG_SIZE[1]} ")
+    assert loaded == "True True"
+
+
+def test_screenshot_jpeg_exercise_fails_loudly_on_a_wrong_file(monkeypatch):
+    """만든 바이트가 JPG가 아니거나 크기가 다르면 검사를 실패로 끝냄 (조용히 넘기지 않음)."""
+    from yesoncheck import screenshot_encode
+
+    monkeypatch.setattr(screenshot_encode, "jpeg_bytes", lambda image: b"not a jpeg")
+    with pytest.raises(SystemExit) as exc:
+        cfi.exercise_screenshot_jpeg()
+    assert "JPG" in str(exc.value)
+
+
+def test_screenshot_jpeg_exercise_lets_an_encoder_error_through(monkeypatch):
+    """JPEG 작성기가 없는 앱처럼 jpeg_bytes가 오류를 내면 그 오류(스택 트레이스째)가 그대로 올라옴."""
+    from yesoncheck import screenshot_encode
+
+    def broken(image):
+        raise KeyError("JPEG")
+
+    monkeypatch.setattr(screenshot_encode, "jpeg_bytes", broken)
+    with pytest.raises(KeyError):
+        cfi.exercise_screenshot_jpeg()
+
+
 # ---------------------------------------------------------------- 네이티브 디코드 (exercise_native_decode)
 
 NATIVE_WIDTH, NATIVE_HEIGHT = cfi.NATIVE_CLIP_SIZE
@@ -416,13 +458,15 @@ def test_vendored_ffmpeg_must_be_the_one_the_app_finds(fake_mac, monkeypatch):
 
 
 def test_main_prints_the_native_result_in_the_summary_line(monkeypatch, capsys):
-    """main()의 '앱 경로 실행:' 결과 줄에 네이티브 디코드 결과(실행했으면 그 줄, 아니면 건너뜀)가 시퀀스 디코딩 다음에 들어감."""
+    """main()의 '앱 경로 실행:' 결과 줄에 네이티브 디코드 결과(실행했으면 그 줄, 아니면 건너뜀)가 시퀀스 디코딩 다음에, 스크린샷 JPG
+    결과가 그다음에 들어감."""
     monkeypatch.setattr(sys, "argv", ["check_frozen_imports.py", "dist/app"])
-    monkeypatch.setattr(cfi, "exercise_app", lambda: (["Seq 02A"], [0, 30, 60], [], ["tga", "exr"], cfi.NATIVE_SKIPPED))
+    monkeypatch.setattr(cfi, "exercise_app",
+                        lambda: (["Seq 02A"], [0, 30, 60], [], ["tga", "exr"], cfi.NATIVE_SKIPPED, "스크린샷 JPG 32×16 800바이트"))
     monkeypatch.setattr(cfi, "frozen_contents", lambda bundle: (set(), set()))
     assert cfi.main() == 0
     summary = next(line for line in capsys.readouterr().out.splitlines() if line.startswith("앱 경로 실행:"))
-    assert f"시퀀스 프레임 디코딩 ['tga', 'exr'], {cfi.NATIVE_SKIPPED}, 사용 모듈" in summary
+    assert f"시퀀스 프레임 디코딩 ['tga', 'exr'], {cfi.NATIVE_SKIPPED}, 스크린샷 JPG 32×16 800바이트, 사용 모듈" in summary
 
 
 @pytest.mark.skipif(sys.platform != "darwin", reason="번들 ffmpeg 폴더 vendor/ffmpeg/<machine>은 Mac 규칙 (Windows는 vendor/ffmpeg/windows)")
@@ -533,7 +577,8 @@ def test_main_fails_when_the_warmup_clip_is_missing(monkeypatch, capsys, tmp_pat
     (bundle / "Contents").mkdir(parents=True)
     (bundle / "Contents" / "Info.plist").write_bytes(b"")
     monkeypatch.setattr(sys, "argv", ["check_frozen_imports.py", str(bundle)])
-    monkeypatch.setattr(cfi, "exercise_app", lambda: (["Seq 02A"], [0, 30, 60], [], ["tga", "exr"], cfi.NATIVE_SKIPPED))
+    monkeypatch.setattr(cfi, "exercise_app",
+                        lambda: (["Seq 02A"], [0, 30, 60], [], ["tga", "exr"], cfi.NATIVE_SKIPPED, "스크린샷 JPG 32×16 800바이트"))
     monkeypatch.setattr(cfi, "frozen_contents", lambda bundle: (set(), set()))
     assert cfi.main() == 1
     assert WARMUP_CLIP in capsys.readouterr().out
@@ -549,3 +594,13 @@ def test_screenshot_modules_are_in_source_imports():
     imports = cfi.source_imports()
     for name in names:
         assert f"yesoncheck.{name}" in imports, name
+
+
+def test_windows_shell_drag_module_is_in_source_imports():
+    """Windows 스크린샷 끌기의 셸 모듈 — screenshot_drag가 불러와 빌드한 앱에 들어가는지 대조됨."""
+    assert "yesoncheck.windows_shell_drag" in cfi.source_imports()
+
+
+def test_windows_foreground_module_is_in_source_imports():
+    """Windows 스크린샷 틀의 '앞 창이 이 앱 것인가' 모듈 — player_screenshot이 불러와 빌드한 앱에 들어가는지 대조됨."""
+    assert "yesoncheck.windows_foreground" in cfi.source_imports()

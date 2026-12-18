@@ -323,9 +323,28 @@ def tmp_roots(work):
     return sorted(roots, key=len, reverse=True)
 
 
-def normalizer(work):
-    """덤프에 들어가는 글에서 임시 폴더 경로와 장면마다 달라지는 값(동기화 서버의 포트·토큰)을 고정 문자열로."""
-    roots = tmp_roots(work)
+def standard_locations():
+    """이 기계의 사진·다운로드 폴더 (QStandardPaths). Mac은 HOME을 무시하고 진짜 홈의 것을 주므로(사용자 이름이 든 경로) 덤프에 그대로
+    남으면 안 됨 — Windows·Linux는 격리한 HOME 아래라 임시 폴더 규칙이 먼저 잡음."""
+    from PyQt5.QtCore import QStandardPaths
+
+    return tuple(QStandardPaths.writableLocation(kind) for kind in (QStandardPaths.PicturesLocation, QStandardPaths.DownloadLocation))
+
+
+def separator_blind(path):
+    """path와 '/'·'\\' 구분자만 달라도 맞는 정규식 (Qt는 Windows에서도 '/'를 주고 os.path.join은 '\\'를 더해 한 글에 섞임)."""
+    parts = [part for part in re.split(r"[\\/]+", path) if part]
+    lead = r"[\\/]+" if path[:1] in "\\/" else ""
+    return re.compile(lead + r"[\\/]+".join(re.escape(part) for part in parts))
+
+
+def normalizer(work, locations=None):
+    """덤프에 들어가는 글에서 임시 폴더 경로·장면마다 달라지는 값(동기화 서버의 포트·토큰)·이 기계의 사진/다운로드 폴더(locations — 기본
+    QStandardPaths, 시험은 직접)를 고정 문자열로. 경로는 구분자('/'·'\\')가 섞여 있어도 같게 잡음."""
+    roots = [(separator_blind(root), "<TMP>") for root in tmp_roots(work)]
+    for location in standard_locations() if locations is None else locations:
+        if location and location.strip("\\/"):
+            roots.append((separator_blind(location), "<STD>"))
     token_url = re.compile(r"(ws://127\.0\.0\.1):\d+(/\?token=)[^\s\"'<>)]+")
 
     def normalize(value):
@@ -335,8 +354,8 @@ def normalizer(work):
             return {key: normalize(item) for key, item in value.items()}
         if not isinstance(value, str):
             return value
-        for root in roots:
-            value = value.replace(root, "<TMP>")
+        for pattern, token in roots:
+            value = pattern.sub(token, value)
         return token_url.sub(r"\1:<PORT>\2<TOKEN>", value)
 
     return normalize

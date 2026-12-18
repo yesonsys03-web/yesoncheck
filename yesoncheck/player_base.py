@@ -43,7 +43,7 @@ from PyQt5.QtWidgets import (
 from yesoncheck.video_widget import VIEWPORT_ENV, CustomVideoWidget
 from yesoncheck import bookmarks, build_info, default_app, downscale_filter, error_window, external_tools, file_associations, \
     instance_link, instances, mac_native_gate, mac_open_panel, mac_sound_player, manual_open, media_player_log, paths, timing_log, \
-    tool_panel, \
+    screenshot_files, tool_panel, \
     ui_text, user_files, video_list, windows_display
 from yesoncheck import sidebar_sort  # 사이드바 정렬 기준의 기본값 (SidebarSortMixin)
 from yesoncheck.main_window_styles import (
@@ -61,6 +61,7 @@ from yesoncheck.player_menus import PlayerMenusMixin
 from yesoncheck.player_ocr import PlayerOcrMixin
 from yesoncheck.player_overlay import PlayerOverlayMixin
 from yesoncheck.player_screenshot import PlayerScreenshotMixin
+from yesoncheck.player_screenshot_folder import PlayerScreenshotFolderMixin
 from yesoncheck.player_tools import PlayerToolsMixin
 from yesoncheck.player_transport import PlayerTransportMixin
 from yesoncheck.sidebar_controls import WidePopupComboBox
@@ -112,7 +113,7 @@ def korean_date(day):
     return f"{day.year}년 {day.month:02d}월 {day.day:02d}일"
 
 
-class VideoPlayerBase(PlayerHoverThumbsMixin, PlayerScreenshotMixin, PlayerColorMixin, PlayerFastSeekMixin, PlayerH264CacheMixin, PlayerTransportMixin, PlayerToolsMixin, PlayerMenusMixin, PlayerLanguageMixin, PlayerOcrMixin,
+class VideoPlayerBase(PlayerHoverThumbsMixin, PlayerScreenshotMixin, PlayerScreenshotFolderMixin, PlayerColorMixin, PlayerFastSeekMixin, PlayerH264CacheMixin, PlayerTransportMixin, PlayerToolsMixin, PlayerMenusMixin, PlayerLanguageMixin, PlayerOcrMixin,
                       PlayerOverlayMixin, QMainWindow):
     # 창을 닫을 때 실행 중인 공유 설정 불러오기를 기다리는 최대 시간 (그 뒤에는 로그만 남기고 닫음)
     SHARED_CONFIG_CLOSE_WAIT_MS = 5000
@@ -716,6 +717,8 @@ class VideoPlayerBase(PlayerHoverThumbsMixin, PlayerScreenshotMixin, PlayerColor
                     return True
             if self.handle_pencil_undo_key(event):  # ⌘Z/Ctrl+Z 펜슬 획 되돌리기 (player_annotations)
                 return True
+            if self.handle_screenshot_escape_key(event):  # Esc 스크린샷 틀 닫기 — 주석 모드보다 먼저 (player_screenshot)
+                return True
             if self.handle_annotation_escape_key(event):  # Esc 주석 모드 끄기 (player_annotations)
                 return True
 
@@ -841,6 +844,9 @@ class VideoPlayerBase(PlayerHoverThumbsMixin, PlayerScreenshotMixin, PlayerColor
         
         # 사이드바 드래그앤드롭 처리
         if source == self.sidebar:
+            if event.type() in (QEvent.DragEnter, QEvent.Drop) and screenshot_files.is_own_drag(event.mimeData().formats()):
+                event.ignore()  # 이 앱이 끈 스크린샷 — 받지 않음
+                return True
             if event.type() == QEvent.DragEnter:
                 if event.mimeData().hasUrls():
                     event.accept()
@@ -977,8 +983,11 @@ class VideoPlayerBase(PlayerHoverThumbsMixin, PlayerScreenshotMixin, PlayerColor
         보통 QTimer로 100ms 뒤에 불리므로 실행되는 그 순간에 다시 확인한다: 모달 대화상자·팝업이 떠 있거나 이 앱의
         다른 창이 활성이면 아무것도 안 함. Windows에서는 여기의 activateWindow()가 모달 창(예: OCR 선택 구간 분석의
         '종료 프레임' 입력 창)에서 키보드 포커스를 빼앗아 글자가 입력되지 않았음. 이 앱에 활성 창이 없으면
-        (다른 앱이 앞에 있음) 예전처럼 활성화를 시도한다.
+        (다른 앱이 앞에 있음) 예전처럼 활성화를 시도한다. 이 창 안에 그리는 스크린샷 틀이 키 포커스를 가졌으면
+        (screenshot_holds_key_focus — 그 틀은 이 창과 한 창이라 아래의 '다른 창이 활성' 검사에 걸리지 않음) 가져가지 않는다.
         """
+        if self.screenshot_holds_key_focus():
+            return
         if QApplication.activeModalWidget() is not None or QApplication.activePopupWidget() is not None:
             return
         active_window = QApplication.activeWindow()
@@ -1056,6 +1065,7 @@ class VideoPlayerBase(PlayerHoverThumbsMixin, PlayerScreenshotMixin, PlayerColor
         self._add_display_menu(settings_menu)
         self._add_downscale_menu(settings_menu)  # (Windows) 축소 필터 — Linear·고품질 (downscale_filter)
         self._add_hover_thumbs_menu(settings_menu)  # 슬라이더 썸네일 켜기/끄기 (PlayerHoverThumbsMixin)
+        self._add_screenshot_folder_menu(settings_menu)  # 스크린샷 저장 폴더 보기·열기·바꾸기 (PlayerScreenshotFolderMixin)
 
         # 공유 설정 폴더 변경 (Windows: PC마다 고름)
         self.shared_config_action = None
@@ -1115,6 +1125,7 @@ class VideoPlayerBase(PlayerHoverThumbsMixin, PlayerScreenshotMixin, PlayerColor
         self._sync_decoder_menu()
         self._sync_display_menu()
         self._sync_color_menu()
+        self._sync_screenshot_folder_menu()
     
     def _latched_on_native_under_ffmpeg(self) -> bool:
         """스트림 아이템의 그리기 실패 걸쇠가 네이티브(IOSurface) 면에 걸린 채이고 지금 유효한 디코더가 ffmpeg인가 — 바꿔 끼움이 그 쪽을 열지 못한 창
@@ -1448,7 +1459,9 @@ class VideoPlayerBase(PlayerHoverThumbsMixin, PlayerScreenshotMixin, PlayerColor
             self._harmony_close()  # 하모니 씬 찾기: 타이머·찾기 스레드 멈춤 (기다리지 않음 — SidebarHarmonyMixin)
             self._h264_cache_bar_stop()  # (Mac) 메모리 구간 줄의 타이머 (PlayerH264CacheMixin)
             self._sidebar_ab_detach()  # 사이드바 A·B 단추: 필터를 떼고 신호를 끊음 (닫힌 창이 나중에 지워질 때 파이썬이 불리지 않게)
-            self._screenshot_close(immediate=True)  # 스크린샷 틀·찍기 기다림: 열려 있으면 틀 창들을 바로 지움 (PlayerScreenshotMixin) — 펜슬 저장의 모달보다 먼저
+            # 스크린샷 틀·찍기 기다림: 열려 있으면 틀 창들을 바로 지움 (PlayerScreenshotMixin) — 펜슬 저장의 모달보다 먼저.
+            # 끄는 중(QDrag.exec_ 안)의 틀만은 지우지 않고 shut(숨김·신호 끊기)만 — 지우기는 exec_가 돌아온 뒤 끌기 마무리가 함(결정 E)
+            self._screenshot_close(immediate=True)
             self._pencil_flush()  # 밀린 펜슬 획을 이 영상의 주석 파일에 (닫기 전에)
             if getattr(self, '_app_state_connected', False):
                 QApplication.instance().applicationStateChanged.disconnect(self._on_application_state_changed)

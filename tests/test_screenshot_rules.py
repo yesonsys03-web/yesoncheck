@@ -5,6 +5,7 @@ import sys
 
 import pytest
 
+from tests.shot_slot_errors import slot_errors  # noqa: F401 (autouse 픽스처 — Qt 슬롯에서 빠져나간 예외를 실패로)
 from yesoncheck import screenshot_rules as sr
 
 SCREEN = (0, 0, 800, 600)
@@ -17,9 +18,33 @@ def test_clamp_pushes_inside_and_bounds_size():
     assert sr.clamp_rect((0, 0, 900, 700), SCREEN) == (0, 0, 800, 600)
 
 
-def test_move_keeps_size_and_stops_at_edge():
-    assert sr.move_rect((100, 100, 200, 100), 1000, 0, SCREEN) == (600, 100, 200, 100)
-    assert sr.move_rect((900, 0, 100, 100), -2000, 0, RIGHT) == (800, 0, 100, 100)
+L = sr.ScreenSpec("L", (0, 0, 800, 600), 1.0)
+R = sr.ScreenSpec("R", (800, 0, 1000, 700), 2.0)
+
+
+def test_move_across_stays_on_the_same_screen():
+    assert sr.move_across((100, 100, 200, 100), 50, 20, L, [L, R]) == (L, (150, 120, 200, 100))
+
+
+def test_move_across_stops_at_the_screen_edge():
+    assert sr.move_across((100, 100, 200, 100), 1000, 0, L, [L]) == (L, (600, 100, 200, 100))
+
+
+def test_move_across_switches_when_the_centre_crosses():
+    assert sr.move_across((100, 100, 200, 100), 800, 0, L, [L, R]) == (R, (900, 100, 200, 100))
+    assert sr.move_across((100, 100, 200, 100), 650, 0, L, [L, R]) == (R, (800, 100, 200, 100))   # 가운데만 넘음 → 그 화면 안으로
+    assert sr.move_across((100, 100, 200, 100), 550, 0, L, [L, R]) == (L, (600, 100, 200, 100))   # 가운데가 아직 L
+
+
+def test_move_across_keeps_the_screen_when_the_centre_is_in_a_gap():
+    far = sr.ScreenSpec("F", (1000, 0, 800, 600), 1.0)
+    assert sr.move_across((100, 100, 200, 100), 750, 0, L, [L, far]) == (L, (600, 100, 200, 100))
+
+
+def test_move_across_shrinks_to_a_smaller_screen():
+    big = sr.ScreenSpec("B", (0, 0, 1920, 1080), 1.0)
+    small = sr.ScreenSpec("S", (1920, 0, 800, 600), 1.0)
+    assert sr.move_across((100, 100, 1000, 700), 1900, 0, big, [big, small]) == (small, (1920, 0, 800, 600))
 
 
 @pytest.mark.parametrize("handle,dx,dy,expected", [
@@ -40,11 +65,16 @@ def test_resize_rejects_unknown_handle():
         sr.resize_rect((0, 0, 20, 20), "x", 1, 1, SCREEN)
 
 
-def test_new_rect_normalizes_clips_and_grows_to_min():
-    assert sr.new_rect((300, 300), (100, 200), SCREEN) == (100, 200, 200, 100)
-    assert sr.new_rect((790, 10), (900, -50), SCREEN) == (784, 0, 16, 16)   # 잘린 뒤 MIN까지, 화면 안
-    assert sr.new_rect((100, 100), (104, 101), SCREEN) == (100, 100, 16, 16)
-    assert sr.new_rect((100, 100), (96, 99), SCREEN) == (84, 84, 16, 16)    # 왼쪽 위로 끌면 그쪽으로
+def test_catch_rects_cover_exactly_the_points_hit_test_picks():
+    rect = (100, 100, 200, 100)
+    rects = sr.catch_rects(rect)
+    assert rects[0] == rect and len(rects) == 9
+
+    def inside(p):
+        return any(x <= p[0] < x + w and y <= p[1] < y + h for x, y, w, h in rects)
+    for px in range(80, 330):
+        for py in range(80, 230):
+            assert inside((px, py)) == (sr.hit_test(rect, (px, py)) is not None), (px, py)
 
 
 def test_hit_test_order():
@@ -115,3 +145,112 @@ def test_in_window_needs_full_containment_and_same_dpr():
 def test_local_pixel_rect_rounds_like_qt():
     assert sr.local_pixel_rect((100, 50, 800, 600), (150, 70, 101, 81), 2.0) == (100, 40, 202, 162)
     assert sr.local_pixel_rect((100, 50, 800, 600), (101, 51, 3, 3), 1.5) == (2, 2, 5, 5)   # 1.5→2(qRound), 4.5→5
+
+
+def test_centre_inside_uses_the_same_edges_as_the_screen_rule():
+    area = (0, 0, 200, 200)
+    assert sr.centre_inside((0, 0, 100, 100), area)                  # 가운데 (50, 50)
+    assert sr.centre_inside((-100, -100, 200, 200), area)            # 가운데 (0, 0) — 왼쪽·위 끝은 안
+    assert not sr.centre_inside((100, 0, 200, 100), area)            # 가운데 x = 200 — 오른쪽 끝은 밖
+    assert not sr.centre_inside((0, 100, 100, 200), area)            # 가운데 y = 200 — 아래 끝은 밖
+    assert sr.centre_inside((199, 199, 1, 1), area) and not sr.centre_inside((300, 300, 50, 50), area)
+    assert sr.centre_inside((-10, 5, 21, 11), area)                  # 정수 나눗셈: x + 21//2 = 0
+    assert not sr.centre_inside((-11, 5, 21, 11), area)              # 가운데 x = -1
+    negative = (-1000, -100, 1000, 700)                              # 원점이 음수인 화면의 영상 그림
+    assert sr.centre_inside((-900, 0, 100, 100), negative) and not sr.centre_inside((-50, 0, 100, 100), negative)
+
+
+# 영상 그림을 따라가는 사상 (map_point·map_rect) -----------------------------------------
+
+@pytest.mark.parametrize("point, old, new, expected", [
+    ((50, 50), (0, 0, 100, 100), (30, -20, 130, 80), (80, 30)),          # 옮김만
+    ((50, 40), (0, 0, 100, 100), (0, 0, 200, 200), (100, 80)),           # 2배
+    ((50, 40), (0, 0, 100, 100), (0, 0, 50, 50), (25, 20)),              # 반
+    ((50, 40), (0, 0, 100, 100), (0, 0, 200, 50), (100, 20)),            # 가로·세로 비율 다름
+    ((-40, -30), (-100, -50, 100, 150), (10, 10, 110, 110), (40, 20)),   # 음수 원점
+    ((1, 1), (0, 0, 3, 3), (0, 0, 5, 5), (2, 2)),                        # 반올림 (1.67)
+])
+def test_map_point_table(point, old, new, expected):
+    assert sr.map_point(point, old, new) == expected
+
+
+def test_map_rect_maps_both_corners():
+    assert sr.map_rect((10, 20, 30, 40), (0, 0, 100, 100), (0, 0, 200, 200)) == (20, 40, 60, 80)
+    assert sr.map_rect((10, 20, 30, 40), (0, 0, 100, 100), (5, 5, 105, 105)) == (15, 25, 30, 40)
+
+
+@pytest.mark.parametrize("old", [(0, 0, 0, 100), (0, 0, 100, 0), (5, 5, 5, 5)])
+def test_map_with_an_empty_old_picture_raises(old):
+    with pytest.raises(ValueError):
+        sr.map_point((1, 1), old, (0, 0, 10, 10))
+    with pytest.raises(ValueError):
+        sr.map_rect((1, 1, 2, 2), old, (0, 0, 10, 10))
+
+
+def test_same_size_ignores_a_move_and_float_noise_but_not_a_resize():
+    """따라가기가 '그림 크기가 바뀜'을 가르는 규칙(설계 §7.10) — 옮김만이면 같음(가장자리를 더하고 빼며 생긴 실수 오차도), 폭·높이가 바뀌면 다름."""
+    w = 1000.7
+    assert sr.same_size((13.37, 0.0, 13.37 + w, 500.0), (113.37, 40.0, 113.37 + w, 540.0))     # 폭이 1000.7 대 1000.7000000000002
+    assert sr.same_size((0.0, 0.0, 400.0, 300.0), (30.0, -20.0, 430.0, 280.0))
+    assert not sr.same_size((0.0, 0.0, 400.0, 300.0), (0.0, 0.0, 401.0, 300.0))
+    assert not sr.same_size((0.0, 0.0, 400.0, 300.0), (0.0, 0.0, 400.0, 299.5))
+    assert not sr.same_size((0.0, 0.0, 400.0, 300.0), (0.0, 0.0, 400.0 + 10 * sr.EDGE_EPS, 300.0))
+
+
+S = sr.ScreenSpec("S", (0, 0, 800, 600), 1.0)
+M = sr.HostMaterials(video=(100, 100, 400, 300), client=(50, 50, 600, 500),
+                     window_screen=("S", (0, 0, 800, 600)), minimized=False)
+RECT = (150, 150, 200, 150)                      # 기존 모듈 전역 R(ScreenSpec)을 덮지 않게 다른 이름
+
+
+def test_catch_bounds_is_the_box_around_the_handles():
+    rect = (10, 20, 100, 80)
+    assert sr.catch_bounds(rect) == (4, 14, 113, 93)
+    boxes = sr.catch_rects(rect)
+    left, top = min(b[0] for b in boxes), min(b[1] for b in boxes)
+    right, bottom = max(b[0] + b[2] for b in boxes), max(b[1] + b[3] for b in boxes)
+    assert sr.catch_bounds(rect) == (left, top, right - left, bottom - top)
+
+
+@pytest.mark.parametrize("rect, following, materials, mode, reason", [
+    (RECT, False, M, "auto", None),
+    (RECT, False, M, "overlay", sr.HOST_ESCAPE),
+    (RECT, False, M._replace(window_screen=None), "auto", sr.HOST_OTHER_SCREEN),
+    (RECT, False, M._replace(window_screen=("T", (0, 0, 800, 600))), "auto", sr.HOST_OTHER_SCREEN),
+    (RECT, False, M._replace(window_screen=("S", (0, 0, 1024, 768))), "auto", sr.HOST_OTHER_SCREEN),
+    ((450, 150, 200, 150), True, M, "auto", None),                  # 틀 오른쪽 650 = 창 안쪽 끝 (손잡이 잡는 칸은 넘쳐도 창 안)
+    ((451, 150, 200, 150), True, M, "auto", sr.HOST_OUT_OF_WINDOW), # 틀 자체가 창 밖으로 걸침 → 따로 된 창 (Q1 그대로)
+    ((50, 56, 100, 80), True, M, "auto", None),                     # 틀 왼쪽 = 창 안쪽 왼쪽 50
+    ((49, 56, 100, 80), True, M, "auto", sr.HOST_OUT_OF_WINDOW),
+    ((400, 300, 200, 150), False, M, "auto", sr.HOST_OUTSIDE_VIDEO),  # 가운데 (500, 375) — 영상 오른쪽 끝 500은 밖
+    ((400, 300, 200, 150), True, M, "auto", None),                  # 따라가는 중이면 가운데가 밖이어도 (② 히스테리시스)
+    ((451, 150, 200, 150), False, M._replace(window_screen=None), "auto", sr.HOST_OTHER_SCREEN),   # 차례: 다른 화면 > 창 밖
+    ((451, 400, 200, 150), False, M, "auto", sr.HOST_OUT_OF_WINDOW),                               # 차례: 창 밖 > 영상 밖
+    ((451, 150, 200, 150), False, M._replace(window_screen=None), "overlay", sr.HOST_ESCAPE),       # 탈출구가 맨 앞
+])
+def test_host_reason_table(rect, following, materials, mode, reason):
+    assert sr.host_reason(rect, S, following, materials, mode) == reason
+
+
+def test_host_bounds_clips_the_handle_box_to_the_window():
+    client = M.client                                                # (50, 50, 600, 500)
+    assert sr.host_bounds(RECT, client) == sr.catch_bounds(RECT)           # 안쪽이면 그대로
+    assert sr.host_bounds((450, 150, 200, 150), client) == (444, 144, 206, 163)   # 오른쪽 657 → 650
+    assert sr.host_bounds((50, 56, 100, 80), client) == (50, 50, 107, 93)         # 왼쪽 44 → 50, 위 50은 그대로
+    with pytest.raises(ValueError):
+        sr.host_bounds((700, 150, 20, 20), client)
+
+
+def test_host_reason_rejects_an_unknown_mode():
+    with pytest.raises(ValueError, match="fast"):
+        sr.host_reason(RECT, S, False, M, "fast")
+
+
+@pytest.mark.parametrize("current, reason, pressing, want", [
+    (None, None, False, True), (None, sr.HOST_OUTSIDE_VIDEO, False, False), (None, None, True, True),
+    (True, sr.HOST_OUT_OF_WINDOW, True, False), (True, sr.HOST_OTHER_SCREEN, True, False),
+    (True, sr.HOST_OUTSIDE_VIDEO, True, True), (True, sr.HOST_ESCAPE, True, True),
+    (False, None, True, False), (False, None, False, True), (True, sr.HOST_OUTSIDE_VIDEO, False, False),
+])
+def test_next_in_window_table(current, reason, pressing, want):
+    assert sr.next_in_window(current, reason, pressing) is want

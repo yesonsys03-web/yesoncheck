@@ -4,6 +4,7 @@ import numpy as np
 import pytest
 from PyQt5.QtGui import QColor, QImage, QPainter, QTransform
 
+from tests.shot_slot_errors import slot_errors  # noqa: F401 (autouse 픽스처 — Qt 슬롯에서 빠져나간 예외를 실패로)
 from yesoncheck import screenshot_marks as sm
 from yesoncheck import screenshot_markup as markup
 
@@ -269,6 +270,35 @@ def test_layer_draws_a_pencil_stroke_and_reports_dirty_rects(qapp):
     d = layer.move((30, 10)); assert d is not None and d[0] <= 10 and d[0] + d[2] >= 30
     layer.release((30, 10))
     assert not layer.drawing and len(layer.marks) == 1 and layer.marks[0].tool == "pencil"
+
+
+def test_restore_mapped_moves_each_shared_mark_once():
+    """되돌리기 기록의 단계들은 같은 Mark 객체를 함께 씀 — restore_mapped는 한 번 부를 때 객체마다 한 번만 옮김(fn은 서로 다른 점마다
+    한 번 — 단계 수 × 점이 아님: 획이 많을 때 따라가기 한 번이 표시 수의 제곱으로 느려지지 않게). 옮긴 표시·기록은 그대로이고 함께 쓰던
+    객체는 옮긴 뒤에도 함께 씀."""
+    layer = markup.MarkLayer(sm.Style("pencil", "#ff3333", 4))
+    for i in range(6):
+        layer.press((10, 10 + 20 * i))
+        for j in range(1, 5):
+            layer.move((10 + 10 * j, 10 + 20 * i))
+        layer.release((60, 10 + 20 * i))
+    marks, history = layer.snapshot()
+    assert len(history) == 6 and history[-1][0] is marks[0]         # 기록 단계가 표시 객체를 함께 씀
+    calls = []
+
+    def fn(x, y):
+        calls.append((x, y))
+        return (x + 3, y + 4)
+
+    def shifted(mark):
+        return mark._replace(points=tuple((x + 3, y + 4) for x, y in mark.points))
+
+    layer.restore_mapped((marks, history), fn)
+    assert len(calls) == sum(len(m.points) for m in marks)
+    moved_marks, moved_history = layer.snapshot()
+    assert list(moved_marks) == [shifted(m) for m in marks]
+    assert moved_history == tuple(tuple(shifted(m) for m in step) for step in history)
+    assert all(a is b for a, b in zip(moved_history[-1], moved_marks))
 
 
 def test_layer_pencil_move_below_step_reports_nothing():

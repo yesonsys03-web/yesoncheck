@@ -1,5 +1,5 @@
 """스크린샷 찍기 (PlayerScreenshotMixin) — 틀을 열고, 고른 사각형을 기억하고, 틀을 숨긴 뒤 찍어 클립보드에(장치 픽셀),
-영상 영역에 복사됨 글·기록 줄, 오류는 트레이스백째.
+도구 줄에 복사됨 글·기록 줄, 틀은 Esc까지 남음(찍은 뒤 다시 보임), 오류는 틀을 비운 뒤 트레이스백째.
 
 화면은 offscreen — 진짜 grab_region을 쓰는 시험은 한 창(플레이어) 안의 영역만 찍음(offscreen grab은 그 창의 그림). 그 밖은 찍기 대역(fake_grab).
 마우스·키는 QApplication.sendEvent로 틀 창에 직접 보냄.
@@ -14,14 +14,17 @@ import time
 from types import SimpleNamespace
 
 import pytest
+from PIL import Image, JpegImagePlugin
+from PyQt5 import sip
 from PyQt5.QtCore import QEvent, QPoint, QRect, Qt
 from PyQt5.QtGui import QColor, QGuiApplication, QImage, QKeyEvent, QMouseEvent, QPixmap
 from PyQt5.QtTest import QTest
-from PyQt5.QtWidgets import QApplication
+from PyQt5.QtWidgets import QApplication, QLabel, QToolButton, QWidget
 
 from tests.conftest import write_test_video
+from tests.shot_slot_errors import slot_errors  # noqa: F401 (autouse 픽스처 — Qt 슬롯에서 빠져나간 예외를 실패로)
 from tests.test_work_paths_ui import make_config, new_player  # noqa: F401 (픽스처)
-from yesoncheck import player_screenshot, video_widget
+from yesoncheck import player_screenshot, ui_text
 from yesoncheck import screenshot_markup as markup_mod
 from yesoncheck import screenshot_marks as sm
 from yesoncheck import screenshot_rules as sr
@@ -121,9 +124,34 @@ def two_screens(monkeypatch):
 
 
 def copy_and_wait(player):
+    """Enter로 복사하고 찍기가 끝나기를 기다림 — 틀은 남음(다시 보이거나 오류·권한이면 비움; 어느 쪽이든 바쁨이 풀림)."""
     frame = player._screenshot_frame
     press_key(active_overlay(frame), Qt.Key_Return)
-    assert wait_until(lambda: player._screenshot_frame is None and player._screenshot_pending is None)
+    assert wait_until(lambda: player._screenshot_pending is None and frame is not None and not frame.is_busy)
+
+
+def draw_a_rect(frame):
+    """틀 안 왼쪽 위에 사각형 표시 하나 (사각형 도구로 끎 — 도구는 사각형으로 남음)."""
+    x, y = frame.rect[:2]
+    frame.set_tool("rect")
+    drag(active_overlay(frame), frame.spec, (x + 20, y + 20), (x + 60, y + 50))
+
+
+def clipboard_file():
+    """클립보드가 가리키는 JPG 파일의 경로."""
+    return QApplication.clipboard().mimeData().urls()[0].toLocalFile()
+
+
+def hint_text(player):
+    """열린 틀의 도구 줄 오른쪽 끝 글 (그림 크기 — 잠깐 글은 note_text)."""
+    return active_overlay(player._screenshot_frame).findChild(QLabel, "shotHint").text()
+
+
+def note_text(player):
+    """도구 줄 옆 잠깐 글(shotNote — 도구 줄 밖의 따로 된 라벨) — 숨었으면 "". 좁은 화면에서 접힌 줄은 이어 붙임.
+    틀이 비워져(오류) 창이 숨어 있어도 글이 아직 살아 있으면 그 글 (라벨 자신이 숨지 않았으면)."""
+    (note,) = [n for o in player._screenshot_frame.overlays for n in o.findChildren(QLabel, "shotNote")]
+    return "" if note.isHidden() else note.text().replace("\n", "")
 
 
 def video_area(player):
@@ -150,8 +178,17 @@ def test_overlays_hidden_before_grab_and_grab_after_delay(player):
     assert player._screenshot_pending is not None
     assert wait_until(lambda: order)
     assert order[0]["overlays_visible"] == [False] * count and count >= 1
-    assert wait_until(lambda: player._screenshot_frame is None)
+    assert wait_until(lambda: player._screenshot_pending is None and not frame.is_busy)   # 복사 뒤 틀은 남음 — 다시 보임
+    assert player._screenshot_frame is frame and all(o.isVisible() for o in frame.overlays)
     assert QApplication.clipboard().image().width() > 0
+
+
+def move_frame_to(frame, x, y, w=101, h=81):
+    """틀을 진짜 끌기로 전역 (x, y)·크기 (w, h)로 — 먼저 지금 화면에서 손잡이로 크기를 맞추고, 틀 안쪽을 잡아 옮김(가운데가 든 화면으로 넘어감)."""
+    resize_to(frame, w, h)
+    cx, cy = frame.rect[0] + w // 2, frame.rect[1] + h // 2
+    frame.set_tool("move")
+    drag(active_overlay(frame), frame.spec, (cx, cy), (cx + x - frame.rect[0], cy + y - frame.rect[1]))
 
 
 def test_clipboard_image_is_rect_times_screen_dpr(player, two_screens):
@@ -162,7 +199,7 @@ def test_clipboard_image_is_rect_times_screen_dpr(player, two_screens):
     frame = player._screenshot_frame
     b = two_screens.b
     bx = b.geometry[0]
-    drag(frame.overlays[1], b, (bx + 100, 50), (bx + 201, 131))
+    move_frame_to(frame, bx + 100, 50)
     assert frame.spec == b and frame.rect == (bx + 100, 50, 101, 81)
     copy_and_wait(player)
     assert order[0]["spec"] == b and order[0]["rect"] == (bx + 100, 50, 101, 81)
@@ -183,8 +220,9 @@ def test_real_offscreen_grab_inside_window(player):
     assert (image.width(), image.height()) == (100, 80)
 
 
-def test_copied_note_and_log_line(player, capsys, monkeypatch):
-    monkeypatch.setattr(video_widget, "SCREENSHOT_NOTE_MS", 50)
+def test_copied_note_on_the_toolbar_and_log_line(player, capsys, monkeypatch):
+    """복사됨 글은 도구 줄 옆 따로 된 라벨에 COPIED_NOTE_MS 동안(그 뒤 숨음) — 도구 줄의 크기 글은 그대로, 영상 영역의 글은 없어짐. 기록 줄은 그대로."""
+    monkeypatch.setattr(player_screenshot.screenshot_toolbar, "COPIED_NOTE_MS", 300)
     order = []
     player._screenshot_grab = fake_grab(order, player)
     player.start_screenshot()
@@ -192,50 +230,39 @@ def test_copied_note_and_log_line(player, capsys, monkeypatch):
     resize_to(frame, 100, 80)
     spec, rect = frame.spec, frame.rect
     copy_and_wait(player)
-    label = player.videoWidget.screenshot_note_label
-    assert label.isVisible()
-    assert label.text() == "스크린샷 복사됨 (100×80)"
-    vw = player.videoWidget
-    assert label.geometry().right() == vw.width() - 10 - 1 and label.y() == 10
-    assert label.testAttribute(Qt.WA_TransparentForMouseEvents)
+    assert player._screenshot_frame is frame
+    hint = active_overlay(frame).findChild(QLabel, "shotHint")
+    assert note_text(player) == ui_text.text("shot.copied", size="100×80") == "스크린샷 복사됨 (100×80)"
+    assert note_text(player).startswith(ui_text.text("shot.copied", size="").split("(")[0])
+    assert hint.text() == frame.hint_text()                         # 크기 글 자리는 그대로 (도구 줄이 넓어지지 않게)
     out = capsys.readouterr().out
     assert (f"[스크린샷] 복사함: 100×80px (화면 찍기) — 화면 {spec.name!r} 배율 {spec.dpr}, "
             f"영역 ({rect[0]}, {rect[1]}) 100×80") in out
-    assert wait_until(lambda: not label.isVisible())
+    assert not hasattr(player.videoWidget, "show_screenshot_note")
+    assert not hasattr(player.videoWidget, "screenshot_note_label")
+    assert wait_until(lambda: note_text(player) == "")              # 잠깐 글이 끝나면 숨음
+    assert hint.text() == frame.hint_text()
 
 
-def test_note_restarts_its_timer_when_shown_again(player, monkeypatch):
-    monkeypatch.setattr(video_widget, "SCREENSHOT_NOTE_MS", 1000)
-    vw = player.videoWidget
-    vw.show_screenshot_note("하나")
-    QTest.qWait(300)
-    vw.show_screenshot_note("둘")
-    assert vw._screenshot_note_timer.remainingTime() > 900     # 다시 부르면 처음부터 다시 셈
-    assert vw.screenshot_note_label.isVisible() and vw.screenshot_note_label.text() == "둘"
-
-
-def test_note_sits_under_the_annotation_badge(player):
-    vw = player.videoWidget
-    badge = vw.annotation_mode_label
-    vw.update_annotation_mode_label_position()
-    badge.show()
-    vw.show_screenshot_note("스크린샷 복사됨 (100×80)")
-    note = vw.screenshot_note_label
-    assert note.y() >= badge.y() + badge.height() + 6
-    assert note.geometry().right() == vw.width() - 10 - 1
-    badge.hide()
-    vw.resize(vw.width() - 40, vw.height())
-    QApplication.processEvents()
-    assert note.y() == 10 and note.geometry().right() == vw.width() - 10 - 1   # 크기가 바뀌면 자리를 다시 맞춤
+def assert_away_for_error(player, frame, marks):
+    """찍기 오류 뒤 — 같은 틀이 비움(error)·바쁘지 않음·창 숨김, 표시 그대로, 도구 줄에 복사됨 글 없음."""
+    assert player._screenshot_frame is frame and frame.is_away and frame.away_reason == "error"
+    assert not frame.is_busy and frame.marks == marks
+    assert not any(o.isVisible() for o in frame.overlays)
+    assert not note_text(player).startswith("스크린샷 복사됨")
+    assert not hint_text(player).startswith("스크린샷 복사됨")
 
 
 @pytest.mark.parametrize("bad", ["null", "raises"])
 def test_empty_grab_or_error_shows_error_with_traceback(player, dialogs, bad):
-    """빈 그림·예외 → dialogs에 critical 한 번(글에 'Traceback'과 '스크린샷을 찍지 못했습니다'), 클립보드 그대로, 틀 닫힘."""
+    """빈 그림·예외 → dialogs에 critical 한 번(글에 'Traceback'과 '스크린샷을 찍지 못했습니다'), 클립보드 그대로, 틀은 비움(error)·표시 그대로."""
     QApplication.clipboard().setImage(QImage(7, 5, QImage.Format_RGB32))
     order = []
     player._screenshot_grab = fake_grab(order, player, fail=bad)
     player.start_screenshot()
+    frame = player._screenshot_frame
+    draw_a_rect(frame)
+    marks = frame.marks
     copy_and_wait(player)
     assert len(order) == 1
     assert len(dialogs.criticals) == 1
@@ -243,7 +270,7 @@ def test_empty_grab_or_error_shows_error_with_traceback(player, dialogs, bad):
     assert "Traceback" in text and "스크린샷을 찍지 못했습니다" in text
     image = QApplication.clipboard().image()
     assert (image.width(), image.height()) == (7, 5)
-    assert not player.videoWidget.screenshot_note_label.isVisible()
+    assert_away_for_error(player, frame, marks)
 
 
 def test_grab_region_unknown_screen_raises():
@@ -300,14 +327,15 @@ def test_playback_untouched(player, tmp_path):
         assert player.timer.isActive()
         press_key(active_overlay(player._screenshot_frame), Qt.Key_Return)
         assert player.timer.isActive()
-        assert wait_until(lambda: order and player._screenshot_frame is None)
+        frame = player._screenshot_frame
+        assert wait_until(lambda: order and player._screenshot_pending is None and not frame.is_busy)   # 틀은 남음
         assert player.timer.isActive() and paused == []
     finally:
         player.timer.stop()
 
 
 def test_next_frame_after_copy_starts_at_default(player):
-    """사용자 12-16 — 틀을 옮기고 복사한 뒤에도 다음 S는 기본 자리(보이는 영상 그림)."""
+    """사용자 12-16 — 틀을 옮기고 복사한 뒤 Esc로 닫으면 다음 S는 기본 자리(보이는 영상 그림)."""
     order = []
     player._screenshot_grab = fake_grab(order, player)
     player.start_screenshot()
@@ -316,6 +344,9 @@ def test_next_frame_after_copy_starts_at_default(player):
     resize_to(frame, 120, 90)
     assert frame.rect != default_rect
     copy_and_wait(player)
+    assert player._screenshot_frame is frame and frame.rect != default_rect     # 복사 뒤에도 같은 틀·같은 자리
+    press_key(active_overlay(frame), Qt.Key_Escape)
+    assert player._screenshot_frame is None
     player.start_screenshot()
     frame = player._screenshot_frame
     assert (frame.spec.name, frame.rect) == (default_name, default_rect)
@@ -357,8 +388,8 @@ def test_second_start_while_open_or_pending_does_nothing(player):
     player.start_screenshot()
     assert player._screenshot_frame is frame and player._screenshot_pending == pending
     assert all(not o.isVisible() for o in frame.overlays)
-    assert wait_until(lambda: order and player._screenshot_frame is None)
-    assert len(order) == 1
+    assert wait_until(lambda: order and not frame.is_busy)
+    assert len(order) == 1 and player._screenshot_frame is frame      # 찍은 뒤에도 같은 틀
 
 
 def test_close_immediate_stops_pending_capture(player):
@@ -376,17 +407,15 @@ def test_close_immediate_stops_pending_capture(player):
 # 최종 리뷰 고침 (F1·F6·F7·F11·F17) --------------------------------------------------------------------------
 
 def test_every_real_cancel_route_opens_next_frame_at_default(player):
-    """Esc·도구 줄의 취소 단추·앱 비활성 — 어느 길로 취소해도 같은 결과 (오른쪽 클릭은 취소가 아님 — 아래 시험)."""
+    """Esc·도구 줄의 취소 단추 — 어느 길로 취소해도 같은 결과 (오른쪽 클릭은 취소가 아님 — 아래 시험; 앱 비활성은 취소가
+    아니라 비움 — test_screenshot_frame·아래 test_inactive_app_puts_the_frame_away_and_esc_then_s_opens_default)."""
     def esc(frame):
         press_key(active_overlay(frame), Qt.Key_Escape)
 
     def button(frame):
         frame.request_cancel()
 
-    def inactive(frame):
-        frame._on_application_state(Qt.ApplicationInactive)
-
-    for route in (esc, button, inactive):
+    for route in (esc, button):
         player.start_screenshot()
         frame = player._screenshot_frame
         default_rect = frame.rect
@@ -431,30 +460,133 @@ def test_cancel_still_remembers_tool_color_and_width(player):
     assert tuple(player._screenshot_frame.style) == ("rect", "#33cc66", 8)
 
 
-def test_copied_note_is_hidden_before_the_next_capture(player, monkeypatch):
-    """F6 — 복사 직후(글이 떠 있는 1.5초 안) 다시 S → Enter: 찍을 때 복사됨 글은 숨어 있음 (그림에 들어가지 않게)."""
+def test_modal_puts_the_frame_away_and_esc_then_s_opens_default(player):
+    """모달 창은 취소가 아니라 비움(같은 틀·옮긴 자리 그대로) — S로 되살린 뒤 Esc로 닫으면 다음 S는 기본 자리."""
+    player.start_screenshot()
+    frame = player._screenshot_frame
+    default_rect = frame.rect
+    resize_to(frame, 110, 70)
+    moved = frame.rect
+    frame.modal_open = lambda: True
+    frame._on_focus_window(None)
+    assert player._screenshot_frame is frame and frame.is_away and frame.away_reason == "modal"
+    frame.modal_open = lambda: False
+    player.start_screenshot()                                   # S — 되살림
+    assert player._screenshot_frame is frame and not frame.is_away and frame.rect == moved
+    press_key(active_overlay(frame), Qt.Key_Escape)
+    assert player._screenshot_frame is None
+    player.start_screenshot()
+    assert player._screenshot_frame is not frame and player._screenshot_frame.rect == default_rect
+
+
+# --- 복사 뒤에도 틀이 남음 (2026-12-16) ---
+
+def test_frame_stays_after_copy_with_its_marks(player):
+    player._screenshot_grab = fake_grab([], player)
+    player.start_screenshot()
+    frame = player._screenshot_frame
+    draw_a_rect(frame)
+    copy_and_wait(player)
+    assert player._screenshot_frame is frame and frame.is_open and len(frame.marks) == 1
+    assert not frame.is_away and not frame.is_busy
+    assert active_overlay(frame).isVisible() and active_overlay(frame).windowOpacity() == 1.0
+    QApplication.clipboard().setImage(QImage(3, 3, QImage.Format_RGB32))
+    copy_and_wait(player)                                   # 다시 Enter — 또 복사
+    assert QApplication.clipboard().image().width() > 3
+    assert player._screenshot_frame is frame and len(frame.marks) == 1
+
+
+def test_esc_after_copy_closes_and_next_s_is_a_new_frame(player, capsys):
+    player._screenshot_grab = fake_grab([], player)
+    player.start_screenshot()
+    frame = player._screenshot_frame
+    default_rect = frame.rect
+    draw_a_rect(frame)
+    resize_to(frame, 120, 90)
+    copy_and_wait(player)
+    press_key(active_overlay(frame), Qt.Key_Escape)
+    assert player._screenshot_frame is None and "[스크린샷] 취소 (esc)" in capsys.readouterr().out
+    player.start_screenshot()
+    new = player._screenshot_frame
+    assert new is not frame and new.marks == () and new.rect == default_rect
+
+
+def test_each_copy_writes_its_own_subfolder(player, tmp_path):
+    """Review Focus 5 — Enter로 복사한 뒤 표시를 고쳐 다시 복사해도 앞서 클립보드가 가리키던 파일은 그대로 (찍을 때마다 새 하위 폴더)."""
+    open_video(player, tmp_path)
+    player._screenshot_grab = fake_grab([], player)
+    player.start_screenshot()
+    copy_and_wait(player)
+    first = clipboard_file()
+    with open(first, "rb") as f:
+        first_bytes = f.read()
+    draw_a_rect(player._screenshot_frame)
+    copy_and_wait(player)
+    second = clipboard_file()
+    assert os.path.dirname(first) != os.path.dirname(second)
+    assert os.path.basename(first) == os.path.basename(second)          # 이름 규칙 그대로
+    with open(first, "rb") as f:
+        assert f.read() == first_bytes                                  # 앞 파일은 그대로
+    with open(second, "rb") as f:
+        assert f.read() != first_bytes                                  # 뒤 파일에는 표시가 들어감
+    base = player_screenshot.screenshot_files.folder()
+    for path in (first, second):                                        # 하위 폴더는 캐시 폴더 바로 아래
+        assert pathlib.Path(path).parent.parent == pathlib.Path(base)
+
+
+def capture_error_seen(player, monkeypatch):
+    """player_screenshot.error_window 대역 — show_unexpected가 불린 때의 틀 창 보임을 적고 진짜 창(dialogs)으로."""
+    from yesoncheck import error_window
     seen = []
-    label = player.videoWidget.screenshot_note_label
-    inner = fake_grab([], player)
 
-    def grab(spec, rect):
-        seen.append(label.isVisible())
-        return inner(spec, rect)
+    def show_unexpected(prefix, context):
+        frame = player._screenshot_frame
+        seen.append([o.isVisible() for o in frame.overlays] if frame is not None else None)
+        error_window.show_unexpected(prefix, context)
 
-    player._screenshot_grab = grab
+    stub = SimpleNamespace(show_unexpected=show_unexpected, report_from_handler=error_window.report_from_handler,
+                           show_notice=error_window.show_notice)
+    monkeypatch.setattr(player_screenshot, "error_window", stub)
+    return seen
+
+
+def test_capture_error_puts_the_frame_away_then_shows_the_error(player, dialogs, monkeypatch):
+    """찍기 실패 → 틀을 비운 뒤(error — 숨김, 바쁨이 풀림, 표시 그대로) 오류 창 하나, S로 되살린 뒤 Esc가 먹음."""
+    seen = capture_error_seen(player, monkeypatch)
+    player._screenshot_grab = fake_grab([], player, fail="null")
     player.start_screenshot()
+    frame = player._screenshot_frame
+    draw_a_rect(frame)
+    marks = frame.marks
     copy_and_wait(player)
-    assert label.isVisible()
+    assert len(dialogs.criticals) == 1 and "스크린샷을 찍지 못했습니다" in dialogs.criticals[0]
+    assert seen == [[False] * len(frame.overlays)]               # 오류 창이 뜬 때 틀 창은 숨어 있음
+    assert_away_for_error(player, frame, marks)
+    player.start_screenshot()                                   # S — 되살림
+    assert player._screenshot_frame is frame and not frame.is_away and active_overlay(frame).isVisible()
+    assert frame.marks == marks
+    press_key(active_overlay(frame), Qt.Key_Escape)             # 바쁜 채 남지 않음 — Esc가 먹음
+    assert player._screenshot_frame is None
+
+
+def test_error_while_putting_the_frame_away_closes_it(player, dialogs):
+    """틀을 비우다가도 실패하면 그 오류와 원래 오류를 모두 알리고 틀을 닫음 — 바쁜 틀이 남지 않게, S로 새 틀."""
+    player._screenshot_grab = fake_grab([], player, fail="raises")
     player.start_screenshot()
-    copy_and_wait(player)
-    assert seen == [False, False]
+    frame = player._screenshot_frame
 
+    def boom(reason):
+        raise RuntimeError("비우기 실패")
 
-def test_hide_screenshot_note_stops_its_timer(player):
-    vw = player.videoWidget
-    vw.show_screenshot_note("하나")
-    vw.hide_screenshot_note()
-    assert not vw.screenshot_note_label.isVisible() and not vw._screenshot_note_timer.isActive()
+    frame.go_away = boom
+    press_key(active_overlay(frame), Qt.Key_Return)
+    assert wait_until(lambda: player._screenshot_frame is None and player._screenshot_pending is None)
+    assert not any(o.isVisible() for o in frame.overlays if not sip.isdeleted(o))
+    assert len(dialogs.criticals) == 2
+    assert "비우기 실패" in dialogs.criticals[0] and "Traceback" in dialogs.criticals[0]
+    assert "스크린샷을 찍지 못했습니다" in dialogs.criticals[1] and "대역 찍기 실패" in dialogs.criticals[1]
+    player.start_screenshot()
+    assert player._screenshot_frame is not None and player._screenshot_frame is not frame
 
 
 @pytest.fixture
@@ -544,7 +676,7 @@ def test_start_error_cleans_up_and_reraises(player, monkeypatch):
 
 
 def test_fully_transparent_grab_is_an_error(player, dialogs):
-    """F11 — 모든 픽셀의 알파가 0인 그림은 빈 그림: 오류 창 한 번, 클립보드 그대로, 틀 닫힘."""
+    """F11 — 모든 픽셀의 알파가 0인 그림은 빈 그림: 오류 창 한 번, 클립보드 그대로, 틀은 비움(error)·표시 그대로."""
     QApplication.clipboard().setImage(QImage(7, 5, QImage.Format_RGB32))
 
     def grab(spec, rect):
@@ -554,10 +686,14 @@ def test_fully_transparent_grab_is_an_error(player, dialogs):
 
     player._screenshot_grab = grab
     player.start_screenshot()
+    frame = player._screenshot_frame
+    draw_a_rect(frame)
+    marks = frame.marks
     copy_and_wait(player)
     assert len(dialogs.criticals) == 1 and "전부 투명" in dialogs.criticals[0]
     image = QApplication.clipboard().image()
     assert (image.width(), image.height()) == (7, 5)
+    assert_away_for_error(player, frame, marks)
 
 
 def test_one_opaque_pixel_is_copied(player, dialogs):
@@ -577,21 +713,26 @@ def test_one_opaque_pixel_is_copied(player, dialogs):
 
 
 def test_error_after_copy_keeps_clipboard_and_says_copied(player, dialogs):
-    """F17 (a) — 클립보드에 넣은 뒤의 일(복사됨 글)이 실패해도 그림은 클립보드에, 오류 글은 '복사했지만 …'."""
+    """F17 (a) — 클립보드에 넣은 뒤의 일(도구 줄의 복사됨 글)이 실패해도 그림은 클립보드에, 오류 글은 '복사했지만 …',
+    틀은 비움(error)·표시 그대로."""
     order = []
     player._screenshot_grab = fake_grab(order, player)
 
     def boom(*args):
         raise RuntimeError("글 실패")
 
-    player.videoWidget.show_screenshot_note = boom
     QApplication.clipboard().setImage(QImage(7, 5, QImage.Format_RGB32))
     player.start_screenshot()
-    resize_to(player._screenshot_frame, 40, 30)
+    frame = player._screenshot_frame
+    frame.show_note = boom
+    resize_to(frame, 40, 30)
+    draw_a_rect(frame)
+    marks = frame.marks
     copy_and_wait(player)
     image = QApplication.clipboard().image()
     assert (image.width(), image.height()) == (40, 30)
     assert len(dialogs.criticals) == 1 and "스크린샷은 복사했지만 표시·기록하다가 오류가 났습니다" in dialogs.criticals[0]
+    assert_away_for_error(player, frame, marks)
 
 
 # --- 이름 있는 파일 (클립보드에 그림 + 파일 URL) ---
@@ -624,28 +765,19 @@ def test_clipboard_has_image_and_one_file_url(player, shots, tmp_path):
     mime = QApplication.clipboard().mimeData()
     assert mime.hasImage() and len(mime.urls()) == 1
     path = mime.urls()[0].toLocalFile()
-    assert pathlib.Path(path).parent == shots  # toLocalFile은 Windows에서도 '/' 경로라 글자가 아니라 경로로 견줌
-    assert os.path.basename(path) == f"EP101_SC001_TK1_f{player.get_current_frame_index() + 1:04d}.png"
-    saved = QImage(path)
-    assert (saved.width(), saved.height()) == (40, 30)
-    assert saved.pixelColor(5, 5).getRgb()[:3] == (30, 120, 200)
+    assert pathlib.Path(path).parent.parent == shots  # 이번 찍기의 새 하위 폴더 — toLocalFile은 Windows에서도 '/' 경로라 경로로 견줌
+    assert os.path.basename(path) == f"EP101_SC001_TK1_f{player.get_current_frame_index() + 1:04d}.jpg"
+    with Image.open(path) as saved:                  # 파일은 JPG (Pillow가 JPEG로 엶, 4:4:4)
+        assert saved.format == "JPEG" and saved.size == (40, 30)
+        assert JpegImagePlugin.get_sampling(saved) == 0
+        assert all(abs(a - b) <= 3 for a, b in zip(saved.convert("RGB").getpixel((5, 5)), (30, 120, 200)))
     assert QApplication.clipboard().image().pixelColor(5, 5).getRgb()[:3] == (30, 120, 200)
 
 
 def test_no_video_uses_date_name(player, shots):
     take(player)
     path = QApplication.clipboard().mimeData().urls()[0].toLocalFile()
-    assert re.fullmatch(r"YesonCheck_\d{8}_\d{6}\.png", os.path.basename(path))
-
-
-def test_same_frame_twice_overwrites_same_name(player, shots, tmp_path):
-    open_video(player, tmp_path)
-    take(player)
-    first = QApplication.clipboard().mimeData().urls()[0].toLocalFile()
-    take(player, (50, 20))
-    second = QApplication.clipboard().mimeData().urls()[0].toLocalFile()
-    assert first == second and os.listdir(shots) == [os.path.basename(first)]
-    assert QImage(second).width() == 50
+    assert re.fullmatch(r"YesonCheck_\d{8}_\d{6}\.jpg", os.path.basename(path))
 
 
 def test_write_failure_copies_image_only_and_alerts(player, shots, dialogs, capsys):
@@ -657,7 +789,9 @@ def test_write_failure_copies_image_only_and_alerts(player, shots, dialogs, caps
     assert mime.hasImage() and mime.urls() == []
     assert len(dialogs.criticals) == 1
     assert "이름 있는 파일을 만들지 못해 그림만 복사했습니다" in dialogs.criticals[0] and "Traceback" in dialogs.criticals[0]
-    assert player.videoWidget.screenshot_note_label.text() == "스크린샷 복사됨 (40×30)"
+    assert note_text(player) == "스크린샷 복사됨 (40×30)"          # 그림은 복사했음 — 글은 도구 줄에
+    frame = player._screenshot_frame
+    assert frame.is_away and frame.away_reason == "error" and not frame.is_busy   # 오류 창이 틀에 가리지 않게
     assert "파일 없음(그림만)" in capsys.readouterr().out
 
 
@@ -696,9 +830,9 @@ def test_log_line_ends_with_file_name(player, shots, tmp_path, capsys):
     assert "[스크린샷] 복사함: 40×30px" in out and f"— 파일 {name}\n" in out
 
 
-def test_write_png_uses_next_name_when_replace_is_denied(tmp_path, monkeypatch):
+def test_write_jpg_uses_next_name_when_replace_is_denied(tmp_path, monkeypatch):
     real = os.replace
-    denied = {str(tmp_path / "a_f0001.png")}
+    denied = {str(tmp_path / "a_f0001.jpg")}
 
     def replace(src, dst):
         if dst in denied:
@@ -708,37 +842,52 @@ def test_write_png_uses_next_name_when_replace_is_denied(tmp_path, monkeypatch):
     monkeypatch.setattr(player_screenshot.os, "replace", replace)
     image = QImage(4, 3, QImage.Format_RGB32)
     image.fill(0xFF102030)
-    path = player_screenshot.write_png(image, str(tmp_path), "a_f0001.png")
-    assert os.path.basename(path) == "a_f0001_2.png" and os.listdir(tmp_path) == ["a_f0001_2.png"]
+    path = player_screenshot.write_jpg(image, str(tmp_path), "a_f0001.jpg")
+    assert os.path.basename(path) == "a_f0001_2.jpg" and os.listdir(tmp_path) == ["a_f0001_2.jpg"]
 
 
-def test_write_png_all_denied_raises_and_cleans_tmp(tmp_path, monkeypatch):
+def test_write_jpg_all_denied_raises_and_cleans_tmp(tmp_path, monkeypatch):
     def replace(src, dst):
         raise PermissionError("열려 있음")
 
     monkeypatch.setattr(player_screenshot.os, "replace", replace)
     with pytest.raises(PermissionError):
-        player_screenshot.write_png(QImage(4, 3, QImage.Format_RGB32), str(tmp_path), "a.png")
+        player_screenshot.write_jpg(QImage(4, 3, QImage.Format_RGB32), str(tmp_path), "a.jpg")
     assert os.listdir(tmp_path) == []
 
 
-def test_written_png_is_compressed(tmp_path):
-    """평평한 한 색 그림의 PNG가 원본 바이트(가로×세로×3)의 1/10보다 작음 — 압축 없는 품질(90)로 쓰면 실패."""
+def test_encoder_failure_copies_image_only_and_alerts_once(player, shots, dialogs, capsys, monkeypatch):
+    """JPG 인코더(Pillow) 예외는 삼키지 않고 지금의 실패 길로 — 트레이스백 + 오류 창 1회, 클립보드엔 그림만."""
+    def boom(image):
+        raise OSError("encoder exploded")
+
+    monkeypatch.setattr(player_screenshot.screenshot_encode, "jpeg_bytes", boom)
+    take(player)
+    assert len(dialogs.criticals) == 1
+    assert "encoder exploded" in dialogs.criticals[0] and "Traceback" in dialogs.criticals[0]
+    mime = QApplication.clipboard().mimeData()
+    assert mime.hasImage() and mime.urls() == []
+
+
+def test_written_jpg_is_compressed(tmp_path):
+    """평평한 한 색 그림의 JPG가 원본 바이트(가로×세로×3)의 1/10보다 작음."""
     image = QImage(800, 600, QImage.Format_RGB32)
     image.fill(0xFF1E78C8)
-    path = player_screenshot.write_png(image, str(tmp_path), "flat.png")
+    path = player_screenshot.write_jpg(image, str(tmp_path), "flat.jpg")
     assert os.path.getsize(path) < 800 * 600 * 3 // 10
 
 
 # --- 클립보드에 올리는 일 전체가 '찍기·클립보드' try 안 / 이름 재료 ---
 
 def capture_directly(player):
-    """타이머 슬롯을 직접 부름 — 슬롯 밖으로 예외가 새면 이 호출에서 올라옴."""
+    """타이머 슬롯을 직접 부름 — 슬롯 밖으로 예외가 새면 이 호출에서 올라옴. 기다림(목적·틀 바쁨)은 진짜 Enter 길로 만들고
+    찍기 타이머만 멈춤."""
     player._screenshot_grab = fake_grab([], player)
     player.start_screenshot()
     resize_to(player._screenshot_frame, 40, 30)
-    frame = player._screenshot_frame
-    player._screenshot_pending = (frame.spec, frame.rect)
+    press_key(active_overlay(player._screenshot_frame), Qt.Key_Return)
+    assert player._screenshot_pending is not None
+    player._screenshot_timer.stop()
     player._screenshot_capture()
 
 
@@ -746,7 +895,9 @@ def assert_image_only_with_alert(player, dialogs):
     mime = QApplication.clipboard().mimeData()
     assert mime.hasImage() and mime.urls() == []
     assert len(dialogs.criticals) == 1 and "이름 있는 파일을 만들지 못해" in dialogs.criticals[0]
-    assert player.videoWidget.screenshot_note_label.text() == "스크린샷 복사됨 (40×30)"
+    assert note_text(player) == "스크린샷 복사됨 (40×30)"          # 글은 도구 줄에
+    frame = player._screenshot_frame
+    assert frame.is_away and frame.away_reason == "error" and not frame.is_busy   # 오류 창이 틀에 가리지 않게
 
 
 def test_name_error_copies_image_only_and_does_not_escape(player, shots, dialogs, monkeypatch):
@@ -778,10 +929,11 @@ def test_clipboard_failure_is_a_grab_failure_without_note(player, shots, dialogs
     monkeypatch.setattr(player_screenshot.QApplication, "clipboard", staticmethod(lambda: Boom()))
     capture_directly(player)
     assert len(dialogs.criticals) == 1 and "스크린샷을 찍지 못했습니다" in dialogs.criticals[0]
-    assert not player.videoWidget.screenshot_note_label.isVisible()
+    frame = player._screenshot_frame
+    assert_away_for_error(player, frame, ())
 
 
-def test_write_png_tmp_cleanup_failure_does_not_hide_original_error(tmp_path, monkeypatch, capsys):
+def test_write_jpg_tmp_cleanup_failure_does_not_hide_original_error(tmp_path, monkeypatch, capsys):
     def replace(src, dst):
         raise PermissionError("열려 있음")
 
@@ -791,14 +943,14 @@ def test_write_png_tmp_cleanup_failure_does_not_hide_original_error(tmp_path, mo
     monkeypatch.setattr(player_screenshot.os, "replace", replace)
     monkeypatch.setattr(player_screenshot.os, "remove", remove)
     with pytest.raises(PermissionError, match="열려 있음"):
-        player_screenshot.write_png(QImage(4, 3, QImage.Format_RGB32), str(tmp_path), "a.png")
+        player_screenshot.write_jpg(QImage(4, 3, QImage.Format_RGB32), str(tmp_path), "a.jpg")
     assert "[스크린샷] 임시 파일을 지우지 못함" in capsys.readouterr().err
 
 
 def test_sequence_name_uses_base(player, shots):
     player.filename_a = "/x/shots/BG_010.seq"
     take(player)
-    assert os.path.basename(QApplication.clipboard().mimeData().urls()[0].toLocalFile()) == "BG_010_f0001.png"
+    assert os.path.basename(QApplication.clipboard().mimeData().urls()[0].toLocalFile()) == "BG_010_f0001.jpg"
 
 
 def test_wipe_with_b_still_names_after_a(player, shots, tmp_path):
@@ -865,7 +1017,7 @@ def test_marks_land_at_the_same_place_on_a_scale_2_screen(player, shots, two_scr
     frame = player._screenshot_frame
     b = two_screens.b
     bx = b.geometry[0]
-    drag(frame.overlays[1], b, (bx + 100, 50), (bx + 201, 131))
+    move_frame_to(frame, bx + 100, 50)
     assert frame.spec == b and frame.rect == (bx + 100, 50, 101, 81)
     draw_line(frame, (bx + 120, 90), (bx + 180, 90))
     copy_and_wait(player)
@@ -880,7 +1032,7 @@ def test_marks_land_at_the_same_place_on_a_scale_2_screen(player, shots, two_scr
     assert rgb(image, column, 20) == BLUE
 
 
-def test_written_png_file_has_the_marks_too(player, shots):
+def test_written_jpg_file_has_the_marks_too(player, shots):
     frame = open_frame(player)
     x, y = frame.rect[:2]
     draw_line(frame, (x + 40, y + 75), (x + 160, y + 75))
@@ -889,7 +1041,7 @@ def test_written_png_file_has_the_marks_too(player, shots):
     saved = QImage(path)
     assert not saved.isNull()
     assert near(rgb(saved, 100, 75), RED)
-    assert rgb(saved, 100, 10) == BLUE
+    assert near(rgb(saved, 100, 10), BLUE, 3)             # 파일은 JPG라 한두 단계 어긋날 수 있음
 
 
 def test_no_marks_means_the_picture_is_untouched_and_no_draw_call(player, shots, monkeypatch):
@@ -902,7 +1054,7 @@ def test_no_marks_means_the_picture_is_untouched_and_no_draw_call(player, shots,
     image = QApplication.clipboard().image()
     assert (image.width(), image.height()) == (40, 30)
     assert all_pixels_are(image, BLUE)
-    assert player.videoWidget.screenshot_note_label.text() == "스크린샷 복사됨 (40×30)"
+    assert note_text(player) == "스크린샷 복사됨 (40×30)"
 
 
 def test_marks_outside_the_frame_are_not_in_the_picture_or_the_log(player, shots, capsys):
@@ -941,13 +1093,14 @@ def test_draw_failure_is_a_grab_failure_and_clipboard_is_untouched(player, shots
     frame = open_frame(player)
     x, y = frame.rect[:2]
     draw_line(frame, (x + 40, y + 75), (x + 160, y + 75))
+    marks = frame.marks
     copy_and_wait(player)
     assert len(dialogs.criticals) == 1
     text = dialogs.criticals[0]
     assert "스크린샷을 찍지 못했습니다" in text and "대역 그려 넣기 실패" in text and "Traceback" in text
     image = QApplication.clipboard().image()
     assert (image.width(), image.height()) == (7, 5)
-    assert not player.videoWidget.screenshot_note_label.isVisible()
+    assert_away_for_error(player, frame, marks)
     assert not os.path.exists(shots) or os.listdir(shots) == []
 
 
@@ -991,8 +1144,15 @@ def test_tool_colour_and_width_are_remembered_for_the_next_frame(player, shots):
     assert tuple(frame.style) == ("arrow", "#ffcc00", 8)
     assert frame.marks == ()
     copy_and_wait(player)
+    press_key(active_overlay(frame), Qt.Key_Escape)                 # 복사 뒤에도 틀이 남음 — Esc로 닫은 뒤 S
+    assert player._screenshot_frame is None
     player.start_screenshot()
     assert tuple(player._screenshot_frame.style) == ("arrow", "#ffcc00", 8)    # 복사해도 기억
+
+
+def written_files(folder):
+    """폴더 아래(찍을 때마다의 하위 폴더 포함)의 모든 파일 이름."""
+    return [name for _root, _dirs, names in os.walk(folder) for name in names]
 
 
 def test_marks_are_not_remembered_and_not_saved_anywhere(player, shots):
@@ -1002,7 +1162,8 @@ def test_marks_are_not_remembered_and_not_saved_anywhere(player, shots):
     draw_line(frame, (x + 40, y + 75), (x + 160, y + 75))
     copy_and_wait(player)
     assert player.annotation_store.total_count() == before
-    assert [n for n in os.listdir(shots) if n.endswith(".png")] == os.listdir(shots)   # 쓴 것은 PNG뿐
+    assert written_files(shots) and all(n.endswith(".jpg") for n in written_files(shots))   # 쓴 것은 JPG뿐
+    press_key(active_overlay(frame), Qt.Key_Escape)                 # 복사 뒤에도 틀이 남음 — Esc로 닫은 뒤 S
     player.start_screenshot()
     assert player._screenshot_frame.marks == ()
 
@@ -1013,9 +1174,13 @@ def test_marks_are_cleared_when_the_frame_closes(player, shots):
     draw_line(frame, (x + 40, y + 75), (x + 160, y + 75))
     press_key(active_overlay(frame), Qt.Key_Return)
     assert len(player._screenshot_marks) == 1      # 복사를 청한 순간의 표시
-    assert wait_until(lambda: player._screenshot_frame is None and player._screenshot_pending is None)
-    assert player._screenshot_marks == ()
+    assert wait_until(lambda: player._screenshot_pending is None and not frame.is_busy)
+    assert player._screenshot_marks == ()          # 찍은 뒤 놓음 — 표시는 틀에 그대로
+    assert player._screenshot_frame is frame and len(frame.marks) == 1
+    press_key(active_overlay(frame), Qt.Key_Escape)
+    assert player._screenshot_frame is None and player._screenshot_marks == ()
     frame = open_frame(player)
+    assert frame.marks == ()                       # 닫은 틀의 표시는 다음 틀에 없음
     x, y = frame.rect[:2]
     draw_line(frame, (x + 40, y + 75), (x + 160, y + 75))
     press_key(active_overlay(frame), Qt.Key_Escape)
@@ -1089,6 +1254,7 @@ def test_tool_used_just_before_the_eraser_is_remembered(player, shots):
     frame.set_tool("eraser")
     assert frame.remembered_style == sm.Style("pencil", frame.style.color, frame.style.width)
     copy_and_wait(player)
+    press_key(active_overlay(frame), Qt.Key_Escape)                 # 복사 뒤에도 틀이 남음 — Esc로 닫은 뒤 S
     player.start_screenshot()
     assert player._screenshot_frame.style.tool == "pencil"
 
@@ -1166,7 +1332,8 @@ def test_phrase_text_is_not_saved_anywhere(player, shots):
     place_phrase(frame, (x + 20, y + 40), "카메라팬수정")
     copy_and_wait(player)
     assert player.annotation_store.total_count() == before
-    assert [n for n in os.listdir(shots) if n.endswith(".png")] == os.listdir(shots)
+    assert written_files(shots) and all(n.endswith(".jpg") for n in written_files(shots))
+    press_key(active_overlay(frame), Qt.Key_Escape)                 # 복사 뒤에도 틀이 남음 — Esc로 닫은 뒤 S
     player.start_screenshot()
     assert player._screenshot_frame.marks == ()
 
@@ -1320,3 +1487,80 @@ def test_rewidthed_shape_goes_into_the_copied_picture_with_its_new_width(player,
     assert 7 <= red_rows(image, 100, (30, 50)) <= 9                           # 윗변(y 40)이 8픽셀 두께
     assert 7 <= red_columns(image, 80, (10, 30)) <= 9                          # 왼변(x 20)도
     assert 1 <= red_rows(image, 100, (134, 146)) <= 3                          # 고르지 않은 선은 2픽셀 그대로
+
+
+# --- 저장 이름: 틀의 가운데가 영상 그림 위일 때만 영상 이름 (저장·복사·끌기 같은 규칙) ---
+
+DATE_NAME = re.compile(r"^YesonCheck_\d{8}_\d{6}\.jpg$")
+
+
+def named_by_all_three_ways(player, monkeypatch, tmp_path):
+    """같은 틀로 복사·저장·끌기를 차례로 하고 (클립보드 파일·저장 파일·끌기 파일)의 이름을 돌려줌 — 끌기는 대역(_screenshot_exec_drag)."""
+    from yesoncheck import screenshot_save
+    monkeypatch.setattr(screenshot_save, "prefs_path", lambda: str(tmp_path / "prefs.json"))
+    frame = player._screenshot_frame
+    settled = lambda: player._screenshot_pending is None and not frame.is_busy and player._screenshot_drag_frame is None
+    copy_and_wait(player)
+    copied = os.path.basename(clipboard_file())
+    QApplication.sendEvent(active_overlay(frame), QKeyEvent(QEvent.KeyPress, Qt.Key_S, Qt.ControlModifier, "s"))
+    assert wait_until(settled)
+    folder, _ = screenshot_save.current_folder()
+    [saved] = os.listdir(folder)
+    dragged = []
+    player._screenshot_button_down = lambda: True
+    player._screenshot_exec_drag = lambda d: dragged.append(os.path.basename(d.mimeData().urls()[0].toLocalFile())) or Qt.IgnoreAction
+    QTest.mousePress(active_overlay(frame).findChild(QToolButton, "shotDrag"), Qt.LeftButton)
+    assert wait_until(lambda: settled() and dragged)
+    QTest.mouseRelease(QWidget(), Qt.LeftButton)
+    return copied, saved, dragged[0]
+
+
+def test_frame_over_the_video_is_named_after_the_video_in_all_three_ways(player, shots, tmp_path, monkeypatch):
+    open_video(player, tmp_path, "A_SHOT.mp4")
+    player._screenshot_grab = fake_grab([], player)
+    player.start_screenshot()
+    resize_to(player._screenshot_frame, 40, 30)
+    assert sr.centre_inside(player._screenshot_frame.rect, player._screenshot_video_area())
+    names = named_by_all_three_ways(player, monkeypatch, tmp_path)
+    assert all(re.fullmatch(r"A_SHOT_f\d+(_\d+)?\.jpg", n) for n in names), names
+
+
+def test_frame_dragged_off_the_video_picture_gets_the_date_name_in_all_three_ways(player, shots, tmp_path, monkeypatch):
+    open_video(player, tmp_path, "A_SHOT.mp4")
+    player._screenshot_grab = fake_grab([], player)
+    player.start_screenshot()
+    frame = player._screenshot_frame
+    area = player._screenshot_video_area()
+    move_frame_to(frame, 0, 0)                                      # 같은 화면의 왼쪽 위 끝 — 영상 그림(뷰포트) 밖
+    assert not sr.centre_inside(frame.rect, area)
+    names = named_by_all_three_ways(player, monkeypatch, tmp_path)
+    assert all(DATE_NAME.match(re.sub(r"_\d+\.jpg$", ".jpg", n)) or DATE_NAME.match(n) for n in names), names
+    assert not any("A_SHOT" in n for n in names)
+
+
+def test_frame_dragged_to_another_screen_gets_the_date_name(player, shots, tmp_path, two_screens):
+    open_video(player, tmp_path, "A_SHOT.mp4")
+    player._screenshot_grab = fake_grab([], player)
+    player.start_screenshot()
+    move_frame_to(player._screenshot_frame, two_screens.b.geometry[0] + 800, 50)       # 플레이어 창(1000 너비)이 B로 삐져나온 곳보다 먼 쪽
+    assert player._screenshot_frame.spec == two_screens.b
+    assert not sr.centre_inside(player._screenshot_frame.rect, player._screenshot_video_area())
+    copy_and_wait(player)
+    assert DATE_NAME.match(os.path.basename(clipboard_file()))
+
+
+def test_minimised_player_gets_the_date_name(player, shots, tmp_path):
+    open_video(player, tmp_path, "A_SHOT.mp4")
+    player._screenshot_grab = fake_grab([], player)
+    player.start_screenshot()
+    resize_to(player._screenshot_frame, 40, 30)
+    player.setWindowState(player.windowState() | Qt.WindowMinimized)
+    assert player.isMinimized()
+    copy_and_wait(player)
+    assert DATE_NAME.match(os.path.basename(clipboard_file()))
+
+
+def test_no_video_gets_the_date_name(player, shots):
+    assert not player.filename_a
+    take(player)
+    assert DATE_NAME.match(os.path.basename(clipboard_file()))
