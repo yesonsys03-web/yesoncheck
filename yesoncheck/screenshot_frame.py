@@ -93,7 +93,7 @@
 """
 
 import sys
-from typing import Callable, List, Optional, Sequence, Set, Tuple
+from typing import Callable, List, Optional, Sequence, Set, Tuple, Union
 
 from PyQt5 import sip
 from PyQt5.QtCore import QEvent, QObject, QPoint, QRect, Qt, QTimer, pyqtSignal
@@ -105,6 +105,7 @@ from yesoncheck import mac_window_layer
 from yesoncheck import ui_text
 from yesoncheck import screenshot_marks as sm
 from yesoncheck import screenshot_markup as markup
+from yesoncheck.screenshot_holder_input import HolderInput
 from yesoncheck import screenshot_rules as sr
 from yesoncheck import screenshot_toolbar
 
@@ -164,7 +165,7 @@ def _handle_points(rect: sr.Rect):
     return ((x, y), (mx, y), (x + w, y), (x + w, my), (x + w, y + h), (mx, y + h), (x, y + h), (x, my))
 
 
-class _FrameOverlay(QWidget):
+class _FrameOverlay(HolderInput, QWidget):
     """한 화면을 덮는 창 — 이벤트를 틀에 넘기고 그리기를 틀에 맡길 뿐."""
 
     def __init__(self, frame: "ScreenshotFrame", index: int, parent: QWidget):
@@ -181,61 +182,6 @@ class _FrameOverlay(QWidget):
     def _global(self, event) -> Tuple[int, int]:
         place = self.geometry()     # 이 창의 지금 자리 — 붙인 창은 플레이어 창을 끌면 창 서버가 옮김 (화면 자리와 다를 수 있음)
         return (event.x() + place.x(), event.y() + place.y())
-
-    def event(self, event):
-        """ShortcutOverride를 받아들임 — 부모 창의 단축키(F5·F1·니모닉)가 틀 창에서 돌지 않고 그 키가 보통 키 누름으로 옴."""
-        try:
-            if event.type() == QEvent.ShortcutOverride:
-                event.accept()
-                return True
-        except BaseException:
-            self._frame._handler_failed("틀의 단축키 가로채기를 처리하다가 오류가 났습니다")
-            return True
-        return super().event(event)
-
-    def mousePressEvent(self, event):
-        try:
-            event.accept()
-            self._frame._press(self._index, self._global(event), event.button())
-        except BaseException:
-            self._frame._handler_failed("틀의 마우스 누름을 처리하다가 오류가 났습니다")
-
-    def mouseMoveEvent(self, event):
-        try:
-            event.accept()
-            if self.hasMouseTracking() and not (event.buttons() & Qt.LeftButton):
-                self._frame._hover(self._global(event))   # 지우개 도구의 떠도는 움직임 — 동그라미만 (끌기를 잇지 않음)
-                return
-            self._frame._move(self._global(event))
-        except BaseException:
-            self._frame._handler_failed("틀의 마우스 움직임을 처리하다가 오류가 났습니다")
-
-    def mouseReleaseEvent(self, event):
-        try:
-            event.accept()
-            self._frame._release(self._global(event), event.button())
-        except BaseException:
-            self._frame._handler_failed("틀의 마우스 놓음을 처리하다가 오류가 났습니다")
-
-    def leaveEvent(self, event):
-        try:
-            self._frame._pointer_left()
-        except BaseException:
-            self._frame._handler_failed("틀 창의 포인터 떠남을 처리하다가 오류가 났습니다")
-
-    def mouseDoubleClickEvent(self, event):
-        try:
-            event.accept()
-            self._frame._double_click(self._index, self._global(event), event.button())
-        except BaseException:
-            self._frame._handler_failed("틀의 더블클릭을 처리하다가 오류가 났습니다")
-
-    def keyPressEvent(self, event):
-        try:
-            event.accept()
-            self._frame._key(event)
-        except BaseException:
-            self._frame._handler_failed("틀의 키 누름을 처리하다가 오류가 났습니다")
 
     def closeEvent(self, event):
         """창 관리자의 닫기(Alt+F4·앱 끝내기·로그아웃)는 받아들이고(기본 — 무시하면 끝내기·로그아웃이 이 창에서 막힘) 틀이 취소를 알림
@@ -329,7 +275,7 @@ class ScreenshotFrame(QObject):
         self._awake = False         # 틀이 키를 받는 중 — activate()가 켜고, 포커스가 틀 밖(다른 창·앱 밖)으로 가면 꺼짐. 누름이 오는 때는 OS가 이미 창을 활성으로
                                     # 만든 뒤일 수 있어 isActiveWindow()로는 '깨우는 누름'을 못 가름
         self._toolbar: Optional[screenshot_toolbar.MarkToolbar] = None
-        self._bar_at: Optional[Tuple[int, sr.Rect]] = None     # 도구 줄을 마지막으로 놓을 때의 (틀이 든 창 번호, 그 창 안의 틀 자리)
+        self._bar_at: Optional[Tuple[Union[int, str], sr.Rect]] = None     # 도구 줄을 마지막으로 놓을 때의 (그릇 이름 — _holder_key, 그 창 안의 틀 자리)
         self._parent_at: Optional[Tuple[int, int]] = None      # 틀을 보일 때·지난 따라가기의 플레이어 창 왼쪽 위 — 창 서버가 붙인 창을 옮길지 가름
         self._seen_can_undo = self._layer.can_undo     # undoChanged·selectionChanged를 바뀔 때만 내려고
         self._seen_selected = self._layer.selected
@@ -451,8 +397,8 @@ class ScreenshotFrame(QObject):
             return
         if self._away is not None:
             self._revive()
-        active = self._overlays[self._screen_index(self._spec)]
-        if sip.isdeleted(active):
+        active = self._holder()
+        if active is None or sip.isdeleted(active):
             return
         self._awake = True
         active.raise_()
@@ -696,7 +642,7 @@ class ScreenshotFrame(QObject):
         if bar is None or sip.isdeleted(bar) or not self._overlays:
             return False
         index = self._screen_index(self._spec)
-        return self._bar_at != (index, self._local_frame(index))
+        return self._bar_at != (self._holder_key(), self._local_frame(index))
 
     def _parent_spot(self) -> Tuple[int, int]:
         """플레이어 창(부모)의 지금 왼쪽 위 — 따라가기가 창을 옮긴 것인지(창 서버가 붙인 틀 창을 함께 옮김) 가름."""
@@ -995,7 +941,7 @@ class ScreenshotFrame(QObject):
     # 수정 문구 ------------------------------------------------------------
     def _open_phrase_menu(self, point: Tuple[int, int]) -> None:
         self._close_phrase_ui()
-        overlay = self._overlays[self._screen_index(self._spec)]
+        overlay = self._holder()
         menu = QMenu(overlay)
         for phrase in sm.PHRASES:
             menu.addAction(phrase).setData(phrase)
@@ -1014,7 +960,7 @@ class ScreenshotFrame(QObject):
 
     def _dialog_phrase_text(self, point: Tuple[int, int]) -> Optional[str]:
         """기본 ask_phrase_text — 그 자리 근처에 한 줄 입력 창(틀 창의 자식). 확인이면 글, 취소·틀이 닫혀 거절됐으면 None."""
-        overlay = self._overlays[self._screen_index(self._spec)]
+        overlay = self._holder()
         dialog = QInputDialog(overlay)
         dialog.setInputMode(QInputDialog.TextInput)
         dialog.setWindowTitle(ui_text.text("shot.phrase.ask.title"))
@@ -1109,22 +1055,42 @@ class ScreenshotFrame(QObject):
     def _screen_index(self, spec: sr.ScreenSpec) -> int:
         return self.screens.index(spec)
 
-    def _press(self, index: int, point: Tuple[int, int], button) -> None:
+    def _holder(self) -> Optional[QWidget]:
+        """지금 틀을 든 그릇 — 틀이 든 화면의 틀 창, 없으면 None. (창 안 그릇은 Task 4)"""
+        if not self._overlays:
+            return None
+        return self._overlays[self._screen_index(self._spec)]
+
+    def _holder_key(self) -> Union[int, str]:
+        """그릇의 이름 — 화면 번호(따로 된 창) 또는 "window"(창 안)."""
+        return self._screen_index(self._spec)
+
+    def _holder_active(self) -> bool:
+        """그릇이 활성인가 — 따로 된 창은 그 창이 활성 창인가."""
+        holder = self._holder()
+        return holder is not None and holder.isActiveWindow()
+
+    def _bar_space(self) -> Tuple[QWidget, Tuple[int, int], Tuple[int, int]]:
+        """(도구 줄의 부모, 그 부모 (0,0)의 전역 자리, 부모 크기) — 따로 된 창은 (그 창, 창 geometry 왼쪽 위, spec 크기)."""
+        holder = self._holder()
+        place = holder.geometry()
+        return holder, (place.x(), place.y()), tuple(self._spec.geometry[2:])
+
+    def _press(self, source: QWidget, point: Tuple[int, int], button) -> None:
         if self._finished or self._busy:
             return
-        spec = self.screens[index]
+        holding = source is self._holder()      # 누른 그릇이 틀을 든 그릇인가
         woke = False        # 이 누름이 틀을 깨움(틀이 키를 받는 중이 아니었음)
-        if spec == self._spec and sr.hit_test(self._rect, point) is not None:     # 틀을 누르면 그 창이 활성 — Esc·Enter·⌘S가 틀로 옴
-            overlay = self._overlays[index]
-            if not sip.isdeleted(overlay):
+        if holding and sr.hit_test(self._rect, point) is not None:     # 틀을 누르면 그 창이 활성 — Esc·Enter·⌘S가 틀로 옴
+            if not sip.isdeleted(source):
                 woke = not self._awake
-                if woke or not overlay.isActiveWindow():
+                if woke or not self._holder_active():
                     self.activate()
         if button != Qt.LeftButton:       # 오른쪽은 놓을 때 처리 (_release → _right_release) — 누름은 삼키기만, 끌기도 건드리지 않음
             return
         self._finish_missed_release()
         self._last = point
-        hit = sr.hit_test(self._rect, point) if spec == self._spec else None
+        hit = sr.hit_test(self._rect, point) if holding else None
         if hit is None:                   # 틀 밖 — 새 영역을 만들지 않음 (보통은 창이 투명이라 여기까지 안 옴)
             return
         tool = self._layer.style.tool
@@ -1272,17 +1238,17 @@ class ScreenshotFrame(QObject):
         finally:
             self._drag = None
 
-    def _double_click(self, index: int, point: Tuple[int, int], button) -> None:
+    def _double_click(self, source: QWidget, point: Tuple[int, int], button) -> None:
         """옮기기 도구면 틀 안 왼쪽 더블클릭 → 복사. 그 밖(그리기 도구 포함)은 누름과 같음 (둘째 누름이 이 이벤트로만 오므로)."""
         if self._finished or self._busy:
             return
         if button == Qt.LeftButton:
             self._finish_missed_release()     # 놓음을 잃고 둘째 누름이 더블클릭으로만 온 경우 — 끌기를 끝낸 뒤 복사·누름
-        if (button == Qt.LeftButton and self._layer.style.tool == "move" and self.screens[index] == self._spec
+        if (button == Qt.LeftButton and self._layer.style.tool == "move" and source is self._holder()
                 and sr.hit_test(self._rect, point) == "move"):
             self._request("copy")
             return
-        self._press(index, point, button)
+        self._press(source, point, button)
 
     # 키 --------------------------------------------------------------------
     def handle_key(self, event) -> None:
@@ -1328,7 +1294,7 @@ class ScreenshotFrame(QObject):
         if rect is not None:
             if not self._overlays:
                 return
-            overlay = self._overlays[self._screen_index(self._spec)]
+            overlay = self._holder()
             if not sip.isdeleted(overlay):
                 place = overlay.geometry()
                 x, y, w, h = rect
@@ -1363,12 +1329,18 @@ class ScreenshotFrame(QObject):
             return None
         place = self._overlays[index].geometry()     # 지역 → 전역은 이 창의 지금 자리 (모듈 설명)
         gx, gy = place.x(), place.y()
-        x, y, w, h = self._rect
-        lx, ly = x - gx, y - gy
         for cx, cy, cw, ch in sr.catch_rects(self._rect):          # 마우스를 받는 자리만 알파 1 — 나머지는 투명해 클릭이 밑의 창으로
             painter.fillRect(cx - gx, cy - gy, cw, ch, INSIDE)
+        return self._paint_frame(painter, (gx, gy), area)
+
+    def _paint_frame(self, painter: QPainter, origin: Tuple[int, int], area: Optional[sr.Rect]) -> sr.Rect:
+        """표시층·지우개 동그라미·두 겹 테두리·손잡이를 SourceOver로 그리고 origin(그릇 (0,0)의 전역 자리) 기준 틀 자리를 돌려줌.
+        지우기·INSIDE 칠은 하지 않음(그릇마다 다름)."""
+        gx, gy = origin
+        x, y, w, h = self._rect
+        lx, ly = x - gx, y - gy
         painter.setCompositionMode(QPainter.CompositionMode_SourceOver)
-        self._layer.paint(painter, (gx, gy), self._rect, area)
+        self._layer.paint(painter, origin, self._rect, area)
         if self._ring is not None:
             painter.save()
             try:
@@ -1393,7 +1365,7 @@ class ScreenshotFrame(QObject):
 
     # 도구 줄 ---------------------------------------------------------------
     def _make_toolbar(self) -> None:
-        bar = screenshot_toolbar.MarkToolbar(self._overlays[self._screen_index(self._spec)])
+        bar = screenshot_toolbar.MarkToolbar(self._holder())
         bar.set_style(self._layer.style)
         bar.set_can_undo(self._layer.can_undo)
         bar.set_has_selection(self._layer.selected is not None)
@@ -1437,20 +1409,17 @@ class ScreenshotFrame(QObject):
         bar = self._toolbar
         if bar is None or sip.isdeleted(bar) or not self._overlays:
             return
-        overlay = self._overlays[self._screen_index(self._spec)]
-        if sip.isdeleted(overlay):
+        parent, (gx, gy), (sw, sh) = self._bar_space()
+        if sip.isdeleted(parent):
             return
-        if bar.parent() is not overlay:
-            bar.reparent(overlay)       # setParent는 숨기므로 다시 보임 (잠깐 글도 함께)
+        if bar.parent() is not parent:
+            bar.reparent(parent)        # setParent는 숨기므로 다시 보임 (잠깐 글도 함께)
         bar.set_hint(self.hint_text())
-        place = overlay.geometry()
-        gx, gy = place.x(), place.y()
-        sw, sh = self._spec.geometry[2:]
         x, y, w, h = self._rect
         bar.fit_width(w)
         bar.move(*sm.toolbar_place((x - gx, y - gy, w, h), (bar.width(), bar.height()), (sw, sh), HINT_GAP))
         bar.place_note((sw, sh))
-        self._bar_at = (self._screen_index(self._spec), (x - gx, y - gy, w, h))
+        self._bar_at = (self._holder_key(), (x - gx, y - gy, w, h))
 
     def show_note(self, text: str, ms: int) -> None:
         """도구 줄 옆에 ms 동안 text (복사됨·저장됨·끌기 안내 — 틀이 다른 화면에 있어도 보이게). 도구 줄이 없으면(보이기 전·닫은 뒤)

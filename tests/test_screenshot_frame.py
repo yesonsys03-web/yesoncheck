@@ -3,6 +3,7 @@
 화면은 offscreen이라 ScreenSpec은 지어낸 것(창 자리만 그 geometry로 놓음). 마우스·키는 QApplication.sendEvent로 창에 직접 보냄.
 """
 
+import subprocess
 import sys
 import time
 from types import SimpleNamespace
@@ -15,6 +16,7 @@ from PyQt5.QtTest import QTest
 from PyQt5.QtWidgets import QApplication, QWidget
 
 from yesoncheck import screenshot_frame
+from yesoncheck import screenshot_holder_input
 from yesoncheck import screenshot_marks as sm
 from yesoncheck import screenshot_rules as sr
 from yesoncheck import ui_text
@@ -4055,3 +4057,33 @@ def test_no_attach_lines_off_mac_or_after_a_layer_failure(frame_for, mac_layer, 
     g.set_attached(True)
     g.set_attached(False)
     assert attach_lines(capsys) == []
+
+
+def test_paint_frame_draws_at_the_given_origin_without_clearing(frame_for):
+    f = frame_for([A], (A, (50, 40, 100, 80)))
+    image = QImage(300, 200, QImage.Format_ARGB32)
+    image.fill(QColor(0, 0, 255))
+    painter = QPainter(image)
+    try:
+        drawn = f._paint_frame(painter, (20, 10), None)
+    finally:
+        painter.end()
+    assert drawn == (30, 30, 100, 80)
+    assert image.pixelColor(30, 30) == QColor(255, 255, 255)              # 가장자리 흰 줄
+    assert image.pixelColor(50, 31) == QColor(0, 0, 75)                   # 위쪽 테두리 안쪽 어두운 줄(손잡이에서 떨어진 자리) — EDGE_DARK(알파 180)를 파랑 위에 섞은 값
+    assert image.pixelColor(80, 70) == QColor(0, 0, 255)                  # 틀 안: 지우지도 INSIDE로 칠하지도 않음
+    assert image.pixelColor(5, 5) == QColor(0, 0, 255)
+
+
+HANDLERS = {"event", "mousePressEvent", "mouseMoveEvent", "mouseReleaseEvent", "leaveEvent", "mouseDoubleClickEvent", "keyPressEvent"}
+
+
+def test_frame_overlay_takes_its_input_handlers_from_the_shared_mixin():
+    assert issubclass(screenshot_frame._FrameOverlay, screenshot_holder_input.HolderInput)
+    assert not HANDLERS & set(vars(screenshot_frame._FrameOverlay))      # 한 벌만 (사전 검사 6)
+    assert HANDLERS <= set(vars(screenshot_holder_input.HolderInput))
+
+
+def test_holder_input_does_not_import_the_frame_module():
+    code = "import sys, yesoncheck.screenshot_holder_input; assert 'yesoncheck.screenshot_frame' not in sys.modules"
+    subprocess.run([sys.executable, "-c", code], check=True)
