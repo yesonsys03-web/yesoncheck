@@ -13,6 +13,7 @@ from PIL import Image, JpegImagePlugin
 from PyQt5 import sip
 from PyQt5.QtCore import QEvent, QEventLoop, QMimeData, QPoint, QPointF, Qt, QTimer, QUrl
 from PyQt5.QtGui import QColor, QDragEnterEvent, QDragMoveEvent, QDropEvent, QImage
+from PyQt5.QtGui import QDrag
 from PyQt5.QtTest import QTest
 from PyQt5.QtWidgets import QApplication, QToolButton, QWidget
 
@@ -22,6 +23,7 @@ from tests.test_screenshot_capture import (  # noqa: F401 (픽스처)
     platform_sys, player, wait_until)
 from yesoncheck import mac_screen_access, player_screenshot, screenshot_drag, screenshot_files, screenshot_toolbar, ui_text
 from yesoncheck import screenshot_rules as sr
+from yesoncheck import windows_shell_drag
 
 
 @pytest.fixture(autouse=True)
@@ -474,3 +476,169 @@ def test_other_file_drops_still_open(player, where, monkeypatch, tmp_path, tmp_p
         assert mov_names(player) == ["a.mov"] and opened == []
     else:
         assert [side for side, _path in opened] == ["A"] and os.path.basename(opened[0][1]) == "a.mov"
+
+
+# --- Windows 셸 끌기 (run_drag의 win32 갈래 — 셸 끌기 함수는 대역; 진짜 SHDoDragDrop은 어떤 시험도 부르지 않음) ---
+
+DROP, CANCEL = windows_shell_drag.DRAGDROP_S_DROP, windows_shell_drag.DRAGDROP_S_CANCEL
+
+
+class FakeDrag:
+    """QDrag 대역 — 끌기 내용만 진짜(QMimeData), exec_·deleteLater는 불린 것을 적음."""
+
+    def __init__(self, mime, result=Qt.MoveAction):
+        self.mime = mime
+        self.result = result
+        self.executed = []
+        self.deleted = 0
+
+    def mimeData(self):
+        return self.mime
+
+    def exec_(self, actions):
+        self.executed.append(actions)
+        return self.result
+
+    def deleteLater(self):
+        self.deleted += 1
+
+
+def url_mime(*urls):
+    mime = QMimeData()
+    mime.setUrls(list(urls))
+    return mime
+
+
+def file_mime(path):
+    return url_mime(QUrl.fromLocalFile(str(path)))
+
+
+@pytest.mark.parametrize("hr, effect, action, word", [
+    (DROP, 1, Qt.CopyAction, "놓음"),           # 받는 쪽이 복사로 받음
+    (DROP, 5, Qt.CopyAction, "놓음"),           # 복사 비트가 다른 효과와 함께 와도 복사
+    (DROP, 0, Qt.IgnoreAction, "놓음"),         # 놓았지만 받는 쪽이 아무것도 안 함
+    (DROP, 2, Qt.IgnoreAction, "놓음"),         # 복사가 아닌 효과
+    (CANCEL, 0, Qt.IgnoreAction, "취소"),
+])
+def test_run_drag_on_windows_drags_the_file_with_the_shell(qapp, tmp_png, capsys, hr, effect, action, word):
+    calls = []
+    drag = FakeDrag(screenshot_drag.drag_mime(small_image(), str(tmp_png)))      # 플레이어가 만드는 내용 그대로(그림 + URL + 표지)
+    result = screenshot_drag.run_drag(drag, platform="win32", shell_drag=lambda *args: calls.append(args) or (hr, effect))
+    assert calls == [(str(tmp_png),)]           # 그 파일의 경로 하나(그 OS의 구분자)뿐 — 창 핸들은 넘기지 않음(셸의 기본 끌기 모양)
+    assert result == action
+    assert drag.executed == []                  # QDrag는 실행하지 않음
+    assert drag.deleted == 1                    # 실행하지 않은 QDrag는 Qt가 지우지 않으므로 여기서 지움
+    assert f"[스크린샷] Windows 셸 끌기: {word} 효과 {effect}\n" in capsys.readouterr().out
+
+
+def test_run_drag_on_windows_counts_as_own_drag_only_while_the_shell_drag_runs(qapp, tmp_png):
+    seen = []
+
+    def shell(path):
+        seen.append(screenshot_files.is_own_drag([]))      # 셸 객체에는 표지가 없음 — 형식 목록이 비어도 참이어야 함
+        return DROP, 1
+
+    assert not screenshot_files.is_own_drag([])
+    screenshot_drag.run_drag(FakeDrag(file_mime(tmp_png)), platform="win32", shell_drag=shell)
+    assert seen == [True] and not screenshot_files.is_own_drag([])
+
+
+def test_run_drag_on_windows_lets_a_shell_failure_through_and_clears_own_drag(qapp, tmp_png):
+    def broken(path):
+        assert screenshot_files.is_own_drag([])
+        raise OSError("SHDoDragDrop exploded")
+
+    drag = FakeDrag(file_mime(tmp_png))
+    with pytest.raises(OSError, match="SHDoDragDrop exploded"):
+        screenshot_drag.run_drag(drag, platform="win32", shell_drag=broken)
+    assert not screenshot_files.is_own_drag([])
+    assert drag.executed == [] and drag.deleted == 1          # Qt 끌기로 바꾸지 않음
+
+
+def test_run_drag_on_windows_needs_exactly_one_local_file(qapp, tmp_path):
+    calls = []
+    local = [QUrl.fromLocalFile(str(tmp_path / name)) for name in ("a.jpg", "b.jpg")]
+    for urls in ([], local, [QUrl("https://example.com/shot.jpg")]):         # 없음 · 둘 · 로컬 파일이 아님
+        drag = FakeDrag(url_mime(*urls))
+        with pytest.raises(ValueError, match="로컬 파일 URL 하나"):
+            screenshot_drag.run_drag(drag, platform="win32", shell_drag=lambda *args: calls.append(args) or (DROP, 1))
+        assert drag.executed == [] and drag.deleted == 1
+    assert calls == [] and not screenshot_files.is_own_drag([])
+
+
+@pytest.mark.parametrize("platform", ["darwin", "linux"])
+def test_run_drag_elsewhere_executes_the_qdrag(qapp, tmp_png, capsys, platform):
+    calls = []
+    drag = FakeDrag(screenshot_drag.drag_mime(small_image(), str(tmp_png)), result=Qt.MoveAction)
+    result = screenshot_drag.run_drag(drag, platform=platform, shell_drag=lambda *args: calls.append(args) or (DROP, 1))
+    assert result == Qt.MoveAction and drag.executed == [Qt.CopyAction]      # 예전 그대로 exec_(Qt.CopyAction)의 결과
+    assert calls == [] and drag.deleted == 0 and "셸 끌기" not in capsys.readouterr().out
+
+
+def test_run_drag_reads_the_platform_and_uses_the_shell_module_by_default(qapp, tmp_png, monkeypatch):
+    assert screenshot_drag.windows_shell_drag is windows_shell_drag          # 모듈 맨 위 import — 빌드한 Windows 앱에 들어가게
+    calls = []
+    monkeypatch.setattr(windows_shell_drag, "drag_file", lambda *args: calls.append(args) or (CANCEL, 0))
+    monkeypatch.setattr(screenshot_drag, "sys", platform_sys("win32"))
+    assert screenshot_drag.run_drag(FakeDrag(file_mime(tmp_png))) == Qt.IgnoreAction
+    assert calls == [(str(tmp_png),)]
+    monkeypatch.setattr(screenshot_drag, "sys", platform_sys("darwin"))
+    drag = FakeDrag(file_mime(tmp_png))
+    assert screenshot_drag.run_drag(drag) == Qt.MoveAction and drag.executed == [Qt.CopyAction] and len(calls) == 1
+
+
+def test_run_drag_on_windows_disposes_of_the_unexecuted_qdrag(qapp, tmp_png):
+    source = QWidget()
+    drag = QDrag(source)
+    drag.setMimeData(screenshot_drag.drag_mime(small_image(), str(tmp_png)))
+    drag.setPixmap(screenshot_drag.drag_pixmap(small_image()))
+    assert screenshot_drag.run_drag(drag, platform="win32", shell_drag=lambda path: (DROP, 1)) == Qt.CopyAction
+    assert not sip.isdeleted(drag)              # 바로 지우지 않음 — 다음 이벤트 차례에(Qt가 실행한 QDrag를 지우는 방식과 같음)
+    QApplication.sendPostedEvents(drag, QEvent.DeferredDelete)
+    assert sip.isdeleted(drag) and not sip.isdeleted(source)
+
+
+@pytest.mark.parametrize("where", ["video", "sidebar", "window"])
+def test_drops_on_the_player_are_refused_while_own_drag_is_in_progress(player, where, monkeypatch, tmp_path, tmp_png, dialogs):
+    """Windows 셸 끌기의 객체에는 이 앱의 표지가 없음 — 끄는 동안은 표지 없는 끌기(그림 + 파일 URL)도 받지 않고, 끝나면 지금처럼 받음."""
+    opened = []; monkeypatch.setattr(player, "open_file", lambda side, path=None, *a, **k: opened.append((side, path)))
+    plain = QMimeData()
+    plain.setImageData(small_image())
+    plain.setUrls([QUrl.fromLocalFile(str(tmp_png))])
+    movie = file_mime(write_test_video(str(tmp_path / "movs" / "a.mov")))
+    assert not screenshot_files.is_own_drag(plain.formats()) and not screenshot_files.is_own_drag(movie.formats())
+    with screenshot_files.own_drag_in_progress():
+        assert deliver_drag(player, where, plain) is False
+        assert deliver_drag(player, where, movie) is False and handler_accepts(player, where, movie) is False
+        assert opened == [] and mov_names(player) == []
+    assert deliver_drag(player, where, plain) is True
+    assert deliver_drag(player, where, movie) is True
+    if where == "sidebar":
+        assert mov_names(player) == ["a.mov"] and opened == []
+    else:
+        assert [side for side, _path in opened] == ["A"] and os.path.basename(opened[0][1]) == "a.mov"
+
+
+def test_windows_shell_drag_through_the_player(player, dialogs, capsys):
+    """끌기 단추 → 찍기 → run_drag의 win32 갈래(셸 함수만 대역): 방금 쓴 JPG의 경로를 셸에 넘기고, 끄는 동안 이 앱 창은 그 놓기를 받지
+    않으며, 끝나면 기록 두 줄(셸 끌기 결과 + 끌기 줄)과 함께 틀이 돌아옴."""
+    seen = []
+
+    def shell(path):
+        seen.append((path, os.path.isfile(path), deliver_drag(player, "video", file_mime(path))))     # 셸 객체처럼 표지 없는 내용
+        return DROP, 1
+
+    player._screenshot_button_down = lambda: True
+    player._screenshot_exec_drag = lambda drag: screenshot_drag.run_drag(drag, platform="win32", shell_drag=shell)
+    player._screenshot_grab = fake_grab([], player)
+    player.start_screenshot()
+    frame = player._screenshot_frame
+    drag_and_wait(player)
+    [(path, existed, accepted)] = seen
+    assert existed and path.endswith(".jpg") and accepted is False
+    assert pathlib.Path(path).parent.parent == pathlib.Path(screenshot_files.folder())
+    out = capsys.readouterr().out
+    assert "[스크린샷] Windows 셸 끌기: 놓음 효과 1\n" in out
+    assert f"파일 {os.path.basename(path)} (결과 1 — 참고용)" in out
+    assert dialogs.messages == [] and not screenshot_files.is_own_drag([])
+    assert player._screenshot_frame is frame and not frame.is_away and active_overlay(frame).isVisible()
