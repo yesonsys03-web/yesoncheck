@@ -113,6 +113,11 @@ class LineCapture:
         return [text for _t, name, text in rows
                 if (stream is None or name == stream) and (prefix is None or text.startswith(prefix))]
 
+    def rows(self):
+        """Every complete line so far: [(time.monotonic() when it was written, "out" | "err", text)]."""
+        with self._lock:
+            return list(self.lines)
+
 
 # ---------------------------------------------------------------------------------------------------------------- isolation
 
@@ -599,9 +604,12 @@ class AppSession:
     """The real app in this (isolated child) process: QApplication from the app's own create_application (its high-DPI
     settings), the startup settings a Windows launch reads, the real VideoPlayer - plus what a probe needs around it."""
 
-    def __init__(self, work, name="app_probe", platform="windows", win=None):
+    def __init__(self, work, name="app_probe", platform="windows", win=None, qt_messages=False):
         """platform / win exist for dry runs on another OS (offscreen + a stand-in for drop_probe.Win32); a probe run uses
-        the defaults: the real desktop and the real Win32 calls."""
+        the defaults: the real desktop and the real Win32 calls.
+        qt_messages: install the app's own Qt message handler (yesoncheck.qt_messages.install - what the built app does when
+        it sets up its log) before the QApplication exists: Qt's C++ warnings then come as "[Qt 경고] ..." lines on
+        sys.stderr, where LineCapture sees them (without it they go to the C runtime's stderr: the CI log only)."""
         check_isolated(work, platform)
         self.work = work
         self.capture = LineCapture()
@@ -614,6 +622,10 @@ class AppSession:
             raise RuntimeError(f"imported another yesoncheck: {yesoncheck.__file__} (expected under {ROOT})")
         from yesoncheck import app as yc_app
 
+        if qt_messages:
+            from yesoncheck import qt_messages as yc_qt_messages
+
+            yc_qt_messages.install()
         self.qapp = yc_app.create_application([name])
         # after Qt: the process DPI awareness is the one Qt chose, as in the real app
         self.win = extend_win32(dp.Win32()) if win is None else win

@@ -19,6 +19,10 @@ SendInput press on the frame's drag button, the product's capture, and the produ
   3g  what is drawn while dragging: desktop shots (layered windows included, with and without the cursor drawn in) mid-way and
       over the target, the cursor bitmap's size, and what moves with the cursor between two shots; on every attempt a small
       shot of the spot above the pointer where the shell puts its default drag image (is the white tile empty?)
+  2c  on every attempt, over the drop target just before the button goes up: is the app's drag picture drawn at the pointer
+      (grey-value correlation between the QDrag's pixmap and the desktop at the picture's place), and is the shell's drop
+      description ("+ Copy") next to it; for the whole child: every stdout / stderr line (Qt's messages through the app's
+      own handler) is kept and scanned for tracebacks and Qt warnings
 
 Variants (one child process each - a crash or a stuck drag in one does not take the others with it):
   shell      the product as it is (windows_shell_drag.drag_file: SHDoDragDrop with the shell's default drop source)
@@ -44,9 +48,20 @@ Variants (one child process each - a crash or a stuck drag in one does not take 
              did the page get the key?), a real click on the pencil button (how many until it is on?), a real Esc. Row
              '<browser>_cover': the same, and the browser window is slid over a part of the frame for one shot (is the frame
              drawn above the browser or beneath it?).
+  product    probe 2c: the product as it is after 342f8cf - screenshot_drag.run_drag itself puts the QDrag's pixmap on the
+             shell data object (windows_shell_drag.set_drag_image: drag image + text flag) and, when the shell drag returns,
+             sends the left release to the drag source's window. Nothing from the probe is applied. It is the plumbing of
+             'shell' (the product's own player._screenshot_exec_drag, wrapped by a recorder that only records) - 'product'
+             is that same code path with a shorter row list, not a second implementation.
 The remedies live only here (probe code); the product files are not changed.
+Since the merge of 342f8cf the product's run_drag does the drag image and the release itself. Every remedy variant
+(shell_r*, shell_fix*) therefore runs a copy of run_drag's Windows branch as it was BEFORE that change
+(run_drag_before_290fdbd, kept here) with the probe's shell drag: those variants keep the meaning they had when they were
+measured (old flow + the probe's remedy). 'shell' and 'product' are the new product code.
 
   python ci/app_drag_probe.py --out DIR                 parent: makes the clip, runs every variant as a child, prints the table
+  python ci/app_drag_probe.py --out DIR --variants product,shell_fix --rows edge:3,chrome:3,self_video:3
+                                                        only these variants; --rows: the same row list for each of them
   python ci/app_drag_probe.py --render DIR              only re-render the table from DIR/results_*.jsonl (any OS)
 """
 import argparse
@@ -69,6 +84,7 @@ from app_probe_common import dp, say
 FULL_ROWS = (("edge", 3), ("playing", 3), ("chrome", 3), ("self_video", 3), ("self_sidebar", 3))
 PAGE_ROWS = (("edge", 3), ("chrome", 3))
 FG_ROWS = (("edge", 3), ("edge_cover", 1), ("chrome", 3), ("chrome_cover", 1), ("self_video", 3))      # probe 2b
+PRODUCT_ROWS = (("edge", 3), ("chrome", 3), ("self_video", 3))                                         # probe 2c
 PLAN = {
     "shell": FULL_ROWS,
     "qt": FULL_ROWS,
@@ -82,8 +98,10 @@ PLAN = {
     "shell_fix": FULL_ROWS,
     "shell_fixb": FG_ROWS,
     "shell_fixfg": FG_ROWS,
+    "product": PRODUCT_ROWS,
 }
-BASELINE_VARIANTS = ("shell", "qt")         # a harness failure in one of these fails the run
+PRODUCT_VARIANTS = ("shell", "product")     # the product's own drag call, nothing from the probe (one plumbing, two row lists)
+BASELINE_VARIANTS = ("shell", "qt", "product")      # a harness failure in one of these fails the run
 ROW_BROWSER = {"edge": "edge", "edge_late": "edge", "edge_cover": "edge", "playing": "edge", "chrome": "chrome",
                "chrome_cover": "chrome", "self_video": None, "self_sidebar": None}
 R1_ROUTES = {"shell_r1a": "QApplication.sendEvent(window handle, QMouseEvent(MouseButtonRelease))",
@@ -105,6 +123,14 @@ FG_CLICKS = 3                   # 2b: at most this many clicks on it
 FG_ATTEMPT_S = 45               # 2b: child time allowance per attempt (the sequence after the drag is longer)
 COPY_WORD = "복사함"            # in the app's log line of a finished copy: "[스크린샷] 복사함: ..."
 ROW_TARGET = {"self_video": "video", "self_sidebar": "sidebar"}
+# 2c - calibrated on the phase-2 shots (run 50218603047): with the probe's drag image over a browser page the correlation
+# was 0.95..0.97 (a stand-in for the pixmap: the app's own video area scaled down), with the white default tile -0.02..0.02;
+# over the app's own video (self-drop) 0.64..0.70 with the image and 0.37 without (the video itself looks like the pixmap) -
+# so the yes/no is meant for browser rows. The "+ Copy" box: light share 0.79 and 95 blue pixels with it, 0.00 and 0 without.
+PICTURE_SEEN = 0.85             # correlation at or above this: the app's picture is drawn at the pointer
+LABEL_BOX = (12, 14, 62, 32)    # the shell's drop description, from the pointer: left, top, right, bottom
+LABEL_LIGHT_SHARE = 0.5         # share of light neutral pixels in that box ...
+LABEL_BLUE_PIXELS = 20          # ... and blue (text) pixels in it: both at or above -> the description is there
 
 ENTER_DRAG_TIMEOUT_S = 6.0      # press on the drag button -> the product reaches its drag call (capture delay + grab + JPG)
 RETURN_TIMEOUT_S = 10.0         # button-up -> the drag call returns
@@ -311,9 +337,34 @@ def set_drag_image(win, data_object, image, allow_text=False):
         win.release(helper.value)
 
 
+def run_drag_before_290fdbd(shell_drag):
+    """screenshot_drag.run_drag's Windows branch as the product had it at 263989e - before the product itself put the drag
+    image on the data object and told Qt about the release (290fdbd / 342f8cf). The probe's remedy variants were measured on
+    that flow; through this copy they still are: nothing of the product's new image / release code runs in them, the probe's
+    remedy is the only one. The product's helpers that did not change (_dragged_file, own_drag_in_progress, the log line)
+    are called, not copied. shell_drag(path) -> (hr, effect)."""
+    from PyQt5.QtCore import Qt
+
+    from yesoncheck import screenshot_drag, screenshot_files
+    from yesoncheck import windows_shell_drag as wsd
+
+    def run(drag):
+        try:
+            path = screenshot_drag._dragged_file(drag)
+            with screenshot_files.own_drag_in_progress():
+                hr, effect = shell_drag(path)
+        finally:
+            drag.deleteLater()
+        dropped = hr == wsd.DRAGDROP_S_DROP
+        print(screenshot_drag.SHELL_DRAG_LOG.format(result="놓음" if dropped else "취소", effect=effect), flush=True)
+        return Qt.CopyAction if dropped and effect & wsd.DROPEFFECT_COPY else Qt.IgnoreAction
+
+    return run
+
+
 def make_shell_drag(win, state, custom_source, with_image, allow_text=False):
-    """A stand-in for windows_shell_drag.drag_file(path) -> (hr, effect), for screenshot_drag.run_drag(drag, shell_drag=...):
-    the same shell data object and SHDoDragDrop call as the product, plus (with_image) a drag image on the data object and/or
+    """The old product's windows_shell_drag.drag_file(path) -> (hr, effect) (263989e: shell data object + SHDoDragDrop, no
+    drag image), for run_drag_before_290fdbd: plus (with_image) the probe's drag image on the data object and/or
     (custom_source) the ctypes IDropSource instead of NULL. What happened is left in state["remedy"]."""
     from PyQt5.QtWidgets import QApplication
 
@@ -673,9 +724,10 @@ class Gui:
 
 
 class DragRecorder:
-    """Stands in for player._screenshot_exec_drag: records, calls the variant's drag (for 'shell' the product's own
-    screenshot_drag.run_drag), records again, applies the R1 remedy if the variant asks for one, and behaves like the original
-    towards the caller (same return value, same exception). Runs on the GUI thread; the driver thread waits on the events."""
+    """Stands in for player._screenshot_exec_drag: records, calls the variant's drag (for 'shell' / 'product' the product's
+    own screenshot_drag.run_drag, exactly the callable the player holds), records again, applies the R1 remedy if the variant
+    asks for one, and behaves like the original towards the caller (same return value, same exception). Runs on the GUI
+    thread; the driver thread waits on the events."""
 
     def __init__(self, session, gui, variant):
         from PyQt5.QtCore import Qt
@@ -686,6 +738,7 @@ class DragRecorder:
         self.gui = gui
         self.variant = variant
         self.state = {}                 # shared with make_shell_drag: "thumb" in, "remedy" out
+        self.thumb = None               # (width, height, BGRA bytes) of the last QDrag's pixmap - read by the driver thread
         self.entered = threading.Event()
         self.returned = threading.Event()
         self.record = None
@@ -695,14 +748,18 @@ class DragRecorder:
         if variant == "qt":
             self.original = lambda drag: drag.exec_(Qt.CopyAction)
             self.what = "control: drag.exec_(Qt.CopyAction)"
-        elif variant in SOURCE_VARIANTS or variant in IMAGE_VARIANTS:
+        elif variant in PRODUCT_VARIANTS:
+            self.original = session.player._screenshot_exec_drag           # the product's default, untouched
+            if self.original is not screenshot_drag.run_drag:
+                raise RuntimeError(f"the player's drag call is not screenshot_drag.run_drag: {self.original!r}")
+            self.what = ("product default, nothing from the probe (player._screenshot_exec_drag = screenshot_drag.run_drag -> "
+                         "windows_shell_drag.drag_file(path, image), then the product's own release)")
+        elif variant in SOURCE_VARIANTS or variant in IMAGE_VARIANTS or variant in R1_ROUTES:
             custom = make_shell_drag(win, self.state, custom_source=variant in SOURCE_VARIANTS,
                                      with_image=variant in IMAGE_VARIANTS, allow_text=IMAGE_VARIANTS.get(variant, False))
-            self.original = lambda drag: screenshot_drag.run_drag(drag, shell_drag=custom)
-            self.what = "screenshot_drag.run_drag(drag, shell_drag=<probe function>)"
-        elif variant == "shell" or variant in R1_ROUTES:
-            self.original = session.player._screenshot_exec_drag           # the product's default, untouched
-            self.what = "product default (screenshot_drag.run_drag -> windows_shell_drag.drag_file)"
+            self.original = run_drag_before_290fdbd(custom)
+            self.what = ("the probe's copy of run_drag as it was before 290fdbd (no drag image, no release from the product) "
+                         "with the probe's shell drag" + (" + the probe's release" if variant in R1_ROUTES else ""))
         else:
             raise ValueError(f"unknown variant {variant!r}")
 
@@ -724,6 +781,14 @@ class DragRecorder:
             path = os.path.normpath(urls[0].toLocalFile()) if len(urls) == 1 and urls[0].isLocalFile() else None
             pixmap = drag.pixmap()
             self.state["thumb"] = pixmap.toImage()
+            self.thumb = None
+            if not pixmap.isNull():
+                from PyQt5.QtGui import QImage
+
+                argb = self.state["thumb"].convertToFormat(QImage.Format_ARGB32)        # in memory: B, G, R, A
+                data = argb.constBits().asstring(argb.width() * argb.height() * 4)
+                self.thumb = (argb.width(), argb.height(), data)
+                record["pixmap_alpha"] = [min(data[3::4]), max(data[3::4])]
             index = self.gui.frame_index()
             stem = os.path.splitext(os.path.basename(self.session.player.filename_a or ""))[0]
             record.update({"qt_formats": [str(name) for name in mime.formats()], "path": path,
@@ -842,7 +907,9 @@ class Driver:
         self.log = log
         self.port = port
         self.variant = args.variant
-        self.rows = PLAN[args.variant]
+        self.rows = args.rows or PLAN[args.variant]
+        self.thumb_saved = False
+        self.first_attempt_mark = None  # 2c: where the first attempt starts in the captured output
         self.pids = {}
         self.gui = Gui(session, self.pids)
         self.recorder = DragRecorder(session, self.gui, args.variant)
@@ -993,6 +1060,8 @@ class Driver:
                 "reason": None}
         started = time.monotonic()
         mark = self.session.capture.mark()
+        if self.first_attempt_mark is None:
+            self.first_attempt_mark = mark
         dialogs_before, unhandled_before = len(self.session.dialogs), len(self.session.unhandled)
         self.log.set_attempt(tag)
         try:
@@ -1115,6 +1184,10 @@ class Driver:
             time.sleep(0.1)
         if shots:
             line["drag_image"]["target"] = self.drag_image_shots(f"{row}_target", moved=False)
+        try:
+            line["over"] = self.over_shot(f"{row}_{number}_over")
+        except Exception:               # the instrument failed - the drag itself goes on and is measured as before
+            line["over"] = {"error": traceback.format_exc()}
         line["cursor_before_release"] = win.cursor_pos()
         line["under_release_point"] = self.owner(line["cursor_before_release"])["text"]
         if recorder.returned.is_set():
@@ -1478,6 +1551,73 @@ class Driver:
         apc.save_png(self.shot_path(name), *apc.crop_bgra(picture, width, box))
         return out
 
+    def over_shot(self, name):
+        """2c, every attempt, over the drop target just before the button goes up - one desktop capture without the cursor:
+        picture  the QDrag's pixmap is held at (width // 2, height * 3 // 4) by the pointer (the product's and the probe's
+                 SHDRAGIMAGE offset), so its place on the desktop is known: Pearson correlation of grey values between the
+                 pixmap and that patch (the drop description's place left out). A translucent copy over a plain page stays
+                 linear in the pixmap, so ~1 = the app's picture is drawn there; ~0 = something else is (the white default
+                 tile, or nothing).
+        label    the shell's drop description ("+ Copy") right-below the pointer: a light neutral box with blue text - the
+                 share of light neutral pixels and the number of blue ones in LABEL_BOX.
+        tile     the share of white inside the default tile's place (as tile_shot), and the drag-image window's size."""
+        import numpy as np
+
+        win = self.win
+        width, height, picture, pointer = apc.capture_desktop(win, cursor=False)
+        x, y = pointer["pos"]
+        desk = np.frombuffer(picture, dtype=np.uint8).reshape(height, width, 4)[:, :, :3].astype(np.int16)      # B, G, R
+        drag_windows = [info for info in apc.windows_at(win, [x, y], self.session.pid, self.pids) if "drag" in info["class"].lower()]
+        out = {"pointer": [x, y], "drag_window": drag_windows[0]["size"] if drag_windows else None,
+               "drag_window_class": drag_windows[0]["class"] if drag_windows else None}
+
+        left, top, right, bottom = x + LABEL_BOX[0], y + LABEL_BOX[1], x + LABEL_BOX[2], y + LABEL_BOX[3]
+        if left >= 0 and top >= 0 and right <= width and bottom <= height:
+            box = desk[top:bottom, left:right]
+            light = (box.min(axis=2) >= 240) & (box.max(axis=2) - box.min(axis=2) <= 6)
+            blue = (box[:, :, 0] - box[:, :, 2] >= 60) & (box[:, :, 0] >= 180)
+            share, count = round(float(light.mean()), 3), int(blue.sum())
+            out["label"] = {"light_share": share, "blue_pixels": count,
+                            "seen": share >= LABEL_LIGHT_SHARE and count >= LABEL_BLUE_PIXELS}
+        else:
+            out["label"] = {"seen": None, "why": "the description's place is outside the screen"}
+
+        left, top = max(0, x + DEFAULT_TILE_INNER[0]), max(0, y + DEFAULT_TILE_INNER[1])
+        right, bottom = min(width, x + DEFAULT_TILE_INNER[2]), min(height, y + DEFAULT_TILE_INNER[3])
+        if right > left and bottom > top:
+            out["tile_white"] = round(float((desk[top:bottom, left:right].min(axis=2) >= 250).mean()), 4)
+
+        thumb = self.recorder.thumb
+        if thumb is None:
+            out["picture"] = {"seen": None, "why": "the QDrag had no pixmap"}
+        else:
+            w, h, data = thumb
+            if not self.thumb_saved:
+                apc.save_png(self.shot_path("thumb"), w, h, data)
+                self.thumb_saved = True
+            hold_x, hold_y = w // 2, h * 3 // 4         # where the pointer holds the picture - product and probe alike
+            left, top = x - hold_x, y - hold_y
+            if left < 0 or top < 0 or left + w > width or top + h > height:
+                out["picture"] = {"seen": None, "why": "the picture's place is partly outside the screen",
+                                  "box": [left, top, left + w, top + h]}
+            else:
+                grey = np.array([0.114, 0.587, 0.299])
+                want = np.frombuffer(data, dtype=np.uint8).reshape(h, w, 4)[:, :, :3].astype(np.float64) @ grey
+                have = desk[top:top + h, left:left + w].astype(np.float64) @ grey
+                keep = np.ones((h, w), dtype=bool)
+                keep[min(h, hold_y + 8):h, min(w, hold_x + 6):min(w, hold_x + 72)] = False       # the description's place
+                a, b = want[keep], have[keep]
+                flat = a.std() < 1e-6 or b.std() < 1e-6
+                value = None if flat else round(float(np.corrcoef(a, b)[0, 1]), 3)
+                out["picture"] = {"box": [left, top, left + w, top + h], "correlation": value,
+                                  "pixmap_std": round(float(a.std()), 1), "desktop_std": round(float(b.std()), 1),
+                                  "desktop_mean": round(float(b.mean()), 1), "pixmap_mean": round(float(a.mean()), 1),
+                                  "seen": value is not None and value >= PICTURE_SEEN}
+        box = apc.crop_box(width, height, [x, y - 30], (300, 230))
+        out["crop_box"] = box
+        apc.save_png(self.shot_path(name), *apc.crop_bgra(picture, width, box))
+        return out
+
     def drag_image_shots(self, name, moved):
         """Desktop shots while the button is held: without the cursor (what windows draw - a shell drag image is a layered
         window), with the cursor drawn in (a Qt drag bakes its picture into the cursor), and - moved - a third one after
@@ -1541,10 +1681,37 @@ class Driver:
         except BaseException:
             traceback.print_exc()
         if not self.results.closed:
+            try:
+                scan = self.whole_run()
+            except BaseException:
+                scan = {"error": traceback.format_exc()}
             self.emit({"kind": "summary", "variant": self.variant, "fatal": self.fatal, "attempts": len(self.lines),
                        "unhandled_total": len(self.session.unhandled), "dialogs_total": len(self.session.dialogs),
-                       "cursor_mismatches": self.win.cursor_mismatches})
+                       "cursor_mismatches": self.win.cursor_mismatches, "whole_run": scan})
             self.results.close()
+
+    def whole_run(self):
+        """2c: everything this child wrote to sys.stdout / sys.stderr since the app objects were made (the app's log, Qt's
+        messages through the app's handler, tracebacks - not the probe's own say() lines) -> <variant>_app_output.txt, and
+        what a scan of it finds."""
+        rows = self.session.capture.rows()
+        start = rows[0][0] if rows else 0.0
+        with open(os.path.join(self.args.out, f"{self.variant}_app_output.txt"), "w", encoding="utf-8") as handle:
+            for moment, stream, text in rows:
+                handle.write(f"{moment - start:9.3f} {stream} {text}\n")
+        errors = [text for _moment, stream, text in rows if stream == "err"]
+        first = len(rows) if self.first_attempt_mark is None else self.first_attempt_mark
+        qt_messages = {}                # text -> [lines before the first attempt (start-up), lines from the first attempt on]
+        for index, (_moment, stream, text) in enumerate(rows):
+            if stream == "err" and text.startswith("[Qt "):
+                qt_messages.setdefault(text, [0, 0])[index >= first] += 1
+        return {"stdout_lines": len(rows) - len(errors), "stderr_lines": len(errors),
+                "traceback_lines": sum("Traceback (most recent call last)" in text for _moment, _stream, text in rows),
+                "qt_message_lines": sum(sum(counts) for counts in qt_messages.values()),
+                "qt_message_lines_in_attempts": sum(counts[1] for counts in qt_messages.values()),
+                "qt_messages": [[text[:400], *counts] for text, counts in list(qt_messages.items())[:60]],
+                "stderr_other": [text[:400] for text in errors if not text.startswith("[Qt ")][:80],
+                "log_lines": [text for _moment, stream, text in rows if stream == "out" and text.startswith(LOG_PREFIX)][:200]}
 
 
 def public_record(record):
@@ -1638,7 +1805,7 @@ def child_main(args):
     args.out = os.path.abspath(args.out)
     work = os.path.abspath(args.work)
     started = time.monotonic()
-    session = apc.AppSession(work, name="app_drag_probe")
+    session = apc.AppSession(work, name="app_drag_probe", qt_messages=True)
     win = session.win
     say(f"[child {args.variant}] app objects ready after {time.monotonic() - started:.1f}s")
 
@@ -1685,8 +1852,8 @@ def child_main(args):
 
 # ----------------------------------------------------------------------------------------------------------------- parent
 
-def child_limit(variant):
-    rows = PLAN[variant]
+def child_limit(variant, rows=None):
+    rows = rows or PLAN[variant]
     browsers = len({ROW_BROWSER[row] for row, _n in rows if ROW_BROWSER[row]})
     per_attempt = FG_ATTEMPT_S if variant in FG_VARIANTS else ATTEMPT_S
     return STARTUP_S + per_attempt * sum(n for _row, n in rows) + BROWSER_S * browsers
@@ -1708,14 +1875,18 @@ def parent_main(args):
         json.dump(clip_info, handle)
     say(f"[parent] synthetic clip: {clip_info}")
 
+    if any(variant in PRODUCT_VARIANTS for variant in args.variants):
+        error_path_check(base, clip, out)
     exits = {}
     for variant in args.variants:
         work = os.path.join(base, f"work_{variant}")
         apc.prepare_work(work, clip)
-        limit = child_limit(variant)
+        limit = child_limit(variant, args.rows)
         command = [sys.executable, os.path.abspath(__file__), "--child", "--variant", variant, "--work", work, "--out", out,
                    "--clip-info", clip_info_path, "--limit", str(limit)]
-        say(f"\n[parent] ===== variant {variant}: {PLAN[variant]} (child time limit {limit}s) =====")
+        if args.rows:
+            command += ["--rows", ",".join(f"{row}:{count}" for row, count in args.rows)]
+        say(f"\n[parent] ===== variant {variant}: {args.rows or PLAN[variant]} (child time limit {limit}s) =====")
         began = time.monotonic()
         process = subprocess.Popen(command, env=apc.isolated_environment(work), cwd=apc.ROOT)
         try:
@@ -1732,7 +1903,7 @@ def parent_main(args):
     with open(os.path.join(out, "exits.json"), "w", encoding="utf-8") as handle:
         json.dump(exits, handle)
     lines, environments, summaries = load_results(out)
-    table = render_table(lines, environments, summaries, exits)
+    table = render_table(lines, environments, summaries, exits, load_extra(out))
     say("")
     say(table)
     with open(os.path.join(out, "table.txt"), "w", encoding="utf-8") as handle:
@@ -1742,6 +1913,65 @@ def parent_main(args):
         say(f"[parent] a baseline or 2b variant did not finish cleanly: {baseline_failed}")
         return 2
     return 0 if any((line.get("page_check") or {}).get("got_drop") for line in lines) else 1
+
+
+ERROR_PATH_FILE = "error_path.json"
+E_INVALIDARG = -2147024809      # 0x80070057 as the signed 32-bit number a ctypes c_int32 result is
+
+
+def error_path_check(base, clip, out):
+    """2c, parent: the product's failure text (windows_shell_drag._check for a negative HRESULT) never runs in a drag that
+    works - a small child (the app's isolated environment, no Qt) calls it once and leaves what happened in error_path.json."""
+    work = os.path.join(base, "work_error_path")
+    apc.prepare_work(work, clip)
+    target = os.path.join(out, ERROR_PATH_FILE)
+    try:
+        done = subprocess.run([sys.executable, os.path.abspath(__file__), "--error-path", target],
+                              env=apc.isolated_environment(work), cwd=apc.ROOT, timeout=120)
+    except subprocess.TimeoutExpired:
+        say("[parent] error-path check: the child did not finish within 120s (it was stopped) - no error_path.json")
+        return
+    say(f"[parent] error-path check: child exit code {done.returncode}")
+
+
+def error_path_main(args):
+    """Child of error_path_check: what does the product's _check do with a failure HRESULT on this Python, and what does
+    ctypes.FormatError take? Each call's outcome (returned value, or exception type + text + traceback) -> the JSON file."""
+    apc.setup_streams()
+    from yesoncheck import windows_shell_drag as wsd
+
+    report = {"python": sys.version, "calls": []}
+
+    def call(what, function):
+        entry = {"call": what}
+        try:
+            entry["returned"] = repr(function())
+        except BaseException as exc:
+            entry.update(raised=type(exc).__name__, text=str(exc), traceback=traceback.format_exc())
+        report["calls"].append(entry)
+        say("[error path] " + json.dumps(entry, ensure_ascii=False))
+
+    unsigned = E_INVALIDARG & 0xFFFFFFFF
+    call("windows_shell_drag._check(-2147024809, 'probe step', 'probe_shot_f0001.jpg')   # E_INVALIDARG, as a c_int32 result",
+         lambda: wsd._check(E_INVALIDARG, "probe step", "probe_shot_f0001.jpg"))
+    call("ctypes.FormatError(0x80070057)   # the unsigned number, the way _check passes it", lambda: ctypes.FormatError(unsigned))
+    call("ctypes.FormatError(-2147024809)  # the same HRESULT as the signed number", lambda: ctypes.FormatError(E_INVALIDARG))
+    call("ctypes.FormatError(0x00040101)   # a code below 2**31 (DRAGDROP_S_CANCEL)", lambda: ctypes.FormatError(0x00040101))
+    call("windows_shell_drag._check(0x00040100, 'probe step', 'probe_shot_f0001.jpg')   # a success value (DRAGDROP_S_DROP)",
+         lambda: wsd._check(0x00040100, "probe step", "probe_shot_f0001.jpg"))
+    with open(args.error_path, "w", encoding="utf-8") as handle:
+        json.dump(report, handle, ensure_ascii=False, indent=1)
+    return 0
+
+
+def load_extra(out):
+    """What a run leaves beside the result lines: {"error_path": {...}} when the 2c error-path check ran."""
+    extra = {}
+    name = os.path.join(out, ERROR_PATH_FILE)
+    if os.path.isfile(name):
+        with open(name, encoding="utf-8") as handle:
+            extra["error_path"] = json.load(handle)
+    return extra
 
 
 def load_results(out):
@@ -1818,7 +2048,7 @@ def tick_rate(lines, where):
     return result
 
 
-def render_table(lines, environments, summaries, exits):
+def render_table(lines, environments, summaries, exits, extra=None):
     out = ["REAL-APP DRAG PROBE - the product's screenshot drag on a Windows desktop (ci/app_drag_probe.py)", ""]
     for variant in PLAN:
         environment = environments.get(variant)
@@ -1849,7 +2079,15 @@ def render_table(lines, environments, summaries, exits):
                 ("REMEDIES (probe-only code)", section_remedy),
                 ("2b  WHO IS IN FRONT AFTER THE DRAG (fix = the product's app_state; fix+fg = Active only when the OS foreground "
                  "window is this process's)", section_front),
-                ("2b  THE PRE-SET CRITERIA", section_verdict), ("PROBLEMS", section_problems))
+                ("2b  THE PRE-SET CRITERIA", section_verdict),
+                ("2c  EVERY ATTEMPT: PAGE / AFTER THE DRAG / WHAT WAS DRAWN OVER THE TARGET (picture: correlation with the "
+                 f"QDrag's pixmap, yes at >= {PICTURE_SEEN} - meant for browser rows; '+ Copy': light share / blue pixels)",
+                 section_product),
+                ("2c  THE WHOLE CHILD: stdout / stderr of the app (Qt messages come through the app's own handler)",
+                 lambda title, _groups: section_whole(title, summaries)),
+                ("2c  THE PRODUCT'S FAILURE TEXT (windows_shell_drag._check, called directly - a working drag never gets there)",
+                 lambda title, _groups: section_error_path(title, extra or {})),
+                ("PROBLEMS", section_problems))
     for title, function in sections:
         try:
             out += function(title, groups)
@@ -2049,6 +2287,104 @@ def section_remedy(title, groups):
     return grid(title, ["variant", "row", "#", "what the remedy did"], rows)
 
 
+def attempt_errors(line):
+    """Short words for everything that went wrong in one attempt ('-' when nothing did)."""
+    parts = []
+    if line.get("reason"):
+        parts.append("REASON")
+    for key in ("harness_error", "cleanup_error"):
+        if line.get(key):
+            parts.append(key)
+    for key in ("entry_error", "return_error", "error"):
+        if dig(line, "drag", key):
+            parts.append(f"drag {key}")
+    if dig(line, "over", "error"):
+        parts.append("over-shot error")
+    if line.get("unhandled"):
+        parts.append(f"unhandled x{len(line['unhandled'])}")
+    if line.get("new_dialogs"):
+        parts.append(f"dialogs x{len(line['new_dialogs'])}")
+    errors = line.get("app_stderr") or []
+    if errors:
+        qt = sum(text.startswith("[Qt ") for text in errors)
+        parts.append(f"stderr x{len(errors)}" + (f" (Qt x{qt})" if qt else ""))
+    return ", ".join(parts) or "-"
+
+
+def section_product(title, groups):
+    rows = []
+    for (variant, row), lines in groups.items():
+        for line in lines:
+            over = line.get("over")
+            if over is None:
+                continue
+            check, drag, post = line.get("page_check") or {}, line.get("drag") or {}, line.get("post") or {}
+            if ROW_BROWSER[row]:
+                page = "(no drop)" if not check.get("got_drop") else (
+                    f"{','.join(check.get('types') or [])} | {check.get('file_count')} file "
+                    f"name {'ok' if check.get('name_matches') else 'DIFF'} size {'ok' if check.get('size_matches') else 'DIFF'} "
+                    f"read {'ok' if check.get('read_ok') else 'FAILED'} {check.get('type')}")
+            else:
+                page = (f"self-drop: own content unchanged {dig(line, 'own_content', 'unchanged')}, "
+                        f"new dialogs {len(line.get('new_dialogs') or [])}")
+            at_return = drag.get("at_return") or {}
+            hover = post.get("hover") or {}
+            picture, label = over.get("picture") or {}, over.get("label") or {}
+            rows.append([
+                variant, row, line["attempt"], page,
+                f"{drag.get('result')} {drag.get('result_name')}" if "result" in drag else ("raised" if drag.get("error") else "-"),
+                f"qtButtons {at_return.get('qt_mouse_buttons')} btnDown {dig(at_return, 'frame', 'drag_button_down')}",
+                f"hovered {dig(hover, 'frame', 'hovered_buttons')} moves->{','.join(short_widget(name) for name in post.get('move_receivers') or []) or '(none)'}",
+                f"{post.get('clicks_needed')} press->{','.join(short_widget(name) for name in post.get('press_receivers') or []) or '(none)'}",
+                f"{post.get('esc_closed')} after {post.get('escapes_sent')}",
+                f"{picture.get('correlation')} {yes_no(picture.get('seen'))}" if "correlation" in picture else f"? ({picture.get('why')})",
+                f"{label.get('light_share')}/{label.get('blue_pixels')} {yes_no(label.get('seen'))}" if "light_share" in label
+                else f"? ({label.get('why')})",
+                f"{over.get('drag_window')} white {over.get('tile_white')}",
+                attempt_errors(line)])
+    if not rows:
+        return []
+    return grid(title, ["variant", "row", "#", "page got / self-drop", "drag call", "at return", "pointer over the other button",
+                        "clicks: first press went to", "Esc closed", "picture", "'+ Copy'", "drag-image window, tile place",
+                        "errors"], rows)
+
+
+def yes_no(value):
+    return "?" if value is None else ("yes" if value else "NO")
+
+
+def section_whole(title, summaries):
+    out = []
+    for variant, summary in summaries.items():
+        scan = summary.get("whole_run")
+        if not scan:
+            continue
+        if scan.get("error"):
+            out += [f"  {variant}: the scan failed:", scan["error"]]
+            continue
+        out.append(f"  {variant}: stdout lines {scan['stdout_lines']}, stderr lines {scan['stderr_lines']}, traceback lines "
+                   f"{scan['traceback_lines']}, Qt message lines {scan['qt_message_lines']} (of them from the first attempt on: "
+                   f"{scan['qt_message_lines_in_attempts']}), unhandled exceptions {summary.get('unhandled_total')}, dialogs "
+                   f"{summary.get('dialogs_total')}")
+        for text, before, during in scan.get("qt_messages") or []:
+            out.append(f"      start-up x{before}, attempts x{during}  {text}")
+        for text in scan.get("stderr_other") or []:
+            out.append(f"      stderr: {text}")
+    return [title] + out + [""] if out else []
+
+
+def section_error_path(title, extra):
+    report = extra.get("error_path")
+    if not report:
+        return []
+    out = [title, f"  python {report.get('python')}"]
+    for entry in report.get("calls") or []:
+        result = f"returned {entry['returned']}" if "returned" in entry else f"RAISED {entry.get('raised')}: {entry.get('text')}"
+        out.append(f"  {entry.get('call')}")
+        out.append(f"      -> {result}")
+    return out + [""]
+
+
 def short_widget(text):
     """'_FrameOverlay in X' -> '_FrameOverlay'; None -> 'none'."""
     return "none" if not text else str(text).split(" in ")[0]
@@ -2229,6 +2565,8 @@ def section_problems(title, groups):
                 out.append(f"  {tag}: dialog ({dialog.get('kind')}) {dialog.get('title')!r}: {str(dialog.get('text'))[:600]}")
             if dig(line, "post", "forced_close"):
                 out.append(f"  {tag}: the frame was closed by the probe (Esc did not close it)")
+            if dig(line, "over", "error"):
+                out.append(f"  {tag}: 2c shot over the target failed:\n{line['over']['error']}")
             if dig(line, "front", "shot_error"):
                 out.append(f"  {tag}: 2b shot after the drag failed:\n{line['front']['shot_error']}")
             if dig(line, "cover", "error"):
@@ -2256,7 +2594,10 @@ def parse_args(argv):
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     parser.add_argument("--out", help="folder for results_<variant>.jsonl, table.txt and the screenshots")
     parser.add_argument("--variants", default=",".join(PLAN), help="comma list out of " + ",".join(PLAN))
+    parser.add_argument("--rows", help="the same rows for every variant of this run: row:attempts[,row:attempts...] - rows out of "
+                        + ",".join(ROW_BROWSER))
     parser.add_argument("--render", metavar="DIR", help="only re-render the table from DIR/results_*.jsonl")
+    parser.add_argument("--error-path", metavar="FILE", help=argparse.SUPPRESS)
     parser.add_argument("--child", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--variant", help=argparse.SUPPRESS)
     parser.add_argument("--work", help=argparse.SUPPRESS)
@@ -2267,7 +2608,16 @@ def parse_args(argv):
     for name in args.variants + ([args.variant] if args.variant else []):
         if name not in PLAN:
             parser.error(f"unknown variant {name!r}")
-    if not args.render and not args.out:
+    rows = []
+    for part in (args.rows or "").split(","):
+        if not part:
+            continue
+        name, _colon, count = part.partition(":")
+        if name not in ROW_BROWSER or not count.isdigit() or int(count) < 1:
+            parser.error(f"--rows: {part!r} is not row:attempts with a row out of {','.join(ROW_BROWSER)}")
+        rows.append((name, int(count)))
+    args.rows = tuple(rows) or None
+    if not args.render and not args.out and not args.error_path:
         parser.error("--out is required")
     return args
 
@@ -2281,11 +2631,13 @@ def main(argv=None):
         if os.path.isfile(os.path.join(folder, "exits.json")):
             with open(os.path.join(folder, "exits.json"), encoding="utf-8") as handle:
                 exits = json.load(handle)
-        say(render_table(*load_results(folder), exits))
+        say(render_table(*load_results(folder), exits, load_extra(folder)))
         return 0
     if sys.platform != "win32":
         print("app_drag_probe.py measures Windows drags: it runs only on Windows (the CI runner).", file=sys.stderr)
         return 2
+    if args.error_path:
+        return error_path_main(args)
     if args.child:
         try:
             child_main(args)

@@ -3,6 +3,7 @@
 #            drop event receive? (ci/drop_probe.py)
 # app_probe: the same with the REAL app - the player drags its own screenshot (product code), measured for what the page
 #            gets, whether the GUI thread stays alive during the drag, and the mouse state afterwards (ci/app_drag_probe.py)
+#            + the tests that call the real Windows shell (tests/test_windows_shell_drag.py, tests/test_screenshot_drag.py)
 name: drop probe (Windows, diagnostic)
 
 on:
@@ -87,9 +88,21 @@ jobs:
       - name: ffmpeg (gyan 9.0.2)
         run: ./fetch_ffmpeg_windows.ps1
 
-      # probe 2b: the pair "fix" / "fix+fg" only (every earlier variant is still there: --variants, or no option for all)
+      # probe 2c: the product's own drag after 342f8cf (drag image + release in the product, nothing from the probe) and, as the
+      # same-run reference, shell_fix (the old flow + the probe's remedies, as measured in phase 2) - the same rows for both.
+      # Every earlier variant is still there: --variants, or no option for all.
       - name: real-app drag probe
-        run: .venv\Scripts\python.exe ci\app_drag_probe.py --out app_probe_out --variants shell_fixb,shell_fixfg
+        run: .venv\Scripts\python.exe ci\app_drag_probe.py --out app_probe_out --variants product,shell_fix --rows edge:3,chrome:3,self_video:3
+
+      # probe 2c: the tests that call the real Windows shell, with the app environment; pytest as windows-build.yml installs it
+      # (requirements-test.txt). The result file goes into the artifact with the probe's.
+      - name: Windows-only tests (pytest, the real shell)
+        if: always()
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          uv pip install --python .venv\Scripts\python.exe -r requirements-test.txt
+          $env:PYTHONDONTWRITEBYTECODE = "1"
+          .venv\Scripts\python.exe -m pytest tests/test_windows_shell_drag.py tests/test_screenshot_drag.py -q -p no:cacheprovider -rs --junitxml=app_probe_out\pytest_windows.xml
 
       - name: upload app_probe_out
         if: always()
