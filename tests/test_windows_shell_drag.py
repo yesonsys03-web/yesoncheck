@@ -5,9 +5,11 @@
   도우미(메모리의 COM 객체 둘 + 가짜 ole32·gdi32)로 부르는 차례·인자·단계별 실패의 뒷정리. 구조체 크기(64비트)와 IID의 바이트 차례.
 - Windows에서만(CI): 진짜 셸로 한글 이름 JPG의 데이터 객체를 만들어 CF_HDROP이 그 파일 하나를 내는지, 없는 경로는 예외인지, 진짜 끌기
   도우미가 그 객체에 작은 그림을 받는지. 진짜 끌기(SHDoDragDrop — 놓일 때까지 돌아오지 않는 모달 루프)는 어떤 시험도 부르지 않음.
+  실패 HRESULT의 오류 글(_check)도 대역 없이 진짜 ctypes.FormatError로 하나 — Windows 밖의 대역은 진짜만큼 엄격하게(strict_format_error).
 """
 
 import ctypes
+import inspect
 import os
 import sys
 import threading
@@ -28,11 +30,20 @@ IMAGE = windows_shell_drag.DragImage(8, 4, bytes(range(128)))                 # 
 SHOT = r"C:\shots\스크린샷.jpg"
 
 
+def strict_format_error(code):
+    """ctypes.FormatError의 대역 — 진짜 것처럼 인자를 부호 있는 C int로 읽음(CPython: PyArg_ParseTuple "|i:FormatError"). 그 범위 밖
+    (부호 없는 HRESULT 0x80000000 이상 등)이면 진짜 것과 같은 OverflowError — 대역이 진짜보다 너그러우면 Windows에서만 터지는 버그를
+    이쪽 실행이 못 봄."""
+    if not -2 ** 31 <= code <= 2 ** 31 - 1:
+        raise OverflowError("Python int too large to convert to C int")
+    return f"<설명 {code}>"
+
+
 @pytest.fixture(autouse=True)
 def format_error(monkeypatch):
-    """HRESULT의 설명(ctypes.FormatError)은 Windows에만 있음 — 밖에서는 채워 넣음(Windows에서는 진짜 것이 돎)."""
+    """HRESULT의 설명(ctypes.FormatError)은 Windows에만 있음 — 밖에서는 진짜만큼 엄격한 대역을 채워 넣음(Windows에서는 진짜 것이 돎)."""
     if not hasattr(ctypes, "FormatError"):
-        monkeypatch.setattr(ctypes, "FormatError", lambda code: f"<설명 {code}>", raising=False)
+        monkeypatch.setattr(ctypes, "FormatError", strict_format_error, raising=False)
 
 
 class FakeShell32:
@@ -493,3 +504,14 @@ def test_real_shell_refuses_a_path_that_does_not_exist(tmp_path):
     missing = str(tmp_path / "없는_파일.jpg")
     with pytest.raises(OSError, match="없는_파일"):
         in_ole_thread(lambda: windows_shell_drag.create_data_object(missing))
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="진짜 ctypes.FormatError는 Windows에만 있음")
+def test_real_format_error_gives_check_its_step_hresult_and_file():
+    """대역 없이 진짜 ctypes.FormatError로 — 실패 HRESULT(함수가 돌려준 부호 있는 음수 그대로)에서 _check가 단계·16진 값·파일이 든 OSError를
+    냄. 진짜 FormatError는 인자를 부호 있는 C int로 읽어, 부호 없는 값(0x80070057)을 넘기면 단계도 파일도 없는 OverflowError — Windows
+    밖에서는 진짜 것을 부를 수 없으므로 실패 길의 진짜 설명은 이 시험이 봄."""
+    assert inspect.isbuiltin(ctypes.FormatError)                        # 채워 넣은 대역이 아님
+    with pytest.raises(OSError) as caught:
+        windows_shell_drag._check(E_INVALIDARG, "어느 단계", SHOT)
+    assert all(part in str(caught.value) for part in ("어느 단계", "0x80070057", SHOT))

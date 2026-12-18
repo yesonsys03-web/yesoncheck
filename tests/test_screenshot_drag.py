@@ -20,7 +20,7 @@ from PyQt5.QtWidgets import QApplication, QToolButton, QWidget
 from tests.conftest import write_test_video
 from tests.test_screenshot_capture import (  # noqa: F401 (픽스처)
     active_overlay, clipboard_file, copy_and_wait, draw_a_rect, fake_grab, hint_text, make_config, new_player, note_text,
-    platform_sys, player, wait_until)
+    platform_sys, player, resize_to, wait_until)
 from yesoncheck import mac_screen_access, player_screenshot, screenshot_drag, screenshot_files, screenshot_toolbar, ui_text
 from yesoncheck import screenshot_rules as sr
 from yesoncheck import windows_shell_drag
@@ -834,12 +834,16 @@ def test_windows_shell_drag_through_the_player(player, dialogs, capsys):
     player._screenshot_grab = fake_grab([], player)
     player.start_screenshot()
     frame = player._screenshot_frame
+    resize_to(frame, 336, 189)      # 찍는 크기를 고정(화면 크기에 기대지 않게) — 줄인 높이가 정수로 떨어지지 않는 크기(112.5)
     log = ReleaseLog(toolbar_button(player, "shotDrag").window().windowHandle())
     drag_and_wait(player)
     [(path, existed, accepted, look)] = seen
     assert existed and path.endswith(".jpg") and accepted is False
     shot = Image.open(path)
-    assert (look.width, look.height) == (min(200, shot.width), round(shot.height * min(200, shot.width) / shot.width))
+    assert shot.size == (336, 189)
+    # 끌리는 모양 = 찍은 그림을 폭 200 이하로 비율 그대로 줄인 것. 높이를 정수로 맞추는 규칙은 Qt의 몫(scaledToWidth — 이 크기는 113,
+    # round()로는 112)이라 여기서 다시 지어내지 않고 비율값과 1픽셀 안인지만 봄.
+    assert look.width == min(200, shot.width) and abs(look.height - shot.height * look.width / shot.width) < 1
     assert len(log.seen) == 1 and log.seen[0][:2] == (Qt.LeftButton, int(Qt.NoButton))
     assert pathlib.Path(path).parent.parent == pathlib.Path(screenshot_files.folder())
     out = capsys.readouterr().out
