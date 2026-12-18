@@ -10,6 +10,7 @@ import os
 import pytest
 from PyQt5.QtWidgets import QToolButton
 
+from tests.shot_slot_errors import slot_errors  # noqa: F401 (autouse 픽스처 — Qt 슬롯에서 빠져나간 예외를 실패로)
 from tests.test_screenshot_capture import active_overlay, platform_sys, wait_until
 from tests.test_work_paths_ui import make_config, new_player  # noqa: F401 (픽스처)
 from yesoncheck import player_screenshot, player_screenshot_folder, screenshot_save, ui_text

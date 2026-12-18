@@ -6,6 +6,7 @@ import pytest
 from PIL import Image, JpegImagePlugin
 from PyQt5.QtGui import QColorSpace, QImage
 
+from tests.shot_slot_errors import slot_errors  # noqa: F401 (autouse 픽스처 — Qt 슬롯에서 빠져나간 예외를 실패로)
 from yesoncheck import screenshot_encode
 
 

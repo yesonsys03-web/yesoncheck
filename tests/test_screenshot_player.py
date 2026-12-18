@@ -12,6 +12,7 @@ from PyQt5.QtGui import QKeyEvent
 from PyQt5.QtTest import QTest
 from PyQt5.QtWidgets import QApplication
 
+from tests.shot_slot_errors import slot_errors  # noqa: F401 (autouse 픽스처 — Qt 슬롯에서 빠져나간 예외를 실패로)
 from tests.test_main_menus import key_event, open_menu, press
 from tests.test_screenshot_frame import FakeScreen
 from tests.test_screenshot_capture import (active_overlay, mouse, copy_and_wait, drag, fake_grab, move_frame_to, open_video, platform_sys,

@@ -20,6 +20,7 @@ from PyQt5.QtGui import QColor, QImage, QPainter
 from PyQt5.QtWidgets import QLabel, QWidget
 
 from tests.conftest import ROOT
+from tests.shot_slot_errors import slot_errors  # noqa: F401 (autouse 픽스처 — Qt 슬롯에서 빠져나간 예외를 실패로)
 
 SCRIPT = os.path.join(ROOT, "ci", "screenshot_check.py")
 REAL_SCENES = ["main_window", "ocr_review"]  # 진짜 창을 찍는 시험은 이 둘만 (느림)

@@ -11,6 +11,7 @@ from PyQt5.QtGui import QColor, QFont, QFontMetricsF, QImage, QRegion
 from PyQt5.QtTest import QTest
 from PyQt5.QtWidgets import QApplication, QLabel, QToolButton, QWidget
 
+from tests.shot_slot_errors import slot_errors  # noqa: F401 (autouse 픽스처 — Qt 슬롯에서 빠져나간 예외를 실패로)
 from tests.test_screenshot_frame import (A, B, FRAME, PENCIL, alpha, frame_for, key, mod_key, mouse, wait_until)  # noqa: F401
 from yesoncheck import screenshot_frame
 from yesoncheck import screenshot_marks as sm

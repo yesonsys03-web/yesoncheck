@@ -22,6 +22,7 @@ from PyQt5.QtTest import QTest
 from PyQt5.QtWidgets import QApplication, QLabel, QToolButton, QWidget
 
 from tests.conftest import write_test_video
+from tests.shot_slot_errors import slot_errors  # noqa: F401 (autouse 픽스처 — Qt 슬롯에서 빠져나간 예외를 실패로)
 from tests.test_work_paths_ui import make_config, new_player  # noqa: F401 (픽스처)
 from yesoncheck import player_screenshot, ui_text
 from yesoncheck import screenshot_markup as markup_mod

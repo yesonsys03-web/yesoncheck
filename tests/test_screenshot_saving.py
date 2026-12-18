@@ -14,6 +14,7 @@ from PyQt5.QtCore import QEvent, Qt
 from PyQt5.QtGui import QKeyEvent
 from PyQt5.QtWidgets import QApplication, QToolButton
 
+from tests.shot_slot_errors import slot_errors  # noqa: F401 (autouse 픽스처 — Qt 슬롯에서 빠져나간 예외를 실패로)
 from tests.test_screenshot_capture import (  # noqa: F401 (픽스처)
     active_overlay, draw_a_rect, fake_grab, hint_text, make_config, new_player, note_text, platform_sys, player, press_key,
     wait_until)

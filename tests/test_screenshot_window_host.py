@@ -16,6 +16,7 @@ from PyQt5.QtGui import QContextMenuEvent, QKeyEvent, QMouseEvent, QRegion, QWhe
 from PyQt5.QtTest import QTest
 from PyQt5.QtWidgets import QApplication, QDialog, QLabel, QMainWindow, QWidget
 
+from tests.shot_slot_errors import slot_errors  # noqa: F401 (autouse 픽스처 — Qt 슬롯에서 빠져나간 예외를 실패로)
 from yesoncheck import app as app_module
 from yesoncheck import screenshot_holder_input
 from yesoncheck import screenshot_rules as sr
