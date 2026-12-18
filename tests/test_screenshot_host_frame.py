@@ -13,7 +13,7 @@ from PyQt5.QtCore import QEvent, QPoint, QRect, Qt
 from PyQt5.QtGui import QKeyEvent, QMouseEvent
 from PyQt5.QtWidgets import QApplication, QMainWindow, QWidget
 
-from tests.test_screenshot_frame import A, B, ErrorRecorder, wait_until
+from tests.test_screenshot_frame import A, B, ErrorRecorder, alpha, wait_until
 from yesoncheck import screenshot_frame
 from yesoncheck import screenshot_marks as sm
 from yesoncheck import screenshot_rules as sr
@@ -500,19 +500,37 @@ def test_closed_or_cancelled_frame_does_not_switch(host_frame, capsys):
     assert g.in_window and not g.window_host.isVisible() and len(lines(capsys)) == 2      # 둘째 줄은 g를 열 때의 것
 
 
-def test_reset_from_another_screen_clears_the_overlay_that_drew_the_frame(host_frame, qapp):
-    """다른 화면의 따로 된 창이 틀을 그려 둔 채 창 안으로 돌아오면(R) 그 창의 틀을 같은 차례에 지움(틀이 바뀔 때 틀을 그려 둔 창만 바로
-    다시 그림 — 계획의 결정 7) — 그때의 옛 그릇은 틀이 돌아온 화면의 창이라 틀을 그려 둔 창이 아님."""
-    f = host_frame.make(screens=(A, B)); f.set_tool("move"); host = f.window_host
+@pytest.mark.parametrize("screens, to, drew", [((A,), (460, 225), 0), ((A, B), (900, 225), 1)])
+def test_reset_back_into_the_window_draws_the_host_before_clearing_the_old_overlay(host_frame, qapp, screens, to, drew):
+    """따로 된 창이 틀을 그려 둔 채 창 안으로 돌아오면(R) 새 그릇이 먼저: 창 안 위젯을 맞추고 그리게 한 뒤에야 틀을 그려 둔 창(같은 화면의
+    창이든, 틀이 떠나온 다른 화면의 창이든)을 다음 그림(update)에서 지움 — 같은 차례에 바로(repaint) 지우면 창 안 위젯이 그리기 전 한 프레임
+    틀이 사라짐(설계 §7.11.4: 한 프레임 둘이 겹쳐 보이는 것이 한 프레임 비는 것보다 덜 눈에 띔)."""
+    f = host_frame.make(screens=screens); f.set_tool("move"); host = f.window_host
     on(host, QEvent.MouseButtonPress, (260, 225))
-    on(host, QEvent.MouseMove, (900, 225), Qt.LeftButton)
-    on(host, QEvent.MouseButtonRelease, (900, 225))
-    assert f.spec == B and not f.in_window and not host.isVisible() and f.overlays[1].painted_frame is not None
+    on(host, QEvent.MouseMove, to, Qt.LeftButton)
+    on(host, QEvent.MouseButtonRelease, to)
+    old = f.overlays[drew]; spec = screens[drew]
+    assert f.spec == spec and not f.in_window and not host.isVisible() and old.painted_frame is not None
+    edge = (f.rect[0] - spec.geometry[0], f.rect[1] + 20 - spec.geometry[1])      # 그 창 안의 틀 왼쪽 테두리 (손잡이에서 떨어진 곳)
+    assert old.grab().toImage().pixelColor(*edge).getRgb()[:3] == (255, 255, 255)
+    calls = []
+
+    def spy(widget, name, method):
+        real = getattr(widget, method)
+        setattr(widget, method, lambda *args: calls.append((name, method)) or real(*args))
+
+    for name, widget in [("host", host)] + list(enumerate(f.overlays)):
+        spy(widget, name, "update")
+        spy(widget, name, "repaint")
+    spy(host, "host", "fit")
     f.request_reset()
     assert f.spec == A and f.rect == START and f.in_window and host.isVisible()
-    assert f.overlays[1].painted_frame is None                      # 이벤트를 돌리기 전 — 동기 repaint
+    assert [call for call in calls if call[1] == "repaint"] == []   # 창 안이면 어느 창도 같은 차례에 바로 그리지 않음
+    assert calls.index(("host", "fit")) < calls.index(("host", "update")) < calls.index((drew, "update"))
+    assert old.painted_frame is not None                            # 이벤트를 돌리기 전 — 옛 그림 그대로(새 그릇과 한 프레임 겹침)
     qapp.processEvents()
-    assert f.overlays[1].painted_frame is None and f.overlays[0].painted_frame is None
+    assert all(o.painted_frame is None for o in f.overlays)
+    assert alpha(old.grab().toImage(), *edge) == 0                  # 틀을 그려 두었던 자리가 투명
 
 
 def test_back_in_window_the_stack_is_on_top_and_the_overlay_stops_drawing(host_frame, qapp):
@@ -563,3 +581,81 @@ def test_focus_moves_to_the_overlay_only_after_the_release(host_frame, qapp):
     on(host, QEvent.MouseButtonRelease, (660, 225))
     qapp.processEvents()
     assert not host.isVisible() and QApplication.focusWidget() is overlay and f._awake
+
+
+# 따라가기 확인(check_holder)이 창 안 위젯을 틀에 맞춰 둠 — 그리기와 입력이 늘 같은 변환 (설계 §7.11.4) -----------------------
+
+def test_check_holder_refits_the_host_after_the_window_moved_without_the_frame(host_frame, qapp):
+    """따라가지 않는 틀(영상이 없을 때 등)은 창을 옮겨도 화면의 제자리 — 창 안 위젯은 창의 자식이라 창과 함께 옮겨져 틀에서 벗어나므로, 다음
+    확인이 틀의 자리로 다시 맞추고 도구 줄도 다시 놓음: 그린 틀이 찍을 자리에."""
+    f = host_frame.make(); host, bar, w = f.window_host, f._toolbar, host_frame.window
+    before = (bar.x(), bar.y())
+    assert not f.following
+    w.setGeometry(132, 102, 600, 400); qapp.processEvents()         # 창만 (32, 22) — 따라가기 없음
+    o = w.mapToGlobal(QPoint(0, 0))
+    assert o == QPoint(132, 102) and f.rect == START and host.geometry().getRect() != expected_geometry(f)
+    f.check_holder()
+    assert f.in_window and host.geometry().getRect() == expected_geometry(f) == (62, 72, 133, 103)
+    x, y, fw, fh = f.rect
+    assert (bar.x(), bar.y()) == sm.toolbar_place((x - o.x(), y - o.y(), fw, fh), (bar.width(), bar.height()),
+                                                   (w.width(), w.height()), screenshot_frame.HINT_GAP) != before
+    assert not f._bar_stale()
+    image = w.grab().toImage()
+    assert image.pixelColor(x - o.x(), y + 20 - o.y()).getRgb()[:3] == (255, 255, 255)      # 틀의 왼쪽 테두리가 찍을 자리에
+    assert image.pixelColor(x - o.x() - 2, y + 20 - o.y()).getRgb()[:3] != (255, 255, 255)
+
+
+def test_check_holder_fits_the_host_once_the_window_is_no_longer_minimized(host_frame):
+    """최소화된 동안 되살아난 틀 — 그때는 고르지도 맞추지도 않음(창 안쪽을 믿을 수 없음). 최소화가 풀린 뒤의 확인이 맞춤."""
+    f = host_frame.make(); host = f.window_host; at = host.geometry()
+    f.go_away("modal")
+    f.follow_picture((150, 130, 450, 330), (160, 130, 460, 330))     # 비운 동안 틀이 10px 따라감
+    host_frame.mats["minimized"] = True
+    f.activate()                                                    # 되살림
+    assert host.isVisible() and host.geometry() == at and f.rect[0] == START[0] + 10
+    host_frame.mats["minimized"] = False
+    f.check_holder()
+    assert f.in_window and host.geometry().getRect() == expected_geometry(f) == (104, 94, 133, 103)
+    assert not f._bar_stale()
+
+
+def test_check_holder_with_nothing_changed_only_looks(host_frame, qapp):
+    """확인은 틱마다(30ms) 불림 — 바뀐 것이 없으면 도구 줄을 다시 놓지도, 창 안 위젯·틀 창을 다시 그리게 하지도 않고 쌓는 차례만 봄."""
+    f = host_frame.make(); host, overlay = f.window_host, f.overlays[0]; at = host.geometry()
+    qapp.processEvents()
+    seen = []
+    f._place_toolbar = lambda: seen.append("도구 줄")
+    f._raise_stack = lambda: seen.append("올림")
+    for name, widget in (("창 안 위젯", host), ("틀 창", overlay)):
+        widget.update = (lambda n: lambda *args: seen.append(n + " update"))(name)
+        widget.repaint = (lambda n: lambda *args: seen.append(n + " repaint"))(name)
+    real = host.stack_ok
+    host.stack_ok = lambda widgets: seen.append("차례 확인") or real(widgets)
+    for _ in range(3):
+        f.check_holder()
+    assert seen == ["차례 확인"] * 3 and f.in_window and host.geometry() == at
+
+
+def test_check_holder_switches_before_fitting_when_the_frame_left_the_window(host_frame, qapp, capsys):
+    """창이 틀을 두고 멀리 옮겨져 틀이 창 안쪽과 만나지도 않음 — 고르기가 먼저라 맞추기(만나지 않으면 ValueError)에 닿지 않고 따로 된 창으로."""
+    f = host_frame.make(); host, w = f.window_host, host_frame.window
+    w.setGeometry(400, 300, 600, 400); qapp.processEvents()         # 창 안쪽 (400.., 300..) — 틀 (200..320, 180..270)과 안 만남
+    assert w.mapToGlobal(QPoint(0, 0)) == QPoint(400, 300)
+    f.check_holder()
+    assert not f.in_window and not host.isVisible() and f.overlays[0].painted_frame == START
+    assert f._toolbar.parent() is f.overlays[0]
+    assert lines(capsys)[-1] == "[스크린샷] 틀을 따로 된 창에 그림 (화면 1 — 창 밖으로 나감)"
+
+
+@pytest.mark.parametrize("state", ["busy", "finished"])
+def test_check_holder_does_not_fit_a_frame_it_did_not_choose_for(host_frame, qapp, state):
+    """바쁜·끝난 틀은 고르지 않음 — 그때는 틀이 창 안 규칙을 지키는지 모르므로 맞추지도 않음(창이 틀과 안 만나는 곳으로 옮겨져 있어도 예외 없음)."""
+    f = host_frame.make(); host, w = f.window_host, host_frame.window; at = host.geometry()
+    if state == "busy":
+        send_key(host, Qt.Key_Return)                               # 복사 청함 → 바쁨
+        assert f.is_busy
+    else:
+        f.request_cancel()                                          # 취소 — 닫는 것은 부른 쪽
+    w.setGeometry(400, 300, 600, 400); qapp.processEvents()
+    f.check_holder()
+    assert f.in_window and host.isVisible() and host.geometry() == at
