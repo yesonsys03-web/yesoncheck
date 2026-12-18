@@ -6,21 +6,30 @@
 새 길은 `screenshot_window_host.uses_window_host`를 참으로 바꿔 켬(host_player) — 그대로면(offscreen·Mac) 플레이어는 재료를 주지 않음.
 offscreen 함정: offscreen 화면(800×600)은 플레이어(1000×700)보다 작아 틀이 화면 안으로 잘림 — 기대값은 고정 숫자가 아니라 지금 geometry에서
 계산하고, 시험마다 전제(sr.host_reason이 기대한 사유인지)를 먼저 단언함.
+offscreen 함정 둘: offscreen은 보인 창을 다음 이벤트 차례에 활성으로 만듦(WA_ShowWithoutActivating을 모름) — 틀을 열면 함께 보인 따로 된 틀 창
+(창 안에서는 아무것도 그리지 않음)이 활성이 되어 키 포커스가 창 안 위젯을 떠남. 포커스·키를 보는 시험은 준비물 active_host_player(이벤트를 한 번
+돌린 뒤 틀을 다시 활성화)와 host_with_focus를 씀.
 """
 
-from typing import List
+import os
+from typing import List, Tuple
 
+import cv2
 import numpy as np
 import pytest
 from PyQt5 import sip
-from PyQt5.QtCore import QEvent, QPoint, QRect, Qt
-from PyQt5.QtGui import QRegion
+from PyQt5.QtCore import QEvent, QPoint, QPointF, QRect, Qt
+from PyQt5.QtGui import QContextMenuEvent, QRegion, QWheelEvent
+from PyQt5.QtTest import QTest
+from PyQt5.QtWidgets import QApplication, QInputDialog, QLineEdit, QWidget
 
 from tests.conftest import write_test_video
-from tests.test_screenshot_capture import open_video, two_screens  # noqa: F401 (two_screens: 픽스처)
-from tests.test_screenshot_host_frame import _fresh_lines, lines, on  # noqa: F401 (_fresh_lines: autouse 픽스처 — lines의 기록을 시험마다 비움)
+from tests.test_screenshot_capture import open_video, two_screens, wait_until  # noqa: F401 (two_screens: 픽스처)
+from tests.test_screenshot_frame import ErrorRecorder, _FakeDialog
+from tests.test_screenshot_host_frame import _fresh_lines, host_frame, lines, on  # noqa: F401 (_fresh_lines: autouse 픽스처 — lines의 기록을 시험마다 비움, host_frame: 픽스처)
 from tests.test_screenshot_inwindow import as_array
-from tests.test_screenshot_player import player  # noqa: F401 (픽스처)
+from tests.test_screenshot_player import f5_recorder, player, send_key  # noqa: F401 (player: 픽스처)
+from tests.test_sequence_frame_open import deliver_drag
 from tests.test_work_paths_ui import new_player  # noqa: F401 (픽스처 — player가 씀)
 from yesoncheck import screenshot_frame
 from yesoncheck import screenshot_rules as sr
@@ -156,6 +165,7 @@ def test_theme_switch_keeps_the_host_transparent(host_player, qapp):            
     f = host_player._screenshot_frame; bar = f._toolbar
     for switch in (host_player.set_light_theme, host_player.set_dark_theme):
         switch(); qapp.processEvents()
+        assert f.in_window and f.window_host.isVisible()
         after = as_array(host_player.grab().toImage())
         inner = frame_local(host_player, f).adjusted(8, 8, -8, -8)
         assert [p for p in changed_points(before, after, inner) if not bar.geometry().contains(p)] == []
@@ -171,8 +181,10 @@ def test_other_controls_raising_themselves_are_covered_again_after_one_check(hos
 
 def test_opening_another_video_reevaluates_the_holder(host_player, tmp_path, qapp, dialogs):   # Review Focus 4
     host_player.start_screenshot(); f = host_player._screenshot_frame
+    before = f.rect
     other = str(tmp_path / "EP101_SC002_TK1.mp4"); write_test_video(other, size=(480, 200))
     host_player.open_file("A", other); qapp.processEvents(); host_player._screenshot_follow_check()
+    assert f.rect != before
     reason = sr.host_reason(f.rect, f.spec, f.following, host_player._screenshot_host_materials(), "auto")
     assert host_player._screenshot_frame is f and f.in_window == (reason is None)
     if f.in_window:
@@ -234,3 +246,248 @@ def test_materials_client_is_the_rectangle_the_host_is_clipped_to(host_player):
     assert materials.video == host_player._screenshot_video_area() != materials.client
     assert materials.window_screen == (screen.name(), screen.geometry().getRect()) and type(materials.window_screen[1]) is tuple
     assert materials.minimized is False
+
+
+# 포커스·키·깨우기·끌어다 놓기 (설계 §7.11.5) -----------------------------------------------------------------
+
+@pytest.fixture
+def active_host_player(host_player, qapp):
+    """활성으로 만든 host_player에서 S로 틀을 연 것 — 키 포커스는 창 안 위젯에(host_with_focus가 기다려 돌려줌).
+    offscreen은 틀과 함께 보인 따로 된 틀 창을 다음 이벤트 차례에 활성으로 만들어 포커스가 창 안 위젯을 떠나므로(머리말의 함정 둘 — 실측: 활성 창
+    _FrameOverlay, 포커스 위젯 None) 이벤트를 한 번 돌린 뒤 틀을 다시 활성화함(S를 한 번 더 누른 것과 같은 길)."""
+    QApplication.setActiveWindow(host_player)
+    QTest.qWait(250)        # show() 100ms 뒤의 force_focus 타이머를 먼저 보냄 (test_screenshot_player의 shown과 같음)
+    host_player.start_screenshot(); qapp.processEvents()
+    host_player._screenshot_frame.activate(); qapp.processEvents()
+    return host_player
+
+
+def host_with_focus(player):
+    """틀이 열린 뒤 키 포커스가 창 안 위젯에 올 때까지 기다려 그 위젯을 돌려줌 (test_screenshot_player의 overlay_with_focus와 같은 모양)."""
+    frame = player._screenshot_frame
+    assert wait_until(lambda: QApplication.focusWidget() is frame.window_host), \
+        f"포커스 위젯이 창 안 위젯이 아님: {QApplication.focusWidget()!r}"
+    return frame.window_host
+
+
+def centre(frame) -> Tuple[int, int]:
+    """틀의 가운데 (전역)."""
+    x, y, w, h = frame.rect
+    return (x + w // 2, y + h // 2)
+
+
+def offset(point: Tuple[int, int], dx: int, dy: int) -> Tuple[int, int]:
+    return (point[0] + dx, point[1] + dy)
+
+
+def current_frame(player) -> int:
+    """A 캡처가 다음에 읽을 프레임 번호 — 키·휠이 플레이어로 새면(프레임 이동) 바뀜."""
+    return int(player.cap_a.get(cv2.CAP_PROP_POS_FRAMES))
+
+
+def resize_on_host(frame, w: int, h: int) -> None:
+    """창 안 위젯에서 틀의 오른쪽 아래 손잡이를 끌어 크기를 (w, h)로 — 왼쪽 위는 그대로 (test_screenshot_capture의 resize_to와 같은 일, 그릇만 창 안 위젯)."""
+    host = frame.window_host
+    x, y, rw, rh = frame.rect
+    on(host, QEvent.MouseButtonPress, (x + rw, y + rh)); on(host, QEvent.MouseMove, (x + w, y + h), Qt.LeftButton)
+    on(host, QEvent.MouseButtonRelease, (x + w, y + h))
+    assert frame.rect == (x, y, w, h)
+
+
+def stroke(frame, start: Tuple[int, int]) -> None:
+    """창 안 위젯에서 start부터 오른쪽으로 20 긋고 놓음."""
+    host, end = frame.window_host, offset(start, 20, 0)
+    on(host, QEvent.MouseButtonPress, start); on(host, QEvent.MouseMove, end, Qt.LeftButton)
+    on(host, QEvent.MouseButtonRelease, end)
+
+
+def test_frame_keys_work_the_same_on_the_host(active_host_player):
+    f = active_host_player._screenshot_frame; host = host_with_focus(active_host_player)
+    send_key(host, Qt.Key_E, "e"); assert f.style.tool == "eraser"
+    send_key(host, Qt.Key_D, "d"); assert f.style.tool == "pencil"
+    start = f.rect; resize_on_host(f, start[2] - 20, start[3] - 20)   # 손잡이 끌기 도우미 — 창 안 위젯에 보냄
+    send_key(host, Qt.Key_R, "r"); assert f.rect == start
+
+
+def test_space_arrows_and_tab_stay_with_the_frame(active_host_player, monkeypatch):
+    seen = []
+    monkeypatch.setattr(active_host_player, "run_key_shortcut", lambda e: seen.append(e.key()) or False)
+    monkeypatch.setattr(active_host_player, "keyPressEvent", lambda e: seen.append(e.key()))
+    host = host_with_focus(active_host_player); frame_no = current_frame(active_host_player)
+    for k, t in ((Qt.Key_Space, " "), (Qt.Key_Left, ""), (Qt.Key_Right, ""), (Qt.Key_Up, ""), (Qt.Key_Down, "")):
+        assert send_key(host, k, t).isAccepted(), k
+    QTest.keyClick(host, Qt.Key_Tab)
+    assert seen == [] and QApplication.focusWidget() is host and current_frame(active_host_player) == frame_no
+
+
+def test_wheel_and_right_click_do_not_reach_the_player(active_host_player, monkeypatch):
+    seen = []
+    monkeypatch.setattr(active_host_player, "wheelEvent", lambda e: seen.append("wheel"))
+    monkeypatch.setattr(active_host_player, "contextMenuEvent", lambda e: seen.append("menu"))
+    f = active_host_player._screenshot_frame; host = f.window_host; frame_no = current_frame(active_host_player)
+    (cx, cy), (ox, oy) = centre(f), host.origin(); at = QPoint(cx - ox, cy - oy)   # 틀 안 한 점 (위젯 좌표)
+    wheel = QWheelEvent(QPointF(at), QPointF(host.mapToGlobal(at)), QPoint(), QPoint(0, 120),
+                        Qt.NoButton, Qt.NoModifier, Qt.NoScrollPhase, False)
+    QApplication.sendEvent(host, wheel)
+    menu = QContextMenuEvent(QContextMenuEvent.Mouse, at, host.mapToGlobal(at))
+    QApplication.sendEvent(host, menu)
+    assert wheel.isAccepted() and menu.isAccepted()                  # 틀 위젯이 받아 삼킴 — 받지 않으면 플레이어로 올라감
+    assert seen == [] and current_frame(active_host_player) == frame_no and QApplication.activePopupWidget() is None   # 번호 그대로·메뉴 안 뜸
+
+
+def test_f5_shortcut_does_not_fire_from_the_host(active_host_player):
+    fired = f5_recorder(active_host_player)
+    QTest.keyClick(active_host_player, Qt.Key_F5)          # 대조 — 틀 위젯이 아닌 곳에서는 돎 (S 전 shown 픽스처와 같은 방법)
+    count = len(fired)
+    assert count == 1
+    QTest.keyClick(host_with_focus(active_host_player), Qt.Key_F5)
+    assert len(fired) == count and active_host_player._screenshot_frame.is_open
+
+
+def test_focus_to_another_player_widget_turns_awake_off(active_host_player, qapp):
+    f = active_host_player._screenshot_frame; host_with_focus(active_host_player)
+    assert f._awake
+    active_host_player.sidebar.setFocus(); qapp.processEvents()
+    assert not f._awake
+    f.set_tool("pencil"); marks = len(f.marks)
+    stroke(f, centre(f))
+    assert len(f.marks) == marks and f._awake                        # 첫 누름은 깨우기만 (§7.2)
+    stroke(f, centre(f))
+    assert len(f.marks) == marks + 1                                 # 대조 — 깨어난 뒤의 같은 누름은 그림
+
+
+def test_phrase_menu_keeps_the_frame_awake(active_host_player, qapp):
+    f = active_host_player._screenshot_frame; host = host_with_focus(active_host_player)
+    f.show_phrase_menu = lambda menu, point: menu.show()
+    f._open_phrase_menu(centre(f)); menu = f._phrase_menu
+    assert menu.parent() is host
+    f._on_focus_window(menu.windowHandle()); f._on_focus_widget(host, menu)
+    assert f._awake
+    menu.close()
+
+
+def test_custom_phrase_dialog_keeps_the_frame_awake(active_host_player, monkeypatch):
+    """직접 입력 창도 틀의 것(문구 메뉴 시험과 같은 모양) — 창 안이면 그 창의 transientParent가 플레이어 창이라 창 수준 신호의 사슬로는 못 가름.
+    입력 창은 test_screenshot_frame의 대역(_FakeDialog — exec_로 막지 않고 정해 둔 일을 함)으로 열고, 화면에 띄우지 않고 창 손잡이만 만듦(winId —
+    Windows의 화면 없는 CI는 진짜 대화 상자를 띄우다 죽은 적이 있음: test_screenshot_frame의 진짜 팝업 시험이 그래서 건너뜀)."""
+    monkeypatch.setattr(screenshot_frame, "QInputDialog", _FakeDialog)
+    monkeypatch.setattr(_FakeDialog, "seen", [])
+    f = active_host_player._screenshot_frame; host = host_with_focus(active_host_player)
+    awake = []
+
+    def while_open(dialog):
+        dialog.winId(); edit = dialog.findChild(QLineEdit)
+        assert dialog.parent() is host and f._phrase_dialog is dialog and dialog.windowHandle() is not None and edit is not None   # 전제
+        f._on_focus_window(dialog.windowHandle()); f._on_focus_widget(host, edit)
+        awake.append(f._awake)
+        return QInputDialog.Rejected
+
+    monkeypatch.setattr(_FakeDialog, "plan", while_open)
+    assert f._dialog_phrase_text(centre(f)) is None and awake == [True]
+
+
+def test_dropping_a_file_on_the_frame_opens_it_in_the_player(active_host_player, tmp_path, qapp):
+    other = str(tmp_path / "EP101_SC003_TK1.mp4"); write_test_video(other)
+    deliver_drag(active_host_player._screenshot_frame.window_host, [other])    # tests/test_sequence_frame_open.py의 도우미
+    qapp.processEvents()
+    assert os.path.basename(active_host_player.filename_a) == "EP101_SC003_TK1.mp4"
+    assert active_host_player._screenshot_frame is not None
+
+
+def test_s_again_focuses_the_host(active_host_player, qapp):
+    f = active_host_player._screenshot_frame
+    active_host_player.sidebar.setFocus(); qapp.processEvents()
+    active_host_player.start_screenshot(); qapp.processEvents()
+    assert QApplication.focusWidget() is f.window_host and f._awake
+
+
+def test_no_focus_signal_without_the_window_path(player, tmp_path, monkeypatch, qapp):  # noqa: F811
+    open_video(player, tmp_path)
+    app = QApplication.instance(); base = app.receivers(app.focusChanged)
+    player.start_screenshot()                                            # 새 길 꺼짐(Mac·offscreen 기본)
+    assert app.receivers(app.focusChanged) == base
+    player._screenshot_close(immediate=True)
+    monkeypatch.setenv("YESONCHECK_SHOT_HOST", "overlay"); monkeypatch.setattr(screenshot_window_host, "uses_window_host", lambda: True)
+    player.start_screenshot()                                            # 탈출구 — 창 안 위젯을 만들지 않으니 잇지 않음
+    assert app.receivers(app.focusChanged) == base
+    player._screenshot_close(immediate=True); monkeypatch.delenv("YESONCHECK_SHOT_HOST")
+    player.start_screenshot()                                            # 창 안 — 하나 이음, 닫으면 끊음
+    assert app.receivers(app.focusChanged) == base + 1
+    player._screenshot_close(immediate=True)
+    assert app.receivers(app.focusChanged) == base
+
+
+def test_failing_show_after_the_host_leaves_no_focus_connection(host_player, monkeypatch):     # 사전 검사 7
+    app = QApplication.instance(); base = app.receivers(app.focusChanged)
+
+    def broken(self):
+        raise RuntimeError("도구 줄을 만들다 실패 (시험)")
+
+    monkeypatch.setattr(screenshot_frame.ScreenshotFrame, "_make_toolbar", broken)   # 창 안 위젯(_ensure_host — 이음) 뒤, _connected = True 전
+    with pytest.raises(RuntimeError, match="시험"):
+        host_player.start_screenshot()
+    assert host_player._screenshot_frame is None and app.receivers(app.focusChanged) == base
+
+
+class _NoWindow(QWidget):
+    """포커스를 받은 위젯 대역 — window()를 묻는 자리에서 실패함(_on_focus_widget의 몸통을 실패시키려고)."""
+
+    def window(self):
+        raise RuntimeError("시험용 실패")
+
+
+def test_a_failing_focus_widget_slot_is_reported_and_cancels(active_host_player, monkeypatch, capsys):
+    """신호 슬롯이라 예외를 내보내지 않음 — _handler_failed(알림 + cancelled("error")). 진짜 신호(QApplication.focusChanged)로 부름."""
+    errors = ErrorRecorder()
+    monkeypatch.setattr(screenshot_frame, "error_window", errors)
+    host = host_with_focus(active_host_player)
+    stray = _NoWindow(active_host_player)
+    QApplication.instance().focusChanged.emit(host, stray)
+    assert errors.reports == [("[스크린샷]", "키 포커스가 다른 위젯으로 옮긴 것을 처리하다가 오류가 났습니다")]
+    assert active_host_player._screenshot_frame is None and "[스크린샷] 취소 (error)" in capsys.readouterr().out
+
+
+# 위젯 수준 신호의 나머지 갈래 — 틀만으로 봄 (test_screenshot_host_frame의 준비물 host_frame: 플레이어 창 대역 + 시험이 주는 재료)
+
+def test_focus_on_the_toolbar_or_note_keeps_the_frame_awake(host_frame, qapp):  # noqa: F811
+    """도구 줄·잠깐 글(창 안에서는 플레이어 창의 자식 — 창 안 위젯의 형제)과 그 자식은 틀의 것. 모두 NoFocus라 클릭·Tab으로는 포커스를 받지 않음 —
+    코드가 준 포커스(진짜 신호)와 슬롯을 직접 부른 것으로 봄."""
+    f = host_frame.make(); f.activate(); qapp.processEvents(); bar = f._toolbar
+    assert bar.parent() is host_frame.window and QApplication.focusWidget() is f.window_host and f._awake      # 전제
+    bar.setFocus(); qapp.processEvents()
+    assert QApplication.focusWidget() is bar and f._awake
+    child = bar.findChildren(QWidget)[0]
+    assert bar.isAncestorOf(child) and bar.note_label.parent() is host_frame.window                             # 전제
+    for mine in (child, bar.note_label):
+        f._on_focus_widget(bar, mine)
+        assert f._awake
+
+
+def test_frame_out_of_the_window_leaves_widget_focus_to_the_window_signal(host_frame, qapp):  # noqa: F811
+    """창 안이 아닌 틀(따로 된 창에 그림)은 위젯 수준 신호에 아무것도 안 함 — 그때 포커스가 틀을 떠나는 것은 창 수준 신호의 몫(_on_focus_window).
+    창 안 위젯을 한 번 만든 틀은 따로 된 창으로 바뀐 뒤에도 신호가 이어진 채라 이 갈래가 막음."""
+    f = host_frame.make(); f.activate(); qapp.processEvents(); other = QWidget(host_frame.window)
+    host_frame.mats["video"] = (600, 400, 10, 10); f.check_holder()
+    assert not f.in_window and f.window_host is not None and f._awake                                           # 전제
+    f._on_focus_widget(None, other)
+    assert f._awake
+
+
+def test_a_cancelled_frame_ignores_the_focus_widget_signal(host_frame, qapp):  # noqa: F811
+    f = host_frame.make(); f.activate(); qapp.processEvents(); other = QWidget(host_frame.window)
+    f.request_cancel()                                              # 취소 — 닫는 것은 부른 쪽 (신호는 닫을 때까지 이어진 채)
+    assert f.in_window and f._awake                                 # 전제
+    f._on_focus_widget(f.window_host, other)
+    assert f._awake
+
+
+def test_a_host_made_again_does_not_connect_the_focus_signal_twice(host_frame):  # noqa: F811
+    """신호는 창 안 위젯을 처음 만들 때 한 번만 — 그 위젯만 지워진 뒤 다시 만들어도 하나, 닫으면 남는 것 없음."""
+    app = QApplication.instance(); base = app.receivers(app.focusChanged)
+    f = host_frame.make()
+    assert app.receivers(app.focusChanged) == base + 1
+    gone = f.window_host; sip.delete(gone)
+    again = f._ensure_host()
+    assert again is not gone and again is f.window_host and app.receivers(app.focusChanged) == base + 1
+    f.close(immediate=True)
+    assert app.receivers(app.focusChanged) == base
