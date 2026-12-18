@@ -5,8 +5,11 @@
 폴더는 manual_open이 매뉴얼을 쓰는 사용자 폴더와 같은 뿌리(Mac ~/Library/Caches/YesonCheck, Windows %LOCALAPPDATA%\\YesonCheck).
 찍을 때마다 하위 폴더 — 복사 뒤 끈 그림이 클립보드의 파일을 바꾸지 않게.
 HOME·환경 변수는 부를 때마다 읽는다.
+이 앱이 끈 것인지(is_own_drag): 끌기 내용의 표지(OWN_DRAG_FORMAT)가 있거나, 표지를 실을 수 없는 끌기(Windows 셸 끌기 — 셸이 만든 객체)를
+이 앱이 하는 중(own_drag_in_progress)이면 참.
 """
 
+import contextlib
 import os
 import re
 import shutil
@@ -22,6 +25,7 @@ KEEP_DAYS = 7          # 이보다 오래된 스크린샷 파일은 지움
 MAX_STEM = 120         # 파일 이름의 이름 부분(확장자 앞) 최대 글자 수
 OWN_DRAG_FORMAT = "application/x-yesoncheck-screenshot"  # 이 앱이 끈 그림에 붙이는 표지
 _BAD_CHARS = re.compile(r'[<>:"/\\|?*\x00-\x1f]')
+_own_drag_running = False  # 이 앱이 표지 없는 끌기를 하는 중 (own_drag_in_progress — 프로세스에 하나: OS의 끌기는 한 번에 하나)
 
 
 def folder(platform=None) -> str:
@@ -47,8 +51,23 @@ def file_name(video_path, frame_number: int, now: datetime) -> str:
 
 
 def is_own_drag(formats: Iterable[str]) -> bool:
-    """끌어온 데이터 형식에 이 앱의 표지가 있으면 True — 이 앱 안에서 시작한 끌기는 받지 않기 위함."""
-    return OWN_DRAG_FORMAT in formats
+    """끌어온 데이터 형식에 이 앱의 표지가 있거나 이 앱이 표지 없는 끌기를 하는 중(own_drag_in_progress)이면 True — 이 앱 안에서 시작한
+    끌기는 받지 않기 위함."""
+    return _own_drag_running or OWN_DRAG_FORMAT in formats
+
+
+@contextlib.contextmanager
+def own_drag_in_progress():
+    """이 블록이 도는 동안 is_own_drag가 형식 목록과 상관없이 True — 표지를 실을 수 없는 끌기(Windows 셸 끌기)를 이 앱이 하는 동안 이 앱의
+    창이 그 놓기를 받지 않게. 블록이 어떻게 끝나든(예외도) 들어오기 전 값으로 되돌림(겹쳐 써도 안쪽이 바깥 것을 끄지 않음).
+    프로세스 전체의 표지인 까닭: OS의 끌기 루프는 모달이라 한 번에 끌기 하나뿐이고, 그동안 다른 앱의 끌기가 이 앱에 올 수 없음."""
+    global _own_drag_running
+    before = _own_drag_running
+    _own_drag_running = True
+    try:
+        yield
+    finally:
+        _own_drag_running = before
 
 
 def capture_folder(now: datetime, base: Optional[str] = None, pid: Optional[int] = None) -> str:

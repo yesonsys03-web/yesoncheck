@@ -156,3 +156,18 @@ def test_remove_old_reports_a_subfolder_it_cannot_remove(tmp_path, monkeypatch):
 def test_is_own_drag():
     assert sf.is_own_drag(["image/png", sf.OWN_DRAG_FORMAT])
     assert not sf.is_own_drag(["text/uri-list", "image/png"])
+
+
+def test_own_drag_in_progress_makes_every_drag_own_until_it_ends():
+    """표지를 실을 수 없는 끌기(Windows 셸 끌기)를 이 앱이 하는 동안은 형식 목록과 상관없이 참 — 끝나면(예외로 끝나도) 다시 표지만 봄."""
+    assert not sf.is_own_drag([])
+    with sf.own_drag_in_progress():
+        assert sf.is_own_drag([]) and sf.is_own_drag(["text/uri-list"])
+        with sf.own_drag_in_progress():          # 겹쳐도 안쪽이 끝날 때 바깥 것을 끄지 않음
+            assert sf.is_own_drag([])
+        assert sf.is_own_drag([])
+    assert not sf.is_own_drag(["text/uri-list"]) and sf.is_own_drag([sf.OWN_DRAG_FORMAT])
+    with pytest.raises(RuntimeError, match="끌다가 실패"):
+        with sf.own_drag_in_progress():
+            raise RuntimeError("끌다가 실패")
+    assert not sf.is_own_drag([])

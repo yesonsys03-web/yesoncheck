@@ -594,3 +594,8 @@ def test_screenshot_modules_are_in_source_imports():
     imports = cfi.source_imports()
     for name in names:
         assert f"yesoncheck.{name}" in imports, name
+
+
+def test_windows_shell_drag_module_is_in_source_imports():
+    """Windows 스크린샷 끌기의 셸 모듈 — screenshot_drag가 불러와 빌드한 앱에 들어가는지 대조됨."""
+    assert "yesoncheck.windows_shell_drag" in cfi.source_imports()
