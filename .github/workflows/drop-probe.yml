@@ -104,6 +104,18 @@ jobs:
           $env:PYTHONDONTWRITEBYTECODE = "1"
           .venv\Scripts\python.exe -m pytest tests/test_windows_shell_drag.py tests/test_screenshot_drag.py -q -p no:cacheprovider -rs --junitxml=app_probe_out\pytest_windows.xml
 
+      # probe 2c what-if (run 50230872632: 7 of the 8 failures are OverflowError from ctypes.FormatError given an unsigned HRESULT
+      # in windows_shell_drag._check): the same tests once more with ci/signed_format_error_plugin.py loaded - a wrapper in this
+      # pytest process that hands ctypes.FormatError the signed number. The product files are not touched.
+      - name: what-if - the same tests with ctypes.FormatError given the signed HRESULT (probe-side wrapper)
+        if: always()
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          $env:PYTHONDONTWRITEBYTECODE = "1"
+          $env:PYTHONPATH = "ci"
+          $env:WHATIF_SUMMARY_FILE = "app_probe_out\pytest_windows_whatif.txt"
+          .venv\Scripts\python.exe -m pytest tests/test_windows_shell_drag.py tests/test_screenshot_drag.py -q -p no:cacheprovider -p signed_format_error_plugin -rs --junitxml=app_probe_out\pytest_windows_whatif.xml
+
       - name: upload app_probe_out
         if: always()
         uses: actions/upload-artifact@v7
