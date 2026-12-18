@@ -1337,9 +1337,10 @@ class ScreenshotFrame(QObject):
         return "window" if self._in_window else self._screen_index(self._spec)
 
     def _holder_active(self) -> bool:
-        """그릇이 활성인가 — 따로 된 창은 그 창이 활성 창인가, 창 안 위젯은 플레이어 창이 활성이고 그 위젯에 키 포커스가 있는가."""
+        """그릇이 활성인가 — 따로 된 창은 그 창이 활성 창인가, 창 안 위젯은 플레이어 창이 활성이고 그 위젯에 키 포커스가 있는가.
+        그릇이 없거나 C++ 객체가 이미 지워졌으면 거짓."""
         holder = self._holder()
-        if holder is None:
+        if holder is None or sip.isdeleted(holder):
             return False
         if self._in_window:
             return self._parent.isActiveWindow() and holder.hasFocus()
@@ -1820,18 +1821,16 @@ class ScreenshotFrame(QObject):
         materials = self._choose_holder()
         if not keep_bar:
             self._place_toolbar()
+        ring = self._ring       # 거두기 전 값 — 창 안이면 동그라미가 있었는지로 다시 그릴지 정함
+        if ring is not None and self._ring_at(ring) is None:
+            self._ring = None   # 새 틀 밖이 된 지우개 동그라미는 거둠 (두 그릇 모두)
         if self._in_window:
-            ring = self._ring
-            if ring is not None and self._ring_at(ring) is None:
-                self._ring = None
             host = self._live_host()
             if not self._fit_host(materials) and ring is not None and host is not None:
                 host.update()       # 동그라미는 포인터의 전역 자리 — 창과 함께 옮겨진 틀(자리·마스크 그대로)에서도 위젯 안 자리가 달라졌거나 방금 거뒀음
             for index in sorted(self._stale()):
                 self._overlays[index].update()
             return
-        if self._ring is not None and self._ring_at(self._ring) is None:
-            self._ring = None
         stale = self._stale() if now else set()
         for index, overlay in enumerate(self._overlays):
             if not sip.isdeleted(overlay):

@@ -541,6 +541,14 @@ def test_bar_target_is_none_once_the_host_is_deleted(host_frame):
     assert f.in_window
 
 
+def test_deleted_host_is_not_active(host_frame, qapp):
+    """그릇이 활성인가 — 창 안 위젯의 C++ 객체가 지워졌으면(플레이어 창의 자식) 예외 없이 거짓 (이웃 접근자들처럼 지워짐을 먼저 봄)."""
+    f = host_frame.make(); f.activate(); qapp.processEvents()
+    assert f._holder_active()
+    sip.delete(f.window_host)
+    assert f._holder_active() is False
+
+
 def test_deleting_the_player_window_deletes_the_host(host_frame):
     """창 안 위젯은 플레이어 창의 자식 — 창이 지워지면 함께 지워져, 창 안일 때 _bar_target은 플레이어 창(도구 줄의 부모)을 읽기 전에 돌아감."""
     f = host_frame.make(); host, bar = f.window_host, f._toolbar
