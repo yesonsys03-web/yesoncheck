@@ -197,16 +197,40 @@ def test_other_controls_raising_themselves_are_covered_again_after_one_check(hos
     assert f.window_host.stack_ok(widgets)
 
 
-def test_opening_another_video_reevaluates_the_holder(host_player, tmp_path, qapp, dialogs):   # Review Focus 4
+# Review Focus 4 — 다른 영상을 열면 그릇을 다시 봄. 길이 둘이라(틀이 바뀐 차례 — follow_picture → _frame_changed, 따라가기 확인의 고르기 —
+# check_holder) 한 시험에서 둘을 함께 돌리면 한쪽이 빠져도 다른 쪽이 메워 통과함 → 시험마다 한 길만 열어 둠.
+
+def test_opening_another_video_reevaluates_the_holder(host_player, tmp_path, qapp, monkeypatch, dialogs):   # Review Focus 4 — 틀이 바뀐 차례의 길
+    """따라가는 틀: 새 그림을 따라 옮겨진 그 차례(_frame_changed)가 창 안 위젯을 맞춤 — 따라가기 확인의 고르기(check_holder)는 꺼 둠."""
     host_player.start_screenshot(); f = host_player._screenshot_frame
     before = f.rect
+    monkeypatch.setattr(f, "check_holder", lambda: None)
     other = str(tmp_path / "EP101_SC002_TK1.mp4"); write_test_video(other, size=(480, 200))
     host_player.open_file("A", other); qapp.processEvents(); host_player._screenshot_follow_check()
-    assert f.rect != before
+    assert f.rect != before                                          # 전제: 틀이 따라갔음
     reason = sr.host_reason(f.rect, f.spec, f.following, host_player._screenshot_host_materials(), "auto")
-    assert host_player._screenshot_frame is f and f.in_window == (reason is None)
-    if f.in_window:
-        assert f.window_host.geometry().getRect() == expected_geometry(host_player, f)
+    assert host_player._screenshot_frame is f and reason is None and f.in_window     # 그림을 따라간 틀은 새 그림 위 — 창 안 그대로 (그림은 창 안의 뷰에 맞춰짐)
+    assert f.window_host.geometry().getRect() == expected_geometry(host_player, f)
+    assert dialogs.criticals == []
+
+
+def test_opening_another_video_rechooses_a_frame_that_does_not_follow(host_player, tmp_path, qapp, monkeypatch, capsys, dialogs):  # Review Focus 4 — 확인의 길
+    """영상 밖에 연 틀(가운데가 보이는 그림 밖 — 따라가지 않음): 다른 영상을 열어 새 그림이 틀 밑에 와도 follow_picture는 없고, 따라가기 확인의
+    고르기(check_holder)만이 창 안으로 데려옴."""
+    wide = str(tmp_path / "EP101_SC002_TK1.mp4"); write_test_video(wide, size=(480, 200))
+    host_player.open_file("A", wide); host_player.videoWidget.fit_to_window(); qapp.processEvents()
+    spec, (x, y, w, h) = sr.default_rect(host_player._screenshot_video_area(), player_screenshot.screen_specs())
+    above = (x + w // 2 - 60, y - 30 - 45, 120, 90)                  # 가운데가 넓은 그림 위 30px — 뷰 안·창 안, 그림 밖
+    monkeypatch.setattr(sr, "default_rect", lambda area, screens: (spec, above))
+    host_player.start_screenshot(); f = host_player._screenshot_frame
+    assert f.rect == above and not f.following and not f.in_window and lines(capsys)[-1].endswith("— 영상 밖)")    # 전제
+    follows = []
+    monkeypatch.setattr(f, "follow_picture", lambda old, new: follows.append(new))
+    tall = str(tmp_path / "EP101_SC003_TK1.mp4"); write_test_video(tall)          # 4:3 — 뷰를 채워 틀 밑으로
+    host_player.open_file("A", tall); qapp.processEvents(); host_player._screenshot_follow_check()
+    assert follows == [] and f.rect == above                         # 전제: 따라가지 않음
+    assert host_player._screenshot_frame is f and f.in_window and lines(capsys)[-1] == "[스크린샷] 틀을 플레이어 창 안에 그림 (화면 1)"
+    assert f.window_host.geometry().getRect() == expected_geometry(host_player, f)
     assert dialogs.criticals == []
 
 
