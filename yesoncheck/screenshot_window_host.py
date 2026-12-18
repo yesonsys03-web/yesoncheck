@@ -153,8 +153,9 @@ class WindowHost(HolderInput, QWidget):
 
     def _input_pressed(self, button) -> None:
         """HolderInput이 틀의 _press·_double_click이 돌아온 뒤 부름 — 놓음을 잃은 뒤의 새 누름에서 틀이 옛 누름을 정리(forget_press)해도
-        지금 누름은 지워지지 않음."""
-        if button == Qt.LeftButton:
+        지금 누름은 지워지지 않음. 그 정리가 이 위젯을 숨겼으면(따로 된 창으로 바뀜) 이 누름은 적지 않음 — 숨은 위젯의 누름이 남으면 창 안으로
+        돌아올 때 포커스를 옮기지 않고 다음에 나갈 때 숨지 않고 비우기만 함."""
+        if button == Qt.LeftButton and self.isVisible():
             self._pressed = True
 
     def _input_releasing(self, button) -> None:

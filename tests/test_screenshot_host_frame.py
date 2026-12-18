@@ -254,6 +254,26 @@ def test_lost_release_after_drag_out_is_cleared_by_the_next_press(host_frame):  
     assert f.rect[0] == 620 and not f.in_window
 
 
+def test_press_that_hides_the_host_is_not_kept_as_its_press(host_frame, qapp):     # Review Focus 2의 형제
+    """놓음을 잃은 끌기가 영상 밖·창 안에서 멈춤(누르는 동안 그대로 — 창 안 위젯이 보이고 잡는 자리도 그대로) → 다음 누름이 그 위젯에 옴:
+    놓음 정리가 따로 된 창으로 바꾸며 그 위젯을 숨기므로 이 누름은 숨은 위젯의 누름으로 남지 않음. 남으면 다음 왼쪽 누름 전까지 R로 창 안에
+    돌아와도 키 포커스가 옮겨지지 않고, 다시 나갈 때 위젯이 숨지 않고 빈 채 보임."""
+    f = host_frame.make(); f.set_tool("move"); host = f.window_host
+    f.activate(); qapp.processEvents()
+    on(host, QEvent.MouseButtonPress, (260, 225))
+    on(host, QEvent.MouseMove, (460, 225), Qt.LeftButton)          # 영상 밖, 창 안 — 놓음은 오지 않음(잃음)
+    assert f.in_window and host.isVisible() and host.pressed
+    on(host, QEvent.MouseButtonPress, (460, 225))                  # 새 누름이 아직 보이는 창 안 위젯에
+    qapp.processEvents()
+    assert not f.in_window and not host.isVisible() and not host.pressed
+    assert QApplication.focusWidget() is f.overlays[0]
+    f.request_reset()                                               # R — 창 안으로 (왼쪽 누름 없이)
+    qapp.processEvents()
+    assert f.in_window and QApplication.focusWidget() is host
+    host_frame.mats["video"] = (600, 400, 10, 10); f.check_holder()
+    assert not f.in_window and not host.isVisible()
+
+
 def test_eraser_tracking_on_the_host(host_frame):
     f = host_frame.make(); f.set_tool("eraser"); host = f.window_host
     assert host.hasMouseTracking()
