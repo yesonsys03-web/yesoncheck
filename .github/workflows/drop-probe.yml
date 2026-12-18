@@ -87,8 +87,9 @@ jobs:
       - name: ffmpeg (gyan 9.0.2)
         run: ./fetch_ffmpeg_windows.ps1
 
+      # probe 2b: the pair "fix" / "fix+fg" only (every earlier variant is still there: --variants, or no option for all)
       - name: real-app drag probe
-        run: .venv\Scripts\python.exe ci\app_drag_probe.py --out app_probe_out
+        run: .venv\Scripts\python.exe ci\app_drag_probe.py --out app_probe_out --variants shell_fixb,shell_fixfg
 
       - name: upload app_probe_out
         if: always()

@@ -36,6 +36,14 @@ Variants (one child process each - a crash or a stuck drag in one does not take 
              shell's "+ Copy" label come back next to a custom image?)
   shell_fix  the candidate fix in one piece: default drop source + drag image with the text flag + the r1a release
              when the drag call returns
+  shell_fixb / shell_fixfg   probe 2b ("fix" / "fix+fg"): who is in front after a drop on a browser? Both drag like shell_fix.
+             In shell_fixfg the open frame's app_state (the one thing ScreenshotFrame.show_again asks before it activates the
+             frame) answers by the OS foreground window - Active only when that window belongs to this process - instead of
+             QGuiApplication.applicationState; shell_fixb keeps the product's answer (and records it). After the drag returns:
+             foreground / Qt state / focus / frame visibility at +100, +500 and +1500 ms, a real Enter (did the frame copy, or
+             did the page get the key?), a real click on the pencil button (how many until it is on?), a real Esc. Row
+             '<browser>_cover': the same, and the browser window is slid over a part of the frame for one shot (is the frame
+             drawn above the browser or beneath it?).
 The remedies live only here (probe code); the product files are not changed.
 
   python ci/app_drag_probe.py --out DIR                 parent: makes the clip, runs every variant as a child, prints the table
@@ -60,6 +68,7 @@ from app_probe_common import dp, say
 
 FULL_ROWS = (("edge", 3), ("playing", 3), ("chrome", 3), ("self_video", 3), ("self_sidebar", 3))
 PAGE_ROWS = (("edge", 3), ("chrome", 3))
+FG_ROWS = (("edge", 3), ("edge_cover", 1), ("chrome", 3), ("chrome_cover", 1), ("self_video", 3))      # probe 2b
 PLAN = {
     "shell": FULL_ROWS,
     "qt": FULL_ROWS,
@@ -71,17 +80,30 @@ PLAN = {
     "shell_r1d": (("edge", 3), ("edge_late", 3)),
     "shell_r3t": (("edge", 3), ("chrome", 3), ("self_video", 3)),
     "shell_fix": FULL_ROWS,
+    "shell_fixb": FG_ROWS,
+    "shell_fixfg": FG_ROWS,
 }
 BASELINE_VARIANTS = ("shell", "qt")         # a harness failure in one of these fails the run
-ROW_BROWSER = {"edge": "edge", "edge_late": "edge", "playing": "edge", "chrome": "chrome", "self_video": None,
-               "self_sidebar": None}
+ROW_BROWSER = {"edge": "edge", "edge_late": "edge", "edge_cover": "edge", "playing": "edge", "chrome": "chrome",
+               "chrome_cover": "chrome", "self_video": None, "self_sidebar": None}
 R1_ROUTES = {"shell_r1a": "QApplication.sendEvent(window handle, QMouseEvent(MouseButtonRelease))",
              "shell_r1c": "PostMessageW(hwnd, WM_LBUTTONUP, 0, client position)",
              "shell_r1d": "QTest.mouseRelease(window handle, Qt.LeftButton, Qt.NoModifier, position)",
-             "shell_fix": "QApplication.sendEvent(window handle, QMouseEvent(MouseButtonRelease))"}
-SEND_EVENT_VARIANTS = ("shell_r1a", "shell_fix")
+             "shell_fix": "QApplication.sendEvent(window handle, QMouseEvent(MouseButtonRelease))",
+             "shell_fixb": "QApplication.sendEvent(window handle, QMouseEvent(MouseButtonRelease))",
+             "shell_fixfg": "QApplication.sendEvent(window handle, QMouseEvent(MouseButtonRelease))"}
+SEND_EVENT_VARIANTS = ("shell_r1a", "shell_fix", "shell_fixb", "shell_fixfg")
 SOURCE_VARIANTS = ("shell_r2", "shell_r23")                 # SHDoDragDrop gets the ctypes IDropSource
-IMAGE_VARIANTS = {"shell_r3": False, "shell_r23": False, "shell_r3t": True, "shell_fix": True}  # drag image; value: text flag
+IMAGE_VARIANTS = {"shell_r3": False, "shell_r23": False, "shell_r3t": True, "shell_fix": True,   # drag image; value: text flag
+                  "shell_fixb": True, "shell_fixfg": True}
+FG_VARIANTS = {"shell_fixb": False, "shell_fixfg": True}    # probe 2b; value: frame.app_state answers by the OS foreground window
+FG_LABELS = {"shell_fixb": "fix", "shell_fixfg": "fix+fg"}
+COVER_ROWS = ("edge_cover", "chrome_cover")
+SAMPLE_MS = (100, 500, 1500)    # 2b: after the drag call returned
+FG_TOOL = "pencil"              # 2b: the tool button that gets the real click
+FG_CLICKS = 3                   # 2b: at most this many clicks on it
+FG_ATTEMPT_S = 45               # 2b: child time allowance per attempt (the sequence after the drag is longer)
+COPY_WORD = "복사함"            # in the app's log line of a finished copy: "[스크린샷] 복사함: ..."
 ROW_TARGET = {"self_video": "video", "self_sidebar": "sidebar"}
 
 ENTER_DRAG_TIMEOUT_S = 6.0      # press on the drag button -> the product reaches its drag call (capture delay + grab + JPG)
@@ -98,6 +120,10 @@ DRAGDROP_S_CANCEL = 0x00040101
 DRAGDROP_S_USEDEFAULTCURSORS = 0x00040102
 MK_LBUTTON = 0x0001
 WM_LBUTTONUP = 0x0202
+VK_RETURN = 0x0D
+QT_KEY_ENTERS = (0x01000004, 0x01000005)    # Qt.Key_Return, Qt.Key_Enter
+SWP_NOSIZE, SWP_NOZORDER, SWP_NOACTIVATE = 0x0001, 0x0004, 0x0010
+GW_HWNDNEXT = 2
 CLSCTX_INPROC_SERVER = 1
 IID_IUNKNOWN = "00000000-0000-0000-C000-000000000046"
 IID_IDROPSOURCE = "00000121-0000-0000-C000-000000000046"
@@ -322,6 +348,128 @@ def make_shell_drag(win, state, custom_source, with_image, allow_text=False):
     return shell_drag
 
 
+# ------------------------------------------------------------------------------- probe 2b: who is in front after the drag
+
+_FOREGROUND_DLL = []
+
+
+def foreground_is_ours():
+    """The candidate's test, self-contained (ctypes and os only): does the OS foreground window belong to this process?
+    No foreground window at all (the system is switching) counts as 'not ours'."""
+    if not _FOREGROUND_DLL:
+        user32 = ctypes.WinDLL("user32", use_last_error=True)       # its own handle: these prototypes touch no other code
+        user32.GetForegroundWindow.restype = ctypes.c_void_p
+        user32.GetForegroundWindow.argtypes = ()
+        user32.GetWindowThreadProcessId.restype = wintypes.DWORD
+        user32.GetWindowThreadProcessId.argtypes = (ctypes.c_void_p, ctypes.POINTER(wintypes.DWORD))
+        _FOREGROUND_DLL.append(user32)
+    user32 = _FOREGROUND_DLL[0]
+    hwnd = user32.GetForegroundWindow()
+    if not hwnd:
+        return False
+    pid = wintypes.DWORD(0)
+    user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+    return pid.value == os.getpid()
+
+
+def candidate_app_state():
+    """"fix+fg": what the open frame's app_state returns instead of QGuiApplication.applicationState()."""
+    from PyQt5.QtCore import Qt
+
+    return Qt.ApplicationActive if foreground_is_ours() else Qt.ApplicationInactive
+
+
+class GUITHREADINFO(ctypes.Structure):
+    _fields_ = [("cbSize", wintypes.DWORD), ("flags", wintypes.DWORD), ("hwndActive", ctypes.c_void_p),
+                ("hwndFocus", ctypes.c_void_p), ("hwndCapture", ctypes.c_void_p), ("hwndMenuOwner", ctypes.c_void_p),
+                ("hwndMoveSize", ctypes.c_void_p), ("hwndCaret", ctypes.c_void_p), ("rcCaret", wintypes.RECT)]
+
+
+def extend_front(win):
+    """Prototypes the 2b samples need beyond drop_probe.Win32 / app_probe_common.extend_win32."""
+    void_p = ctypes.c_void_p
+    dp._proto(win.user32, "GetGUIThreadInfo", wintypes.BOOL, wintypes.DWORD, ctypes.POINTER(GUITHREADINFO))
+    dp._proto(win.user32, "GetClipboardSequenceNumber", wintypes.DWORD)
+    dp._proto(win.user32, "GetTopWindow", void_p, void_p)
+    dp._proto(win.user32, "GetWindow", void_p, void_p, wintypes.UINT)
+    return win
+
+
+def who(info, own_pid, pids):
+    """A window_info as a short dict with the process id kept: {class, owner, pid, title} - None stays None."""
+    if info is None:
+        return None
+    brief = apc.window_brief(info, own_pid, pids)
+    return {"class": brief["class"], "owner": brief["owner"], "pid": info["pid"], "title": brief["title"][:40]}
+
+
+def who_text(entry):
+    return "none" if not entry else f"{entry['class']} ({entry['owner']})"
+
+
+def z_walk(win, limit=4000):
+    """Top-level windows from the top of the z-order down: GetTopWindow(NULL), then GetWindow(GW_HWNDNEXT)."""
+    found = []
+    hwnd = win.user32.GetTopWindow(None)
+    while hwnd and len(found) < limit:
+        found.append(hwnd)
+        hwnd = win.user32.GetWindow(hwnd, GW_HWNDNEXT)
+    return found
+
+
+def stack_text(ranks):
+    """{'overlay': 3, 'browser': 7, 'player': 4} -> 'overlay > player > browser' (topmost first; unknown ones left out)."""
+    known = sorted((rank, name) for name, rank in ranks.items() if rank is not None)
+    return " > ".join(name for _rank, name in known) or "-"
+
+
+def outline_white(picture, width, height, rect, columns=None):
+    """How much of the frame's outermost line is on the screen: the frame draws a 1 px pure-white rectangle on its edge
+    (ScreenshotFrame._paint). -> share of pure-white pixels on each edge and on all four, of a BGRA desktop shot.
+    rect = the frame [x, y, w, h] in screen px; columns = (first, end): only that x range (the part another window covers)."""
+    import numpy as np
+
+    x, y, w, h = rect
+    pixels = np.frombuffer(picture, dtype=np.uint8).reshape(height, width, 4)[:, :, :3]
+    white = pixels.min(axis=2) >= 250
+    first, end = (x, x + w) if columns is None else (max(x, columns[0]), min(x + w, columns[1]))
+    first, end = max(0, first), min(width, end)
+    top, bottom = max(0, y), min(height, y + h)
+    parts = {}
+    if end > first and 0 <= y < height:
+        parts["top"] = white[y, first:end]
+    if end > first and 0 <= y + h - 1 < height:
+        parts["bottom"] = white[y + h - 1, first:end]
+    if first <= x < end and bottom > top:
+        parts["left"] = white[top:bottom, x]
+    if first <= x + w - 1 < end and bottom > top:
+        parts["right"] = white[top:bottom, x + w - 1]
+    out = {name: round(float(values.mean()), 3) for name, values in parts.items() if values.size}
+    total = sum(int(values.size) for values in parts.values())
+    out["all"] = round(sum(int(values.sum()) for values in parts.values()) / total, 3) if total else None
+    out["pixels"] = total
+    return out
+
+
+PAGE_KEY_SCRIPT = r"""
+  document.addEventListener('keydown', guarded('keydown', function (e) {
+    post({kind: 'keydown', key: e.key, code: e.code, keyCode: e.keyCode, repeat: e.repeat, hasFocus: document.hasFocus()});
+  }));
+  window.addEventListener('focus', function () { post({kind: 'focus', hasFocus: document.hasFocus()}); });
+  window.addEventListener('blur', function () { post({kind: 'blur', hasFocus: document.hasFocus()}); });
+
+"""
+PAGE_KEY_ANCHOR = "  post({kind: 'ready'"
+
+
+def add_page_key_report():
+    """2b: the probe page also reports keydown / focus / blur. ci/drop_probe.py stays as it is - its page text is read at
+    request time, so the text is extended here, in this process, before a browser asks for it."""
+    if dp.PAGE.count(PAGE_KEY_ANCHOR) != 1:
+        raise RuntimeError(f"the probe page has no single line starting {PAGE_KEY_ANCHOR!r} - cannot add the keydown report")
+    dp.PAGE = dp.PAGE.replace(PAGE_KEY_ANCHOR, PAGE_KEY_SCRIPT + PAGE_KEY_ANCHOR)
+
+
 # ------------------------------------------------------------------------------------------- GUI-thread side of the probe
 
 class Gui:
@@ -332,6 +480,7 @@ class Gui:
         self.player = session.player
         self.win = session.win
         self.pids = pids                # process id -> "edge" / "chrome" (filled by the driver)
+        self.click_tool = "rect"        # the tool button the real click after the drag goes to (2b: the pencil)
 
     def layout(self):
         player = self.player
@@ -386,7 +535,7 @@ class Gui:
         bar = button.parentWidget()
         overlay = button.window()
         tool = frame.style.tool
-        other_name = "shotTool_rect" if tool == "move" else "shotTool_move"
+        other_name = f"shotTool_{self.click_tool}" if tool != self.click_tool else "shotTool_move"
         other = bar.findChild(QToolButton, other_name)
         if other is None:
             raise RuntimeError(f"the toolbar has no button named {other_name}")
@@ -436,6 +585,79 @@ class Gui:
                               "drag_button_under_mouse": button.underMouse(), "tool": frame.style.tool,
                               "hovered_buttons": sorted(child.objectName() for child in
                                                         button.parentWidget().findChildren(QToolButton) if child.underMouse())}
+        return state
+
+    def watch_app_state(self, candidate):
+        """2b: stand in for the open frame's app_state - the callable ScreenshotFrame.show_again asks before it activates the
+        frame (nothing else reads it). Every call is recorded (Qt's state, the OS foreground window, the answer given).
+        candidate=False: the answer is the product's own (QGuiApplication.applicationState); True: candidate_app_state().
+        -> the list the calls are appended to."""
+        from PyQt5.QtGui import QGuiApplication
+
+        frame = self.player._screenshot_frame
+        if frame is None:
+            raise RuntimeError("no frame is open - nothing to put an app_state on")
+        original = frame.app_state
+        calls = []
+        win, pid, pids = self.win, self.session.pid, self.pids
+
+        def app_state():
+            entry = {"t": time.monotonic()}
+            try:                        # the record must not change what show_again does
+                entry["qt_state"] = APP_STATES.get(int(QGuiApplication.applicationState()), "?")
+                entry["foreground"] = who(win.window_info(win.user32.GetForegroundWindow()), pid, pids)
+                entry["foreground_is_ours"] = bool(foreground_is_ours())
+            except BaseException:
+                entry["record_error"] = traceback.format_exc()
+            calls.append(entry)
+            value = candidate_app_state() if candidate else original()      # an exception here goes to show_again's caller
+            entry["answer"] = APP_STATES.get(int(value), "?")
+            return value
+
+        frame.app_state = app_state
+        return calls
+
+    def front_at_return(self):
+        """2b: the OS foreground window and Qt's application state, read inside the drag recorder when the drag call returns
+        (before the app's show_again)."""
+        from PyQt5.QtGui import QGuiApplication
+
+        win = self.win
+        return {"foreground": who(win.window_info(win.user32.GetForegroundWindow()), self.session.pid, self.pids),
+                "foreground_is_ours": bool(foreground_is_ours()),
+                "app_state": APP_STATES.get(int(QGuiApplication.applicationState()), "?")}
+
+    def front_state(self):
+        """2b: focus and frame visibility as Qt reports them at this moment."""
+        from PyQt5.QtGui import QCursor, QGuiApplication
+        from PyQt5.QtWidgets import QApplication, QToolButton
+
+        focus_window = QGuiApplication.focusWindow()
+        focus_owner = None
+        if focus_window is not None:
+            focus_owner = next((widget for widget in QApplication.topLevelWidgets() if widget.windowHandle() == focus_window), None)
+        state = {"app_state": APP_STATES.get(int(QGuiApplication.applicationState()), "?"),
+                 "active_window": apc.describe_widget(QApplication.activeWindow()),
+                 "focus_widget": apc.describe_widget(QApplication.focusWidget()),
+                 "focus_window": (apc.describe_widget(focus_owner) if focus_owner is not None
+                                  else None if focus_window is None else f"{type(focus_window).__name__} (no top-level widget)"),
+                 "qt_mouse_buttons": int(QApplication.mouseButtons()),
+                 "widget_at_cursor": apc.describe_widget(QApplication.widgetAt(QCursor.pos())),
+                 "frame": None}
+        frame = self.player._screenshot_frame
+        if frame is not None:
+            button = frame.drag_source()
+            bar = button.parentWidget()
+            overlays = frame.overlays
+            state["frame"] = {"open": frame.is_open, "busy": frame.is_busy, "away": frame.is_away,
+                              "awake": getattr(frame, "_awake", None),
+                              "overlays_visible": [overlay.isVisible() for overlay in overlays],
+                              "overlays_active": [overlay.isActiveWindow() for overlay in overlays],
+                              "opacity": [round(overlay.windowOpacity(), 2) for overlay in overlays],
+                              "toolbar_visible": bar.isVisible(), "tool": frame.style.tool,
+                              "drag_button_down": button.isDown(),
+                              "hovered_buttons": sorted(child.objectName() for child in bar.findChildren(QToolButton)
+                                                        if child.underMouse())}
         return state
 
     def own_content(self):
@@ -527,6 +749,8 @@ class DragRecorder:
             try:
                 record["frame_index_return"] = self.gui.frame_index()
                 record["at_return"] = self.gui.state()
+                if self.variant in FG_VARIANTS:
+                    record["front_at_return"] = self.gui.front_at_return()
                 if "remedy" in self.state:
                     record["remedy"] = self.state.pop("remedy")
                 if self.variant in R1_ROUTES and self.late:
@@ -630,6 +854,12 @@ class Driver:
         self.running_browser = None     # (name, process)
         self.layout = None
         self.title_point = None
+        self.fg = args.variant in FG_VARIANTS       # probe 2b
+        if self.fg:
+            self.gui.click_tool = FG_TOOL
+        self.player_hwnd = None
+        self.browser_target = None
+        self.after_picture = None       # 2b: (width, height, BGRA) of the shot taken ~1.5 s after the drag returned
         self.results = open(os.path.join(args.out, f"results_{args.variant}.jsonl"), "w", encoding="utf-8")
 
     # -- plumbing
@@ -661,6 +891,9 @@ class Driver:
     def prepare(self):
         """Main thread, before app.exec_(): wrap the product's drag call and start recording drag events."""
         self.session.player._screenshot_exec_drag = self.recorder
+        self.player_hwnd = int(self.session.player.winId())
+        if self.fg and isinstance(self.win, dp.Win32):
+            extend_front(self.win)
         self.drops.watch(self.gui.drop_widgets())
         self.layout = self.gui.layout()
         left, top, right, _bottom = self.layout["player"]
@@ -801,7 +1034,7 @@ class Driver:
     def _attempt(self, tag, line, row, number, target):
         win, session, gui, recorder = self.win, self.session, self.gui, self.recorder
         notes = line["notes"] = []
-        shots = number == 1 and row in ("edge", "chrome", "self_video", "self_sidebar")
+        shots = number == 1 and row in ("edge", "chrome", "self_video", "self_sidebar") and not self.fg
         self.call(self.drops.take, "clear the drag-event record")
 
         # the app to the front (real click on its title bar), the frame open
@@ -817,6 +1050,11 @@ class Driver:
             line["reason"] = "player.start_screenshot() left no frame open"
             return
         line["geometry"] = geometry
+        app_state_calls = None
+        if self.fg:
+            line["app_state"] = ("candidate: Active only when the OS foreground window belongs to this process"
+                                 if FG_VARIANTS[self.variant] else "product: QGuiApplication.applicationState")
+            app_state_calls = self.call(lambda: gui.watch_app_state(FG_VARIANTS[self.variant]), "watch the frame's app_state")
         line["before"] = self.call(gui.state, "state before the press")
         own_before = self.call(gui.own_content, "own content before")
 
@@ -905,6 +1143,8 @@ class Driver:
         line["still"] = still
         if record.get("error"):
             line["reason"] = "the drag call raised: " + record["error"].strip().splitlines()[-1]
+        if self.fg:                     # 2b: first of all - the pointer has not moved since the button went up
+            line["front"] = self.front_after_return(row, number, geometry, target, t_return)
 
         # what the page got
         if target["browser"]:
@@ -918,8 +1158,20 @@ class Driver:
         line["own_content"] = {"before": own_before, "after": own_after, "unchanged": own_before == own_after}
         line["drop_events"] = self.call(self.drops.take, "drag events the app's widgets saw")
 
-        # real input after the drag: one click on another tool button, then Esc
-        line["post"] = self.post_drag_input()
+        # real input after the drag: (2b: Enter first, then) a click on another tool button, then Esc
+        if self.fg:
+            if row in COVER_ROWS:
+                line["cover"] = self.cover_step(row, number, geometry, target)
+            line["enter"] = self.enter_step(geometry, target)
+        line["post"] = self.post_drag_input(target)
+        if self.fg:
+            line["app_state_calls"] = [dict({key: value for key, value in call.items() if key != "t"},
+                                            ms_after_return=round((call["t"] - t_return) * 1000))
+                                       for call in list(app_state_calls)]
+            line["page_side"] = [{"kind": event["kind"], "ms_after_return": round((event["_t"] - t_return) * 1000),
+                                  "hasFocus": event.get("hasFocus"), "key": event.get("key")}
+                                 for event in self.log.find(lambda event: event.get("_attempt") == tag
+                                                            and event.get("kind") in ("focus", "blur", "keydown"))]
         if row == "playing":
             self.call(gui.pause, "pause")
         if line.get("page") is not None and line["page"].get("drop") is None:
@@ -961,7 +1213,7 @@ class Driver:
                                   f"reached the page)")
         line["page_check"] = page_check(line["drag"], dp.public(drop))
 
-    def post_drag_input(self):
+    def post_drag_input(self, target=None):
         win, gui = self.win, self.gui
         geometry = self.call(gui.frame_geometry, "frame geometry after the drag")
         if geometry is None:
@@ -978,7 +1230,7 @@ class Driver:
             post["under_click_point"] = self.owner(other)["text"]
             post["hover"] = self.call(gui.state, "state while hovering the other tool button")
             tool_after, clicks = tool_before, 0
-            for _ in range(2):
+            for _ in range(FG_CLICKS if self.fg else 2):
                 win.left_down()
                 time.sleep(0.07)
                 win.left_up()
@@ -991,6 +1243,8 @@ class Driver:
             post.update({"other_button": geometry["other_name"], "tool_before": tool_before, "tool_after": tool_after,
                          "clicks_needed": clicks if tool_after != tool_before else None,
                          "after_click": self.call(gui.state, "state after the click")})
+            if self.fg:
+                post["front_after_click"] = self.front_sample("after the click", geometry, target)
             click_events = self.call(lambda: list(self.inputs.events), "input events so far")
             closed, escapes = False, 0
             for _ in range(2):
@@ -1001,6 +1255,8 @@ class Driver:
                     closed = True
                     break
             post.update({"escapes_sent": escapes, "esc_closed": closed, "escapes_needed": escapes if closed else None})
+            if self.fg:
+                post["foreground_after_esc"] = who(win.window_info(win.user32.GetForegroundWindow()), self.session.pid, self.pids)
         finally:
             events = self.call(self.inputs.remove, "stop recording input events")
         post["events"] = events[:80]
@@ -1014,6 +1270,182 @@ class Driver:
             self.call(gui.force_close, "close the frame (Esc did not)")
             post["forced_close"] = True
         return post
+
+    # -- 2b: who is in front after the drag
+
+    def front_sample(self, label, geometry, target, t_return=None):
+        """One look: the OS foreground window first (no waiting), then Qt's view (a call into the GUI thread), then the rest
+        of the Win32 view. With t_return, the times of the three parts in ms after the drag call returned."""
+        win = self.win
+
+        def ms():
+            return round((time.monotonic() - t_return) * 1000)
+
+        sample = {"label": label}
+        front = win.window_info(win.user32.GetForegroundWindow())
+        sample["foreground"] = who(front, self.session.pid, self.pids)
+        sample["foreground_is_app"] = bool(front) and front["pid"] == self.session.pid
+        if t_return is not None:
+            sample["foreground_ms"] = ms()
+        sample["qt"] = self.call(self.gui.front_state, f"front state {label}")
+        if t_return is not None:
+            sample["qt_ms"] = ms()
+        sample["os"] = self.os_view(geometry, target)
+        if t_return is not None:
+            sample["os_ms"] = ms()
+        return sample
+
+    def os_view(self, geometry, target):
+        """Win32 (driver thread): the foreground thread's active / focus window, whether the frame's window is visible, where
+        it is in the z-order next to the player and the browser (EnumWindows order and a GetWindow walk), and who is at the
+        frame's centre / the tool button / the drop point (top-level windows whose rectangle holds the point, topmost first,
+        and WindowFromPoint)."""
+        win, pid, pids = self.win, self.session.pid, self.pids
+        out = {}
+        try:
+            info = GUITHREADINFO(cbSize=ctypes.sizeof(GUITHREADINFO))
+            if not win.user32.GetGUIThreadInfo(0, ctypes.byref(info)):
+                raise ctypes.WinError(ctypes.get_last_error())
+            out["os_active"] = who(win.window_info(info.hwndActive), pid, pids)
+            out["os_focus"] = who(win.window_info(info.hwndFocus), pid, pids)
+        except Exception:
+            out["os_focus_error"] = traceback.format_exc()
+        if geometry is None:
+            return out
+        overlay = geometry["overlay_hwnd"]
+        out["overlay_os_visible"] = bool(win.user32.IsWindowVisible(overlay))
+        browser = self.browser_target["window"]["hwnd"] if target and target.get("browser") and self.browser_target else None
+        wanted = {name: hwnd for name, hwnd in (("overlay", overlay), ("player", self.player_hwnd), ("browser", browser)) if hwnd}
+        try:
+            order = [info["hwnd"] for info in win.top_windows()]
+            out["z_enum"] = {name: (order.index(hwnd) if hwnd in order else None) for name, hwnd in wanted.items()}
+            out["stack"] = stack_text(out["z_enum"])
+            walk = z_walk(win)
+            out["z_walk"] = {name: (walk.index(hwnd) if hwnd in walk else None) for name, hwnd in wanted.items()}
+            out["stack_walk"] = stack_text(out["z_walk"])
+        except Exception:
+            out["z_error"] = traceback.format_exc()
+        x, y, w, h = geometry["frame_rect"]
+        points = {"frame_centre": [x + w // 2, y + h // 2], "tool_button": apc.center(geometry["other_button"])}
+        if target:
+            points["drop_point"] = list(target["point"])
+        out["at"] = {name: self.at_point(point) for name, point in points.items()}
+        return out
+
+    def at_point(self, point):
+        tops = apc.windows_at(self.win, point, self.session.pid, self.pids)
+        return {"point": list(point), "top": [f"{info['class']} ({info['owner']})" for info in tops[:3]],
+                "hit": self.owner(point)["text"]}
+
+    def front_after_return(self, row, number, geometry, target, t_return):
+        """The pointer stays where the button went up: three looks at SAMPLE_MS after the drag call returned, then one shot
+        of the desktop (no cursor drawn in) and how much of the frame's white outline is on it."""
+        front = {"samples": []}
+        for wanted in SAMPLE_MS:
+            delay = t_return + wanted / 1000 - time.monotonic()
+            if delay > 0:
+                time.sleep(delay)
+            front["samples"].append(self.front_sample(f"+{wanted}ms", geometry, target, t_return))
+        self.after_picture = None
+        try:
+            width, height, picture, _pointer = apc.capture_desktop(self.win, cursor=False)
+            front["shot_ms"] = round((time.monotonic() - t_return) * 1000)
+            apc.save_png(self.shot_path(f"{row}_{number}_after"), width, height, picture)
+            front["outline_white"] = outline_white(picture, width, height, geometry["frame_rect"])
+            self.after_picture = (width, height, picture)
+        except Exception:
+            front["shot_error"] = traceback.format_exc()
+        return front
+
+    def cover_step(self, row, number, geometry, target):
+        """'<browser>_cover' rows: slide the browser window - no activation, no z-order change - over the right part of the
+        frame, take one shot (is the frame's white outline still on the screen there, or is the page drawn over it?) and
+        slide the window back to where it was."""
+        win = self.win
+        out = {}
+        try:
+            hwnd = self.browser_target["window"]["hwnd"]
+            home = win.window_info(hwnd)["rect"]
+            x, y, w, h = geometry["frame_rect"]
+            left = x + w * 55 // 100
+            columns = (left + 20, x + w)        # past the browser window's own (partly invisible) border
+            flags = SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE
+            out["columns"] = list(columns)
+            if self.after_picture is not None:
+                width, height, picture = self.after_picture
+                out["outline_white_before"] = outline_white(picture, width, height, geometry["frame_rect"], columns)
+            if not win.user32.SetWindowPos(hwnd, None, left, home[1], 0, 0, flags):
+                raise ctypes.WinError(ctypes.get_last_error())
+            try:
+                time.sleep(0.7)
+                out["browser_rect"] = {"home": home, "moved": win.window_info(hwnd)["rect"]}
+                width, height, picture, _pointer = apc.capture_desktop(win, cursor=False)
+                apc.save_png(self.shot_path(f"{row}_{number}_covered"), width, height, picture)
+                out["outline_white_covered"] = outline_white(picture, width, height, geometry["frame_rect"], columns)
+                out["at_covered_point"] = self.at_point([x + w - 24, y + h // 2])
+                out["sample"] = self.front_sample("browser slid over the frame", geometry, target)
+            finally:
+                if not win.user32.SetWindowPos(hwnd, None, home[0], home[1], 0, 0, flags):
+                    raise ctypes.WinError(ctypes.get_last_error())
+                time.sleep(0.6)
+                out["browser_rect_back"] = win.window_info(hwnd)["rect"]
+        except Exception:
+            out["error"] = traceback.format_exc()
+        return out
+
+    def enter_step(self, geometry, target):
+        """A real Enter (SendInput). The frame copies on Enter: a new '[스크린샷] 복사함' log line and a new clipboard sequence
+        number. The probe page reports every keydown it gets. Qt key presses are recorded with their receiver."""
+        win, log, capture = self.win, self.log, self.session.capture
+        out = {"front_before": self.front_sample("before Enter", geometry, target)}
+        sequence_before = win.user32.GetClipboardSequenceNumber()
+        mark = capture.mark()
+
+        def copy_lines():
+            return [text for text in capture.since(mark, stream="out", prefix=LOG_PREFIX) if COPY_WORD in text]
+
+        self.call(self.inputs.install, "start recording input events")
+        try:
+            t_sent = time.monotonic()
+
+            def page_keys():
+                return log.find(lambda event: event.get("kind") == "keydown" and event.get("_t", 0) >= t_sent - 0.05)
+
+            apc.press_key(win, VK_RETURN)
+            answered = None
+            while answered is None and time.monotonic() < t_sent + 4.0:
+                if copy_lines() or page_keys():
+                    answered = round((time.monotonic() - t_sent) * 1000)
+                else:
+                    time.sleep(0.05)
+            out["answered_after_ms"] = answered
+            time.sleep(1.0)             # the copy's show_again; a second receiver, if there is one
+        finally:
+            events = self.call(self.inputs.remove, "stop recording input events")
+        copied, keys = copy_lines(), page_keys()
+        sequence_after = win.user32.GetClipboardSequenceNumber()
+        presses = [{"to": event["to"], "key": event.get("key")} for event in events if event["event"] == "keypress"]
+        frame_got = bool(copied) or any(press["key"] in QT_KEY_ENTERS for press in presses)
+        page_got = any(event.get("key") == "Enter" or event.get("keyCode") == VK_RETURN for event in keys)
+        out.update({"went_to": ("frame and page" if frame_got and page_got else "frame" if frame_got
+                                else "page" if page_got else "nobody seen"),
+                    "copied": bool(copied), "log": capture.since(mark, stream="out", prefix=LOG_PREFIX),
+                    "clipboard_sequence": [sequence_before, sequence_after],
+                    "clipboard_changed": sequence_after != sequence_before,
+                    "page_keydowns": [dp.public(event) for event in keys], "qt_keypresses": presses[:8],
+                    "window_events": [event for event in events if event["event"].startswith("window_")][:12]})
+        # the frame is shown again after a copy: wait for it before the click
+        ready, waited = None, time.monotonic()
+        while time.monotonic() - waited < 3.0:
+            state = self.call(self.gui.front_state, "front state after Enter")
+            frame = state["frame"]
+            ready = bool(frame) and not frame["busy"] and all(frame["overlays_visible"]) and frame["toolbar_visible"]
+            if ready or frame is None:
+                break
+            time.sleep(0.15)
+        out["frame_ready_for_click"] = ready
+        out["front_after"] = self.front_sample("after Enter", geometry, target)
+        return out
 
     # -- 3g: what is drawn while dragging
 
@@ -1182,6 +1614,11 @@ def digest(line):
     own = line.get("own_content")
     if own and line.get("browser") is None:
         parts.append(f"own content unchanged {own['unchanged']}")
+    if line.get("front"):
+        looks = fg_samples(line)
+        parts.append("2b " + " ; ".join(f"{label}: {look_text(look)}" for label, look in looks.items())
+                     + f" ; Enter -> {dig(line, 'enter', 'went_to')} ; asked app_state "
+                     + "/".join(str(call.get("answer")) for call in line.get("app_state_calls") or []))
     if line.get("app_log"):
         parts.append("log " + " / ".join(line["app_log"]))
     if line.get("reason"):
@@ -1219,6 +1656,8 @@ def child_main(args):
     say(f"[child {args.variant}] player window {rect}; clip open; background threads still running after "
         f"{time.monotonic() - waited:.1f}s: {left or 'none'}; dialogs so far: {session.dialogs}")
 
+    if args.variant in FG_VARIANTS:
+        add_page_key_report()
     log = dp.EventLog()
     server = dp.start_server(log)
     with open(args.clip_info, encoding="utf-8") as handle:
@@ -1249,7 +1688,8 @@ def child_main(args):
 def child_limit(variant):
     rows = PLAN[variant]
     browsers = len({ROW_BROWSER[row] for row, _n in rows if ROW_BROWSER[row]})
-    return STARTUP_S + ATTEMPT_S * sum(n for _row, n in rows) + BROWSER_S * browsers
+    per_attempt = FG_ATTEMPT_S if variant in FG_VARIANTS else ATTEMPT_S
+    return STARTUP_S + per_attempt * sum(n for _row, n in rows) + BROWSER_S * browsers
 
 
 def parent_main(args):
@@ -1297,9 +1737,9 @@ def parent_main(args):
     say(table)
     with open(os.path.join(out, "table.txt"), "w", encoding="utf-8") as handle:
         handle.write(table + "\n")
-    baseline_failed = [variant for variant in BASELINE_VARIANTS if variant in exits and exits[variant] != 0]
+    baseline_failed = [variant for variant in BASELINE_VARIANTS + tuple(FG_VARIANTS) if variant in exits and exits[variant] != 0]
     if baseline_failed:
-        say(f"[parent] a baseline variant did not finish cleanly: {baseline_failed}")
+        say(f"[parent] a baseline or 2b variant did not finish cleanly: {baseline_failed}")
         return 2
     return 0 if any((line.get("page_check") or {}).get("got_drop") for line in lines) else 1
 
@@ -1406,7 +1846,10 @@ def render_table(lines, environments, summaries, exits):
                 ("3g  WHAT IS DRAWN WHILE DRAGGING (attempt 1 of a row)", section_image),
                 ("3g  THE SPOT ABOVE THE POINTER, EVERY ATTEMPT (share of white pixels inside the default tile's place; "
                  "drags are numbered per child process)", section_tile),
-                ("REMEDIES (probe-only code)", section_remedy), ("PROBLEMS", section_problems))
+                ("REMEDIES (probe-only code)", section_remedy),
+                ("2b  WHO IS IN FRONT AFTER THE DRAG (fix = the product's app_state; fix+fg = Active only when the OS foreground "
+                 "window is this process's)", section_front),
+                ("2b  THE PRE-SET CRITERIA", section_verdict), ("PROBLEMS", section_problems))
     for title, function in sections:
         try:
             out += function(title, groups)
@@ -1606,6 +2049,165 @@ def section_remedy(title, groups):
     return grid(title, ["variant", "row", "#", "what the remedy did"], rows)
 
 
+def short_widget(text):
+    """'_FrameOverlay in X' -> '_FrameOverlay'; None -> 'none'."""
+    return "none" if not text else str(text).split(" in ")[0]
+
+
+def look_text(sample):
+    """One 2b look in a cell: 'fg Chrome_WidgetWin_1 (edge) | Qt Active | focus _FrameOverlay | frame shown+active'."""
+    if not sample:
+        return "-"
+    qt = sample.get("qt") or {}
+    frame = qt.get("frame")
+    if not frame:
+        shown = "no frame"
+    else:
+        shown = "frame " + ("shown" if frame.get("overlays_visible") and all(frame["overlays_visible"]) else "HIDDEN")
+        shown += "+active" if any(frame.get("overlays_active") or []) else ""
+        shown += " busy" if frame.get("busy") else ""
+        shown += " away" if frame.get("away") else ""
+    return f"fg {who_text(sample.get('foreground'))} | Qt {qt.get('app_state')} | focus {short_widget(qt.get('focus_widget'))} | {shown}"
+
+
+def stack_cell(sample):
+    view = (sample or {}).get("os") or {}
+    if "stack" not in view:
+        return "z-order ERROR" if view.get("z_error") else "-"
+    text = view["stack"]
+    if view.get("stack_walk") != view["stack"]:
+        text += f" (GetWindow walk: {view.get('stack_walk')})"
+    return text
+
+
+def fg_samples(line):
+    return {sample["label"]: sample for sample in dig(line, "front", "samples") or []}
+
+
+def section_front(title, groups):
+    """Probe 2b, one line per attempt."""
+    rows = []
+    for (variant, row), lines in groups.items():
+        if variant not in FG_VARIANTS:
+            continue
+        for line in lines:
+            if line.get("skipped"):
+                rows.append([FG_LABELS[variant], row, line["attempt"], "skipped: " + str(line.get("reason"))] + [""] * 11)
+                continue
+            samples = fg_samples(line)
+            at_return = dig(line, "drag", "front_at_return") or {}
+            calls = line.get("app_state_calls") or []
+            asked = " ; ".join(f"+{call.get('ms_after_return')}ms -> {call.get('answer')} (Qt {call.get('qt_state')}, fg "
+                               f"{who_text(call.get('foreground'))})" for call in calls) or "(never asked)"
+            last = samples.get(f"+{SAMPLE_MS[-1]}ms")
+            at = dig(last, "os", "at") or {}
+            enter = line.get("enter") or {}
+            post = line.get("post") or {}
+            sequence = enter.get("clipboard_sequence") or [None, None]
+            cover = line.get("cover")
+            cover_text = "-"
+            if cover:
+                cover_text = (f"outline in the covered part {dig(cover, 'outline_white_before', 'all')} -> "
+                              f"{dig(cover, 'outline_white_covered', 'all')}; top there {dig(cover, 'at_covered_point', 'top')}; "
+                              f"hit {dig(cover, 'at_covered_point', 'hit')}" if not cover.get("error") else "ERROR (see PROBLEMS)")
+            rows.append([
+                FG_LABELS[variant], row, line["attempt"],
+                f"fg {who_text(at_return.get('foreground'))} pid {dig(at_return, 'foreground', 'pid')} | Qt {at_return.get('app_state')}",
+                asked,
+                *[look_text(samples.get(f"+{wanted}ms")) for wanted in SAMPLE_MS],
+                f"{stack_cell(last)} | frame centre: {(dig(at, 'frame_centre', 'top') or ['-'])[0]} | tool button: "
+                f"{(dig(at, 'tool_button', 'top') or ['-'])[0]} | outline white {dig(line, 'front', 'outline_white', 'all')}",
+                f"{enter.get('went_to')} (copy line {'yes' if enter.get('copied') else 'no'}, clipboard "
+                f"{'changed' if enter.get('clipboard_changed') else 'same'} {sequence[0]}->{sequence[1]}, page keydown "
+                f"{len(enter.get('page_keydowns') or [])}, Qt keypress {len(enter.get('qt_keypresses') or [])})" if enter else "-",
+                look_text(enter.get("front_after")),
+                f"{post.get('clicks_needed')} (hovered {dig(post, 'hover', 'frame', 'hovered_buttons')}, press->"
+                f"{','.join(short_widget(name) for name in post.get('press_receivers') or []) or '(none)'})" if post.get("tool_before") else str(post.get("skipped") or "-"),
+                look_text(post.get("front_after_click")),
+                f"{post.get('esc_closed')} after {post.get('escapes_sent')}; then fg {who_text(post.get('foreground_after_esc'))}" if post.get("tool_before") else "-",
+                cover_text])
+    if not rows:
+        return []
+    return grid(title, ["variant", "row", "#", "when the drag call returned", "show_again asked app_state (every call in this attempt)",
+                        *[f"+{wanted} ms" for wanted in SAMPLE_MS], f"+{SAMPLE_MS[-1]} ms: z-order (topmost first) / who is on top / frame outline",
+                        "real Enter went to", "after Enter", f"clicks on the {FG_TOOL} button until it is on", "after the click",
+                        "Esc closed the frame", "cover"], rows)
+
+
+def fg_checks(line):
+    """The five pre-set criteria for one browser attempt -> {1..5: (ok, text)}; and what a self-drop attempt is compared on."""
+    browser = line.get("browser")
+    samples = fg_samples(line)
+    looks = [dig(line, "drag", "front_at_return")] + [samples.get(f"+{wanted}ms") for wanted in SAMPLE_MS] \
+        + [dig(line, "enter", "front_before"), dig(line, "enter", "front_after")]
+    owners = [dig(look, "foreground", "owner") for look in looks]
+    frames = [dig(sample, "qt", "frame") or {} for sample in samples.values()]
+    shown = bool(frames) and all(frame.get("overlays_visible") and all(frame["overlays_visible"]) for frame in frames)
+    os_shown = all(dig(sample, "os", "overlay_os_visible") for sample in samples.values()) if samples else False
+    outline = dig(line, "front", "outline_white", "all")
+    stack = stack_cell(samples.get(f"+{SAMPLE_MS[-1]}ms"))
+    post = line.get("post") or {}
+    return {1: (bool(browser) and all(owner == browser for owner in owners), "fg " + "/".join(str(owner) for owner in owners)),
+            2: (shown and os_shown and isinstance(outline, (int, float)) and outline >= 0.9,
+                f"isVisible {shown}, IsWindowVisible {os_shown}, outline {outline}, z-order {stack}"),
+            3: (dig(line, "enter", "went_to") == "page", f"Enter -> {dig(line, 'enter', 'went_to')}"),
+            4: (post.get("clicks_needed") in (1, 2), f"clicks {post.get('clicks_needed')}"),
+            5: (post.get("esc_closed") is True, f"Esc closed {post.get('esc_closed')}")}
+
+
+def fg_self_key(line):
+    samples = fg_samples(line)
+    last = samples.get(f"+{SAMPLE_MS[-1]}ms") or {}
+    return {"fg app at return and at every look": all([dig(line, "drag", "front_at_return", "foreground_is_ours")]
+                                                     + [sample.get("foreground_is_app") for sample in samples.values()]),
+            "Qt state at the last look": dig(last, "qt", "app_state"),
+            "focus at the last look": short_widget(dig(last, "qt", "focus_widget")),
+            "frame shown and active at the last look": bool(dig(last, "qt", "frame", "overlays_visible"))
+            and all(dig(last, "qt", "frame", "overlays_visible")) and any(dig(last, "qt", "frame", "overlays_active") or []),
+            "Enter": dig(line, "enter", "went_to"),
+            "app_state answers": "/".join(str(call.get("answer")) for call in line.get("app_state_calls") or []),
+            "after Enter: fg app": dig(line, "enter", "front_after", "foreground_is_app"),
+            "after Enter: frame shown and active": bool(dig(line, "enter", "front_after", "qt", "frame", "overlays_visible"))
+            and all(dig(line, "enter", "front_after", "qt", "frame", "overlays_visible"))
+            and any(dig(line, "enter", "front_after", "qt", "frame", "overlays_active") or []),
+            "clicks": dig(line, "post", "clicks_needed"),
+            "Esc closed": dig(line, "post", "esc_closed"), "file + lists unchanged": dig(line, "own_content", "unchanged"),
+            "new dialogs": len(line.get("new_dialogs") or []), "unhandled": len(line.get("unhandled") or [])}
+
+
+def section_verdict(title, groups):
+    """Probe 2b: the pre-set criteria, counted. (1 the foreground stays the browser - at return, at the three looks, before
+    and after Enter; 2 the frame is visible - Qt isVisible, IsWindowVisible and >= 90% of its white outline on the shot; 3 Enter goes to
+    the page; 4 the tool button is on within 1-2 clicks; 5 Esc closes the frame.) The z-order is printed with 2, not judged."""
+    if not any(variant in FG_VARIANTS for variant, _row in groups):
+        return []
+    out = [title]
+    for variant in FG_VARIANTS:
+        passed, total = 0, 0
+        for (name, row), lines in groups.items():
+            if name != variant or ROW_BROWSER.get(row) is None:
+                continue
+            for line in lines:
+                if line.get("skipped"):
+                    out.append(f"  {FG_LABELS[variant]} {row}/{line['attempt']}: skipped - {line.get('reason')}")
+                    continue
+                checks = fg_checks(line)
+                plain = row not in COVER_ROWS
+                if plain:
+                    total += 1
+                    passed += all(ok for ok, _text in checks.values())
+                out.append(f"  {FG_LABELS[variant]} {row}/{line['attempt']}{'' if plain else ' (extra row, not counted)'}: "
+                           + "  ".join(f"[{number} {'ok' if ok else 'NO'}] {text}" for number, (ok, text) in checks.items()))
+        out.append(f"  {FG_LABELS[variant]}: all five on {passed}/{total} plain browser attempts")
+    out.append("  self-drop attempts (the two variants should read the same):")
+    for variant in FG_VARIANTS:
+        for (name, row), lines in groups.items():
+            if name != variant or ROW_BROWSER.get(row) is not None:
+                continue
+            out.append(f"    {FG_LABELS[variant]} {row}: " + tally([fg_self_key(line) for line in lines if not line.get("skipped")]))
+    return out + [""]
+
+
 def section_problems(title, groups):
     out = [title]
     for (variant, row), lines in groups.items():
@@ -1627,6 +2229,19 @@ def section_problems(title, groups):
                 out.append(f"  {tag}: dialog ({dialog.get('kind')}) {dialog.get('title')!r}: {str(dialog.get('text'))[:600]}")
             if dig(line, "post", "forced_close"):
                 out.append(f"  {tag}: the frame was closed by the probe (Esc did not close it)")
+            if dig(line, "front", "shot_error"):
+                out.append(f"  {tag}: 2b shot after the drag failed:\n{line['front']['shot_error']}")
+            if dig(line, "cover", "error"):
+                out.append(f"  {tag}: 2b cover step failed:\n{line['cover']['error']}")
+            for call in line.get("app_state_calls") or []:
+                if call.get("record_error"):
+                    out.append(f"  {tag}: 2b app_state record failed:\n{call['record_error']}")
+            looks = (dig(line, "front", "samples") or []) + [dig(line, "enter", "front_before"), dig(line, "enter", "front_after"),
+                                                             dig(line, "post", "front_after_click"), dig(line, "cover", "sample")]
+            for look in looks:
+                for key in ("os_focus_error", "z_error"):
+                    if dig(look, "os", key):
+                        out.append(f"  {tag}: 2b look '{look.get('label')}' {key}:\n{look['os'][key]}")
             errors = dig(line, "drag", "remedy", "drop_source", "errors")
             for text in errors or []:
                 out.append(f"  {tag}: exception inside the ctypes drop source:\n{text}")
