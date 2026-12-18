@@ -46,6 +46,14 @@ frame.set_attached(True)(Mac은 플레이어 창의 자식 창: 창을 끄는 �
 (설계 §7.7 바로잡음 ③); 떨어진 틀 창은 Qt의 모델(다른 앱으로 가면 보통 높이 — 그 앱이 덮음, 돌아오면 뜨는 높이); Windows는 소유한
 창이 늘 주인 위. 이 믹스인은 높이를 건드리지 않고 붙일지만 정함(set_attached).
 따라가기의 첫 오류는 한 번 알리고 그 틀에서는 다시 따라가지 않음(_screenshot_follow_broken — 틀을 새로 열면 풂).
+그릇 고르기 (설계 §7.11, 2026-12-18 — Windows만): 따로 된 틀 창은 플레이어 창을 옮기거나 크기를 바꿀 때 한 박자 늦게 따라와, 영상 위의 틀은
+플레이어 창 안의 위젯(screenshot_window_host.WindowHost)에 그림. 이 믹스인은 재료만 줌 — start_screenshot이 틀을 보이기 전에
+screenshot_window_host.uses_window_host()일 때만 frame.host_materials(_screenshot_host_materials — 보이는 영상 영역·창 안쪽·창의 화면·
+최소화)와 frame.host_mode(탈출구 YESONCHECK_SHOT_HOST)를 넣고, 따라가기마다 frame.check_holder(). 고르기·바꾸기·기록 줄은 틀의 몫.
+Mac·offscreen은 재료를 주지 않아 틀이 늘 따로 된 창(예전 길 그대로). 찍는 법은 바뀌지 않음.
+놓은 뒤 앞 창 (설계 §7.12, 2026-12-18 — 같은 블록, Windows만): 틀을 다시 보일 때(show_again) 활성화할지 정하는 '앱이 활성인가'(frame.app_state)를
+_windows_app_state로 바꿔 끼움 — Qt의 앱 상태가 아니라 OS 앞 창이 이 프로세스의 것인지(windows_foreground.foreground_is_ours)를 부를 때마다 물음.
+다른 앱에 끌어 놓은 직후 Qt는 아직 활성이라고 해(Windows 러너 실측) 틀이 그 앱에서 앞 창을 되찾던 것을 막음. Mac·offscreen은 틀의 기본값(Qt 앱 상태) 그대로.
 `sys`에서는 sys.platform만 부를 때 읽음(시험이 모듈의 sys를 바꿈).
 """
 
@@ -64,8 +72,9 @@ from PyQt5.QtWidgets import QAbstractSpinBox, QApplication, QComboBox, QLineEdit
 
 from yesoncheck import error_window, mac_screen_access, screenshot_encode, screenshot_files, ui_text
 from yesoncheck import screenshot_marks as sm
-from yesoncheck import screenshot_drag, screenshot_inwindow, screenshot_markup, screenshot_save, screenshot_toolbar
+from yesoncheck import screenshot_drag, screenshot_frame, screenshot_inwindow, screenshot_markup, screenshot_save, screenshot_toolbar, screenshot_window_host
 from yesoncheck import screenshot_rules as sr
+from yesoncheck import windows_foreground
 from yesoncheck.screenshot_frame import ScreenshotFrame
 
 CAPTURE_DELAY_MS = 150  # 틀 창을 숨긴 뒤 찍기까지 — 창이 화면에서 실제로 사라질 시간
@@ -135,6 +144,14 @@ def _fully_transparent(image: QImage) -> bool:
 
 def _where(spec: sr.ScreenSpec, rect: sr.Rect) -> str:
     return f"화면 {spec.name!r} {spec.geometry} 배율 {spec.dpr}, 영역 {rect}"
+
+
+def _windows_app_state() -> Qt.ApplicationState:
+    """'이 앱이 활성인가'를 Qt의 앱 상태가 아니라 OS 앞 창의 프로세스로 (Windows의 창 안 틀 길만 — start_screenshot이 틀의 app_state에 끼움).
+    틀을 다른 앱에 끌어 놓으면 그 앱이 앞 창이 되지만 끌기가 돌아온 순간 QGuiApplication.applicationState()는 아직 Active라(Windows 러너 실측 —
+    약 0.1초 뒤에야 Inactive) 그 값으로 다시 보이는 틀(show_again)이 활성화하면 이 앱이 앞 창을 되찾음. 값을 쥐지 않고 부를 때마다 OS에 물음.
+    물음이 실패하면(user32를 열지 못함 등) 예외 그대로 — 틀을 다시 보이던 마무리가 오류 창으로 알림(활성·비활성을 지어내지 않음)."""
+    return Qt.ApplicationActive if windows_foreground.foreground_is_ours() else Qt.ApplicationInactive
 
 
 FOLLOW_MS = 30      # 틀이 열린 동안 보이는 영상 그림이 바뀌었는지 보는 간격 (창 옮기기·크기·전체 화면·확대·이동을 한 길로 받음) — 창 이벤트는 바로(_ScreenshotWindowWatch), 이것은 그물
@@ -243,6 +260,10 @@ class PlayerScreenshotMixin:
             frame.markStarted.connect(self._screenshot_mark_started)
             self._screenshot_frame = frame
             self._screenshot_refresh_save_folder()
+            if screenshot_window_host.uses_window_host():     # Windows의 진짜 화면만 — 그 밖(Mac·offscreen)은 재료를 주지 않아 예전 길 그대로
+                frame.host_materials = self._screenshot_host_materials
+                frame.host_mode = screenshot_window_host.shot_host_mode(os.environ)     # 탈출구 값은 S마다 읽음(시작 때 이미 검증 — 상태를 하나 더 두지 않음)
+                frame.app_state = _windows_app_state     # 다시 보일 때 활성화할지는 OS 앞 창의 프로세스로 — 다른 앱에 놓은 뒤 앞 창을 되찾지 않게 (탈출구의 따로 된 틀 창도 같음)
             frame.show()
             self._screenshot_follow_last = self._screenshot_follow_now()
             self._screenshot_follow_broken = False
@@ -279,13 +300,26 @@ class PlayerScreenshotMixin:
         edges = self._screenshot_picture_edges()
         return None if edges is None else (edges, self._screenshot_video_area())
 
+    def _screenshot_host_materials(self) -> sr.HostMaterials:
+        """틀이 그릇(플레이어 창 안의 위젯 ↔ 따로 된 창)을 고를 재료 — 지금 값 (설계 §7.11; 틀의 host_materials로 줌 — Windows만).
+        video: 보이는 영상 영역, client: 창 안쪽(창 안 위젯이 잘리는 사각형 — WindowHost.fit의 부모 사각형과 같아야 함),
+        window_screen: 이 창이 지금 있는 화면의 (이름, geometry) — 네이티브 창이 아직 없으면 None, minimized: 최소화됐는지."""
+        screen = screenshot_frame.window_screen(self)
+        return sr.HostMaterials(
+            video=self._screenshot_video_area(),
+            client=QRect(self.mapToGlobal(QPoint(0, 0)), self.size()).getRect(),
+            window_screen=None if screen is None else (screen.name(), screen.geometry().getRect()),
+            minimized=self.isMinimized())
+
     def _screenshot_follow_check(self) -> None:
         """따라가기 한 번 (틱·창 이벤트가 함께 씀) — 틀이 바쁘면(찍는 중 — 바쁜 틀의 follow_picture는 아무것도 안 함) 지난 값을 그대로 두고
         끝냄(찍기가 끝난 뒤 그사이의 움직임을 따라가게). 보이는 영상 그림의 가장자리가 바뀌었으면, 따라가는 중이거나 틀의 가운데가 (바뀌기 전)
         보이는 영역 안이었을 때 틀과 표시가 그 그림을 따라감(frame.follow_picture — 보이는 영역만 바뀐 것은 지난 값만 갱신: 같은 사상이어도
         부르면 떠 있는 문구 메뉴를 닫음). 그다음 그림이 그대로여도 늘 붙일지 다시 정함(설계 §7.7): 따라가는 중이거나 틀의 가운데가 지금 보이는
         영역 안이면 붙임 — 영상 밖으로 옮긴 틀은 다음 틱에 떨어짐(frame.set_attached — 붙일 창이 그대로면 층 함수를 부르지 않음, 층 함수는
-        Mac에서만). 예외는 그대로 올림(부른 쪽이 _screenshot_follow_guarded)."""
+        Mac에서만). 끝으로 틀이 그릇을 다시 봄(frame.check_holder — Windows 창 안 틀, 설계 §7.11: 지금 재료로 다시 고르고, 창 안이면 창 안
+        위젯의 자리와 쌓인 차례를 맞춤; 재료를 주지 않은 틀 — Mac·offscreen — 은 아무것도 안 함). 예외는 그대로 올림(부른 쪽이
+        _screenshot_follow_guarded — 틱·창 이벤트, start_screenshot은 자기 try 안에서 부름)."""
         frame = self._screenshot_frame
         if frame is None or frame.is_busy:
             return
@@ -299,6 +333,7 @@ class PlayerScreenshotMixin:
             return
         area = now[1] if now is not None else self._screenshot_video_area()
         frame.set_attached(frame.following or sr.centre_inside(frame.rect, area))
+        frame.check_holder()
 
     def _screenshot_follow_guarded(self, context: str) -> None:
         """(타이머·이벤트 필터에서) 따라가기 한 번 — 처음 오류면 틱 타이머를 멈추고 report_from_handler(context) 뒤 이 틀에서는 다시 따라가지
@@ -362,6 +397,11 @@ class PlayerScreenshotMixin:
                 self.pause_video()
         except Exception:
             error_window.report_from_handler(LOG_PREFIX, "표시를 시작할 때 재생을 멈추다가 오류가 났습니다")
+
+    def screenshot_holds_key_focus(self) -> bool:
+        """열린 창 안 스크린샷 틀이 키 포커스를 가졌는가 (frame.holds_key_focus) — force_focus가 물어 참이면 포커스를 가져가지 않음. 틀이 없으면 거짓."""
+        frame = self._screenshot_frame
+        return frame is not None and frame.holds_key_focus()
 
     def handle_screenshot_escape_key(self, event) -> bool:
         """플레이어 창의 Esc (설계 §7.8) — 틀이 열려 있으면 받고 True, 아니면(또는 Esc가 아니거나 Ctrl·Alt·Meta와 함께면) 받지 않고 False.

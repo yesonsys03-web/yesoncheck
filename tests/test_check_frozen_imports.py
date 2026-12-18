@@ -599,3 +599,8 @@ def test_screenshot_modules_are_in_source_imports():
 def test_windows_shell_drag_module_is_in_source_imports():
     """Windows 스크린샷 끌기의 셸 모듈 — screenshot_drag가 불러와 빌드한 앱에 들어가는지 대조됨."""
     assert "yesoncheck.windows_shell_drag" in cfi.source_imports()
+
+
+def test_windows_foreground_module_is_in_source_imports():
+    """Windows 스크린샷 틀의 '앞 창이 이 앱 것인가' 모듈 — player_screenshot이 불러와 빌드한 앱에 들어가는지 대조됨."""
+    assert "yesoncheck.windows_foreground" in cfi.source_imports()

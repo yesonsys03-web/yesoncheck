@@ -194,3 +194,62 @@ def test_same_size_ignores_a_move_and_float_noise_but_not_a_resize():
     assert not sr.same_size((0.0, 0.0, 400.0, 300.0), (0.0, 0.0, 401.0, 300.0))
     assert not sr.same_size((0.0, 0.0, 400.0, 300.0), (0.0, 0.0, 400.0, 299.5))
     assert not sr.same_size((0.0, 0.0, 400.0, 300.0), (0.0, 0.0, 400.0 + 10 * sr.EDGE_EPS, 300.0))
+
+
+S = sr.ScreenSpec("S", (0, 0, 800, 600), 1.0)
+M = sr.HostMaterials(video=(100, 100, 400, 300), client=(50, 50, 600, 500),
+                     window_screen=("S", (0, 0, 800, 600)), minimized=False)
+RECT = (150, 150, 200, 150)                      # 기존 모듈 전역 R(ScreenSpec)을 덮지 않게 다른 이름
+
+
+def test_catch_bounds_is_the_box_around_the_handles():
+    rect = (10, 20, 100, 80)
+    assert sr.catch_bounds(rect) == (4, 14, 113, 93)
+    boxes = sr.catch_rects(rect)
+    left, top = min(b[0] for b in boxes), min(b[1] for b in boxes)
+    right, bottom = max(b[0] + b[2] for b in boxes), max(b[1] + b[3] for b in boxes)
+    assert sr.catch_bounds(rect) == (left, top, right - left, bottom - top)
+
+
+@pytest.mark.parametrize("rect, following, materials, mode, reason", [
+    (RECT, False, M, "auto", None),
+    (RECT, False, M, "overlay", sr.HOST_ESCAPE),
+    (RECT, False, M._replace(window_screen=None), "auto", sr.HOST_OTHER_SCREEN),
+    (RECT, False, M._replace(window_screen=("T", (0, 0, 800, 600))), "auto", sr.HOST_OTHER_SCREEN),
+    (RECT, False, M._replace(window_screen=("S", (0, 0, 1024, 768))), "auto", sr.HOST_OTHER_SCREEN),
+    ((450, 150, 200, 150), True, M, "auto", None),                  # 틀 오른쪽 650 = 창 안쪽 끝 (손잡이 잡는 칸은 넘쳐도 창 안)
+    ((451, 150, 200, 150), True, M, "auto", sr.HOST_OUT_OF_WINDOW), # 틀 자체가 창 밖으로 걸침 → 따로 된 창 (Q1 그대로)
+    ((50, 56, 100, 80), True, M, "auto", None),                     # 틀 왼쪽 = 창 안쪽 왼쪽 50
+    ((49, 56, 100, 80), True, M, "auto", sr.HOST_OUT_OF_WINDOW),
+    ((400, 300, 200, 150), False, M, "auto", sr.HOST_OUTSIDE_VIDEO),  # 가운데 (500, 375) — 영상 오른쪽 끝 500은 밖
+    ((400, 300, 200, 150), True, M, "auto", None),                  # 따라가는 중이면 가운데가 밖이어도 (② 히스테리시스)
+    ((451, 150, 200, 150), False, M._replace(window_screen=None), "auto", sr.HOST_OTHER_SCREEN),   # 차례: 다른 화면 > 창 밖
+    ((451, 400, 200, 150), False, M, "auto", sr.HOST_OUT_OF_WINDOW),                               # 차례: 창 밖 > 영상 밖
+    ((451, 150, 200, 150), False, M._replace(window_screen=None), "overlay", sr.HOST_ESCAPE),       # 탈출구가 맨 앞
+])
+def test_host_reason_table(rect, following, materials, mode, reason):
+    assert sr.host_reason(rect, S, following, materials, mode) == reason
+
+
+def test_host_bounds_clips_the_handle_box_to_the_window():
+    client = M.client                                                # (50, 50, 600, 500)
+    assert sr.host_bounds(RECT, client) == sr.catch_bounds(RECT)           # 안쪽이면 그대로
+    assert sr.host_bounds((450, 150, 200, 150), client) == (444, 144, 206, 163)   # 오른쪽 657 → 650
+    assert sr.host_bounds((50, 56, 100, 80), client) == (50, 50, 107, 93)         # 왼쪽 44 → 50, 위 50은 그대로
+    with pytest.raises(ValueError):
+        sr.host_bounds((700, 150, 20, 20), client)
+
+
+def test_host_reason_rejects_an_unknown_mode():
+    with pytest.raises(ValueError, match="fast"):
+        sr.host_reason(RECT, S, False, M, "fast")
+
+
+@pytest.mark.parametrize("current, reason, pressing, want", [
+    (None, None, False, True), (None, sr.HOST_OUTSIDE_VIDEO, False, False), (None, None, True, True),
+    (True, sr.HOST_OUT_OF_WINDOW, True, False), (True, sr.HOST_OTHER_SCREEN, True, False),
+    (True, sr.HOST_OUTSIDE_VIDEO, True, True), (True, sr.HOST_ESCAPE, True, True),
+    (False, None, True, False), (False, None, False, True), (True, sr.HOST_OUTSIDE_VIDEO, False, False),
+])
+def test_next_in_window_table(current, reason, pressing, want):
+    assert sr.next_in_window(current, reason, pressing) is want

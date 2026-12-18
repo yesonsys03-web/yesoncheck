@@ -983,8 +983,10 @@ class VideoPlayerBase(PlayerHoverThumbsMixin, PlayerScreenshotMixin, PlayerScree
         보통 QTimer로 100ms 뒤에 불리므로 실행되는 그 순간에 다시 확인한다: 모달 대화상자·팝업이 떠 있거나 이 앱의
         다른 창이 활성이면 아무것도 안 함. Windows에서는 여기의 activateWindow()가 모달 창(예: OCR 선택 구간 분석의
         '종료 프레임' 입력 창)에서 키보드 포커스를 빼앗아 글자가 입력되지 않았음. 이 앱에 활성 창이 없으면
-        (다른 앱이 앞에 있음) 예전처럼 활성화를 시도한다.
+        (다른 앱이 앞에 있음) 예전처럼 활성화를 시도한다. 이 창 안에 그리는 스크린샷 틀이 키 포커스를 가졌으면
+        (screenshot_holds_key_focus — 그 틀은 이 창과 한 창이라 아래의 '다른 창이 활성' 검사에 걸리지 않음) 가져가지 않는다.
         """
+        if self.screenshot_holds_key_focus(): return
         if QApplication.activeModalWidget() is not None or QApplication.activePopupWidget() is not None:
             return
         active_window = QApplication.activeWindow()

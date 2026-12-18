@@ -63,6 +63,10 @@
 - cancelled를 낸 뒤·바쁜 동안은 입력을 무시(닫는 것은 부른 쪽). cancelled는 틀마다 한 번.
 - QGuiApplication 신호(screenAdded·screenRemoved·focusWindowChanged·applicationStateChanged)는 바운드 메서드로 잇고 shut(close가 먼저
   부름 — 끌기 중에 창이 닫히면 shut만)에서만 끊음(숨기기는 끊지 않음 — 바쁨·비움이 막음). 그 슬롯도 _handler_failed 가드.
+  창 안 그릇을 만든 틀(Windows)은 위젯 수준 포커스 신호(QApplication.focusChanged → _on_focus_widget — 키 포커스가 플레이어 창 안의 다른
+  위젯으로 가면 깨우기를 끔: 창 수준 신호에는 안 보이는 옮김, 설계 §7.11.5)도 이음(_ensure_host) — 같은 곳(shut → _disconnect)에서 끊음.
+  플레이어의 force_focus(창이 다시 활성이 된 100ms 뒤 등에 포커스를 플레이어 창으로 가져감)는 holds_key_focus()가 참이면(열린 창 안 틀의
+  것이 키 포커스를 가짐) 가져가지 않음 — '틀의 것'의 판단은 _is_mine 하나(위 신호와 함께 씀).
 - PyQt5 가상 함수에서 예외를 내보내지 않음(qFatal) — 모든 처리기 가드가 ScreenshotFrame._handler_failed를 거침: 그 틀에서 처음이면
   error_window.report_from_handler("[스크린샷]", …) 뒤 cancelled("error")(틀이 오류 창을 가리지 않게), 그 뒤는 stderr 한 줄씩.
 - 부모 창(플레이어)의 단축키(QShortcut·메뉴 단축키·니모닉)는 틀 창에서 돌지 않음 — 틀 창이 ShortcutOverride를 받아들여 그 키가
@@ -93,7 +97,7 @@
 """
 
 import sys
-from typing import Callable, List, Optional, Sequence, Set, Tuple
+from typing import Callable, List, Optional, Sequence, Set, Tuple, Union
 
 from PyQt5 import sip
 from PyQt5.QtCore import QEvent, QObject, QPoint, QRect, Qt, QTimer, pyqtSignal
@@ -105,8 +109,10 @@ from yesoncheck import mac_window_layer
 from yesoncheck import ui_text
 from yesoncheck import screenshot_marks as sm
 from yesoncheck import screenshot_markup as markup
+from yesoncheck.screenshot_holder_input import HolderInput
 from yesoncheck import screenshot_rules as sr
 from yesoncheck import screenshot_toolbar
+from yesoncheck.screenshot_window_host import WindowHost
 
 EDGE_DARK = QColor(0, 0, 0, 180)    # 흰 테두리 안쪽·손잡이 둘레의 어두운 줄 — 밝은 바탕에서도 틀이 보이게 (틀 밖을 어둡게 하지 않음)
 INSIDE = QColor(0, 0, 0, 1)         # 틀 안·손잡이 자리 — 눈에 안 보이되 알파가 0이 아님: 알파 0인 픽셀의 마우스는 (Windows 층 창·Mac 모두) 밑의 창으로 감
@@ -164,7 +170,7 @@ def _handle_points(rect: sr.Rect):
     return ((x, y), (mx, y), (x + w, y), (x + w, my), (x + w, y + h), (mx, y + h), (x, y + h), (x, my))
 
 
-class _FrameOverlay(QWidget):
+class _FrameOverlay(HolderInput, QWidget):
     """한 화면을 덮는 창 — 이벤트를 틀에 넘기고 그리기를 틀에 맡길 뿐."""
 
     def __init__(self, frame: "ScreenshotFrame", index: int, parent: QWidget):
@@ -181,61 +187,6 @@ class _FrameOverlay(QWidget):
     def _global(self, event) -> Tuple[int, int]:
         place = self.geometry()     # 이 창의 지금 자리 — 붙인 창은 플레이어 창을 끌면 창 서버가 옮김 (화면 자리와 다를 수 있음)
         return (event.x() + place.x(), event.y() + place.y())
-
-    def event(self, event):
-        """ShortcutOverride를 받아들임 — 부모 창의 단축키(F5·F1·니모닉)가 틀 창에서 돌지 않고 그 키가 보통 키 누름으로 옴."""
-        try:
-            if event.type() == QEvent.ShortcutOverride:
-                event.accept()
-                return True
-        except BaseException:
-            self._frame._handler_failed("틀의 단축키 가로채기를 처리하다가 오류가 났습니다")
-            return True
-        return super().event(event)
-
-    def mousePressEvent(self, event):
-        try:
-            event.accept()
-            self._frame._press(self._index, self._global(event), event.button())
-        except BaseException:
-            self._frame._handler_failed("틀의 마우스 누름을 처리하다가 오류가 났습니다")
-
-    def mouseMoveEvent(self, event):
-        try:
-            event.accept()
-            if self.hasMouseTracking() and not (event.buttons() & Qt.LeftButton):
-                self._frame._hover(self._global(event))   # 지우개 도구의 떠도는 움직임 — 동그라미만 (끌기를 잇지 않음)
-                return
-            self._frame._move(self._global(event))
-        except BaseException:
-            self._frame._handler_failed("틀의 마우스 움직임을 처리하다가 오류가 났습니다")
-
-    def mouseReleaseEvent(self, event):
-        try:
-            event.accept()
-            self._frame._release(self._global(event), event.button())
-        except BaseException:
-            self._frame._handler_failed("틀의 마우스 놓음을 처리하다가 오류가 났습니다")
-
-    def leaveEvent(self, event):
-        try:
-            self._frame._pointer_left()
-        except BaseException:
-            self._frame._handler_failed("틀 창의 포인터 떠남을 처리하다가 오류가 났습니다")
-
-    def mouseDoubleClickEvent(self, event):
-        try:
-            event.accept()
-            self._frame._double_click(self._index, self._global(event), event.button())
-        except BaseException:
-            self._frame._handler_failed("틀의 더블클릭을 처리하다가 오류가 났습니다")
-
-    def keyPressEvent(self, event):
-        try:
-            event.accept()
-            self._frame._key(event)
-        except BaseException:
-            self._frame._handler_failed("틀의 키 누름을 처리하다가 오류가 났습니다")
 
     def closeEvent(self, event):
         """창 관리자의 닫기(Alt+F4·앱 끝내기·로그아웃)는 받아들이고(기본 — 무시하면 끝내기·로그아웃이 이 창에서 막힘) 틀이 취소를 알림
@@ -329,7 +280,8 @@ class ScreenshotFrame(QObject):
         self._awake = False         # 틀이 키를 받는 중 — activate()가 켜고, 포커스가 틀 밖(다른 창·앱 밖)으로 가면 꺼짐. 누름이 오는 때는 OS가 이미 창을 활성으로
                                     # 만든 뒤일 수 있어 isActiveWindow()로는 '깨우는 누름'을 못 가름
         self._toolbar: Optional[screenshot_toolbar.MarkToolbar] = None
-        self._bar_at: Optional[Tuple[int, sr.Rect]] = None     # 도구 줄을 마지막으로 놓을 때의 (틀이 든 창 번호, 그 창 안의 틀 자리)
+        self._bar_at: Optional[Tuple[Union[int, str], sr.Rect]] = None     # 도구 줄을 마지막으로 놓을 때의 (그릇 이름 — _holder_key, 그 창 안의 틀 자리)
+        self._bar_room: Optional[Tuple[int, int]] = None       # 도구 줄을 마지막으로 놓을 때의 부모 크기 — 창 안이면 플레이어 창 안쪽 크기(바뀌면 check_holder가 다시 놓음)
         self._parent_at: Optional[Tuple[int, int]] = None      # 틀을 보일 때·지난 따라가기의 플레이어 창 왼쪽 위 — 창 서버가 붙인 창을 옮길지 가름
         self._seen_can_undo = self._layer.can_undo     # undoChanged·selectionChanged를 바뀔 때만 내려고
         self._seen_selected = self._layer.selected
@@ -342,6 +294,14 @@ class ScreenshotFrame(QObject):
         self.ask_phrase_text: Callable[[Tuple[int, int]], Optional[str]] = self._dialog_phrase_text
         self.app_state: Callable[[], int] = QGuiApplication.applicationState
         self.modal_open: Callable[[], bool] = _modal_open
+        # 그릇 고르기 (Windows 창 안 틀 — 설계 §7.11): 부른 쪽이 show() 전에 재료 함수를 넣으면 규칙(sr.host_reason·next_in_window)으로 플레이어 창 안의
+        # 위젯(WindowHost)과 따로 된 창 사이를 고르고 바꿈. 재료가 없으면(None — Mac·시험) 늘 따로 된 창: 예전 길 그대로.
+        self.host_materials: Optional[Callable[[], sr.HostMaterials]] = None
+        self.host_mode: str = "auto"        # sr.host_reason의 mode — "overlay"는 탈출구(늘 따로 된 창)
+        self._in_window = False             # 지금 그릇이 플레이어 창 안의 위젯인가
+        self._holder_chosen = False         # 그릇을 한 번이라도 골랐는가 (처음 고르기는 규칙의 '지금'이 없음 — 기록도 한 줄)
+        self._host: Optional[WindowHost] = None     # 창 안 그릇 — 처음 창 안으로 갈 때 만듦 (탈출구·재료 없음이면 끝까지 None)
+        self._focus_connected = False       # QApplication.focusChanged를 이었는가 — 창 안 그릇을 처음 만들 때만 잇고(_ensure_host) _disconnect가 끊음
 
     # 읽기 속성 ------------------------------------------------------------
     @property
@@ -359,6 +319,16 @@ class ScreenshotFrame(QObject):
     @property
     def is_open(self) -> bool:
         return self._open
+
+    @property
+    def in_window(self) -> bool:
+        """지금 틀을 플레이어 창 안의 위젯(window_host)에 그리는가 — 아니면 따로 된 창(overlays)."""
+        return self._in_window
+
+    @property
+    def window_host(self) -> Optional[WindowHost]:
+        """창 안 그릇 위젯 (한 번도 창 안으로 간 적이 없으면 None) — 따로 된 창으로 바꾼 뒤에도 숨긴 채 남음."""
+        return self._host
 
     @property
     def attached(self) -> bool:
@@ -432,6 +402,8 @@ class ScreenshotFrame(QObject):
             overlay = _FrameOverlay(self, index, self._parent)
             overlay.setMouseTracking(self._layer.style.tool == "eraser")   # 누르지 않은 움직임은 지우개 동그라미에만 필요
             self._overlays.append(overlay)
+        self._choose_holder()       # 틀 창을 보이기 전에 — 창 안에서 열리면 틀 창은 처음부터 틀을 그리지 않음 (설계 §7.11.1)
+        for overlay in self._overlays:
             overlay.show()
         self._apply_attachment()
         self._make_toolbar()
@@ -451,13 +423,29 @@ class ScreenshotFrame(QObject):
             return
         if self._away is not None:
             self._revive()
-        active = self._overlays[self._screen_index(self._spec)]
-        if sip.isdeleted(active):
+        active = self._holder()
+        if active is None or sip.isdeleted(active):
             return
         self._awake = True
+        if self._in_window:         # 창 안 그릇은 창이 아님 — 플레이어 창을 활성으로, 그 안에서 맨 위·포커스
+            if not self._parent.isActiveWindow():
+                self._parent.activateWindow()
+            self._raise_stack()
+            active.setFocus()
+            self._awake = True      # 다시 — 창을 활성으로 만드는 그 자리에서 포커스가 플레이어의 다른 칸을 먼저 거치면 _on_focus_widget이 껐음 (플랫폼이 활성화를 큐에 넣는지에 기대지 않음)
+            return
         active.raise_()
         active.activateWindow()
         active.setFocus()
+
+    def holds_key_focus(self) -> bool:
+        """열려 있는(끝나지 않은) 창 안 틀의 것이 지금 키 포커스를 가졌는가 — 플레이어의 force_focus가 물음: 참이면 포커스를 플레이어 창으로
+        가져가지 않음(가져가면 틀의 키가 플레이어로 가고 깨우기가 꺼짐 — 설계 §7.11.5). 따로 된 창에 그리는 틀은 늘 거짓(그쪽은 force_focus의
+        '이 앱의 다른 창이 활성' 검사가 지킴)."""
+        if not self._open or self._finished or not self._in_window:
+            return False
+        focus = QApplication.focusWidget()
+        return focus is not None and self._is_mine(focus)
 
     def _revive(self) -> None:
         """비움을 풀고 창을 다시 보임(기록 한 줄) — 활성·포커스는 뺏지 않음 (모달이 없어진 뒤 저절로 돌아올 때, 그리고 activate가 씀)."""
@@ -516,6 +504,7 @@ class ScreenshotFrame(QObject):
         for overlay in self._overlays:
             if not sip.isdeleted(overlay):
                 _hide_overlay(overlay)
+        self._hide_host()
         print(f"{LOG_PREFIX} 틀 비움 ({reason})", flush=True)
 
     def _end_busy(self) -> bool:
@@ -533,7 +522,169 @@ class ScreenshotFrame(QObject):
                 overlay.setWindowOpacity(1.0)
                 overlay.show()
         self._apply_attachment()
+        self._choose_holder()       # 숨은 동안 재료(영상·창)가 바뀌었을 수 있음 — 비움·바쁨에는 고르지 않으므로 여기서 다시
+        host = self._live_host()
+        if self._in_window and host is not None:
+            host.show()
+            self._fit_host()        # 숨은 동안 따라간 틀 — 숨은 위젯은 맞추지 않으므로 보인 뒤에
+            bar = self._toolbar
+            if bar is not None and not sip.isdeleted(bar):
+                bar.set_shown(True)     # 도구 줄은 플레이어 창의 자식 — 틀 창을 보여도 함께 보이지 않음
+            self._raise_stack()
         self._place_toolbar()
+
+    # 그릇 고르기 (설계 §7.11 — Windows 창 안 틀; 규칙은 screenshot_rules, 위젯은 screenshot_window_host) ----------
+    def check_holder(self) -> None:
+        """규칙으로 그릇을 다시 고르고(_choose_holder), 창 안이면 ① 창 안 위젯을 지금 틀에 맞추고(_fit_host — 바뀌었으면 도구 줄도 다시 놓음)
+        ② 창 안 위젯·도구 줄·잠깐 글이 플레이어 창의 자식들 맨 위에 그 차례로 있는지 보고 아니면 다시 올림(다른 코드가 나중에 올린 자식 — 영상
+        위 컨트롤 등 — 이 틀을 덮지 않게). ①의 까닭(설계 §7.11.4 — 그리기와 입력이 늘 같은 변환): 창 안 위젯은 플레이어 창의 자식이라 창과
+        함께 옮겨지는데 따라가지 않는 틀(영상이 없을 때 등)은 화면의 제자리 — 맞추지 않으면 그린 틀이 찍을 자리에서 창이 옮겨진 만큼 벗어남;
+        최소화된 동안 되살아나 맞추기를 건너뛴 위젯도 여기서 맞춤. 고르기가 먼저: 틀이 창 안쪽을 벗어났으면 맞추기(안 만나면 ValueError)에
+        닿기 전에 따로 된 창으로 바뀜. 맞추기가 바뀐 것이 없어도 플레이어 창 안쪽 크기가 도구 줄을 놓을 때와 달라졌으면(_bar_room_changed —
+        따라가기 없이 창 크기만 바뀜) 도구 줄을 다시 놓음: 창 안에서는 그 크기 안으로 밀어 놓으므로(설계 §7.11.3) 그대로 두면 창 가장자리에
+        걸려 잘림. 고르지 않은 틀(끝남·바쁨·비움·최소화 — 창 안 규칙을 지키는지 모름)은 맞추지도 다시 놓지도 않음.
+        부른 쪽: 플레이어의 따라가기 확인(틱마다·창 이벤트) — 바뀐 것이 없으면 보기만 함(도구 줄을 다시 놓지도 다시 그리게 하지도 않음).
+        예외는 그대로 올림."""
+        chose = self._choose_holder()
+        host = self._live_host()
+        if not self._in_window or host is None:
+            return
+        if chose and (self._fit_host() or self._bar_room_changed()):
+            self._place_toolbar()
+        if not host.stack_ok(self._host_widgets()):
+            self._raise_stack()
+
+    def _bar_room_changed(self) -> bool:
+        """(창 안) 도구 줄을 놓을 부모 크기(_bar_space — 플레이어 창 안쪽 크기)가 마지막으로 놓을 때(_bar_room)와 다른가 — 도구 줄이 없으면
+        False. 틱마다 불려도 되는 싼 비교(자리 계산·옮기기는 하지 않음). 따로 된 창에서는 쓰지 않음(그 크기는 화면 크기라 바뀌지 않음)."""
+        bar = self._toolbar
+        if bar is None or sip.isdeleted(bar):
+            return False
+        return self._bar_room != self._bar_space()[2]
+
+    def _live_host(self) -> Optional[WindowHost]:
+        """창 안 그릇 위젯 — 만든 적이 없거나 C++ 객체가 이미 지워졌으면(플레이어 창의 자식 — 창과 함께 지워짐) None."""
+        host = self._host
+        return None if host is None or sip.isdeleted(host) else host
+
+    def _choose_holder(self) -> bool:
+        """규칙(sr.host_reason → sr.next_in_window)으로 그릇을 고르고, 처음이거나 바뀌면 바꿈(_switch_holder). 재료가 없으면(host_materials
+        None) 늘 따로 된 창 — 아무것도 안 함. 끝난·바쁜·비운 틀과 닫힌 틀(한 번 고른 뒤 열려 있지 않음), 플레이어 창이 최소화된 동안도 고르지
+        않음(숨은 틀·최소화된 창의 재료로 그릇을 바꾸지 않음 — 다시 보일 때 _show_overlays가, 최소화가 풀리면 다음 확인이 고름).
+        '누르는 중'은 틀 끌기·손잡이(_drag)만: 펜 획·지우개·표시 편집은 틀을 옮기지 않음. 따로 된 창으로 바뀐 뒤 비운 채 남은 창 안 위젯은
+        누름이 끝났으면 여기서 숨김(_retire_host).
+        규칙을 봤으면 True, 고르지 않고 돌아갔으면 False — False면 지금 그릇이 규칙에 맞는지 모름(창 안이어도 틀이 창 안쪽에 있다는 보장 없음)."""
+        if self.host_materials is None or self._finished or self._busy or self._away is not None:
+            return False
+        if self._holder_chosen and not self._open:
+            return False
+        materials = self.host_materials()
+        if materials.minimized:
+            return False
+        reason = sr.host_reason(self._rect, self._spec, self.following, materials, self.host_mode)
+        want = sr.next_in_window(self._in_window if self._holder_chosen else None, reason, pressing=self._drag is not None)
+        if not self._holder_chosen or want != self._in_window:
+            self._switch_holder(want, reason)
+        host = self._live_host()
+        if not self._in_window and host is not None and host.isVisible() and not host.pressed:
+            self._retire_host()
+        return True
+
+    def _switch_holder(self, to_window: bool, reason: Optional[str]) -> None:
+        """그릇을 바꿈(처음 고르기 포함) — 새 그릇을 먼저 보이고·그리게 한 뒤 옛 그릇을 비움(설계 §7.11.4 — 틀이 한 순간도 사라지지 않게).
+        창 안으로: 창 안 위젯을 맞추고 보임 → 도구 줄을 플레이어 창으로(_place_toolbar) → 맨 위로 → 창 안 위젯을 그리게 한(update) 뒤에야
+        옛 틀 창을 다음 그림에서 지움(update — 같은 차례에 바로(repaint) 지우면 창 안 위젯이 그리기 전 한 프레임 틀이 사라짐: 한 프레임 둘이
+        겹쳐 보이는 쪽이 덜 눈에 띔). 틀을 그려 둔 다른 화면의 창(다른 모니터에서 R로 돌아옴)은 _frame_changed가 같은 방식으로 지움.
+        따로 된 창으로: 도구 줄을 그 창으로 먼저 놓고(한 그림에 함께) 그 창이 보이면 바로 그림(동기 repaint — 아직 안 보이면, show 중의 처음
+        고르기, 아무것도) → 창 안 위젯은 누르는 중이면 비우기만(empty — 그 누름의 움직임·놓음을 끝까지 받음), 아니면 숨김.
+        기록 한 줄(바뀔 때만 — 처음 고르기도: 어느 그릇에서 열렸는지, 탈출구도 한 번). 키 포커스는 옛 그릇(이나 그 자식)에 있었을 때만 새
+        그릇으로 옮김(activate) — 처음 고르기는 show가 활성화하고, 창 안 위젯이 눌린 동안은 놓은 뒤(_retire_host)로 미룸: 마우스를 잡은
+        창이 있는 동안 다른 창을 활성으로 만들지 않게."""
+        first = not self._holder_chosen
+        old = self._holder()
+        focus = QApplication.focusWidget()
+        host = self._ensure_host() if to_window else self._live_host()
+        self._in_window, self._holder_chosen = to_window, True
+        refocused = False
+        if to_window:
+            host.fit(self._rect)
+            host.show()
+            self._place_toolbar()
+            self._raise_stack()
+            host.update()
+            if old is not None and not sip.isdeleted(old):
+                old.update()
+        else:
+            self._place_toolbar()
+            overlay = self._shown(self._screen_index(self._spec))
+            if overlay is not None:
+                overlay.repaint()
+            if host is not None:
+                if host.pressed:
+                    host.empty()
+                else:
+                    refocused = self._retire_host()
+        n = self._screen_index(self._spec) + 1
+        if to_window:
+            print(f"{LOG_PREFIX} 틀을 플레이어 창 안에 그림 (화면 {n})", flush=True)
+        else:
+            print(f"{LOG_PREFIX} 틀을 따로 된 창에 그림 (화면 {n} — {reason})", flush=True)
+        if first or refocused or focus is None or old is None or sip.isdeleted(old):
+            return
+        if (focus is old or old.isAncestorOf(focus)) and not (host is not None and host.pressed):
+            self.activate()
+
+    def _ensure_host(self) -> WindowHost:
+        """창 안 그릇 위젯 — 없으면 플레이어 창의 자식으로 만듦(숨긴 채; 마우스 추적은 틀 창처럼 지우개 도구일 때만). 처음 만들 때 위젯 수준
+        포커스 신호(QApplication.focusChanged → _on_focus_widget)를 이음 — 창 안 그릇이 없는 틀(Mac·탈출구)은 잇지 않음(설계 §7.11.5)."""
+        host = self._live_host()
+        if host is None:
+            host = self._host = WindowHost(self, self._parent)
+            host.setMouseTracking(self._layer.style.tool == "eraser")
+            if not self._focus_connected:
+                QApplication.instance().focusChanged.connect(self._on_focus_widget)
+                self._focus_connected = True
+        return host
+
+    def _retire_host(self) -> bool:
+        """창 안 그릇 위젯을 숨김(따로 된 창으로 바뀐 뒤 — 누르는 중이었으면 놓은 뒤). 키 포커스가 그 위젯에 있었으면 숨긴 뒤 지금 그릇으로
+        옮기고(activate) True. 숨기기는 hide_with로만(그냥 hide하면 포커스가 숨은 위젯에 남음)."""
+        host = self._live_host()
+        if host is None:
+            return False
+        had_focus = QApplication.focusWidget() is host
+        host.hide_with([], repaint=False)
+        if had_focus:
+            self.activate()
+        return had_focus
+
+    def _fit_host(self) -> bool:
+        """창 안 그릇 위젯의 자리·마스크를 지금 틀에 맞춤 — 바뀌었으면 True(그 안에서 다시 그리게 함). 창 안이고 그 위젯이 보이고 플레이어
+        창이 최소화되지 않았을 때만 맞춤(아니면 False): 고르기를 건너뛴 때(최소화·비움)는 틀이 창 안쪽과 안 만날 수 있음 — 앞조건이지 오류를
+        삼키는 것이 아님(그 밖의 잘못 부름은 WindowHost.fit의 ValueError 그대로)."""
+        host = self._live_host()
+        if not self._in_window or host is None or not host.isVisible() or self.host_materials().minimized:
+            return False
+        return host.fit(self._rect)
+
+    def _host_widgets(self) -> List[QWidget]:
+        """창 안 위젯과 함께 다룰 플레이어 창의 자식(쌓는 차례·숨기기) — 도구 줄의 부모가 플레이어 창이면 [도구 줄, 잠깐 글], 아니면 []."""
+        bar = self._toolbar
+        if bar is None or sip.isdeleted(bar) or bar.parent() is not self._parent:
+            return []
+        return [bar, bar.note_label]
+
+    def _raise_stack(self) -> None:
+        """창 안 위젯 → 도구 줄 → 잠깐 글을 그 차례로 플레이어 창의 자식들 맨 위에."""
+        host = self._live_host()
+        if host is not None:
+            host.raise_stack(self._host_widgets())
+
+    def _hide_host(self) -> None:
+        """창 안 위젯이 보이면 도구 줄·잠깐 글(플레이어 창의 자식일 때)과 함께 숨김 — 틀 창을 숨겨도 플레이어 창의 자식은 함께 숨지 않음."""
+        host = self._live_host()
+        if host is not None and host.isVisible():
+            host.hide_with(self._host_widgets(), repaint=False)
 
     # 플레이어 창에 붙이기 (설계 §7.7 — Mac만, 층 함수는 mac_window_layer; 붙이는 창은 많아야 하나 — 바로잡음 ①) ----------
     def _shown(self, index: Optional[int]) -> Optional[_FrameOverlay]:
@@ -649,8 +800,9 @@ class ScreenshotFrame(QObject):
         self._catch_up(moved | self._stale())
 
     def _local_frame(self, index: int) -> Optional[sr.Rect]:
-        """그 번호의 창이 지금 그릴 틀의 창 안 자리(전역 틀 − 창의 지금 자리, 크기) — 틀이 다른 화면이면 None (_paint와 같은 규칙)."""
-        if self.screens[index] != self._spec:
+        """그 번호의 창이 지금 그릴 틀의 창 안 자리(전역 틀 − 창의 지금 자리, 크기) — 틀이 다른 화면이거나 창 안 그릇이 틀을 그리면 None
+        (_paint와 같은 규칙)."""
+        if self._in_window or self.screens[index] != self._spec:
             return None
         place = self._overlays[index].geometry()
         x, y, w, h = self._rect
@@ -691,12 +843,13 @@ class ScreenshotFrame(QObject):
             self._place_toolbar()
 
     def _bar_stale(self) -> bool:
-        """도구 줄을 마지막으로 놓은 (창 번호, 창 안 틀 자리)가 지금과 다른지 — 도구 줄이 없으면 False."""
+        """도구 줄을 마지막으로 놓은 (그릇 이름, 도구 줄 부모 기준 틀 자리)가 지금 놓을 곳(_bar_target — _place_toolbar와 같은 계산)과 다른지
+        — 도구 줄이 없거나 놓을 그릇이 이미 지워졌으면 False."""
         bar = self._toolbar
         if bar is None or sip.isdeleted(bar) or not self._overlays:
             return False
-        index = self._screen_index(self._spec)
-        return self._bar_at != (index, self._local_frame(index))
+        target = self._bar_target()
+        return target is not None and self._bar_at != target[2]
 
     def _parent_spot(self) -> Tuple[int, int]:
         """플레이어 창(부모)의 지금 왼쪽 위 — 따라가기가 창을 옮긴 것인지(창 서버가 붙인 틀 창을 함께 옮김) 가름."""
@@ -716,6 +869,7 @@ class ScreenshotFrame(QObject):
         for overlay in self._overlays:
             if not sip.isdeleted(overlay):
                 _hide_overlay(overlay)
+        self._hide_host()
 
     def close(self, immediate: bool = False) -> None:
         """shut(신호 끊기·창 숨김) → 지움(immediate면 바로, 아니면 deleteLater), 틀 객체 자신도 deleteLater. 여러 번 불러도 됨
@@ -741,6 +895,13 @@ class ScreenshotFrame(QObject):
         self.deleteLater()
 
     def _disconnect(self) -> None:
+        """앱 신호를 끊음. 위젯 수준 포커스 신호(_focus_connected — _ensure_host가 이음)는 _connected를 보기 전에 끊음: show()가
+        _connected = True에 닿기 전에 실패해도(창 안 그릇은 그 전에 만듦) 닫힌 틀에 이어진 채 남지 않게."""
+        if self._focus_connected:
+            self._focus_connected = False
+            app = QApplication.instance()
+            if app is not None and not sip.isdeleted(app):
+                app.focusChanged.disconnect(self._on_focus_widget)
         if not self._connected:
             return
         self._connected = False
@@ -771,6 +932,9 @@ class ScreenshotFrame(QObject):
                 return
             mine = {sip.unwrapinstance(o.windowHandle()) for o in self._overlays
                     if not sip.isdeleted(o) and o.windowHandle() is not None}
+            for popup in (self._phrase_menu, self._phrase_dialog):      # 떠 있는 문구 메뉴·입력 창은 그 객체로 — 창 안 그릇이 부모면 transientParent가 플레이어 창이라 아래 사슬로는 못 가름
+                if popup is not None and not sip.isdeleted(popup) and popup.windowHandle() is not None:
+                    mine.add(sip.unwrapinstance(popup.windowHandle()))
             seen = window
             for _ in range(8):      # 문구 메뉴·입력 창(틀 창의 자식 창 — transientParent가 틀 창)도 틀의 것; None은 사슬 없음
                 if seen is None:
@@ -778,7 +942,9 @@ class ScreenshotFrame(QObject):
                 if sip.unwrapinstance(seen) in mine:
                     return
                 seen = seen.transientParent()
-            self._awake = False     # 포커스가 틀 밖으로 — 다음 누름은 틀을 깨우기만 (바쁜 동안·묻는 동안에도 알아 둠)
+            player = self._parent.windowHandle() if self._in_window else None     # 창 안 그릇은 플레이어 창 안 — 그 창이 포커스를 받는 것은 틀 밖이 아님
+            if player is None or window is None or sip.unwrapinstance(window) != sip.unwrapinstance(player):
+                self._awake = False     # 포커스가 틀 밖으로 — 다음 누름은 틀을 깨우기만 (바쁜 동안·묻는 동안에도 알아 둠)
             if self._busy or self._asking_phrase:
                 return
             if self.modal_open():
@@ -789,6 +955,27 @@ class ScreenshotFrame(QObject):
             self._schedule_modal_recheck()
         except BaseException:
             self._handler_failed("포커스가 옮긴 것을 처리하다가 오류가 났습니다")
+
+    def _on_focus_widget(self, old: Optional[QWidget], new: Optional[QWidget]) -> None:
+        """(창 안 그릇을 만든 틀만 이음 — QApplication.focusChanged) 키 포커스가 플레이어 창 안의 다른 위젯으로 가면 깨우기를 끔 — 다음 누름은
+        틀을 깨우기만(설계 §7.2). 창 안 그릇은 플레이어 창과 한 창이라 창 수준 신호(_on_focus_window)에는 이 옮김이 보이지 않음(설계 §7.11.5).
+        아무것도 안 하는 때: 끝난 틀·창 안이 아닌 틀, new가 None(앱 밖·창 없음 — 창 수준 신호의 몫), 틀의 것(창 안 위젯·도구 줄·잠깐 글·문구
+        메뉴·직접 입력 창과 그 자식)으로 감, 다른 창의 위젯으로 감(그것도 창 수준 신호의 몫)."""
+        try:
+            if self._finished or not self._in_window or new is None or self._is_mine(new):
+                return
+            if new.window() is self._parent:
+                self._awake = False
+        except BaseException:
+            self._handler_failed("키 포커스가 다른 위젯으로 옮긴 것을 처리하다가 오류가 났습니다")
+
+    def _is_mine(self, widget: QWidget) -> bool:
+        """widget이 틀의 것인가 — 창 안 위젯·도구 줄·잠깐 글·문구 메뉴·직접 입력 창이거나 그 자식 (목록은 여기 하나 — _on_focus_widget과
+        holds_key_focus가 함께 씀)."""
+        for mine in (self._live_host(), *self._host_widgets(), self._phrase_menu, self._phrase_dialog):
+            if mine is not None and not sip.isdeleted(mine) and (widget is mine or mine.isAncestorOf(widget)):
+                return True
+        return False
 
     def _on_app_state(self, state) -> None:
         """앱이 활성이 됨 — 붙인 틀 창의 높이를 플레이어 창의 높이로(mac_window_layer.match_parent_level). Qt cocoa는 앱이 활성이 될 때
@@ -895,6 +1082,9 @@ class ScreenshotFrame(QObject):
             for overlay in self._overlays:
                 if not sip.isdeleted(overlay):
                     overlay.setMouseTracking(eraser)
+            host = self._live_host()
+            if host is not None:
+                host.setMouseTracking(eraser)
             if not eraser:
                 self._set_ring(None)
             elif self._ring is not None and before.width != self._layer.style.width:
@@ -995,7 +1185,7 @@ class ScreenshotFrame(QObject):
     # 수정 문구 ------------------------------------------------------------
     def _open_phrase_menu(self, point: Tuple[int, int]) -> None:
         self._close_phrase_ui()
-        overlay = self._overlays[self._screen_index(self._spec)]
+        overlay = self._require_holder()
         menu = QMenu(overlay)
         for phrase in sm.PHRASES:
             menu.addAction(phrase).setData(phrase)
@@ -1014,7 +1204,7 @@ class ScreenshotFrame(QObject):
 
     def _dialog_phrase_text(self, point: Tuple[int, int]) -> Optional[str]:
         """기본 ask_phrase_text — 그 자리 근처에 한 줄 입력 창(틀 창의 자식). 확인이면 글, 취소·틀이 닫혀 거절됐으면 None."""
-        overlay = self._overlays[self._screen_index(self._spec)]
+        overlay = self._require_holder()
         dialog = QInputDialog(overlay)
         dialog.setInputMode(QInputDialog.TextInput)
         dialog.setWindowTitle(ui_text.text("shot.phrase.ask.title"))
@@ -1109,22 +1299,69 @@ class ScreenshotFrame(QObject):
     def _screen_index(self, spec: sr.ScreenSpec) -> int:
         return self.screens.index(spec)
 
-    def _press(self, index: int, point: Tuple[int, int], button) -> None:
+    def _holder(self) -> Optional[QWidget]:
+        """지금 틀을 든 그릇 — 창 안이면 창 안 위젯(WindowHost), 아니면 틀이 든 화면의 틀 창. 보이기 전·닫은 뒤(틀 창이 없음)는 None."""
+        if not self._overlays:
+            return None
+        if self._in_window:
+            return self._host
+        return self._overlays[self._screen_index(self._spec)]
+
+    def _holder_key(self) -> Union[int, str]:
+        """그릇의 이름 — 화면 번호(따로 된 창) 또는 "window"(창 안)."""
+        return "window" if self._in_window else self._screen_index(self._spec)
+
+    def _holder_active(self) -> bool:
+        """그릇이 활성인가 — 따로 된 창은 그 창이 활성 창인가, 창 안 위젯은 플레이어 창이 활성이고 그 위젯에 키 포커스가 있는가."""
+        holder = self._holder()
+        if holder is None:
+            return False
+        if self._in_window:
+            return self._parent.isActiveWindow() and holder.hasFocus()
+        return holder.isActiveWindow()
+
+    def _require_holder(self) -> QWidget:
+        """지금 틀을 든 그릇 — 없으면 RuntimeError. 그릇이 꼭 있어야 하는 곳(그릇을 부모로 위젯을 만드는 곳·도구 줄 자리)이 씀: None을 그대로
+        넘기면 QMenu(None)·QInputDialog(None)·MarkToolbar(None)이 오류 없이 만들어져 부모 없는 최상위 창이 조용히 생김."""
+        holder = self._holder()
+        if holder is None:
+            raise RuntimeError("틀을 든 그릇이 없습니다 — 보이기 전(show)이거나 닫은 뒤(close)의 틀에서 그릇이 있어야 하는 일을 불렀습니다")
+        return holder
+
+    def _bar_space(self) -> Tuple[QWidget, Tuple[int, int], Tuple[int, int]]:
+        """(도구 줄의 부모, 그 부모 (0,0)의 전역 자리, 부모 크기) — 따로 된 창은 (그 창, 창 geometry 왼쪽 위, spec 크기), 창 안은
+        (플레이어 창, 그 안쪽 (0,0)의 전역 자리, 창 안쪽 크기): 도구 줄은 창 안 위젯의 자식이 아니라 형제(마스크 밖이라 자식이면 안 보임)."""
+        holder = self._require_holder()
+        if self._in_window:
+            o = self._parent.mapToGlobal(QPoint(0, 0))
+            return self._parent, (o.x(), o.y()), (self._parent.width(), self._parent.height())
+        place = holder.geometry()
+        return holder, (place.x(), place.y()), tuple(self._spec.geometry[2:])
+
+    def _bar_target(self) -> Optional[Tuple[QWidget, Tuple[int, int], Tuple[Union[int, str], sr.Rect]]]:
+        """도구 줄을 놓을 곳 (도구 줄의 부모, 부모 크기, (그릇 이름, 부모 기준 틀 자리)) — 끝의 것이 _bar_at에 적는 값. _place_toolbar가 놓는
+        계산과 _bar_stale이 견주는 계산이 이 하나(_bar_space 기준). 그릇의 C++ 객체가 이미 지워졌으면 None — geometry를 읽기 전에 봄."""
+        if sip.isdeleted(self._require_holder()):
+            return None
+        parent, (gx, gy), size = self._bar_space()
+        x, y, w, h = self._rect
+        return parent, size, (self._holder_key(), (x - gx, y - gy, w, h))
+
+    def _press(self, source: QWidget, point: Tuple[int, int], button) -> None:
         if self._finished or self._busy:
             return
-        spec = self.screens[index]
+        holding = source is self._holder()      # 누른 그릇이 틀을 든 그릇인가
         woke = False        # 이 누름이 틀을 깨움(틀이 키를 받는 중이 아니었음)
-        if spec == self._spec and sr.hit_test(self._rect, point) is not None:     # 틀을 누르면 그 창이 활성 — Esc·Enter·⌘S가 틀로 옴
-            overlay = self._overlays[index]
-            if not sip.isdeleted(overlay):
+        if holding and sr.hit_test(self._rect, point) is not None:     # 틀을 누르면 그 창이 활성 — Esc·Enter·⌘S가 틀로 옴
+            if not sip.isdeleted(source):
                 woke = not self._awake
-                if woke or not overlay.isActiveWindow():
+                if woke or not self._holder_active():
                     self.activate()
         if button != Qt.LeftButton:       # 오른쪽은 놓을 때 처리 (_release → _right_release) — 누름은 삼키기만, 끌기도 건드리지 않음
             return
         self._finish_missed_release()
         self._last = point
-        hit = sr.hit_test(self._rect, point) if spec == self._spec else None
+        hit = sr.hit_test(self._rect, point) if source is self._holder() else None     # 다시 읽음 — 놓음 정리 안에서 그릇이 바뀔 수 있음
         if hit is None:                   # 틀 밖 — 새 영역을 만들지 않음 (보통은 창이 투명이라 여기까지 안 옴)
             return
         tool = self._layer.style.tool
@@ -1160,6 +1397,11 @@ class ScreenshotFrame(QObject):
         (획은 표시가 되고, 편집·틀 끌기는 그 자리에서 끝남)."""
         if self._last is not None and self._in_progress():
             self._release(self._last, Qt.LeftButton)
+        host = self._live_host()
+        if host is not None and host.pressed:       # 창 안 위젯이 받던 누름의 놓음을 잃음 — 누름을 잊고, 비운 채 남아 있었으면(따로 된 창으로 바뀐 뒤) 숨김
+            host.forget_press()
+            if not self._in_window:
+                self._retire_host()
 
     def _begin_mark_edit(self, point: Tuple[int, int]) -> bool:
         """고른 표시의 손잡이 → 크기 바꾸기, 표시의 선 → 고르고 옮기기 끌기를 시작하고 True. 둘 다 아니면 False."""
@@ -1271,18 +1513,19 @@ class ScreenshotFrame(QObject):
             self._move(point)
         finally:
             self._drag = None
+            self._choose_holder()       # 놓은 뒤 — 누르는 동안 미룬 그릇 바꿈(영상 밖·영상 위로 돌아옴)과 비운 창 안 위젯 숨기기를 지금
 
-    def _double_click(self, index: int, point: Tuple[int, int], button) -> None:
+    def _double_click(self, source: QWidget, point: Tuple[int, int], button) -> None:
         """옮기기 도구면 틀 안 왼쪽 더블클릭 → 복사. 그 밖(그리기 도구 포함)은 누름과 같음 (둘째 누름이 이 이벤트로만 오므로)."""
         if self._finished or self._busy:
             return
         if button == Qt.LeftButton:
             self._finish_missed_release()     # 놓음을 잃고 둘째 누름이 더블클릭으로만 온 경우 — 끌기를 끝낸 뒤 복사·누름
-        if (button == Qt.LeftButton and self._layer.style.tool == "move" and self.screens[index] == self._spec
+        if (button == Qt.LeftButton and self._layer.style.tool == "move" and source is self._holder()
                 and sr.hit_test(self._rect, point) == "move"):
             self._request("copy")
             return
-        self._press(index, point, button)
+        self._press(source, point, button)
 
     # 키 --------------------------------------------------------------------
     def handle_key(self, event) -> None:
@@ -1324,19 +1567,27 @@ class ScreenshotFrame(QObject):
 
     # 그리기 ----------------------------------------------------------------
     def _repaint(self, rect: Optional[sr.Rect] = None) -> None:
-        """rect(전역)가 있으면 틀이 있는 화면의 창에서 그 부분만, 없으면 모든 창 전부."""
+        """rect(전역)가 있으면 틀을 든 그릇(틀이 있는 화면의 창, 창 안이면 창 안 위젯)에서 그 부분만, 없으면 모든 창과 창 안 위젯 전부.
+        창 안 위젯의 원점은 origin() — 그리기·입력과 같은 원점."""
         if rect is not None:
             if not self._overlays:
                 return
-            overlay = self._overlays[self._screen_index(self._spec)]
-            if not sip.isdeleted(overlay):
-                place = overlay.geometry()
+            holder = self._holder()
+            if not sip.isdeleted(holder):
+                if self._in_window:
+                    ox, oy = holder.origin()
+                else:
+                    place = holder.geometry()
+                    ox, oy = place.x(), place.y()
                 x, y, w, h = rect
-                overlay.update(QRect(x - place.x(), y - place.y(), w, h))
+                holder.update(QRect(x - ox, y - oy, w, h))
             return
         for overlay in self._overlays:
             if not sip.isdeleted(overlay):
                 overlay.update()
+        host = self._live_host()
+        if host is not None:
+            host.update()
 
     def _repaint_marks(self, rect: Optional[sr.Rect]) -> None:
         """MarkLayer가 돌려준 다시 그릴 사각형 — None(바뀐 것 없음)이면 그리지 않음. 그 뒤 되돌릴 것·고른 것이 바뀌었으면 알림
@@ -1356,19 +1607,25 @@ class ScreenshotFrame(QObject):
 
     def _paint(self, index: int, painter: QPainter, width: int, height: int, area: Optional[sr.Rect] = None) -> Optional[sr.Rect]:
         """area = 다시 그릴 전역 사각형(없으면 전부) — 표시는 거기 닿는 것만 그림(덮개·틀·손잡이·동그라미는 그대로). 그린 틀의 창 안 자리를
-        돌려줌(_local_frame — 틀이 다른 화면이면 None)."""
+        돌려줌(_local_frame — 틀이 다른 화면이거나 창 안 그릇이 틀을 그리면 지우기만 하고 None: 틀 창은 보인 채 아무것도 그리지 않음)."""
         painter.setCompositionMode(QPainter.CompositionMode_Source)
         painter.fillRect(0, 0, width, height, Qt.transparent)
-        if self.screens[index] != self._spec:
+        if self._in_window or self.screens[index] != self._spec:
             return None
         place = self._overlays[index].geometry()     # 지역 → 전역은 이 창의 지금 자리 (모듈 설명)
         gx, gy = place.x(), place.y()
-        x, y, w, h = self._rect
-        lx, ly = x - gx, y - gy
         for cx, cy, cw, ch in sr.catch_rects(self._rect):          # 마우스를 받는 자리만 알파 1 — 나머지는 투명해 클릭이 밑의 창으로
             painter.fillRect(cx - gx, cy - gy, cw, ch, INSIDE)
+        return self._paint_frame(painter, (gx, gy), area)
+
+    def _paint_frame(self, painter: QPainter, origin: Tuple[int, int], area: Optional[sr.Rect]) -> sr.Rect:
+        """표시층·지우개 동그라미·두 겹 테두리·손잡이를 SourceOver로 그리고 origin(그릇 (0,0)의 전역 자리) 기준 틀 자리를 돌려줌.
+        지우기·INSIDE 칠은 하지 않음(그릇마다 다름)."""
+        gx, gy = origin
+        x, y, w, h = self._rect
+        lx, ly = x - gx, y - gy
         painter.setCompositionMode(QPainter.CompositionMode_SourceOver)
-        self._layer.paint(painter, (gx, gy), self._rect, area)
+        self._layer.paint(painter, origin, self._rect, area)
         if self._ring is not None:
             painter.save()
             try:
@@ -1393,7 +1650,7 @@ class ScreenshotFrame(QObject):
 
     # 도구 줄 ---------------------------------------------------------------
     def _make_toolbar(self) -> None:
-        bar = screenshot_toolbar.MarkToolbar(self._overlays[self._screen_index(self._spec)])
+        bar = screenshot_toolbar.MarkToolbar(self._bar_space()[0])     # 따로 된 창이면 그 창, 창 안이면 플레이어 창
         bar.set_style(self._layer.style)
         bar.set_can_undo(self._layer.can_undo)
         bar.set_has_selection(self._layer.selected is not None)
@@ -1419,6 +1676,8 @@ class ScreenshotFrame(QObject):
             widget.installEventFilter(self)
         self._place_toolbar()
         bar.show()
+        if self._in_window:
+            self._raise_stack()     # 창 안 위젯 → 도구 줄 → 잠깐 글 차례로 플레이어 창의 자식들 맨 위
 
     def eventFilter(self, watched, event):
         """도구 줄(과 그 안 단추)의 마우스 누름 — 틀이 깨어 있지 않으면 틀도 깨움(activate). 다른 앱에서 돌아와 도구 단추를 누르면 OS는
@@ -1437,20 +1696,18 @@ class ScreenshotFrame(QObject):
         bar = self._toolbar
         if bar is None or sip.isdeleted(bar) or not self._overlays:
             return
-        overlay = self._overlays[self._screen_index(self._spec)]
-        if sip.isdeleted(overlay):
+        target = self._bar_target()
+        if target is None:              # 그릇이 이미 지워짐 — 놓지 않음
             return
-        if bar.parent() is not overlay:
-            bar.reparent(overlay)       # setParent는 숨기므로 다시 보임 (잠깐 글도 함께)
+        parent, (sw, sh), at = target
+        if bar.parent() is not parent:
+            bar.reparent(parent)        # setParent는 숨기므로 다시 보임 (잠깐 글도 함께)
         bar.set_hint(self.hint_text())
-        place = overlay.geometry()
-        gx, gy = place.x(), place.y()
-        sw, sh = self._spec.geometry[2:]
-        x, y, w, h = self._rect
-        bar.fit_width(w)
-        bar.move(*sm.toolbar_place((x - gx, y - gy, w, h), (bar.width(), bar.height()), (sw, sh), HINT_GAP))
+        bar.fit_width(self._rect[2])
+        bar.move(*sm.toolbar_place(at[1], (bar.width(), bar.height()), (sw, sh), HINT_GAP))
         bar.place_note((sw, sh))
-        self._bar_at = (self._screen_index(self._spec), (x - gx, y - gy, w, h))
+        self._bar_at = at
+        self._bar_room = (sw, sh)
 
     def show_note(self, text: str, ms: int) -> None:
         """도구 줄 옆에 ms 동안 text (복사됨·저장됨·끌기 안내 — 틀이 다른 화면에 있어도 보이게). 도구 줄이 없으면(보이기 전·닫은 뒤)
@@ -1526,9 +1783,26 @@ class ScreenshotFrame(QObject):
         """틀의 자리·크기·화면이 바뀜 — 도구 줄을 다시 놓고, 새 틀 밖이 된 지우개 동그라미는 거두고, 모든 창을 다시 그림: now면 창 안의 틀
         자리가 마지막 그림과 다른 창(_stale)은 같은 차례에 바로(동기 repaint — 도구 줄도 같은 그림에), 나머지는 다음 차례(update).
         keep_bar면 도구 줄을 그대로 둠 — 창 서버가 붙인 틀 창을 플레이어 창과 함께 옮길 따라가기(follow_picture의 carried): 아직 옮기기 전의
-        창 자리로 놓으면 옮긴 뒤 옮긴 만큼 틀에서 떨어짐. 창 안의 틀 자리가 달라졌으면 창이 옮겨진 다음 차례 확인(_catch_up)·settle이 놓음."""
+        창 자리로 놓으면 옮긴 뒤 옮긴 만큼 틀에서 떨어짐. 창 안의 틀 자리가 달라졌으면 창이 옮겨진 다음 차례 확인(_catch_up)·settle이 놓음.
+        맨 앞에서 그릇을 다시 고름(_choose_holder — 누르는 중이면 틀이 창 밖·다른 화면으로 나간 그 순간에 따로 된 창으로). 창 안이면
+        (설계 §7.11.4): 도구 줄 → 동그라미 → 창 안 위젯의 자리·마스크(_fit_host — 바뀌었으면 그 안에서 update; 플레이어 창이 옮겨지기만 하면
+        창 안 자리가 그대로라 아무것도 안 함), 틀 창은 틀을 그려 둔 것(_stale — 막 창 안으로 바뀐 뒤; 틀이 떠나온 다른 화면의 창도)만 다음
+        그림에서 지움(update — 창 안 위젯의 update 뒤에 청함: 새 그릇이 먼저 그리고 옛 그릇은 그 뒤에 비움. 같은 차례에 바로(repaint) 지우면
+        창 안 위젯이 그리기 전 한 프레임 틀이 사라짐). now와 상관없이 창 안에서는 모두 다음 그림(창 안 위젯은 영상과 한 그림), 따라가기마다
+        화면 크기의 투명 창을 다시 그리지 않음."""
+        self._choose_holder()
         if not keep_bar:
             self._place_toolbar()
+        if self._in_window:
+            ring = self._ring
+            if ring is not None and self._ring_at(ring) is None:
+                self._ring = None
+            host = self._live_host()
+            if not self._fit_host() and ring is not None and host is not None:
+                host.update()       # 동그라미는 포인터의 전역 자리 — 창과 함께 옮겨진 틀(자리·마스크 그대로)에서도 위젯 안 자리가 달라졌거나 방금 거뒀음
+            for index in sorted(self._stale()):
+                self._overlays[index].update()
+            return
         if self._ring is not None and self._ring_at(self._ring) is None:
             self._ring = None
         stale = self._stale() if now else set()

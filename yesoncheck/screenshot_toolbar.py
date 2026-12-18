@@ -327,6 +327,12 @@ class MarkToolbar(QWidget):
         self._note.setParent(parent)
         self._note.setVisible(self._note_timer.isActive())
 
+    def set_shown(self, visible: bool) -> None:
+        """도구 줄과 잠깐 글을 함께 보이거나 숨김 — 보일 때 잠깐 글은 떠 있을 때만(타이머가 도는 동안). 플레이어 창의 자식일 때(창 안 그릇)
+        틀이 숨었다 다시 보일 때 씀: 틀 창의 자식이면 그 창과 함께 숨고 보이지만, 플레이어 창의 자식은 따로 보여야 함."""
+        self.setVisible(visible)
+        self._note.setVisible(visible and self._note_timer.isActive())
+
     def place_note(self, screen: Tuple[int, int]) -> None:
         """떠 있는 잠깐 글을 도구 줄 옆 sm.note_place 자리에 (도구 줄을 놓은 뒤에 부를 것 — screen은 그 화면의 크기, 틀 창 지역 좌표).
         한 줄이 화면보다 넓으면 화면 폭에 맞춰 글자 단위로 여러 줄. 떠 있지 않으면 아무것도 안 함."""

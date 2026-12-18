@@ -18,7 +18,7 @@ if __package__ in (None, ""):
     from yesoncheck.main_window import VideoPlayer  # type: ignore  # pylint: disable=import-error
     from yesoncheck import (  # type: ignore  # pylint: disable=import-error
         build_info, default_app, downscale_filter, error_window, file_associations, gl_video_item, hover_strip, launch_args, mac_app_events,
-        mac_color, mac_fast_seek, mac_h264_cache, mac_mounts, mac_native_gate, mac_prefs, mac_sound_player, movie_pipe_source, new_window, paths, qt_messages, sequence_scan, timing_log, ui_language, ui_text,
+        mac_color, mac_fast_seek, mac_h264_cache, mac_mounts, mac_native_gate, mac_prefs, mac_sound_player, movie_pipe_source, new_window, paths, qt_messages, screenshot_window_host, sequence_scan, timing_log, ui_language, ui_text,
         update_install, user_files, video_list, windows_display,
     )
     from yesoncheck.player_base import EXIT_WAIT_S, wait_for_released_workers  # type: ignore  # pylint: disable=import-error
@@ -27,7 +27,7 @@ else:
     from .main_window import VideoPlayer
     from . import (
         build_info, default_app, downscale_filter, error_window, file_associations, gl_video_item, hover_strip, launch_args, mac_app_events,
-        mac_color, mac_fast_seek, mac_h264_cache, mac_mounts, mac_native_gate, mac_prefs, mac_sound_player, movie_pipe_source, new_window, paths, qt_messages, sequence_scan, timing_log, ui_language, ui_text,
+        mac_color, mac_fast_seek, mac_h264_cache, mac_mounts, mac_native_gate, mac_prefs, mac_sound_player, movie_pipe_source, new_window, paths, qt_messages, screenshot_window_host, sequence_scan, timing_log, ui_language, ui_text,
         update_install, user_files, video_list, windows_display,
     )
     from .player_base import EXIT_WAIT_S, wait_for_released_workers
@@ -665,6 +665,7 @@ def launch(argv=None):
     mac_color.color_mode(os.environ)
     mac_fast_seek.fast_seek_mode(os.environ)  # 빠른 탐색 토글(YESONCHECK_MAC_FAST_SEEK)도 — 나쁜 값·macOS 밖의 on은 여기서 ValueError
     mac_h264_cache.cache_mode(os.environ)  # 4K H.264 메모리 토글(YESONCHECK_MAC_H264_CACHE)도 — 나쁜 값·macOS 밖의 숫자는 여기서 ValueError
+    screenshot_window_host.shot_host_mode(os.environ)  # 스크린샷 틀 그릇 탈출구(YESONCHECK_SHOT_HOST)도 — 나쁜 값은 여기서 ValueError
 
     # 스플래시 스크린 생성 (즉시 표시)
     pixmap = QPixmap(500, 300)

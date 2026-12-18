@@ -3,6 +3,7 @@
 화면은 offscreen이라 ScreenSpec은 지어낸 것(창 자리만 그 geometry로 놓음). 마우스·키는 QApplication.sendEvent로 창에 직접 보냄.
 """
 
+import subprocess
 import sys
 import time
 from types import SimpleNamespace
@@ -15,6 +16,7 @@ from PyQt5.QtTest import QTest
 from PyQt5.QtWidgets import QApplication, QWidget
 
 from yesoncheck import screenshot_frame
+from yesoncheck import screenshot_holder_input
 from yesoncheck import screenshot_marks as sm
 from yesoncheck import screenshot_rules as sr
 from yesoncheck import ui_text
@@ -4055,3 +4057,115 @@ def test_no_attach_lines_off_mac_or_after_a_layer_failure(frame_for, mac_layer, 
     g.set_attached(True)
     g.set_attached(False)
     assert attach_lines(capsys) == []
+
+
+def test_paint_frame_draws_at_the_given_origin_without_clearing(frame_for):
+    f = frame_for([A], (A, (50, 40, 100, 80)))
+    image = QImage(300, 200, QImage.Format_ARGB32)
+    image.fill(QColor(0, 0, 255))
+    painter = QPainter(image)
+    try:
+        drawn = f._paint_frame(painter, (20, 10), None)
+    finally:
+        painter.end()
+    assert drawn == (30, 30, 100, 80)
+    assert image.pixelColor(30, 30) == QColor(255, 255, 255)              # 가장자리 흰 줄
+    assert image.pixelColor(50, 31) == QColor(0, 0, 75)                   # 위쪽 테두리 안쪽 어두운 줄(손잡이에서 떨어진 자리) — EDGE_DARK(알파 180)를 파랑 위에 섞은 값
+    assert image.pixelColor(80, 70) == QColor(0, 0, 255)                  # 틀 안: 지우지도 INSIDE로 칠하지도 않음
+    assert image.pixelColor(5, 5) == QColor(0, 0, 255)
+
+
+HANDLERS = {"event", "mousePressEvent", "mouseMoveEvent", "mouseReleaseEvent", "leaveEvent", "mouseDoubleClickEvent", "keyPressEvent"}
+
+
+def test_frame_overlay_takes_its_input_handlers_from_the_shared_mixin():
+    assert issubclass(screenshot_frame._FrameOverlay, screenshot_holder_input.HolderInput)
+    assert not HANDLERS & set(vars(screenshot_frame._FrameOverlay))      # 한 벌만 (사전 검사 6)
+    assert HANDLERS <= set(vars(screenshot_holder_input.HolderInput))
+
+
+def test_holder_input_does_not_import_the_frame_module():
+    code = "import sys, yesoncheck.screenshot_holder_input; assert 'yesoncheck.screenshot_frame' not in sys.modules"
+    subprocess.run([sys.executable, "-c", code], check=True)
+
+
+# 틀을 든 그릇(_holder) — 도구 줄 자리는 _bar_space 기준·그릇 없이는 크게 실패·지워진 그릇·누름의 그릇 다시 읽기 (Task 2 리뷰 고침) ----------
+
+def test_bar_stale_compares_against_the_bar_space_like_place_toolbar(frame_for, monkeypatch):
+    """도구 줄이 낡았는지는 _place_toolbar가 놓을 때 쓰는 _bar_space 기준으로 가름 — 틀 창의 자리(_local_frame) 기준이 아님. 도구 줄 부모의
+    원점이 틀 창의 자리와 다른 그릇(Task 4의 플레이어 창)에서 놓자마자 낡았다고 하면 따라가기 틱마다 도구 줄을 다시 놓음."""
+    f = frame_for([A], (A, (50, 40, 100, 80)))
+    f.show()
+    holder, origin = f._holder(), [(30, 20)]
+    monkeypatch.setattr(f, "_bar_space", lambda: (holder, origin[0], (800, 600)))
+    f._place_toolbar()
+    assert f._bar_at == (0, (20, 20, 100, 80))
+    assert not f._bar_stale()             # 놓은 그대로
+    origin[0] = (40, 20)                  # 도구 줄의 부모가 옮겨짐 — 부모 기준 틀 자리가 달라짐
+    assert f._bar_stale()
+    f._place_toolbar()
+    assert f._bar_at == (0, (10, 20, 100, 80))
+    assert not f._bar_stale()
+    f._rect = (60, 40, 100, 80)           # 틀이 옮겨짐
+    assert f._bar_stale()
+
+
+@pytest.mark.parametrize("call, args, owner, widget", [
+    ("_open_phrase_menu", ((60, 60),), screenshot_frame, "QMenu"),
+    ("_dialog_phrase_text", ((60, 60),), screenshot_frame, "QInputDialog"),
+    ("_make_toolbar", (), screenshot_toolbar, "MarkToolbar"),
+])
+def test_callers_that_need_a_holder_fail_loudly_without_one(frame_for, monkeypatch, call, args, owner, widget):
+    """그릇이 없는 틀(보이기 전)에서 문구 메뉴·직접 입력 창·도구 줄을 만들려 하면 RuntimeError — QMenu(None)·QInputDialog(None)·
+    MarkToolbar(None)은 오류 없이 만들어져 부모 없는 최상위 위젯이 조용히 생김. 위젯 클래스는 '만들면 실패'하는 대역: 가드가 빠지면
+    진짜 입력 창의 exec_에서 멈추지 않고 실패로 드러나고, 남는 위젯도 없음."""
+    f = frame_for([A], (A, (50, 40, 100, 80)))
+    assert f._holder() is None
+
+    def built(*parents):
+        raise AssertionError(f"그릇 없이 {widget}{parents}을 만들려 함 — 부모 없는 최상위 위젯")
+
+    monkeypatch.setattr(owner, widget, built)
+    with pytest.raises(RuntimeError, match="틀을 든 그릇이 없습니다"):
+        getattr(f, call)(*args)
+
+
+def frame_with_a_deleted_holder(frame_for):
+    """(틀, 도구 줄) — 틀은 화면 B로 갔는데 그 화면의 틀 창(그릇)은 이미 지워졌고, 도구 줄은 아직 화면 A의 창에 살아 있음.
+    (도구 줄은 그릇의 자식이라 그릇과 함께 지워짐 — 살아 있는 도구 줄과 지워진 그릇이 함께 있는 것은 다른 창으로 옮기기 전뿐.)"""
+    f = frame_for([A, B], (A, (50, 40, 100, 80)))
+    f.show()
+    bar = toolbar_of(f)
+    sip.delete(f.overlays[1])
+    f._spec, f._rect = B, (900, 100, 100, 80)
+    assert sip.isdeleted(f._holder()) and not sip.isdeleted(bar)
+    return f, bar
+
+
+def test_place_toolbar_leaves_the_bar_alone_when_the_holder_is_deleted(frame_for):
+    f, bar = frame_with_a_deleted_holder(frame_for)
+    spot, at = bar.pos(), f._bar_at
+    f._place_toolbar()                    # 예외 없이 돌아옴 — 지워진 그릇의 geometry를 읽기 전에 그만둠
+    assert bar.parent() is f.overlays[0] and bar.pos() == spot and f._bar_at == at     # 옮기지도 놓지도 적지도 않음
+
+
+def test_bar_stale_is_false_when_the_holder_is_deleted(frame_for):
+    f, _ = frame_with_a_deleted_holder(frame_for)
+    assert not f._bar_stale()             # 놓을 그릇이 없음 — 따라가기 틱(_catch_up)이 다시 놓으려 들지 않고 예외도 없음
+
+
+def test_press_rereads_the_holder_after_finishing_a_missed_release(frame_for, monkeypatch):
+    """놓친 놓음을 정리하는 동안(_finish_missed_release) 그릇이 바뀌면 그 누름은 옛 그릇의 것 — 틀 누름으로 치지 않음
+    (정리 앞에서 읽어 둔 답을 다시 쓰지 않고 그 자리에서 다시 읽음; Task 4에서는 그 정리 안에서 그릇을 다시 고름)."""
+    f = frame_for([A, B], (A, (50, 40, 100, 80)))
+    f.show()
+
+    def crossed():                        # 정리 안에서 틀이 화면 B로 넘어감 — 그릇은 이제 화면 B의 창
+        f._spec, f._rect = B, (850, 40, 100, 80)
+
+    monkeypatch.setattr(f, "_finish_missed_release", crossed)
+    f._press(f.overlays[0], (880, 70), Qt.LeftButton)
+    assert f._holder() is f.overlays[1]
+    assert f._drag is None                # 옛 그릇(화면 A의 창)에서 온 누름 — 틀 안의 점이어도 끌기를 시작하지 않음
+    f._press(f.overlays[1], (880, 70), Qt.LeftButton)
+    assert f._drag is not None and f._drag["kind"] == "move"      # 같은 점을 지금 그릇에서 누르면 끌기 (위 누름이 버려진 까닭은 그릇뿐)
