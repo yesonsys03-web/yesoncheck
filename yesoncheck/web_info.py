@@ -2096,7 +2096,7 @@ def _generate_html(segments, video_name, fps, total_frames, ocr_mode, video_path
             function extractSceneNumber(text) {{
                 if (!text) return null;
                 // "Scene XXX" 또는 "Scene XXX - Panel Y" 패턴에서 Scene 번호 추출
-                const match = text.match(/scene\s+(\d+)/i);
+                const match = text.match(/scene\\s+(\\d+)/i);
                 if (match) {{
                     return parseInt(match[1]);
                 }}
