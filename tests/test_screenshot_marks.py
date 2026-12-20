@@ -6,6 +6,7 @@ import sys
 
 import pytest
 
+from tests.shot_slot_errors import slot_errors  # noqa: F401 (autouse 픽스처 — Qt 슬롯에서 빠져나간 예외를 실패로)
 from yesoncheck import screenshot_marks as sm
 
 
@@ -92,6 +93,130 @@ def test_toolbar_place_below_then_above_then_inside_and_clamped():
     assert sm.toolbar_place((0, 0, 800, 600), (240, 30), (800, 600), 6) == (6, 564)
     assert sm.toolbar_place((700, 100, 90, 50), (240, 30), (800, 600), 6)[0] == 560
     assert sm.toolbar_place((10, 10, 90, 50), (900, 30), (800, 600), 6)[0] == 0
+
+
+# 도구 줄을 틀 너비에 맞춰 여러 줄로 (설계 §7.10) ----------------------------------------------------------------
+
+B22 = (25, 22)
+BAR_GROUPS = ([B22] * 7, [B22] * 5, [B22] * 3, [B22] * 7, [(60, 16)])     # 도구·색·굵기·동작·크기 글 — 지금 도구 줄과 같은 모양
+GAP = 5
+
+
+def row_of(layout):
+    """항목마다 그 줄의 번호 (y로 가름)."""
+    tops = sorted({r[1] for r in layout.rects})
+    return [tops.index(r[1]) for r in layout.rects]
+
+
+def assert_well_formed(groups, layout, width=None):
+    """항목은 크기 그대로(높이는 그 줄 높이), 겹치지 않고, 차례대로(줄 안에서 왼쪽→오른쪽, 줄은 위→아래), 내용 크기 안."""
+    sizes = [s for g in groups for s in g]
+    assert len(layout.rects) == len(sizes)
+    rows = row_of(layout)
+    assert layout.rows == len(set(rows)) and rows == sorted(rows)
+    for (x, y, w, h), (sw, sh) in zip(layout.rects, sizes):
+        assert w == sw and h >= sh and x >= 0 and y >= 0
+        assert x + w <= layout.size[0] and y + h <= layout.size[1]
+    for a, b in zip(layout.rects, layout.rects[1:]):
+        if a[1] == b[1]:
+            assert a[0] + a[2] <= b[0]
+        else:
+            assert b[1] >= a[1] + a[3]
+    if width is not None and all(w <= width for w, _ in sizes):
+        assert layout.size[0] <= width
+
+
+def test_wrap_toolbar_is_one_row_when_it_fits():
+    natural = 22 * 25 + 60 + 4 * GAP
+    layout = sm.wrap_toolbar(BAR_GROUPS, natural, GAP, 0)
+    assert layout.rows == 1 and layout.size == (natural, 22)
+    xs = [r[0] for r in layout.rects]
+    assert xs[:8] == [0, 25, 50, 75, 100, 125, 150, 175 + GAP]               # 묶음 사이만 GAP
+    assert layout.rects[-1] == (natural - 60, 0, 60, 22)                     # 크기 글은 끝, 줄 높이
+    assert sm.wrap_toolbar(BAR_GROUPS, 10 ** 6, GAP, 0) == layout            # 넓어도 필요한 만큼만
+    assert_well_formed(BAR_GROUPS, layout)
+
+
+def test_wrap_toolbar_breaks_between_groups_first():
+    natural = 22 * 25 + 60 + 4 * GAP
+    layout = sm.wrap_toolbar(BAR_GROUPS, natural - 1, GAP, 0)
+    assert row_of(layout) == [0] * 22 + [1]                                  # 크기 글만 다음 줄
+    assert layout.size == (natural - 60 - GAP, 38) and layout.rects[-1] == (0, 22, 60, 16)     # 그 줄의 높이 = 크기 글
+    layout = sm.wrap_toolbar(BAR_GROUPS, 7 * 25 + GAP + 5 * 25, GAP, 0)      # 도구+색이 딱 들어감
+    assert row_of(layout) == [0] * 12 + [1] * 10 + [2]                       # 굵기+동작 255, 크기 글까지면 320 > 305
+    assert_well_formed(BAR_GROUPS, layout, 7 * 25 + GAP + 5 * 25)
+    layout = sm.wrap_toolbar(BAR_GROUPS, 7 * 25, GAP, 0)                      # 가장 긴 묶음(7)이 딱 — 묶음 안에서는 접지 않음
+    assert row_of(layout) == [0] * 7 + [1] * 5 + [2] * 3 + [3] * 7 + [4]     # 색(125)+굵기(75)는 205 > 175
+    assert_well_formed(BAR_GROUPS, layout, 7 * 25)
+
+
+def test_wrap_toolbar_splits_a_group_only_when_it_alone_is_wider():
+    layout = sm.wrap_toolbar(BAR_GROUPS, 150, GAP, 0)                         # 도구·동작(175)만 혼자 150보다 넓음
+    assert row_of(layout) == [0] * 6 + [1] + [2] * 5 + [3] * 3 + [4] * 6 + [5] + [5]
+    assert layout.rects[7][0] == 0                                           # 색 묶음은 새 줄 처음에서 (도구의 남은 하나 뒤가 아님)
+    assert layout.rects[15][0] == 0                                          # 넓은 묶음은 새 줄에서 시작
+    assert layout.rects[-1][0] == 25 + GAP                                   # 크기 글은 동작의 남은 하나 뒤
+    assert_well_formed(BAR_GROUPS, layout, 150)
+
+
+def test_wrap_toolbar_puts_an_item_wider_than_the_width_alone_on_its_row():
+    groups = ([B22] * 2, [(90, 20)])
+    layout = sm.wrap_toolbar(groups, 40, GAP, 0)
+    assert row_of(layout) == [0, 1, 2] and layout.size == (90, 64)
+    assert_well_formed(groups, layout)
+
+
+def test_wrap_toolbar_rows_take_the_tallest_item_and_the_spacing():
+    groups = ([(25, 22), (25, 30)], [(40, 16)])
+    layout = sm.wrap_toolbar(groups, 70, GAP, 2)                             # 25 + 2 + 25 = 52, 크기 글까지면 97 > 70
+    assert layout.rects == ((0, 0, 25, 30), (27, 0, 25, 30), (0, 32, 40, 16))
+    assert layout.size == (52, 48)
+
+
+def brute_min_width(groups, gap, spacing, max_rows):
+    natural = sm.wrap_toolbar(groups, 10 ** 6, gap, spacing).size[0]
+    return next(w for w in range(1, natural + 1) if sm.wrap_toolbar(groups, w, gap, spacing).rows <= max_rows)
+
+
+@pytest.mark.parametrize("groups", [
+    BAR_GROUPS,
+    ([B22] * 7, [B22] * 5, [B22] * 3, [B22] * 7, [(140, 16)]),               # 넓은 크기 글
+    ([(30, 22)] * 7, [(26, 22)] * 5, [(26, 22)] * 3, [(30, 22)] * 7, [(55, 18)]),
+    ([(17, 10), (3, 10)], [(40, 10)], [(9, 10)] * 4, [(33, 10), (2, 10)]),
+])
+@pytest.mark.parametrize("max_rows", [1, 2, 3])
+def test_toolbar_min_width_is_the_narrowest_width_within_max_rows(groups, max_rows):
+    width = sm.toolbar_min_width(groups, GAP, 1, max_rows)
+    assert width == brute_min_width(groups, GAP, 1, max_rows)
+    assert sm.wrap_toolbar(groups, width, GAP, 1).rows <= max_rows
+
+
+def test_toolbar_layout_uses_the_frame_width_or_else_the_min_width():
+    natural = 22 * 25 + 60 + 4 * GAP
+    assert sm.toolbar_layout(BAR_GROUPS, 2000, GAP, 0, 3) == sm.wrap_toolbar(BAR_GROUPS, natural, GAP, 0)    # 한 줄 — 지금처럼
+    narrow = sm.toolbar_layout(BAR_GROUPS, 400, GAP, 0, 3)
+    assert narrow == sm.wrap_toolbar(BAR_GROUPS, 400, GAP, 0) and narrow.rows <= 3 and narrow.size[0] <= 400
+    least = sm.toolbar_min_width(BAR_GROUPS, GAP, 0, 3)
+    for width in (least - 1, 200, 100, 1):                                   # 3줄에 안 드는 틀 — 최소 너비로 (틀보다 넓음)
+        layout = sm.toolbar_layout(BAR_GROUPS, width, GAP, 0, 3)
+        assert layout == sm.wrap_toolbar(BAR_GROUPS, least, GAP, 0) and layout.rows <= 3
+    assert sm.toolbar_layout(BAR_GROUPS, least, GAP, 0, 3).rows <= 3
+
+
+def test_note_place_beside_the_toolbar_never_on_it_and_inside_the_screen():
+    bar = (100, 306, 240, 30)                                                   # (x, y, w, h) — 도구 줄은 이미 놓였음
+    assert sm.note_place(bar, (120, 30), (800, 600), 0) == (340, 306)         # 같은 줄 오른쪽
+    clamped = (560, 306, 240, 30)                                             # 화면 오른쪽 끝에 맞춰 놓인 도구 줄
+    assert sm.note_place(clamped, (120, 30), (800, 600), 0) == (440, 306)     # 오른쪽 자리가 없으면 같은 줄 왼쪽
+    assert sm.note_place(clamped, (120, 30), (800, 600), 2) == (438, 306)
+    wide = (100, 306, 600, 30)
+    assert sm.note_place(wide, (300, 30), (800, 600), 0) == (100, 336)        # 양옆 모두 안 되면 아래 (x는 도구 줄 왼쪽)
+    assert sm.note_place((400, 306, 400, 30), (500, 30), (800, 600), 0) == (300, 336)   # 아래 — 화면 안으로 밂
+    bottom = (100, 570, 600, 30)
+    assert sm.note_place(bottom, (300, 30), (800, 600), 0) == (100, 540)      # 아래도 안 되면 위
+    tall = (0, 100, 300, 30)
+    assert sm.note_place(tall, (400, 60), (800, 600), 0) == (300, 100)        # 같은 줄이어도 높이가 화면 안이면 됨
+    assert sm.note_place((0, 560, 300, 30), (400, 60), (800, 600), 0) == (0, 500)     # 같은 줄이면 아래로 넘침 → 위
 
 
 def test_module_does_not_import_qt():

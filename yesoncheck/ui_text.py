@@ -332,16 +332,22 @@ TEXTS = {
     "shot.delete": {"ko": "고른 표시 지우기 (Delete)", "en": "Delete the selected mark (Delete)"},
     "shot.reset": {"ko": "영상에 맞춤 (R)", "en": "Fit to the video (R)"},
     "shot.copy": {"ko": "복사 (Enter)", "en": "Copy (Enter)"},
-    "shot.cancel": {"ko": "취소 (Esc)", "en": "Cancel (Esc)"},
+    "shot.cancel": {"ko": "닫기 (Esc)", "en": "Close (Esc)"},
+    "shot.drag": {"ko": "채팅 창으로 끌어 놓기", "en": "Drag into a chat window"},
+    "shot.save": {"ko": "저장 (Ctrl+S · Mac ⌘S) — {folder}", "en": "Save (Ctrl+S · ⌘S on Mac) — {folder}"},
+    "shot.save.unreadable": {"ko": "저장 폴더 설정을 읽지 못했습니다 — 저장하면 까닭을 보여 줍니다",
+                             "en": "Couldn't read the save folder setting — saving shows why"},
+    "shot.saved": {"ko": "저장됨: {name}", "en": "Saved: {name}"},
+    "shot.drag.released": {"ko": "단추를 누른 채로 끌어 주세요", "en": "Keep the button pressed while dragging"},
     "shot.phrase.custom": {"ko": "직접 입력…", "en": "Type your own…"},      # 문구 메뉴 맨 아래 (문구 12개는 screenshot_marks.PHRASES)
     "shot.phrase.ask.title": {"ko": "문구 입력", "en": "Enter text"},
     "shot.phrase.ask.label": {"ko": "넣을 글자:", "en": "Text:"},
-    # 이름 있는 PNG 파일을 만들지 못해 그림만 클립보드에 올렸을 때의 오류 창 (player_screenshot)
+    # 이름 있는 JPG 파일을 만들지 못해 그림만 클립보드에 올렸을 때의 오류 창 (player_screenshot)
     "shot.file.failed": {
         "ko": "이름 있는 파일을 만들지 못해 그림만 복사했습니다 — 붙여 넣으면 이름 없이 올라갑니다",
         "en": "Could not create the named file, so only the image was copied — it will be pasted without a name",
     },
-    # 스크린샷을 클립보드에 복사한 뒤 영상 영역 오른쪽 위에 잠깐 (player_screenshot — size는 찍은 그림의 픽셀 크기)
+    # 스크린샷을 클립보드에 복사한 뒤 틀의 도구 줄 옆(따로 된 라벨)에 잠깐 (player_screenshot → screenshot_toolbar.show_note — size는 찍은 그림의 픽셀 크기)
     "shot.copied": {"ko": "스크린샷 복사됨 ({size})", "en": "Screenshot copied ({size})"},
     # Mac 화면 기록 권한이 없어 앱이 그릴 수 없는 영역(창 밖·제목 막대)을 복사하지 않을 때의 안내 (player_screenshot)
     "shot.permission.text": {
@@ -555,6 +561,13 @@ TEXTS = {
         "ko": "슬라이더 위에 커서를 올리면 그 프레임의 작은 그림을 보여 줍니다 — 이 창은 바로, 이미 열린 다른 창은 다음에 켤 때부터",
         "en": "Shows a small picture of the frame under the cursor on the slider — applies to this window now; other open "
               "windows follow the next time they start"},
+    "settings.shot_folder": {"ko": "스크린샷 저장 폴더", "en": "Screenshot folder"},
+    "settings.shot_folder.default": {"ko": "{path} (기본)", "en": "{path} (default)"},
+    "settings.shot_folder.unreadable": {"ko": "설정을 읽지 못했습니다", "en": "Couldn't read the setting"},
+    "settings.shot_folder.open": {"ko": "저장 폴더 열기", "en": "Open folder"},
+    "settings.shot_folder.change": {"ko": "저장 폴더 바꾸기…", "en": "Change folder…"},
+    "settings.shot_folder.reset": {"ko": "기본 폴더로", "en": "Use default folder"},
+    "settings.shot_folder.pick": {"ko": "스크린샷 저장 폴더 고르기", "en": "Choose screenshot folder"},
     "settings.shared_config": {"ko": "공유 설정 폴더 변경...", "en": "Change shared settings folder..."},
     # Help
     "help.manual": {"ko": "사용법", "en": "User guide"},

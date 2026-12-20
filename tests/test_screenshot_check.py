@@ -20,6 +20,7 @@ from PyQt5.QtGui import QColor, QImage, QPainter
 from PyQt5.QtWidgets import QLabel, QWidget
 
 from tests.conftest import ROOT
+from tests.shot_slot_errors import slot_errors  # noqa: F401 (autouse 픽스처 — Qt 슬롯에서 빠져나간 예외를 실패로)
 
 SCRIPT = os.path.join(ROOT, "ci", "screenshot_check.py")
 REAL_SCENES = ["main_window", "ocr_review"]  # 진짜 창을 찍는 시험은 이 둘만 (느림)
@@ -424,6 +425,34 @@ def test_normalizer_hides_values_that_change_every_run(tool):
     normalize = tool.normalizer("/tmp/yc_work")
     assert normalize("ws://127.0.0.1:50321/?token=AbC_123-x 끝") == "ws://127.0.0.1:<PORT>/?token=<TOKEN> 끝"
     assert normalize(["/tmp/yc_work/home", {"k": "/tmp/yc_work/media/a.mp4"}, 3]) == ["<TMP>/home", {"k": "<TMP>/media/a.mp4"}, 3]
+
+
+def test_normalizer_folds_the_screenshot_folder_whatever_the_home_prefix(tool):
+    """Settings → 스크린샷 저장 폴더의 첫 줄은 기본 폴더 경로 — 장면마다 달라지는 임시 홈 앞부분(Windows의 '/'·'\\' 섞임 포함)과
+    Mac에서 QStandardPaths가 주는 진짜 사진 폴더(사용자 이름)가 덤프에 남지 않아야 두 번 찍어도 같고 개인 경로도 안 샘."""
+    first = tool.normalizer("C:\\Users\\RUNNER~1\\Temp\\yc_shots_aaaa\\main_window", locations=())
+    second = tool.normalizer("C:\\Users\\RUNNER~1\\Temp\\yc_shots_bbbb\\main_window", locations=())
+    line_a = ["C:/Users/RUNNER~1/Temp/yc_shots_aaaa/main_window/home/Downloads\\yesoncheck_screenshot"]
+    line_b = ["C:/Users/RUNNER~1/Temp/yc_shots_bbbb/main_window/home/Downloads\\yesoncheck_screenshot"]
+    assert first(line_a) == second(line_b) == ["<TMP>/home/Downloads\\yesoncheck_screenshot"]
+    # 같은 글에서 폴더가 아닌 곳이 다르면 그대로 다름
+    assert first(["<x>" + line_a[0]]) != second(["<y>" + line_b[0]])
+
+
+def test_normalizer_folds_real_standard_locations_on_mac(tool):
+    normalize = tool.normalizer("/tmp/yc_work", locations=("/Users/someone/Pictures", "/Users/someone/Downloads"))
+    assert normalize({"actions": ["/Users/someone/Pictures/yesoncheck_screenshot"]}) == {"actions": ["<STD>/yesoncheck_screenshot"]}
+    assert "someone" not in json.dumps(normalize(["/Users/someone/Downloads/x"]))
+    assert normalize("/Users/other/Pictures/yesoncheck_screenshot") == "/Users/other/Pictures/yesoncheck_screenshot"
+
+
+def test_normalizer_default_locations_hide_this_machines_pictures_and_downloads(tool):
+    from PyQt5.QtCore import QStandardPaths
+
+    for kind in (QStandardPaths.PicturesLocation, QStandardPaths.DownloadLocation):
+        real = QStandardPaths.writableLocation(kind)
+        if real:
+            assert tool.normalizer("/tmp/yc_work")(real + "/yesoncheck_screenshot") == "<STD>/yesoncheck_screenshot"
 
 
 def test_isolated_environment_check_takes_the_expected_language(tool, tmp_path, monkeypatch):

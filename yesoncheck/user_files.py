@@ -2,7 +2,8 @@
 
 - write_json_atomic: 같은 폴더의 임시 파일에 쓴 뒤 os.replace — 쓰는 중에 읽는 쪽이 반쪽짜리 파일을 보지 않고,
   쓰다 실패해도 원래 파일이 그대로다. Windows에서는 대상 파일을 다른 프로세스가 열어 두고 있으면 os.replace가
-  PermissionError를 내므로 0.1초 간격으로 20번까지 다시 시도하고, 그래도 안 되면 그 PermissionError를 그대로 올린다.
+  PermissionError를 내므로 0.1초 간격으로 20번까지 다시 시도하고, 그래도 안 되면 그 PermissionError를 그대로 올린다
+  (replace_with_retry — 스크린샷 저장 screenshot_save.save_jpg도 같은 것을 씀).
 - read_json: 파일이 없으면 부른 쪽이 정한 값(missing), 읽기·형식 오류는 경로와 원인을 담은 UserFileError —
   깨진 파일을 빈 값으로 치지 않는다 (다음 저장이 그 파일을 덮어 지우지 않게).
 - FileLock: 같은 PC 안의 프로세스 사이 잠금 (Mac fcntl.flock · Windows msvcrt.locking). NAS 위의 파일에는 쓰지
@@ -49,15 +50,18 @@ class UserFileError(Exception):
     """사용자 파일을 읽거나 잠그지 못함 — 메시지에 경로와 원인 (원래 예외는 __cause__)."""
 
 
-def _replace_with_retry(tmp_path, path):
-    """tmp_path를 path 자리로 옮김. Windows의 PermissionError(대상이 열려 있음)만 다시 시도, 끝내 안 되면 그대로 올림."""
+def replace_with_retry(tmp_path, path, windows=None):
+    """tmp_path를 path 자리로 옮김(os.replace). Windows의 PermissionError(대상을 다른 프로세스가 잠깐 열고 있음 — 백신·색인기·브라우저)만
+    0.1초 간격으로 20번까지 다시 시도하고, 끝내 안 되면 마지막 PermissionError를 그대로 올림. 그 밖의 오류·Windows가 아니면 바로 올림.
+    windows: Windows로 칠지 (None이면 이 모듈의 _IS_WINDOWS — 부를 때 sys.platform을 보는 쪽은 그 값을 넘김; screenshot_save)."""
+    windows = _IS_WINDOWS if windows is None else windows
     retries_left = _REPLACE_RETRIES
     while True:
         try:
             _replace(tmp_path, path)
             return
         except PermissionError:
-            if not _IS_WINDOWS or retries_left == 0:
+            if not windows or retries_left == 0:
                 raise
             retries_left -= 1
             _sleep(_REPLACE_RETRY_INTERVAL_S)
@@ -99,7 +103,7 @@ def _write_atomic(path, write, newline):
         with os.fdopen(fd, "w", encoding="utf-8", newline=newline) as fh:
             write(fh)
         _match_target_mode(tmp_path, path)
-        _replace_with_retry(tmp_path, path)
+        replace_with_retry(tmp_path, path)
     except Exception:
         try:
             os.remove(tmp_path)
