@@ -27,6 +27,7 @@ from PyQt5.QtWidgets import QApplication, QInputDialog, QLineEdit, QWidget
 
 from tests.conftest import write_test_video
 from tests.shot_slot_errors import slot_errors  # noqa: F401 (autouse 픽스처 — Qt 슬롯에서 빠져나간 예외를 실패로)
+from tests.shot_frame_patch import patch_frame_global
 from tests.test_force_focus import _record_focus_calls
 from tests.test_screenshot_capture import copy_and_wait, fake_grab, open_video, two_screens, wait_until  # noqa: F401 (two_screens: 픽스처)
 from tests.test_screenshot_drag import DROP, ReleaseLog, release_left_button, settled  # noqa: F401 (release_left_button: autouse 픽스처 — QTest.mousePress가 남긴 눌린 단추를 시험마다 놓음)
@@ -51,7 +52,7 @@ def shot_errors(monkeypatch):
     모든 스크린샷 시험 파일의 autouse 지킴이)가 실패로 침."""
     errors = ErrorRecorder()
     errors.expected = False
-    monkeypatch.setattr(screenshot_frame, "error_window", errors)
+    patch_frame_global(monkeypatch, "error_window", errors)
     yield errors
     assert errors.expected or errors.reports == [], f"틀의 처리기가 실패함: {errors.reports}"
 
@@ -310,7 +311,7 @@ def test_materials_without_a_native_window_have_no_screen(host_player, monkeypat
     다른 화면으로 보아 따로 된 창에 그림."""
     host_player.start_screenshot(); f = host_player._screenshot_frame
     assert f.in_window                                               # 전제
-    monkeypatch.setattr(screenshot_frame, "window_screen", lambda widget: None)
+    patch_frame_global(monkeypatch, "window_screen", lambda widget: None)
     materials = host_player._screenshot_host_materials()
     assert materials.window_screen is None and materials.client == client_of(host_player) and materials.minimized is False
     host_player._screenshot_follow_check()
@@ -449,7 +450,7 @@ def test_custom_phrase_dialog_keeps_the_frame_awake(active_host_player, monkeypa
     """직접 입력 창도 틀의 것(문구 메뉴 시험과 같은 모양) — 창 안이면 그 창의 transientParent가 플레이어 창이라 창 수준 신호의 사슬로는 못 가름.
     입력 창은 test_screenshot_frame의 대역(_FakeDialog — exec_로 막지 않고 정해 둔 일을 함)으로 열고, 화면에 띄우지 않고 창 손잡이만 만듦(winId —
     Windows의 화면 없는 CI는 진짜 대화 상자를 띄우다 죽은 적이 있음: test_screenshot_frame의 진짜 팝업 시험이 그래서 건너뜀)."""
-    monkeypatch.setattr(screenshot_frame, "QInputDialog", _FakeDialog)
+    patch_frame_global(monkeypatch, "QInputDialog", _FakeDialog)
     monkeypatch.setattr(_FakeDialog, "seen", [])
     f = active_host_player._screenshot_frame; host = host_with_focus(active_host_player)
     awake = []

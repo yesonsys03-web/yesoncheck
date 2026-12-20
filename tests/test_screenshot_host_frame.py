@@ -14,6 +14,7 @@ from PyQt5.QtGui import QKeyEvent, QMouseEvent
 from PyQt5.QtWidgets import QApplication, QMainWindow, QWidget
 
 from tests.shot_slot_errors import slot_errors  # noqa: F401 (autouse 픽스처 — Qt 슬롯에서 빠져나간 예외를 실패로)
+from tests.shot_frame_patch import patch_frame_global
 from tests.test_screenshot_frame import A, B, ErrorRecorder, alpha, wait_until
 from yesoncheck import screenshot_frame
 from yesoncheck import screenshot_marks as sm
@@ -83,7 +84,7 @@ def host_frame(qapp, monkeypatch):
     """host_frame.make(…) → 보인 틀. 플레이어 창 대역 host_frame.window(자리 (100, 80), 600×400, 활성), 바꿀 수 있는 재료 host_frame.mats.
     틀의 error_window는 기록 대역(host_frame.errors) — 끝날 때 기록이 있으면 실패(처리기가 조용히 실패하지 않게)."""
     errors = ErrorRecorder()
-    monkeypatch.setattr(screenshot_frame, "error_window", errors)
+    patch_frame_global(monkeypatch, "error_window", errors)
     window = QMainWindow()
     window.setGeometry(100, 80, 600, 400)
     window.show()
