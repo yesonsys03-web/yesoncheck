@@ -7,6 +7,57 @@ entry for entry (no Qt). The deploy notes (GitHub Release, update banner) still 
 from yesoncheck.release_notes import Release
 
 RELEASES = (
+    Release("2.7.0", "2026-12-21",
+            "The screenshot frame now stays after you copy, until you close it with `Esc`, so you can copy again from the same frame, **drag** "
+            "it into a chat window or **save** it as a file (the save folder can be changed in Settings). The frame no longer darkens the "
+            "screen, so you can click the windows outside it as usual, and a frame over the video follows the video when you move or resize "
+            "the window. Screenshot files are now JPG.",
+            (
+                ("Screenshot frame", (
+                    "The frame and the marks you drew stay after you copy (Enter) — the frame stays open until you close it with `Esc` or the "
+                    "`Close (Esc)` button on the tool bar, so you can fix the marks or move the frame and copy, drag or save again. `Esc` pressed "
+                    "after clicking the player window also closes the frame.",
+                    "The frame no longer darkens the screen — only its border and handles are drawn, and a click outside the frame goes to the "
+                    "window below (for example, click a chat window to paste right away). Instead of dragging outside the frame to pick a new "
+                    "area, drag the frame to move it; you can also drag it onto another monitor.",
+                    "The frame also stays while you use other apps — another app brought to the front covers it, and it shows again when you "
+                    "come back to YesonCheck. After using another window, click the frame once before using keys (with a drawing tool selected, "
+                    "that first click only wakes the frame).",
+                    "When the frame sits over the video picture, the frame and the marks move together with the video when you move or resize "
+                    "the player window, go full screen or zoom. On **Mac** the frame is attached to the player window, and on **Windows** a frame "
+                    "over the video is drawn inside the player window, so it moves along while you drag the window.",
+                    "When the frame is narrow, the tool bar wraps between its groups (tools, colors, widths, buttons) into at most three rows and "
+                    "lines up with the frame's left edge. Short notes such as copied or saved show next to the tool bar, so the buttons do not "
+                    "move.",
+                    "Files you copy, drag or save are now JPG (quality 95) — for example `EP101_SC001_TK1_f0042.jpg`. If the centre of the frame "
+                    "is outside the video picture (on another monitor or over another app) or no video is open, the name is "
+                    "`YesonCheck_<date>_<time>.jpg`.",
+                )),
+                ("Drag into a chat", (
+                    "Hold down the drag button on the tool bar (six dots — `Drag into a chat window`) and drag it into a chat window to drop the "
+                    "image with your marks. The capture is taken the moment you press the button, and dragging does not change the clipboard. "
+                    "Dropping it on the video area or the lists of the window you dragged from does nothing.",
+                    "**Windows**: it is dragged the same way File Explorer drags a file and arrives as a JPG file (no image data). After the drop "
+                    "the receiving app stays in front, so Enter does not go to the frame. **Mac**: depending on the receiving program it arrives "
+                    "as a file or as an image.",
+                )),
+                ("Save", (
+                    "The save button on the tool bar or Ctrl+S (⌘S on Mac) saves the captured image as a JPG file — the name is the same as for "
+                    "a copy, and if a file with that name already exists it is not overwritten: `_2`, `_3`… is added. Once saved, "
+                    "`Saved: <file name>` shows next to the tool bar, and hovering the save button shows the current save folder.",
+                    "The default save folder is `Downloads\\yesoncheck_screenshot` on Windows and `Pictures/yesoncheck_screenshot` on Mac, "
+                    "created on the first save. Open it, change it or go back to the default folder in Settings → `Screenshot folder` (the choice is "
+                    "remembered on this PC only). If the chosen folder has gone or cannot be written to, nothing is saved anywhere else and an error window "
+                    "says why.",
+                )),
+                ("Good to know", (
+                    "**Windows**: while the frame is drawn inside the player window, other windows of this app floating over the player window "
+                    "cover the frame. If drawing inside the window breaks on some PC, set the environment variable "
+                    "`YESONCHECK_SHOT_HOST=overlay` and restart the app — a frame over the video is then drawn in a separate window as before.",
+                    "**Mac**: if you choose a folder such as Downloads or Desktop as the save folder, macOS may ask on the first save whether to "
+                    "allow access — this has not been checked in the built app yet.",
+                )),
+            )),
     Release("2.6.0", "2026-12-16",
             "Annotations have a new **pencil** tool for writing directly on the video with a tablet pen or the mouse. The **S** key "
             "copies a region of the screen as an image that you can paste into a chat, and before copying you can draw marks in "

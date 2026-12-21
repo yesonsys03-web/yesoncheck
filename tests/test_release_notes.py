@@ -97,11 +97,17 @@ def test_newest_release_is_the_ui_redesign():
     from yesoncheck import release_notes_en
 
     for notes in (release_notes, release_notes_en):
-        assert [(r.version, r.date) for r in notes.RELEASES[:13]] == [
-            ("2.6.0", "2026-12-16"), ("2.5.1", "2026-12-11"), ("2.5.0", "2026-12-10"),
+        assert [(r.version, r.date) for r in notes.RELEASES[:14]] == [
+            ("2.7.0", "2026-12-21"), ("2.6.0", "2026-12-16"), ("2.5.1", "2026-12-11"), ("2.5.0", "2026-12-10"),
             ("2.4.0", "2026-12-08"), ("2.3.0", "2026-12-05"), ("2.2.1", "2026-12-02"), ("2.2.0", "2026-11-30"),
             ("2.1.3", "2026-11-25"), ("2.1.2", "2026-11-24"), ("2.1.1", "2026-11-23"), ("2.1.0", "2026-11-20"),
             ("2.0.1", "2026-11-18"), ("2.0.0", "2026-11-17")], notes.__name__
+    # 2.7.0 — 스크린샷 틀이 Esc까지 남음·끌어 놓기·저장·Settings 저장 폴더·틀 다루기·Windows 셸 끌기와 창 안 틀(#112)
+    # (사용자 지시 2026-12-21 "배포해줘", 버전 2.7.0)
+    text = release_notes.notes_text("2.7.0")
+    assert "닫기 (Esc)" in text and "채팅 창으로 끌어 놓기" in text and "EP101_SC001_TK1_f0042.jpg" in text and "JPG" in text
+    assert "yesoncheck_screenshot" in text and "스크린샷 저장 폴더" in text and "세 줄" in text
+    assert "YESONCHECK_SHOT_HOST=overlay" in text
     # 2.6.0 — 사이드바 고른 개수(#106) · 주석 펜슬(#107) · 스크린샷 복사(#108) · 스크린샷 틀 안 표시(#109) (사용자 지시 2026-12-15 "배포해줘")
     text = release_notes.notes_text("2.6.0")
     assert "펜슬" in text and "스크린샷 복사" in text and "EP101_SC001_TK1_f0042.png" in text and "화면 기록" in text
@@ -171,9 +177,14 @@ def test_newest_release_is_the_ui_redesign():
     english = newest.summary + " ".join(item for _title, items in newest.groups for item in items)
     assert newest.version == "2.5.1" and "Open scene in Harmony" in english and "No such job" in english
     assert "log file" in english and "no error window" in english.lower()
-    # 2.6.0 영어 — 맨 위 항목
-    newest = release_notes_en.RELEASES[0]
+    newest = next(r for r in release_notes_en.RELEASES if r.version == "2.6.0")
     english = newest.summary + " ".join(item for _title, items in newest.groups for item in items)
     assert newest.version == "2.6.0" and "pencil" in english and "Copy screenshot" in english and "Screen Recording" in english
     assert "Type your own…" in english and "eraser" in english and "12 of 120 items selected" in english
     assert "not been checked with a tablet pen" in english
+    # 2.7.0 영어 — 맨 위 항목
+    newest = release_notes_en.RELEASES[0]
+    english = newest.summary + " ".join(item for _title, items in newest.groups for item in items)
+    assert newest.version == "2.7.0" and "Close (Esc)" in english and "Drag into a chat window" in english
+    assert "EP101_SC001_TK1_f0042.jpg" in english and "yesoncheck_screenshot" in english and "Screenshot folder" in english
+    assert "three rows" in english and "YESONCHECK_SHOT_HOST=overlay" in english

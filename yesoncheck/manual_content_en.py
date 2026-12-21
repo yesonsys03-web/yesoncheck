@@ -801,7 +801,7 @@ PAGES = (
                  "The capture is taken the moment you press the button, and the drag starts only if the button is still held after the capture — let go before that and nothing is dragged; {{shot.drag.released}} shows next to the tool bar for 1.5 seconds. "
                  "While you drag the frame is hidden, and it shows again when you drop. "
                  "What you drag is a named JPG (quality 95) file — on Windows it always arrives as a file; on Mac the same image as a copy is dragged along with it, so depending on the receiving program it arrives as a file or as an image. "
-                 "Dropping on a YesonCheck window (the video area or the lists) does nothing. Dragging does not change the clipboard.",
+                 "Dropping on the YesonCheck window you dragged from (the video area or the lists) does nothing. Dragging does not change the clipboard.",
                  "**Save** — the save button on the tool bar (a down arrow over a base line) or **{Ctrl+S}** (⌘+S on Mac) saves the captured image as a JPG (quality 95) in the save folder. "
                  "The name is the same as for a copy (`video-name_f<frame number>.jpg` when the centre of the frame is over the video picture, otherwise `YesonCheck_<date>_<time>.jpg`), and if a file with that name already exists it is not overwritten — `_2`, `_3`… is added. "
                  "Once saved, `Saved: <file name>` shows next to the tool bar for 3 seconds and the frame stays. Saving does not change the clipboard. Hover the save button to see the current save folder.",
@@ -812,7 +812,9 @@ PAGES = (
                  "so allow YesonCheck in System Settings → Privacy & Security → Files & Folders, or choose another folder.",
                  "**The frame and marks stay until you close them with {Esc}** — when you bring another app to the front, its windows cover the frame, and the frame shows again when you come back to YesonCheck. Only the part under the frame, the tool bar and the little handle squares that stick out beyond the frame cannot be clicked in the window below (the frame takes those clicks). "
                  "Keys ({Esc}, {Enter}, {Ctrl+S} (⌘+S on Mac)) go to whichever window is active, so after using another window **click the frame once** before using them — with a drawing tool selected (pencil, eraser, shapes) that first click only wakes the frame and draws or erases nothing, so click once more to start drawing (the move tool and the handles work on the first click). Pressing {S} in the player window also makes the frame active again. {Esc} also closes the frame in one press while the player window has the keyboard (after dragging its title bar or clicking the player) — in a text field, {Esc} belongs to that field. "
-                 "**A frame that sits over the video picture follows the video** — when you move or resize the player window, go full screen, or zoom or pan the video, the frame and the marks you drew move, grow or shrink together with the picture (line widths and text sizes stay the same). On Mac a frame over the video picture is attached to the player window, so **it moves along while you drag the window**. "
+                 "**A frame that sits over the video picture follows the video** — when you move or resize the player window, go full screen, or zoom or pan the video, the frame and the marks you drew move, grow or shrink together with the picture (line widths and text sizes stay the same). On Mac a frame over the video picture is attached to the player window and on Windows it is drawn inside the player window, so **it moves along while you drag the window**. "
+                 "On Windows, if the centre of the frame is outside the video picture, the frame reaches outside the player window or it is on another monitor, it is drawn in a separate window as before, "
+                 "and while it is drawn inside the player window, other windows of this app floating over the player window cover it (to always use a separate window, see `YESONCHECK_SHOT_HOST=overlay` in [[trouble/env]]). "
                  "If the centre of the frame is outside the video picture (on another monitor or over another app) it stays where it is. When you move the frame yourself or change a mark, the frame is re-anchored at that spot. "
                  "When an error window or question window of this app opens, the frame hides for a moment so it does not cover that window, and comes back by itself with the same position and marks once that window is closed. "
                  "If a capture or save failed and an error window opened, or the screen recording notice appeared, the frame stays hidden — "
@@ -828,10 +830,11 @@ PAGES = (
              ("p", "While the frame is up, use the **tool bar** below it to draw marks such as circles and arrows right away, then copy, drag or save. "
                    "The marks go **only into the captured image** and are not saved as annotations on the shot — to keep them on the video so other PCs see them, use annotation mode (pencil)."),
              ("list", (
-                 "The **tool bar** sits right below the frame (above it if there is no room below, inside the bottom of the frame if neither fits). From the left it has seven tools — "
+                 "The **tool bar** sits right below the frame, lined up with its left edge (above it if there is no room below, inside the bottom of the frame if neither fits). From the left it has seven tools — "
                  "{{shot.tool.move}}·{{shot.tool.pencil}}·{{shot.tool.rect}}·{{shot.tool.ellipse}}·{{shot.tool.line}}·{{shot.tool.arrow}}·{{shot.tool.eraser}} — "
                  "of which exactly one is pressed, then five colors (red, yellow, green, sky blue, white), three widths (2·4·8), "
-                 "the {{shot.undo}}, {{shot.delete}}, {{shot.reset}}, drag, save, {{shot.copy}} and {{shot.cancel}} buttons, and the size to capture at the far right. The key in parentheses next to a tool name also switches to that tool.",
+                 "the {{shot.undo}}, {{shot.delete}}, {{shot.reset}}, drag, save, {{shot.copy}} and {{shot.cancel}} buttons, and the size to capture at the far right. The key in parentheses next to a tool name also switches to that tool. "
+                 "When the frame is narrow, the tool bar wraps between its groups (tools, colors, widths, buttons, size) first, into several rows (at most three) — if even three rows do not fit the frame's width, the tool bar is wider than the frame.",
                  "The first tool is Move — the frame behaves exactly as before. Pick another tool and **drag inside the frame** to draw. The handles on edges and corners still resize.",
                  "The pencil follows your drag as a free curve (a tap makes a dot), a rectangle or ellipse uses the two dragged points as opposite corners, and a line or arrow runs from start to end (the arrowhead grows with the width, and on a short line it is at most half the line's length). "
                  "A shape dragged less than 3 pixels is not created. The width goes into the image exactly as you saw it (on a 2x screen it is twice as many pixels in the image), and pen pressure is not used.",
@@ -1322,6 +1325,7 @@ PAGES = (
                  ("`YESONCHECK_MAC_H264_CACHE=off`", "(Mac) Turns off 4K H.264 memory for that run only."),
                  ("`YESONCHECK_VIDEO_ITEM=pixmap`", "(Mac) Draws the picture the old way."),
                  ("`YESONCHECK_VIEWPORT=raster`", "(Windows) Draws the picture on the CPU."),
+                 ("`YESONCHECK_SHOT_HOST=overlay`", "(Windows) Draws a screenshot frame over the video in a separate window as before, not inside the player window."),
              )),
              ("note", "**Setting an environment variable on Windows** — Settings (설정) → System (시스템) → About (정보) → "
                       "Advanced system settings (고급 시스템 설정) → Environment Variables (환경 변수) → under User variables "
