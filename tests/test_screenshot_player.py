@@ -13,6 +13,7 @@ from PyQt5.QtTest import QTest
 from PyQt5.QtWidgets import QApplication
 
 from tests.shot_slot_errors import slot_errors  # noqa: F401 (autouse 픽스처 — Qt 슬롯에서 빠져나간 예외를 실패로)
+from tests.shot_frame_patch import patch_frame_global
 from tests.test_main_menus import key_event, open_menu, press
 from tests.test_screenshot_frame import FakeScreen
 from tests.test_screenshot_capture import (active_overlay, mouse, copy_and_wait, drag, fake_grab, move_frame_to, open_video, platform_sys,
@@ -605,8 +606,8 @@ def mac_layer(monkeypatch):
     """틀이 Mac(cocoa) 층을 쓰는 것으로 — 층 함수는 기록 대역(offscreen에는 NSWindow가 없음)."""
     from tests.test_screenshot_frame import LayerRecorder
     rec = LayerRecorder()
-    monkeypatch.setattr(screenshot_frame, "uses_mac_window_layer", lambda: True)
-    monkeypatch.setattr(screenshot_frame, "mac_window_layer", rec)
+    patch_frame_global(monkeypatch, "uses_mac_window_layer", lambda: True)
+    patch_frame_global(monkeypatch, "mac_window_layer", rec)
     return rec
 
 
@@ -649,7 +650,7 @@ def test_the_follow_tick_detaches_when_the_player_goes_to_another_screen(player,
     where = {"player": "A"}
     real = screenshot_frame.window_screen
     other = FakeScreen(sr.ScreenSpec("B", (100000, 0, 1000, 700), 2.0))          # 틀의 어느 화면도 아닌 디스플레이
-    monkeypatch.setattr(screenshot_frame, "window_screen", lambda w: other if w is player and where["player"] == "B" else real(w))
+    patch_frame_global(monkeypatch, "window_screen", lambda w: other if w is player and where["player"] == "B" else real(w))
     where["player"] = "B"
     assert wait_until(lambda: frame.attached_overlay is None)
     assert frame.attached and _attaches(mac_layer)[-1:] == [("detach", player, a_overlay)]
@@ -760,7 +761,7 @@ def test_settle_puts_a_moved_overlay_back_200ms_after_the_last_window_event(play
 def test_activating_the_player_leaves_the_frame_alone(player, tmp_path, qapp, two_screens, mac_layer, monkeypatch):
     """플레이어 창이 활성이 돼도 이 믹스인은 틀에 아무것도 안 함(따라가기·settle·층 함수·올리기 없음) — 떨어진 틀의 높이는 Qt에 맡기고
     (Task 7 리뷰 Important 1 판정: 예전의 '활성 때 떨어진 틀 올리기'는 뺌; Windows는 소유한 창이 늘 주인 위), 붙인 틀의 높이는 틀이
-    앱 활성 신호에서 맞춤(screenshot_frame._on_app_state — 설계 §7.7 바로잡음 ③)."""
+    앱 활성 신호에서 맞춤(screenshot_frame_watch._on_app_state — 설계 §7.7 바로잡음 ③)."""
     frame = _open_over_video(player, tmp_path, qapp)
     move_frame_to(frame, two_screens.b.geometry[0] + 700, 50)
     assert wait_until(lambda: not frame.attached)

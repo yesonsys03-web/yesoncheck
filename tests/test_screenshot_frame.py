@@ -16,6 +16,7 @@ from PyQt5.QtTest import QTest
 from PyQt5.QtWidgets import QApplication, QWidget
 
 from tests.shot_slot_errors import slot_errors  # noqa: F401 (autouse 픽스처 — Qt 슬롯에서 빠져나간 예외를 실패로)
+from tests.shot_frame_patch import patch_frame_global
 from yesoncheck import screenshot_frame
 from yesoncheck import screenshot_holder_input
 from yesoncheck import screenshot_marks as sm
@@ -28,7 +29,7 @@ DEFAULT_RECT = (10, 10, 100, 80)
 
 
 class platform_sys:
-    """screenshot_frame의 `sys` 대역 — platform만 바꾸고 나머지(stderr 등)는 그때의 진짜 sys로."""
+    """틀 모듈의 `sys` 대역(`patch_frame_global`로 바꿔 끼움) — platform만 바꾸고 나머지(stderr 등)는 그때의 진짜 sys로."""
 
     def __init__(self, platform):
         self.platform = platform
@@ -47,7 +48,7 @@ def wait_until(condition, timeout=3.0):
 
 
 class ErrorRecorder:
-    """screenshot_frame.error_window 대역 — 처리기 실패가 진짜 모달 창에서 멈추지 않고 기록으로 드러나게."""
+    """틀 모듈의 error_window 대역(`patch_frame_global`로 바꿔 끼움) — 처리기 실패가 진짜 모달 창에서 멈추지 않고 기록으로 드러나게."""
 
     def __init__(self):
         self.reports = []
@@ -65,7 +66,7 @@ def frame_for(qapp, monkeypatch):
     틀의 error_window는 기록 대역(frame_for.errors) — 일부러 실패를 만드는 시험이 아니면(frame_for.expect_errors) 기록이 있으면 실패."""
     made = []
     errors = ErrorRecorder()
-    monkeypatch.setattr(screenshot_frame, "error_window", errors)
+    patch_frame_global(monkeypatch, "error_window", errors)
 
     def make(specs, start, **kwargs):
         parent = QWidget()
@@ -150,7 +151,7 @@ def go_modal(f, qapp):
 def test_one_overlay_per_screen_with_flags(frame_for, monkeypatch, platform):
     """틀 창은 맨 위 표지 없는 Tool 창(설계 §7.7)이고 플레이어 창(부모)이 가짐 — Windows는 소유한 창(늘 주인 위), Mac은 Qt가
     앱이 앞에 있는 동안 뜨는 높이, 다른 앱으로 가면 보통 높이로 둠(그 앱이 덮음). 플랫폼으로 갈리는 길은 없음 — 두 값은 그 확인."""
-    monkeypatch.setattr(screenshot_frame, "sys", platform_sys(platform))
+    patch_frame_global(monkeypatch, "sys", platform_sys(platform))
     f = frame_for([A, B], (A, (100, 100, 200, 100)))
     f.show()
     assert [o.geometry().getRect() for o in f.overlays] == [A.geometry, B.geometry]
@@ -2019,7 +2020,7 @@ class _FakeDialog(QInputDialog):
 
 
 def test_default_dialog_returns_the_text_or_none(frame_for, monkeypatch):
-    monkeypatch.setattr(screenshot_frame, "QInputDialog", _FakeDialog)
+    patch_frame_global(monkeypatch, "QInputDialog", _FakeDialog)
     f = frame_for([A], (A, FRAME), style=PENCIL)
     f.show()
     _FakeDialog.seen = []
@@ -2037,7 +2038,7 @@ def test_default_dialog_returns_the_text_or_none(frame_for, monkeypatch):
 
 
 def test_default_dialog_is_rejected_when_the_frame_is_cancelled(frame_for, qapp, monkeypatch):
-    monkeypatch.setattr(screenshot_frame, "QInputDialog", _FakeDialog)
+    patch_frame_global(monkeypatch, "QInputDialog", _FakeDialog)
     f = frame_for([A], (A, FRAME), style=PENCIL)
     f.show()
     _FakeDialog.seen = []
@@ -3243,9 +3244,9 @@ class FakeScreen:
 
 
 class LayerRecorder:
-    """screenshot_frame의 층 함수 대역(mac_window_layer와 같은 이름) — 부름을 (이름, 창…)으로 적음. fail에 이름을 넣으면 그 부름에서 RuntimeError.
+    """틀 모듈의 층 함수 대역(mac_window_layer와 같은 이름 — `patch_frame_global`로 바꿔 끼움) — 부름을 (이름, 창…)으로 적음. fail에 이름을 넣으면 그 부름에서 RuntimeError.
 
-    screen_of는 screenshot_frame.window_screen 대역(offscreen에는 화면이 하나뿐) — 화면 번호는 specs(A, B)의 차례: 틀 창은
+    screen_of는 틀 모듈의 window_screen 대역(`patch_frame_global`로 바꿔 끼움 — offscreen에는 화면이 하나뿐) — 화면 번호는 specs(A, B)의 차례: 틀 창은
     overlay_screen[번호](없으면 제 화면 번호 _index), 그 밖(플레이어 창)은 player_screen(None이면 '모름')."""
 
     def __init__(self):
@@ -3282,9 +3283,9 @@ class LayerRecorder:
 def mac_layer(monkeypatch):
     """Mac(cocoa)인 것으로 — 층 함수는 기록 대역 (offscreen에는 NSWindow가 없음), 창의 화면은 rec.screen_of (플레이어 창은 처음에 화면 A)."""
     rec = LayerRecorder()
-    monkeypatch.setattr(screenshot_frame, "uses_mac_window_layer", lambda: True)
-    monkeypatch.setattr(screenshot_frame, "mac_window_layer", rec)
-    monkeypatch.setattr(screenshot_frame, "window_screen", rec.screen_of)
+    patch_frame_global(monkeypatch, "uses_mac_window_layer", lambda: True)
+    patch_frame_global(monkeypatch, "mac_window_layer", rec)
+    patch_frame_global(monkeypatch, "window_screen", rec.screen_of)
     return rec
 
 
@@ -3530,8 +3531,8 @@ def test_hidden_overlays_are_not_attached_until_shown(frame_for, mac_layer, qapp
 
 def test_off_mac_the_layer_functions_are_never_called(frame_for, monkeypatch, qapp):
     rec = LayerRecorder()
-    monkeypatch.setattr(screenshot_frame, "mac_window_layer", rec)
-    monkeypatch.setattr(screenshot_frame, "sys", platform_sys("win32"))
+    patch_frame_global(monkeypatch, "mac_window_layer", rec)
+    patch_frame_global(monkeypatch, "sys", platform_sys("win32"))
     f = frame_for([A, B], (A, (100, 100, 200, 100)))
     f.show()
     f.set_attached(True)
@@ -3607,8 +3608,8 @@ def test_app_activation_leaves_unattached_overlays_to_qt(frame_for, mac_layer, q
 
 def test_app_activation_does_nothing_off_mac(frame_for, monkeypatch, qapp):
     rec = LayerRecorder()
-    monkeypatch.setattr(screenshot_frame, "mac_window_layer", rec)
-    monkeypatch.setattr(screenshot_frame, "sys", platform_sys("win32"))
+    patch_frame_global(monkeypatch, "mac_window_layer", rec)
+    patch_frame_global(monkeypatch, "sys", platform_sys("win32"))
     f = frame_for([A, B], (A, (100, 100, 200, 100)))
     f.show()
     f.set_attached(True)
@@ -3649,7 +3650,7 @@ def test_an_app_state_slot_failure_is_reported_and_cancels(frame_for, mac_layer,
     def boom():
         raise RuntimeError("시험용 실패")
 
-    monkeypatch.setattr(screenshot_frame, "uses_mac_window_layer", boom)
+    patch_frame_global(monkeypatch, "uses_mac_window_layer", boom)
     qapp.applicationStateChanged.emit(Qt.ApplicationActive)
     assert len(frame_for.errors.reports) == 1 and frame_for.cancelled == ["error"]
 
@@ -3918,9 +3919,9 @@ def test_follow_of_an_unattached_frame_repaints_at_once(frame_for, monkeypatch, 
     """붙어 있지 않은 틀 창(Windows·Mac의 떨어진 창)은 창 서버가 옮겨 주지 않음 — 옮기기만이어도 같은 차례에 다시 그림."""
     if on_mac:
         rec = LayerRecorder()
-        monkeypatch.setattr(screenshot_frame, "uses_mac_window_layer", lambda: True)
-        monkeypatch.setattr(screenshot_frame, "mac_window_layer", rec)
-        monkeypatch.setattr(screenshot_frame, "window_screen", rec.screen_of)
+        patch_frame_global(monkeypatch, "uses_mac_window_layer", lambda: True)
+        patch_frame_global(monkeypatch, "mac_window_layer", rec)
+        patch_frame_global(monkeypatch, "window_screen", rec.screen_of)
     f = open_following(frame_for)
     assert f.attached_overlay is None
     drawn_now(f)
@@ -4052,7 +4053,7 @@ def test_no_attach_lines_off_mac_or_after_a_layer_failure(frame_for, mac_layer, 
     capsys.readouterr()
     f.set_attached(True)
     assert attach_lines(capsys) == [] and f.attached_overlay is None
-    monkeypatch.setattr(screenshot_frame, "uses_mac_window_layer", lambda: False)
+    patch_frame_global(monkeypatch, "uses_mac_window_layer", lambda: False)
     g = frame_for([A, B], (A, (100, 100, 200, 100)))
     g.show()
     g.set_attached(True)

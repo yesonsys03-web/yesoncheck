@@ -590,7 +590,10 @@ def test_pencil_module_is_in_source_imports():
 
 def test_screenshot_modules_are_in_source_imports():
     names = ("screenshot_rules", "screenshot_files", "screenshot_frame", "mac_screen_access", "player_screenshot",
-             "screenshot_marks", "screenshot_markup", "screenshot_toolbar", "screenshot_inwindow")
+             "screenshot_marks", "screenshot_markup", "screenshot_toolbar", "screenshot_inwindow",
+             # 2026-12-21 — 틀을 나눈 공용 잎 모듈과 믹스인 다섯 (screenshot_frame이 정적으로 import)
+             "screenshot_frame_common", "screenshot_frame_holder", "screenshot_frame_layer", "screenshot_frame_watch",
+             "screenshot_frame_input", "screenshot_frame_paint")
     imports = cfi.source_imports()
     for name in names:
         assert f"yesoncheck.{name}" in imports, name
