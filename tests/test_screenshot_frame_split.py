@@ -3,22 +3,25 @@
 `ScreenshotFrame`(screenshot_frame)은 역할별 믹스인 다섯(screenshot_frame_holder·_layer·_watch·_input·_paint)을 부모로 붙이고, 여러 파일이
 함께 쓰는 상수·모듈 수준 도우미·따로 된 틀 창 `_FrameOverlay`는 잎 모듈 screenshot_frame_common에 있음. 지키는 것: MRO 차례, 믹스인은
 QObject가 아님(신호·`__init__`은 ScreenshotFrame에), 같은 이름을 두 곳에 두지 않음(MRO가 가림), 믹스인·잎 모듈은 screenshot_frame을
-import하지 않음(순환), 옛 이름(`screenshot_frame.<이름>`)은 그대로 읽힘.
+import하지 않음(순환), 옛 이름(`screenshot_frame.<이름>`)은 그대로 읽힘. 그리고 바꿔 끼우기 도우미(tests/shot_frame_patch.py)의 틀 모듈
+목록이 디스크의 파일과 같고, 도우미가 그 이름을 가진 모듈 모두를 바꾸며 서로 다른 객체를 쥔 모듈들은 바꾸지 않고 크게 실패함.
 """
 
+import glob
 import os
 import subprocess
 import sys
-import types
 
 import pytest
 from PyQt5.QtCore import QObject
 from PyQt5.QtWidgets import QInputDialog
 
+from tests.shot_frame_patch import FRAME_MODULES, patch_frame_global
 from tests.shot_slot_errors import slot_errors  # noqa: F401 (autouse 픽스처 — Qt 슬롯에서 빠져나간 예외를 실패로)
 from yesoncheck import error_window, mac_window_layer, screenshot_toolbar, ui_text
 from yesoncheck import screenshot_frame
 from yesoncheck import screenshot_frame_common as common
+from yesoncheck import screenshot_frame_layer, screenshot_frame_watch
 from yesoncheck import screenshot_marks, screenshot_markup, screenshot_rules
 from yesoncheck.screenshot_frame import ScreenshotFrame
 from yesoncheck.screenshot_frame_holder import FrameHolderMixin
@@ -54,14 +57,48 @@ def test_mixins_are_not_qobjects():
 
 
 def test_no_name_defined_twice():
-    """함수·속성(property) 이름이 ScreenshotFrame과 믹스인 다섯 중 한 곳에만 — 두 곳이면 MRO에서 앞선 쪽이 말없이 가림."""
+    """클래스 사전의 이름(던더 `__…__` 밖 — 메서드·속성·staticmethod·classmethod·평범한 클래스 속성·신호 모두)이 ScreenshotFrame과 믹스인
+    다섯 중 한 곳에만 — 두 곳이면 MRO에서 앞선 쪽이 말없이 가림."""
     classes = (ScreenshotFrame,) + MIXINS
-    names = {cls: {name for name, value in vars(cls).items() if isinstance(value, (types.FunctionType, property))}
-             for cls in classes}
+    names = {cls: {name for name in vars(cls) if not (name.startswith("__") and name.endswith("__"))} for cls in classes}
     for i, first in enumerate(classes):
-        assert names[first], f"{first.__name__}에 메서드가 없음"
+        assert names[first], f"{first.__name__}에 이름이 없음"
         for second in classes[i + 1:]:
             assert names[first] & names[second] == set(), (first.__name__, second.__name__)
+
+
+def test_frame_module_lists_match_the_files_on_disk():
+    """yesoncheck/screenshot_frame*.py 파일 = 바꿔 끼우기 도우미의 FRAME_MODULES = 이 파일의 LEAF_MODULES + screenshot_frame — 손으로 적은
+    목록이 어긋나면(새 틀 모듈을 더했는데 목록에 없음) 도우미가 그 모듈의 전역을 말없이 빠뜨림."""
+    on_disk = {os.path.splitext(os.path.basename(path))[0]
+               for path in glob.glob(os.path.join(PROJECT_ROOT, "yesoncheck", "screenshot_frame*.py"))}
+    assert {module.__name__.rpartition(".")[2] for module in FRAME_MODULES} == on_disk
+    assert len(FRAME_MODULES) == len(on_disk)                       # 같은 모듈이 두 번 들어 있지 않음
+    assert set(LEAF_MODULES) | {"screenshot_frame"} == on_disk
+    assert len(LEAF_MODULES) + 1 == len(on_disk)
+
+
+def test_patch_frame_global_patches_every_holder(monkeypatch):
+    """그 이름을 모듈 전역으로 가진 틀 모듈 모두(여럿)에서 바꾸고, 없는 이름은 AttributeError(아무 데도 닿지 않은 채 통과하지 않게)."""
+    fake = object()
+    holders = [module for module in FRAME_MODULES if "error_window" in vars(module)]
+    assert len(holders) > 1                                         # 도우미가 있는 까닭 — 여러 모듈이 저마다 읽음
+    patch_frame_global(monkeypatch, "error_window", fake)
+    for module in holders:
+        assert module.error_window is fake, module.__name__
+    with pytest.raises(AttributeError, match="no_such_frame_global"):
+        patch_frame_global(monkeypatch, "no_such_frame_global", fake)
+
+
+def test_patch_frame_global_refuses_holders_with_different_objects(monkeypatch):
+    """그 이름을 가진 모듈들이 서로 다른 객체를 쥐고 있으면(한 모듈만 따로 바꿔 끼움 등) 바꾸기 전에 크게 실패 — 한 객체로 덮으면 그
+    차이가 말없이 사라짐. 실패하면 아무 모듈도 바꾸지 않음."""
+    other = object()
+    monkeypatch.setattr(screenshot_frame_layer, "error_window", other)
+    with pytest.raises(AssertionError, match="screenshot_frame_layer"):
+        patch_frame_global(monkeypatch, "error_window", object())
+    assert screenshot_frame_layer.error_window is other
+    assert screenshot_frame.error_window is error_window and screenshot_frame_watch.error_window is error_window
 
 
 @pytest.mark.parametrize("module", LEAF_MODULES + ("screenshot_frame",))

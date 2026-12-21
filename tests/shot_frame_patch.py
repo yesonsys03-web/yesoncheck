@@ -23,9 +23,14 @@ FRAME_MODULES = (screenshot_frame, screenshot_frame_common, screenshot_frame_hol
 
 def patch_frame_global(monkeypatch, name, value):
     """틀 모듈 중 모듈 전역 name을 가진 모든 모듈에서 name을 value로 바꿔 끼움. 가진 모듈이 하나도 없으면 AttributeError(이름을
-    잘못 적은 바꿔 끼우기가 아무 데도 닿지 않은 채 통과하지 않게)."""
+    잘못 적은 바꿔 끼우기가 아무 데도 닿지 않은 채 통과하지 않게). 가진 모듈들이 서로 다른 객체를 쥐고 있으면(한 모듈만 따로 바꿔 끼움 등)
+    아무것도 바꾸지 않고 AssertionError — 한 객체로 덮으면 그 차이가 말없이 사라지므로(`assert` 문이 아니라 raise: -O에서도 걸림)."""
     holders = [module for module in FRAME_MODULES if name in vars(module)]
     if not holders:
         raise AttributeError(f"스크린샷 틀 모듈 어디에도 모듈 전역 {name!r}이 없습니다 ({', '.join(m.__name__ for m in FRAME_MODULES)})")
+    first = vars(holders[0])[name]
+    if any(vars(module)[name] is not first for module in holders[1:]):
+        bindings = ", ".join(f"{module.__name__}={vars(module)[name]!r}" for module in holders)
+        raise AssertionError(f"스크린샷 틀 모듈들이 모듈 전역 {name!r}에 서로 다른 객체를 쥐고 있어 바꿔 끼우지 않습니다: {bindings}")
     for module in holders:
         monkeypatch.setattr(module, name, value)
