@@ -46,8 +46,8 @@ RELEASES = (
                     "a copy, and if a file with that name already exists it is not overwritten: `_2`, `_3`… is added. Once saved, "
                     "`Saved: <file name>` shows next to the tool bar, and hovering the save button shows the current save folder.",
                     "The default save folder is `Downloads\\yesoncheck_screenshot` on Windows and `Pictures/yesoncheck_screenshot` on Mac, "
-                    "created on the first save. Open it, change it or go back to the default folder in Settings → `Screenshot folder` (saved on "
-                    "this PC only). If the chosen folder has gone or cannot be written to, nothing is saved anywhere else and an error window "
+                    "created on the first save. Open it, change it or go back to the default folder in Settings → `Screenshot folder` (the choice is "
+                    "remembered on this PC only). If the chosen folder has gone or cannot be written to, nothing is saved anywhere else and an error window "
                     "says why.",
                 )),
                 ("Good to know", (
